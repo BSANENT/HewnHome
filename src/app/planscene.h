@@ -14,7 +14,7 @@
 inline QPointF toScene(hewn::Vec2 p) { return {p.x, -p.y}; }
 inline hewn::Vec2 toModel(QPointF p) { return {p.x(), -p.y()}; }
 
-enum ItemData { kIdRole = 0, kKindRole = 1 };
+enum ItemData { kIdRole = 0, kKindRole = 1, kCadLayerRole = 2 };  // CAD layer: see dxfexport
 
 // Text that stays the same size on screen however far you zoom.
 class LabelItem : public QGraphicsItem {
@@ -24,6 +24,7 @@ public:
     void paint(QPainter *painter, const QStyleOptionGraphicsItem *option, QWidget *widget) override;
     void setLines(const QStringList &lines);
     void setBold(bool bold) { m_bold = bold; update(); }
+    const QStringList &lines() const { return m_lines; }
 
 private:
     QStringList m_lines;
@@ -85,6 +86,7 @@ private:
     QByteArray m_traceBytes;
     QPixmap m_tracePixmap;
     QGraphicsItem *m_traceItem = nullptr;
+    QString m_cadLayer;  // stamped on items as they are tracked, for DXF export
 
     std::vector<QGraphicsItem *> m_modelItems;
     PlanMode m_mode = PlanMode::Floor;

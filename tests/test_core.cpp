@@ -25,6 +25,7 @@
 #include "site.h"
 #include "section.h"
 #include "interior.h"
+#include "dxf.h"
 #include <QJsonArray>
 #include <QSet>
 #include <QTest>
@@ -745,6 +746,31 @@ private slots:
         QVERIFY(pex);
         QVERIFY(heatPump);
         QVERIFY(!allowance);
+    }
+
+    void dxfWriter()
+    {
+        DxfWriter dxf(units::System::Imperial);
+        for (const DxfLayerSpec &l : planDxfLayers())
+            dxf.addLayer(QString::fromLatin1(l.name), l.colour, l.dashed);
+        dxf.addLayer("A-WALL", 1);  // no duplicate
+        dxf.line("A-WALL", {0, 0}, {units::feet(10), 0});
+        dxf.polyline("A-AREA-IDEN", {{0, 0}, {254, 0}, {254, 254}}, true);
+        dxf.circle("A-DOOR", {0, 0}, 25.4);
+        dxf.text("A-AREA-IDEN", {127, 127}, 228.6, QString::fromUtf8("Kitchen 12\u2032 \u00d7 14\u2032, 45\u00b0"));
+        QCOMPARE(dxf.entityCount(), 4);
+        const QString out = QString::fromLatin1(dxf.finish());
+        QVERIFY(out.contains("AC1009"));
+        QVERIFY(out.trimmed().endsWith("EOF"));
+        QCOMPARE(out.count("\nSECTION\n"), 3);
+        QCOMPARE(out.count("\nENDSEC\n"), 3);
+        QCOMPARE(out.count("\nLAYER\n"), int(planDxfLayers().size()) + 2);  // the table, layer 0 and the plan layers
+        QVERIFY(out.contains("\n120.0000\n"));  // 10 feet in inches
+        QVERIFY(out.contains("\n10.0000\n"));   // 254 mm in inches
+        QVERIFY(out.contains("%%d"));
+        QVERIFY(!out.contains(QChar(0x00d7)));
+        QCOMPARE(out.count("\nSEQEND\n"), 1);
+        QCOMPARE(dxfText(QString::fromUtf8("caf\u00e9")), QString("caf?"));
     }
 
     void kitchenAndBathElevations()

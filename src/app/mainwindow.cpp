@@ -7,6 +7,7 @@
 #include "elevationsdialog.h"
 #include "sectionview.h"
 #include "interiorview.h"
+#include "dxfexport.h"
 #include "materialsdialog.h"
 #include "pdfexport.h"
 #include "planscene.h"
@@ -120,6 +121,21 @@ void MainWindow::createActions()
     QAction *planSet = file->addAction(tr("Export plan &set…"), this, &MainWindow::exportPlanSet);
     planSet->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_P));
     planSet->setToolTip(tr("One PDF with every floor plan, the elevations and the materials list"));
+    file->addAction(tr("Export for &CAD (DXF)…"), this, [this] {
+        QSettings settings;
+        const QString dir = settings.value("exportDir", QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)).toString();
+        const QString path = QFileDialog::getSaveFileName(this, tr("Export for CAD"), dir + QLatin1Char('/') + displayName() + QStringLiteral(".dxf"),
+                                                          tr("AutoCAD DXF (*.dxf)"));
+        if (path.isEmpty())
+            return;
+        settings.setValue("exportDir", QFileInfo(path).absolutePath());
+        QString error;
+        if (!exportPlanDxf(m_scene, m_doc->project(), path, &error)) {
+            QMessageBox::warning(this, tr("Export for CAD"), error);
+            return;
+        }
+        statusBar()->showMessage(tr("Saved %1. AutoCAD opens it and can save it as DWG.").arg(QFileInfo(path).fileName()), 10000);
+    })->setToolTip(tr("Floor plans for AutoCAD, DraftSight, LibreCAD and other CAD programs, on standard layers"));
     file->addSeparator();
     file->addAction(tr("&Quit"), QKeySequence::Quit, qApp, &QApplication::closeAllWindows);
 

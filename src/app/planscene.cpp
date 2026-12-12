@@ -11,6 +11,7 @@
 #include "foundation.h"
 #include "site.h"
 #include "section.h"
+#include "dxf.h"
 #include "framing.h"
 #include "mep.h"
 #include "stairs.h"
@@ -126,6 +127,8 @@ void PlanScene::track(QGraphicsItem *item, Id id)
 {
     if (id)
         item->setData(kIdRole, QVariant::fromValue<qulonglong>(id));
+    if (!m_cadLayer.isEmpty() && item->data(kCadLayerRole).isNull())
+        item->setData(kCadLayerRole, m_cadLayer);
     addItem(item);
     m_modelItems.push_back(item);
 }
@@ -156,6 +159,7 @@ void PlanScene::rebuild(const Project &project)
     }
     m_modelItems.clear();
     m_traceItem = nullptr;
+    m_cadLayer.clear();
 
     if (m_mode == PlanMode::Foundation) {
         addFoundation(project);
@@ -173,18 +177,29 @@ void PlanScene::rebuild(const Project &project)
         addMep(project, m_mode == PlanMode::Plumbing);
         return;
     }
+    auto layer = [this](const char *name) { m_cadLayer = QString::fromLatin1(name); };
     addTrace(project);
+    layer("A-ANNO-REFR");
     addFloorBelow(project);
+    layer("A-DECK");
     addDecks(project);
+    layer("A-AREA-IDEN");
     addRooms(project);
+    layer("A-WALL");
     addWalls(project);
+    layer("A-DOOR");
     addOpenings(project);
     addFixtures(project);
+    layer("A-FLOR-STRS");
     addStairs(project);
+    layer("A-ROOF-OTLN");
     addRoof(project);
+    layer("A-ANNO-DIMS");
     addDimensions(project);
     addAnnotations(project);
+    layer("A-ANNO-SYMB");
     addSectionMark(project);
+    m_cadLayer.clear();
 
     const std::unordered_set<Id> keep(previous.begin(), previous.end());
     for (QGraphicsItem *item : m_modelItems)
@@ -360,6 +375,12 @@ void PlanScene::addDecks(const Project &p)
 
 void PlanScene::addFloorPattern(const Room &r)
 {
+    const QString was = m_cadLayer;
+    m_cadLayer = QStringLiteral("A-FLOR-PATT");
+    struct Restore {
+        QString &layer, was;
+        ~Restore() { layer = was; }
+    } restore{m_cadLayer, was};
     // A faint hint of the floor: a 12" grid for tile, board lines for wood and plank floors.
     double spacing = 0;
     bool grid = false;
@@ -1579,6 +1600,7 @@ void PlanScene::addAnnotations(const Project &p)
     for (const Annotation &a : p.annotations()) {
         if (a.level != p.activeLevel() || !p.isLayerVisible(a.layer))
             continue;
+        m_cadLayer = a.kind == AnnotationKind::Note ? QStringLiteral("A-ANNO-NOTE") : QStringLiteral("A-ANNO-DIMS");
         QPolygonF area;
         if (a.kind == AnnotationKind::Note) {
             const auto [lo, hi] = noteBox(a);
@@ -1620,6 +1642,7 @@ void PlanScene::addFixtures(const Project &p)
     });
     double z = 5;
     for (const Fixture *f : order) {
+        m_cadLayer = dxfFixtureLayer(f->kind);
         const bool wall = f->kind == FixtureKind::WallCabinet;
         auto *hit = new SelectablePolygon(toScene(f->outline()),
                                           wall || isElectrical(f->kind) ? QColor(0, 0, 0, 0) : theme().fixtureFill,
@@ -1702,6 +1725,7 @@ void PlanScene::addOpenings(const Project &p)
         const Wall *w = p.wall(o.wallId);
         if (!w || !p.onActiveLevel(*w))
             continue;
+        m_cadLayer = o.kind == OpeningKind::Window ? QStringLiteral("A-GLAZ") : QStringLiteral("A-DOOR");
         const Vec2 dir = (w->end - w->start).normalized();
         const Vec2 n = dir.perpendicular();
         const Vec2 c = w->start + dir * o.offset;
