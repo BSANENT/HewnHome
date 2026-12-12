@@ -93,29 +93,10 @@ DeckFraming deckFraming(const Project &project, const Deck &deck)
 }
 
 namespace {
-
 void addBox(Mesh &m, Vec2 a, Vec2 b, double halfWidth, double z0, double z1, Surface s)
 {
-    // A box centred on the line a-b.
-    const double len = distance(a, b);
-    if (len < 0.5 || z1 - z0 < 0.5)
-        return;
-    const Vec2 dir = (b - a) * (1.0 / len), n = dir.perpendicular() * halfWidth;
-    auto P = [](Vec2 p, double z) { return Vec3{p.x, p.y, z}; };
-    const Vec2 c[4] = {a - n, b - n, b + n, a + n};
-    auto quad = [&](Vec3 p0, Vec3 p1, Vec3 p2, Vec3 p3) {
-        const Vec3 nn = normalize(cross(p1 - p0, p2 - p0));
-        m.triangles.push_back({{p0, p1, p2}, nn, s});
-        m.triangles.push_back({{p0, p2, p3}, nn, s});
-    };
-    quad(P(c[0], z1), P(c[1], z1), P(c[2], z1), P(c[3], z1));  // top
-    quad(P(c[3], z0), P(c[2], z0), P(c[1], z0), P(c[0], z0));  // bottom
-    for (int i = 0; i < 4; ++i) {
-        const Vec2 p = c[i], q = c[(i + 1) % 4];
-        quad(P(p, z0), P(q, z0), P(q, z1), P(p, z1));
-    }
+    addBeam(m, a, b, halfWidth, z0, z1, s);
 }
-
 } // namespace
 
 void addDeckToMesh(const Project &project, const Deck &deck, Mesh &mesh)

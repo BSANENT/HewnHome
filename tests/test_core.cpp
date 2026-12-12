@@ -433,6 +433,76 @@ private slots:
         QCOMPARE(hitTest(loaded, {0, units::feet(2)}, 10).kind, HitKind::Stair);
     }
 
+    void stairsCutFloorOpenings()
+    {
+        // Cutting one square out of another leaves the ring around it.
+        const Polygon big{{0, 0}, {100, 0}, {100, 100}, {0, 100}};
+        const Polygon mid{{40, 40}, {60, 40}, {60, 60}, {40, 60}};
+        double ring = 0;
+        for (const Polygon &piece : subtractConvex(big, mid))
+            ring += area(piece);
+        QCOMPARE(std::round(ring), 10000.0 - 400.0);
+        QCOMPARE(subtractConvex(mid, {{200, 200}, {300, 200}, {300, 300}}).size(), size_t(1));
+        QVERIFY(subtractConvex(mid, big).empty());
+
+        Project p;
+        const Id ground = p.activeLevel();
+        Stair s = p.makeStair({0, 0}, {0, 1});
+        p.addStair(s);
+        QVERIFY(stairOpening(p, s).pieces.empty());  // nothing above: no hole
+
+        const Id upstairs = p.addLevelAbove();
+        p.setActiveLevel(ground);
+        const StairOpening hole = stairOpening(p, s);
+        QCOMPARE(hole.level, upstairs);
+        QCOMPARE(hole.pieces.size(), size_t(1));
+        // 10' rise, 12" floor: treads from 28 1/2" up lack 6'8" headroom, so the hole
+        // starts at the 4th tread and runs to the top: 12 treads of 10 1/2" = 10' 6".
+        const StairLayout l = layoutStair(p, s);
+        double len = 0;
+        for (const Polygon &piece : hole.pieces)
+            len += area(piece) / s.width;
+        QCOMPARE(units::formatLength(len), QStringLiteral("10' 6\""));
+        QCOMPARE(hole.edges.size(), size_t(4));
+        // Open on both long sides and the bottom; the top is where you step off.
+        QVERIFY(std::abs(hole.guardLength() - (2 * len + s.width)) < 1);
+        QVERIFY(floorOpenings(p, ground).empty());
+        QCOMPARE(floorOpenings(p, upstairs).size(), size_t(1));
+
+        // A wall upstairs along the east side takes away that guard.
+        const double t = p.defaults.exteriorWallThickness;
+        const double east = s.width / 2 + t / 2;
+        Wall w = p.makeWall({east, 0}, {east, units::feet(20)});
+        w.level = upstairs;
+        p.addWall(w);
+        QVERIFY(std::abs(stairOpening(p, s).guardLength() - (len + s.width)) < 1);
+
+        // The upstairs floor loses the hole; materials frame it and rail it.
+        const double f = units::feet(1);
+        Room r = p.makeRoom({{-10 * f, -5 * f}, {10 * f, -5 * f}, {10 * f, 20 * f}, {-10 * f, 20 * f}}, QStringLiteral("Loft"));
+        r.level = upstairs;
+        p.addRoom(r);
+        const Level *up = p.level(upstairs);
+        double floorArea = 0;
+        for (const Triangle &tri : buildMesh(p).triangles)
+            if (tri.surface == Surface::Floor && std::abs(tri.p[0].z - (up->elevation + 2)) < 0.5)
+                floorArea += 0.5 * std::abs(cross(tri.p[1] - tri.p[0], tri.p[2] - tri.p[0]).z);
+        QVERIFY(std::abs(floorArea - (500 * f * f - len * s.width)) < 1000);
+        bool header = false, guard = false;
+        for (const MaterialLine &m : materialsList(p)) {
+            header |= m.item.startsWith(QStringLiteral("Doubled header"));
+            guard |= m.item.startsWith(QStringLiteral("Guard rail")) && m.quantity == std::ceil((len + s.width) / 304.8 - 1e-9);
+        }
+        QVERIFY(header);
+        QVERIFY(guard);
+
+        // L-shaped: the upper flight, the landing and the last flight.
+        s.shape = StairShape::LTurnLeft;
+        p.replaceStair(s);
+        QCOMPARE(stairOpening(p, s).pieces.size(), size_t(3));
+        Q_UNUSED(l);
+    }
+
     static void addLoop(Project &p, const Polygon &pts)
     {
         for (size_t i = 0; i < pts.size(); ++i)

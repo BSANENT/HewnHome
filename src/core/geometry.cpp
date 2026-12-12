@@ -72,4 +72,44 @@ bool containsPoint(const Polygon &poly, Vec2 p)
     return inside;
 }
 
+namespace {
+// Keeps the part of `poly` on the side of line a->b where side * cross(b-a, p-a) >= 0.
+Polygon clipHalfPlane(const Polygon &poly, Vec2 a, Vec2 b, double side)
+{
+    Polygon out;
+    const Vec2 d = b - a;
+    auto f = [&](Vec2 p) { return side * (d.x * (p.y - a.y) - d.y * (p.x - a.x)); };
+    for (size_t i = 0; i < poly.size(); ++i) {
+        const Vec2 p = poly[i], q = poly[(i + 1) % poly.size()];
+        const double fp = f(p), fq = f(q);
+        if (fp >= 0)
+            out.push_back(p);
+        if ((fp >= 0) != (fq >= 0)) {
+            const double t = fp / (fp - fq);
+            out.push_back(p + (q - p) * t);
+        }
+    }
+    return out;
+}
+} // namespace
+
+std::vector<Polygon> subtractConvex(const Polygon &subject, const Polygon &cutter)
+{
+    if (subject.size() < 3 || cutter.size() < 3)
+        return {subject};
+    const double inside = signedArea(cutter) >= 0 ? 1.0 : -1.0;  // left of each edge is inside for CCW
+    std::vector<Polygon> pieces;
+    Polygon rest = subject;
+    for (size_t i = 0; i < cutter.size() && rest.size() >= 3; ++i) {
+        const Vec2 a = cutter[i], b = cutter[(i + 1) % cutter.size()];
+        Polygon outside = clipHalfPlane(rest, a, b, -inside);
+        if (outside.size() >= 3 && area(outside) > 1.0)
+            pieces.push_back(std::move(outside));
+        rest = clipHalfPlane(rest, a, b, inside);
+    }
+    if (rest.size() < 3 || area(rest) < 1.0)
+        return {subject};  // no overlap: keep the subject whole rather than in fragments
+    return pieces;
+}
+
 } // namespace hewn

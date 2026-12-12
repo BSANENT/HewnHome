@@ -215,19 +215,66 @@ Mesh buildMesh(const Project &p, Id upToLevel)
         }
     }
 
+    // Stair holes in each floor, with the floor's edge and a guard around the open sides.
+    std::map<Id, std::vector<StairOpening>> openingsOn;
+    if (p.isLayerVisible(p.stairLayer()))
+        for (const Level &l : p.levels())
+            if (shown(l.id))
+                if (auto o = floorOpenings(p, l.id); !o.empty())
+                    openingsOn[l.id] = std::move(o);
+    for (const auto &[levelId, openings] : openingsOn) {
+        const Level *lvl = p.level(levelId);
+        const double z = lvl ? lvl->elevation : 0.0;
+        for (const StairOpening &o : openings) {
+            for (const Segment &e : o.edges) {
+                // The cut edge of the floor: rim board from the ceiling below up to the floor.
+                const Vec2 d = (e.b - e.a).normalized();
+                const Vec2 out = d.perpendicular() * -19.0;  // nudge into the floor so it reads as the hole's side
+                addBeam(mesh, e.a + out, e.b + out, 19.0, z - p.defaults.floorStructure, z + 2.0, Surface::Trim);
+            }
+            for (const Segment &g : o.guards) {
+                const Vec2 u = (g.b - g.a).normalized();
+                const double len = distance(g.a, g.b);
+                const int bays = std::max(1, int(std::ceil(len / units::feet(5))));
+                for (int i = 0; i <= bays; ++i) {
+                    const Vec2 c = g.a + (g.b - g.a) * (double(i) / bays);
+                    addBeam(mesh, c - u * 38, c + u * 38, 38, z, z + kStairGuardHeight, Surface::Railing);
+                }
+                addBeam(mesh, g.a, g.b, 32, z + kStairGuardHeight - 38, z + kStairGuardHeight, Surface::Railing);
+                addBeam(mesh, g.a, g.b, 16, z + 60, z + 98, Surface::Railing);
+                addBeam(mesh, g.a, g.b, 6, z + 98, z + kStairGuardHeight - 38, Surface::Railing);
+            }
+        }
+    }
+
     if (p.isLayerVisible(p.roomLayer())) {
         for (const Room &r : p.rooms()) {
             if (!shown(r.level))
                 continue;
             const Level *lvl = p.level(r.level);
             const double z = (lvl ? lvl->elevation : 0.0) + 2.0;  // just above the slab so floors never flicker
+            // Stair openings from the floor below are cut out of the floor.
+            auto holes = openingsOn.find(r.level);
             for (const auto &t : triangulate(r.boundary)) {
-                Vec3 a{r.boundary[t[0]].x, r.boundary[t[0]].y, z};
-                Vec3 b{r.boundary[t[1]].x, r.boundary[t[1]].y, z};
-                Vec3 c{r.boundary[t[2]].x, r.boundary[t[2]].y, z};
-                if (cross(b - a, c - a).z < 0)
-                    std::swap(b, c);
-                mesh.triangles.push_back({{a, b, c}, {0, 0, 1}, Surface::Floor, floorFinishColor(r.floor)});
+                std::vector<Polygon> parts{{r.boundary[t[0]], r.boundary[t[1]], r.boundary[t[2]]}};
+                if (holes != openingsOn.end())
+                    for (const StairOpening &o : holes->second)
+                        for (const Polygon &cut : o.pieces) {
+                            std::vector<Polygon> next;
+                            for (const Polygon &part : parts)
+                                for (Polygon &left : subtractConvex(part, cut))
+                                    next.push_back(std::move(left));
+                            parts = std::move(next);
+                        }
+                for (const Polygon &part : parts)
+                    for (size_t k = 1; k + 1 < part.size(); ++k) {
+                        Vec3 a{part[0].x, part[0].y, z};
+                        Vec3 b{part[k].x, part[k].y, z};
+                        Vec3 c{part[k + 1].x, part[k + 1].y, z};
+                        if (cross(b - a, c - a).z < 0)
+                            std::swap(b, c);
+                        mesh.triangles.push_back({{a, b, c}, {0, 0, 1}, Surface::Floor, floorFinishColor(r.floor)});
+                    }
             }
         }
     }
@@ -326,6 +373,27 @@ Mesh buildMesh(const Project &p, Id upToLevel)
             }
     }
     return mesh;
+}
+
+void addBeam(Mesh &m, Vec2 a, Vec2 b, double halfWidth, double z0, double z1, Surface s)
+{
+    const double len = distance(a, b);
+    if (len < 0.5 || z1 - z0 < 0.5)
+        return;
+    const Vec2 dir = (b - a) * (1.0 / len), n = dir.perpendicular() * halfWidth;
+    auto P = [](Vec2 p, double z) { return Vec3{p.x, p.y, z}; };
+    const Vec2 c[4] = {a - n, b - n, b + n, a + n};
+    auto quad = [&](Vec3 p0, Vec3 p1, Vec3 p2, Vec3 p3) {
+        const Vec3 nn = normalize(cross(p1 - p0, p2 - p0));
+        m.triangles.push_back({{p0, p1, p2}, nn, s});
+        m.triangles.push_back({{p0, p2, p3}, nn, s});
+    };
+    quad(P(c[0], z1), P(c[1], z1), P(c[2], z1), P(c[3], z1));  // top
+    quad(P(c[3], z0), P(c[2], z0), P(c[1], z0), P(c[0], z0));  // bottom
+    for (int i = 0; i < 4; ++i) {
+        const Vec2 p = c[i], q = c[(i + 1) % 4];
+        quad(P(p, z0), P(q, z0), P(q, z1), P(p, z1));
+    }
 }
 
 } // namespace hewn

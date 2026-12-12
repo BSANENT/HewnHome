@@ -33,4 +33,8 @@ double area(const Polygon &poly);
 Vec2 centroid(const Polygon &poly);
 bool containsPoint(const Polygon &poly, Vec2 p);  // even-odd rule
 
+// The parts of convex polygon `subject` outside convex polygon `cutter`, as
+// convex pieces (either winding). Returns {subject} when they do not overlap.
+std::vector<Polygon> subtractConvex(const Polygon &subject, const Polygon &cutter);
+
 } // namespace hewn

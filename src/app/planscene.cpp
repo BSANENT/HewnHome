@@ -541,6 +541,51 @@ void PlanScene::addStairs(const Project &p)
                                 .arg(layout.risers - 1));
             track(hit, s.id);
         }
+        if (fromBelow) {
+            // The hole cut in this floor, its edge, and the guard around its open sides.
+            const StairOpening hole = stairOpening(p, s);
+            QPainterPath fill;
+            for (const Polygon &piece : hole.pieces) {
+                QPainterPath part;
+                part.addPolygon(toScene(piece));
+                part.closeSubpath();
+                fill = fill.united(part);
+            }
+            if (!fill.isEmpty()) {
+                auto *holeItem = new QGraphicsPathItem(fill.simplified());
+                holeItem->setBrush(theme().paper);
+                holeItem->setPen(Qt::NoPen);
+                holeItem->setZValue(13);
+                holeItem->setAcceptedMouseButtons(Qt::NoButton);
+                holeItem->setToolTip(QObject::tr("Floor opening for the stair below"));
+                track(holeItem);
+                QPainterPath edge, guard;
+                for (const Segment &e : hole.edges) {
+                    edge.moveTo(::toScene(e.a));
+                    edge.lineTo(::toScene(e.b));
+                }
+                for (const Segment &g : hole.guards) {
+                    const Vec2 out = (g.b - g.a).normalized().perpendicular() * -1.0;  // onto the floor side
+                    for (double off : {units::inches(0.5), units::inches(4)}) {
+                        guard.moveTo(::toScene(g.a + out * off));
+                        guard.lineTo(::toScene(g.b + out * off));
+                    }
+                }
+                auto *edgeItem = new QGraphicsPathItem(edge);
+                edgeItem->setPen(pen);
+                edgeItem->setZValue(15);
+                edgeItem->setAcceptedMouseButtons(Qt::NoButton);
+                track(edgeItem);
+                auto *guardItem = new QGraphicsPathItem(guard);
+                QPen guardPen(theme().ink, 1.0);
+                guardPen.setCosmetic(true);
+                guardItem->setPen(guardPen);
+                guardItem->setZValue(15);
+                guardItem->setAcceptedMouseButtons(Qt::NoButton);
+                guardItem->setToolTip(QObject::tr("Guard rail, 36\" high"));
+                track(guardItem);
+            }
+        }
         auto *sym = new QGraphicsPathItem(stairSymbol(p, s, here));
         sym->setPen(here ? pen : dashed);
         sym->setZValue(15);

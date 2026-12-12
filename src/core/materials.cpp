@@ -355,6 +355,22 @@ std::vector<MaterialLine> materialsList(const Project &p)
             QStringLiteral("%1 risers of %2, %3 treads of %4").arg(l.risers).arg(inches(l.riser)).arg(l.risers - 1).arg(inches(l.tread)));
         add(stairCat, QStringLiteral("Treads, %1 wide (%2)").arg(inches(s.width), from), l.risers - 1, QStringLiteral("pcs"));
         add(stairCat, QStringLiteral("Riser boards, %1 wide (%2)").arg(inches(s.width), from), l.risers, QStringLiteral("pcs"));
+        const StairOpening hole = stairOpening(p, s);
+        if (!hole.pieces.empty()) {
+            const Level *upper = p.level(hole.level);
+            const QString at = upper ? upper->name : QString();
+            double holeArea = 0.0;
+            for (const Polygon &piece : hole.pieces)
+                holeArea += area(piece);
+            add(stairCat, QStringLiteral("Doubled header and trimmer joists (%1 stair opening)").arg(at), 4,
+                QStringLiteral("pcs"), QStringLiteral("frames a %1 sq ft opening").arg(formatQuantity(std::round(sqft(holeArea)))));
+            if (hole.guardLength() > 0) {
+                const double guardFt = ft(hole.guardLength());
+                add(stairCat, QStringLiteral("Guard rail, 36\" high (%1 stair opening)").arg(at), up(guardFt), QStringLiteral("ft"),
+                    QStringLiteral("balusters under 4\" apart"));
+                add(stairCat, QStringLiteral("Balusters (%1 stair opening)").arg(at), up(guardFt * 12.0 / 5.5), QStringLiteral("pcs"));
+            }
+        }
     }
 
     // ---- Siding and trim

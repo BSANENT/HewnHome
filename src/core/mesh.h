@@ -36,6 +36,9 @@ struct Mesh {
 // `upToLevel`: when set, storeys above it are left out (to look inside a lower floor).
 Mesh buildMesh(const Project &project, Id upToLevel = 0);
 
+// A box centred on the plan line a-b, `halfWidth` either side, from z0 to z1.
+void addBeam(Mesh &m, Vec2 a, Vec2 b, double halfWidth, double z0, double z1, Surface s);
+
 // Ear-clipping triangulation of a simple polygon (either winding).
 // Returns index triples into `poly`.
 std::vector<std::array<int, 3>> triangulate(const Polygon &poly);
