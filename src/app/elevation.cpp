@@ -80,6 +80,7 @@ QColor fillFor(Surface s, double light, const ExteriorFinish &ext)
     case Surface::Deck: base = QColor(225, 218, 208); break;
     case Surface::Furniture: base = QColor(200, 185, 165); break;
     case Surface::Fabric: base = QColor(205, 208, 210); break;
+    case Surface::Concrete: base = QColor(214, 212, 207); break;
     case Surface::Cabinet:
     case Surface::Counter:
     case Surface::Appliance:
@@ -112,7 +113,7 @@ Elevation renderElevation(const Project &project, Facing facing, double pxPerMm)
         }
     e.hMin = hMin;
     e.hMax = hMax;
-    e.zMin = mesh.min.z;
+    e.zMin = std::max(mesh.min.z, mesh.groundZ);  // below grade is hidden by the ground
     e.zMax = mesh.max.z;
 
     const int w = std::max(1, int(std::ceil((hMax - hMin) * pxPerMm)) + 2);

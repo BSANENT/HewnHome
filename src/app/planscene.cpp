@@ -451,7 +451,10 @@ void PlanScene::addRooms(const Project &p)
         poly->setZValue(0);
         track(poly, r.id);
         addFloorPattern(r);
-        auto *label = new LabelItem({r.name, units::formatArea(r.area(), p.unitSystem)});
+        QStringList lines{r.name, units::formatArea(r.area(), p.unitSystem)};
+        if (const double drop = roomStepDown(p, r); drop > 0)
+            lines << QObject::tr("Slab, %1 down").arg(units::formatLength(drop, p.unitSystem));
+        auto *label = new LabelItem(lines);
         label->setBold(true);
         label->setPos(::toScene(centroid(r.boundary)));
         label->setZValue(25);  // above walls so names stay readable
@@ -1076,7 +1079,11 @@ void PlanScene::addFoundation(const Project &p)
         footing.addPolygon(poly(plan.footingOuter));
         footing.addPolygon(poly(plan.footingInner));
         pathItem(footing, hidden, Qt::NoBrush, 2);
-        // Girders on piers, and the way the joists run.
+        if (floorSystem(p).slab)
+            pathItem(inner, Qt::NoPen, QBrush(concrete, Qt::Dense5Pattern), 2);  // slab inside the walls
+    }
+    if (hasFramedFloor(f.kind)) {
+        // Girders on piers or steel columns, and the way the joists run.
         QPen girder(theme().ink, 2.4, Qt::DashDotLine);
         girder.setCosmetic(true);
         QPainterPath girders, piers, pads;

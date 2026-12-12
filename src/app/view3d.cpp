@@ -51,6 +51,8 @@ QVector3D colourFor(Surface s, const ExteriorFinish &ext)
     case Surface::Railing: return {0.95f, 0.94f, 0.91f};
     case Surface::Furniture: return {0.55f, 0.42f, 0.30f};
     case Surface::Fabric: return {0.62f, 0.64f, 0.66f};
+    case Surface::Concrete: return {0.72f, 0.71f, 0.68f};
+    case Surface::Lumber: return {0.83f, 0.70f, 0.50f};
     }
     return {1, 1, 1};
 }
@@ -243,8 +245,9 @@ void View3D::upload()
     const float x1 = m_mesh.empty() ? 30.f : float(m_mesh.max.x) * kMm + pad;
     const float y1 = m_mesh.empty() ? 30.f : float(m_mesh.max.y) * kMm + pad;
     const QVector3D g(0.80f, 0.85f, 0.76f);
+    const float gz = float(m_mesh.groundZ) * kMm - 0.002f;
     for (auto [x, y] : {std::pair{x0, y0}, {x1, y0}, {x1, y1}, {x0, y0}, {x1, y1}, {x0, y1}})
-        verts.push_back({x, y, -0.002f, 0, 0, 1, g.x(), g.y(), g.z()});
+        verts.push_back({x, y, gz, 0, 0, 1, g.x(), g.y(), g.z()});
     m_groundCount = 6;
     m_vertexCount = int(verts.size());
 
@@ -390,8 +393,14 @@ void View3D::drawScene(GLuint target, int w, int h)
     glBindTexture(GL_TEXTURE_2D, m_shadowTex);
     m_program->setUniformValue("shadowMap", 0);
     m_vao.bind();
-    glDrawArrays(GL_TRIANGLES, 0, m_vertexCount);
+    glDrawArrays(GL_TRIANGLES, 0, m_showGround ? m_vertexCount : m_groundFirst);
     m_vao.release();
+}
+
+void View3D::setShowGround(bool on)
+{
+    m_showGround = on;
+    update();
 }
 
 void View3D::paintGL()
@@ -595,7 +604,8 @@ void View3D::wheelEvent(QWheelEvent *event)
     if (best < 1e8f) {
         focus = eye + dir * best;
     } else if (dir.z() < -1e-3f) {
-        focus = eye + dir * (-eye.z() / dir.z());  // the ground
+        const float gz = float(m_mesh.groundZ) * kMm;
+        focus = eye + dir * ((gz - eye.z()) / dir.z());  // the ground
     }
     // Scale the camera about the focus point: it stays under the mouse.
     m_target = focus + (m_target - focus) * f;

@@ -220,39 +220,51 @@ SectionDrawing buildingSection(const Project &p, const SectionCut &cut)
 
     // Foundation and the first floor.
     const double fs = df.floorStructure;
-    const double deep = -f.frostDepth - units::feet(1);
-    const bool slab = f.kind == FoundationKind::Slab;
-    const double grade = slab ? -in(8) : std::max(-fs - f.stemHeight, -f.frostDepth + f.footingDepth + in(2));
+    const FloorSystem sys = floorSystem(p);
+    const double deep = sys.footingBottom - units::feet(1);
+    const bool slab = isSlabFoundation(f.kind);
+    const double grade = sys.grade;
     b.rect(SectionPart::Earth, 0, deep, sx0, grade);
     b.rect(SectionPart::Earth, sx1, deep, L, grade);
     b.line({0, grade}, {sx0, grade});
     b.line({sx1, grade}, {L, grade});
-    if (slab) {
-        b.rect(SectionPart::Earth, sx0, deep, sx1, -f.slabThickness - in(4));
-        b.rect(SectionPart::Gravel, sx0, -f.slabThickness - in(4), sx1, -f.slabThickness);
-        b.rect(SectionPart::Concrete, sx0, -f.slabThickness, sx1, 0);
-        b.callout({(sx0 + sx1) / 2 + units::feet(2), -f.slabThickness / 2},
-                  QStringLiteral("%1 concrete slab on 10 mil vapor barrier and 4\" gravel").arg(units::formatLength(f.slabThickness, units::System::Imperial)));
+    if (sys.slab) {
+        // A floor slab: the first floor, or the basement floor.
+        b.rect(SectionPart::Earth, sx0, deep, sx1, sys.slabBottom - in(4));
+        b.rect(SectionPart::Gravel, sx0, sys.slabBottom - in(4), sx1, sys.slabBottom);
+        b.rect(SectionPart::Concrete, sx0, sys.slabBottom, sx1, sys.slabTop);
+        b.callout({(sx0 + sx1) / 2 + units::feet(2), (sys.slabBottom + sys.slabTop) / 2},
+                  QStringLiteral("%1 concrete %2 on vapor barrier and 4\" gravel")
+                      .arg(units::formatLength(f.slabThickness, units::System::Imperial),
+                           f.kind == FoundationKind::Basement ? QStringLiteral("basement slab") : QStringLiteral("slab")));
     } else {
         b.rect(SectionPart::Earth, sx0, deep, sx1, grade);
         b.line({sx0, grade}, {sx1, grade});
-        b.rect(SectionPart::Lumber, sx0, -fs, sx1, -in(0.75));
-        b.rect(SectionPart::Board, sx0, -in(0.75), sx1, 0);
-        b.callout({(sx0 + sx1) / 2 + units::feet(2), -fs / 2}, QStringLiteral("Crawlspace: 2x10 floor joists at 16\" o.c., 3/4\" subfloor"));
+    }
+    if (sys.framed) {
+        b.rect(SectionPart::Lumber, sx0, sys.joistBottom, sx1, sys.joistTop);
+        b.rect(SectionPart::Board, sx0, sys.joistTop, sx1, 0);
+        b.callout({(sx0 + sx1) / 2 + units::feet(2), (sys.joistBottom + sys.joistTop) / 2},
+                  QStringLiteral("%1: 2x10 floor joists at 16\" o.c., 3/4\" subfloor")
+                      .arg(f.kind == FoundationKind::Basement ? QStringLiteral("Basement") : QStringLiteral("Crawlspace")));
     }
     for (const auto &[w0, w1] : groundWalls) {
         const double c = (w0 + w1) / 2;
-        b.rect(SectionPart::Concrete, c - f.footingWidth / 2, -f.frostDepth, c + f.footingWidth / 2, -f.frostDepth + f.footingDepth);
-        if (slab)
-            b.rect(SectionPart::Concrete, w0, -f.frostDepth + f.footingDepth, w1, -f.slabThickness);
+        b.rect(SectionPart::Concrete, c - f.footingWidth / 2, sys.footingBottom, c + f.footingWidth / 2, sys.footingTop);
+        if (f.kind == FoundationKind::Slab)
+            b.rect(SectionPart::Concrete, w0, sys.footingTop, w1, sys.slabBottom);
         else
-            b.rect(SectionPart::Concrete, c - in(4), -f.frostDepth + f.footingDepth, c + in(4), -fs);
+            b.rect(SectionPart::Concrete, c - f.wallThickness / 2, sys.footingTop, c + f.wallThickness / 2, sys.wallTop);
+        if (sys.framed)
+            b.rect(SectionPart::Lumber, c - f.wallThickness / 2, sys.wallTop, c + f.wallThickness / 2, sys.joistBottom);
     }
     if (!groundWalls.empty()) {
         const double c = (groundWalls.front().first + groundWalls.front().second) / 2;
-        b.callout({c, -f.frostDepth + f.footingDepth / 2},
-                  QStringLiteral("Footing %1 below grade").arg(units::formatLength(f.frostDepth, units::System::Imperial)));
+        b.callout({c, (sys.footingBottom + sys.footingTop) / 2},
+                  QStringLiteral("Footing %1 below grade").arg(units::formatLength(grade - sys.footingBottom, units::System::Imperial)));
     }
+    Q_UNUSED(slab);
+    Q_UNUSED(fs);
 
     // Upper floors.
     for (size_t i = 1; i < p.levels().size(); ++i) {
@@ -362,7 +374,6 @@ SectionDrawing wallSectionDetail(const Project &p)
     Builder b{d};
     const Defaults &df = p.defaults;
     const FoundationSettings &f = p.foundation;
-    const bool slab = f.kind == FoundationKind::Slab;
     const bool six = df.exteriorWallThickness >= in(6);
     const double D = six ? in(5.5) : in(3.5);
     const double sh = in(0.4375), dw = in(0.5);
@@ -400,51 +411,80 @@ SectionDrawing wallSectionDetail(const Project &p)
     const double sidingTop = std::min(T, soffit);
 
     // Foundation and floor.
-    const double fs = df.floorStructure;
-    const double deep = -f.frostDepth - in(8);
-    double grade, wallBottom;
-    if (slab) {
+    const FloorSystem sys = floorSystem(p);
+    const double deep = sys.footingBottom - in(8);
+    const double grade = sys.grade;
+    double wallBottom;
+    const QString belowGrade = units::formatLength(grade - sys.footingBottom, units::System::Imperial);
+    if (f.kind == FoundationKind::Slab) {
         const double sl = f.slabThickness;
-        grade = -in(8);
         wallBottom = -in(2);
         const double edge = f.footingWidth;
         b.rect(SectionPart::Earth, -units::feet(2.5), deep, 0, grade);
         b.rect(SectionPart::Earth, edge, deep, W, -sl - in(4));
+        b.rect(SectionPart::Earth, 0, deep, edge, sys.footingBottom);  // under the thickened edge
         b.rect(SectionPart::Gravel, edge + in(8), -sl - in(4), W, -sl);
-        b.poly(SectionPart::Concrete, {{0, 0}, {W, 0}, {W, -sl}, {edge + in(8), -sl}, {edge, -f.frostDepth}, {0, -f.frostDepth}});
+        b.poly(SectionPart::Concrete, {{0, 0}, {W, 0}, {W, -sl}, {edge + in(8), -sl}, {edge, sys.footingBottom}, {0, sys.footingBottom}});
         b.line({edge + in(8), -sl}, {W, -sl});
         b.line({xs0 + D / 2, -in(7)}, {xs0 + D / 2, in(2.5)});  // anchor bolt
         b.callout({W - units::feet(1), -sl / 2}, QStringLiteral("%1 concrete slab, wire mesh").arg(units::formatLength(sl, units::System::Imperial)));
         b.callout({W - units::feet(0.5), -sl - in(2)}, QStringLiteral("10 mil vapor barrier on 4\" compacted gravel"));
-        b.callout({edge / 2, -f.frostDepth + in(6)},
-                  QStringLiteral("Turned-down slab edge %1 wide, %2 below grade, two #4 bars")
-                      .arg(units::formatLength(edge, units::System::Imperial), units::formatLength(f.frostDepth, units::System::Imperial)),
+        b.callout({edge / 2, sys.footingBottom + in(6)},
+                  QStringLiteral("Monolithic thickened edge %1 wide, %2 below grade, two #4 bars")
+                      .arg(units::formatLength(edge, units::System::Imperial), belowGrade),
                   true);
         b.callout({xs0 + D / 2, in(0.75)}, QStringLiteral("Treated bottom plate on sill seal, 1/2\" anchor bolts at 6' o.c."));
     } else {
-        grade = std::max(-fs - f.stemHeight, -f.frostDepth + f.footingDepth + in(2));
-        wallBottom = -fs - in(1);
-        const double stem0 = sh, stem1 = sh + in(8), fc = sh + in(4);
+        const double wt = f.wallThickness;
+        const double stem0 = sh, stem1 = sh + wt, fc = sh + wt / 2;
         b.rect(SectionPart::Earth, -units::feet(2.5), deep, stem0, grade);
-        b.rect(SectionPart::Earth, stem1, deep, W, grade);
-        b.rect(SectionPart::Concrete, fc - f.footingWidth / 2, -f.frostDepth, fc + f.footingWidth / 2, -f.frostDepth + f.footingDepth);
-        b.rect(SectionPart::Concrete, stem0, -f.frostDepth + f.footingDepth, stem1, -fs);
-        b.rect(SectionPart::Lumber, sh, -fs, sh + in(5.5), -fs + in(1.5));         // sill
-        b.rect(SectionPart::Lumber, sh, -fs + in(1.5), sh + in(1.5), -in(0.75));  // rim
-        b.rect(SectionPart::Lumber, sh + in(1.5), -fs + in(1.5), W, -in(0.75));   // joist
-        b.rect(SectionPart::Board, sh, -in(0.75), W, 0);                           // subfloor
-        b.line({stem1, grade}, {W, grade});
-        b.line({sh + in(2.75), -fs - in(7)}, {sh + in(2.75), -fs + in(2.5)});  // anchor bolt
-        b.callout({W - units::feet(1), -in(0.375)}, QStringLiteral("3/4\" T&G subfloor on 2x10 joists at 16\" o.c."));
-        b.callout({sh + in(4), -fs + in(0.75)}, QStringLiteral("Treated 2x6 sill on sill seal, 1/2\" anchor bolts at 6' o.c."));
-        b.callout({W - units::feet(1), grade}, QStringLiteral("6 mil vapor barrier on the crawlspace ground"));
-        b.callout({sh + in(1), (-f.frostDepth + f.footingDepth - fs) / 2}, QStringLiteral("8\" concrete stem wall, foundation vents"), true);
-        b.callout({fc, -f.frostDepth + f.footingDepth / 2},
-                  QStringLiteral("Footing %1 x %2, %3 below grade, two #4 bars")
-                      .arg(units::formatLength(f.footingWidth, units::System::Imperial), units::formatLength(f.footingDepth, units::System::Imperial),
-                           units::formatLength(f.frostDepth, units::System::Imperial)),
-                  true);
+        b.rect(SectionPart::Earth, stem0, deep, stem1, sys.footingBottom);  // under the footing
+        b.rect(SectionPart::Concrete, fc - f.footingWidth / 2, sys.footingBottom, fc + f.footingWidth / 2, sys.footingTop);
+        b.rect(SectionPart::Concrete, stem0, sys.footingTop, stem1, sys.wallTop);
+        const QString footing = QStringLiteral("Footing %1 x %2, %3 below grade, two #4 bars")
+                                    .arg(units::formatLength(f.footingWidth, units::System::Imperial),
+                                         units::formatLength(f.footingDepth, units::System::Imperial), belowGrade);
+        if (sys.slab) {
+            // Slab inside the wall: the first floor, or the basement floor.
+            b.rect(SectionPart::Earth, stem1, deep, W, sys.slabBottom - in(4));
+            b.rect(SectionPart::Gravel, stem1, sys.slabBottom - in(4), W, sys.slabBottom);
+            b.rect(SectionPart::Concrete, stem1, sys.slabBottom, W, sys.slabTop);
+            b.callout({W - units::feet(1), (sys.slabBottom + sys.slabTop) / 2},
+                      QStringLiteral("%1 concrete %2 on vapor barrier and 4\" gravel")
+                          .arg(units::formatLength(f.slabThickness, units::System::Imperial),
+                               f.kind == FoundationKind::Basement ? QStringLiteral("basement slab") : QStringLiteral("slab")));
+        } else {
+            b.rect(SectionPart::Earth, stem1, deep, W, grade);
+            b.line({stem1, grade}, {W, grade});
+            b.callout({W - units::feet(1), grade}, QStringLiteral("6 mil vapor barrier on the crawlspace ground"));
+        }
+        if (sys.framed) {
+            wallBottom = sys.wallTop + in(0.5);
+            b.rect(SectionPart::Lumber, sh, sys.wallTop, sh + in(5.5), sys.joistBottom);         // sill
+            b.rect(SectionPart::Lumber, sh, sys.joistBottom, sh + in(1.5), sys.joistTop);       // rim
+            b.rect(SectionPart::Lumber, sh + in(1.5), sys.joistBottom, W, sys.joistTop);        // joist
+            b.rect(SectionPart::Board, sh, sys.joistTop, W, 0);                                  // subfloor
+            b.line({sh + in(2.75), sys.wallTop - in(7)}, {sh + in(2.75), sys.wallTop + in(2.5)});  // anchor bolt
+            b.callout({W - units::feet(1), -in(0.375)}, QStringLiteral("3/4\" T&G subfloor on 2x10 joists at 16\" o.c."));
+            b.callout({sh + in(4), sys.wallTop + in(0.75)}, QStringLiteral("Treated 2x6 sill on sill seal, 1/2\" anchor bolts at 6' o.c."));
+            b.callout({sh + in(1), (sys.footingTop + sys.wallTop) / 2},
+                      f.kind == FoundationKind::Basement
+                          ? QStringLiteral("%1 concrete basement wall, damp-proofed outside, drain tile at the footing")
+                                .arg(units::formatLength(wt, units::System::Imperial))
+                          : QStringLiteral("%1 concrete stem wall, foundation vents").arg(units::formatLength(wt, units::System::Imperial)),
+                      true);
+        } else {
+            wallBottom = -in(2);
+            b.line({xs0 + D / 2, -in(7)}, {xs0 + D / 2, in(2.5)});  // anchor bolt
+            b.callout({sh + in(1), (sys.footingTop + sys.wallTop) / 2},
+                      QStringLiteral("%1 concrete stem wall, slab poured inside with an isolation joint")
+                          .arg(units::formatLength(wt, units::System::Imperial)),
+                      true);
+            b.callout({xs0 + D / 2, in(0.75)}, QStringLiteral("Treated bottom plate on sill seal, 1/2\" anchor bolts at 6' o.c."));
+        }
+        b.callout({fc, (sys.footingBottom + sys.footingTop) / 2}, footing, true);
     }
+    const bool slab = f.kind == FoundationKind::Slab;
     b.line({-units::feet(2.5), grade}, {slab ? 0.0 : sh, grade});
     b.callout({-units::feet(1.8), grade}, QStringLiteral("Finished grade, slope away 6\" in 10'"), true);
 

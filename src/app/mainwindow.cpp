@@ -444,6 +444,16 @@ void MainWindow::createActions()
     // ---- 3D: walkthrough, sun and pictures
     view->addSeparator();
     view->addAction(show3d);
+    QAction *ground = view->addAction(tr("Show &ground in 3D"));
+    ground->setCheckable(true);
+    ground->setChecked(true);
+    ground->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_G));
+    ground->setToolTip(tr("Hide the ground to see footings, foundation walls and the floor framing below grade"));
+    connect(ground, &QAction::toggled, this, [this, show3d](bool on) {
+        if (!on && !show3d->isChecked())
+            show3d->setChecked(true);
+        m_view3d->setShowGround(on);
+    });
     QAction *walk = view->addAction(tr("&Walk through"));
     walk->setCheckable(true);
     walk->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_W));
@@ -654,16 +664,21 @@ void MainWindow::editFoundation()
     QDialog dialog(this);
     dialog.setWindowTitle(tr("Foundation"));
     auto *form = new QFormLayout(&dialog);
-    auto *intro = new QLabel(tr("What the house sits on. The foundation plan, plan set and materials list follow these choices. "
-                                "Check footing sizes and frost depth with your building department."),
+    auto *intro = new QLabel(tr("What the house sits on. The foundation plan, 3D view, sections, plan set and materials list follow these "
+                                "choices. Check footing sizes and frost depth with your building department."),
                              &dialog);
     intro->setWordWrap(true);
     form->addRow(intro);
     auto *kind = new QComboBox(&dialog);
-    kind->addItem(foundationKindName(FoundationKind::Slab), int(FoundationKind::Slab));
-    kind->addItem(foundationKindName(FoundationKind::Crawlspace), int(FoundationKind::Crawlspace));
+    for (FoundationKind k : {FoundationKind::Slab, FoundationKind::StemWallSlab, FoundationKind::Crawlspace, FoundationKind::Basement})
+        kind->addItem(foundationKindName(k), int(k));
     kind->setCurrentIndex(kind->findData(int(f.kind)));
     form->addRow(tr("Type"), kind);
+    struct Field {
+        QDoubleSpinBox *spin;
+        double k;
+        double value() const { return spin->value() * k; }
+    };
     auto length = [&](const QString &label, double mm, double loIn, double hiIn) {
         auto *spin = new QDoubleSpinBox(&dialog);
         const double k = metric ? 1.0 : units::kMmPerInch;
@@ -673,25 +688,78 @@ void MainWindow::editFoundation()
         spin->setSuffix(metric ? QStringLiteral(" mm") : QStringLiteral(" in"));
         spin->setValue(mm / k);
         form->addRow(label, spin);
-        return [spin, k] { return spin->value() * k; };
+        return Field{spin, k};
     };
-    auto footingWidth = length(tr("Footing width"), f.footingWidth, 8, 48);
-    auto footingDepth = length(tr("Footing thickness"), f.footingDepth, 6, 24);
-    auto frost = length(tr("Footing bottom below grade (frost depth)"), f.frostDepth, 6, 100);
-    auto stem = length(tr("Crawlspace stem wall above grade"), f.stemHeight, 8, 72);
-    auto slabThick = length(tr("Slab thickness"), f.slabThickness, 3, 8);
+    const Field footingWidth = length(tr("Footing width"), f.footingWidth, 8, 48);
+    const Field footingDepth = length(tr("Footing thickness"), f.footingDepth, 6, 24);
+    const Field frost = length(tr("Footing bottom below grade (frost depth)"), f.frostDepth, 6, 100);
+    const Field wallThick = length(tr("Stem or basement wall thickness"), f.wallThickness, 6, 16);
+    const Field stem = length(tr("Top of wall above grade"), f.stemHeight, 4, 72);
+    const Field basementHeight = length(tr("Basement wall height (footing to top)"), f.basementWallHeight, 48, 144);
+    const Field slabThick = length(tr("Slab thickness"), f.slabThickness, 3, 8);
+    const Field slabAbove = length(tr("Top of slab above grade"), f.slabAboveGrade, 0, 36);
+    auto *summary = new QLabel(&dialog);
+    summary->setWordWrap(true);
+    form->addRow(summary);
+    auto read = [&] {
+        FoundationSettings n = f;
+        n.kind = FoundationKind(kind->currentData().toInt());
+        n.footingWidth = footingWidth.value();
+        n.footingDepth = footingDepth.value();
+        n.frostDepth = frost.value();
+        n.wallThickness = wallThick.value();
+        n.stemHeight = stem.value();
+        n.basementWallHeight = basementHeight.value();
+        n.slabThickness = slabThick.value();
+        n.slabAboveGrade = slabAbove.value();
+        return n;
+    };
+    auto refresh = [&] {
+        const FoundationSettings n = read();
+        const bool framed = hasFramedFloor(n.kind), slabKind = isSlabFoundation(n.kind);
+        auto show = [form](const Field &fl, bool on) {
+            fl.spin->setVisible(on);
+            if (QWidget *l = form->labelForField(fl.spin))
+                l->setVisible(on);
+        };
+        show(frost, n.kind != FoundationKind::Basement);
+        show(wallThick, n.kind != FoundationKind::Slab);
+        show(stem, framed);
+        show(basementHeight, n.kind == FoundationKind::Basement);
+        show(slabThick, n.kind != FoundationKind::Crawlspace);
+        show(slabAbove, slabKind);
+        Project tmp;
+        tmp.foundation = n;
+        const FloorSystem fs = floorSystem(tmp);
+        auto len = [&](double mm) { return units::formatLength(mm, p.unitSystem, 4); };
+        QString text = tr("Finished floor %1 above grade.").arg(len(fs.aboveGrade()));
+        if (framed)
+            text += QLatin1Char(' ') + tr("2x10 joists and 3/4\" subfloor on a 2x6 sill.");
+        if (n.kind == FoundationKind::Crawlspace)
+            text += QLatin1Char(' ') + tr("Crawlspace %1 from the ground to the joists (codes want 18\").")
+                                          .arg(len(fs.joistBottom - fs.grade));
+        if (n.kind == FoundationKind::Basement)
+            text += QLatin1Char(' ') + tr("Basement %1 from slab to joists.").arg(len(fs.joistBottom - fs.slabTop));
+        summary->setText(text);
+        dialog.adjustSize();
+    };
+    connect(kind, &QComboBox::currentIndexChanged, &dialog, [&] {
+        // Sensible starting heights for the new type.
+        const auto k = FoundationKind(kind->currentData().toInt());
+        if (hasFramedFloor(k) && stem.value() < units::inches(12))
+            stem.spin->setValue(units::inches(k == FoundationKind::Basement ? 12 : 24) / stem.k);
+        refresh();
+    });
+    for (const Field *fl : {&footingWidth, &footingDepth, &frost, &wallThick, &stem, &basementHeight, &slabThick, &slabAbove})
+        connect(fl->spin, &QDoubleSpinBox::valueChanged, &dialog, refresh);
+    refresh();
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     form->addRow(buttons);
     if (dialog.exec() != QDialog::Accepted)
         return;
-    f.kind = FoundationKind(kind->currentData().toInt());
-    f.footingWidth = footingWidth();
-    f.footingDepth = footingDepth();
-    f.frostDepth = frost();
-    f.stemHeight = stem();
-    f.slabThickness = slabThick();
+    f = read();
     if (f == p.foundation)
         return;
     Project before = m_doc->project();

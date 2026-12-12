@@ -12,6 +12,35 @@
 namespace hewn {
 
 QString foundationKindName(FoundationKind kind);
+bool isSlabFoundation(FoundationKind kind);  // the first floor is a concrete slab
+bool hasFramedFloor(FoundationKind kind);    // joists and subfloor over a crawlspace or basement
+
+constexpr double kSillThickness = 38.1;     // 2x6 sill, 1 1/2"
+constexpr double kFloorJoistDepth = 235.0;  // 2x10, 9 1/4"
+constexpr double kSubfloorThickness = 19.05;  // 3/4"
+
+// Heights of the foundation and floor system, relative to the first floor's
+// finished floor (z = 0), in millimetres; below the floor is negative.
+struct FloorSystem {
+    double grade = 0;          // the ground outside the house
+    double wallTop = 0;        // top of the stem or basement wall (slab: top of slab)
+    double footingTop = 0, footingBottom = 0;
+    double slabTop = 0, slabBottom = 0;  // the slab: the floor itself, or the basement floor
+    double joistTop = 0, joistBottom = 0;  // framed floors
+    bool framed = false;
+    bool slab = false;         // a concrete floor slab (the first floor or the basement)
+    double aboveGrade() const { return -grade; }
+};
+FloorSystem floorSystem(const Project &project);
+
+// The storey the foundation carries: the lowest one with closed outside walls.
+Id foundationLevel(const Project &project);
+// A room on a concrete slab below the house floor (a garage, usually).
+bool roomOnSlab(const Project &project, const Room &room);
+// How far a room's floor sits below its storey's floor: 0 unless it is on a slab.
+double roomStepDown(const Project &project, const Room &room);
+// The usual step down to a garage or porch slab: about 4" above grade, at least 4" down.
+double usualStepDown(const Project &project);
 
 // Offsets a simple polygon by `d` (positive grows a counter-clockwise polygon), mitring the corners.
 Polygon offsetPolygon(const Polygon &poly, double d);
@@ -31,6 +60,14 @@ struct FoundationPlan {
     double wallThickness = 0.0;          // stem wall or thickened edge width
     bool empty() const { return outline.size() < 3; }
 };
+
+// Where the line y = c (or x = c when `alongX` is false) runs inside the polygon.
+std::vector<Segment> polygonChords(const Polygon &poly, double c, bool alongX);
+
+// Adds footings, foundation walls, slabs, sill, rim, joists, girders and
+// subfloor to a 3D mesh, and sets its ground height.
+struct Mesh;
+void addFoundationToMesh(const Project &project, Mesh &mesh);
 
 // Empty when the lowest floor's outside walls do not close.
 FoundationPlan foundationPlan(const Project &project);

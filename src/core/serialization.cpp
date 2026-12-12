@@ -13,6 +13,26 @@ namespace hewn {
 
 namespace {
 
+const char *foundationKindKey(FoundationKind k)
+{
+    switch (k) {
+    case FoundationKind::Crawlspace: return "crawlspace";
+    case FoundationKind::StemWallSlab: return "stemwallslab";
+    case FoundationKind::Basement: return "basement";
+    case FoundationKind::Slab: break;
+    }
+    return "slab";
+}
+
+FoundationKind foundationKindFromKey(const QString &key)
+{
+    for (int i = 0; i <= int(kLastFoundationKind); ++i)
+        if (key == QLatin1String(foundationKindKey(FoundationKind(i))))
+            return FoundationKind(i);
+    return FoundationKind::Slab;
+}
+
+
 QJsonArray pointToJson(Vec2 p) { return QJsonArray{p.x, p.y}; }
 Vec2 pointFromJson(const QJsonValue &v)
 {
@@ -97,9 +117,16 @@ QJsonObject toJson(const Project &p)
         QJsonArray boundary;
         for (Vec2 pt : r.boundary)
             boundary.append(pointToJson(pt));
-        rooms.append(withPhase(QJsonObject{{"id", idStr(r.id)}, {"name", r.name}, {"boundary", boundary}, {"layer", idStr(r.layer)},
-                                 {"level", idStr(r.level)}, {"floor", floorFinishKey(r.floor)},
-                                 {"wallColor", QStringLiteral("#%1").arg(r.wallColor, 6, 16, QLatin1Char('0'))}}, r.phase));
+        QJsonObject room{{"id", idStr(r.id)}, {"name", r.name}, {"boundary", boundary}, {"layer", idStr(r.layer)},
+                         {"level", idStr(r.level)}, {"floor", floorFinishKey(r.floor)},
+                         {"wallColor", QStringLiteral("#%1").arg(r.wallColor, 6, 16, QLatin1Char('0'))}};
+        if (r.type != RoomType::Unset)
+            room.insert("type", QString::fromLatin1(roomTypeKey(r.type)));
+        if (r.floorKind != RoomFloor::Auto)
+            room.insert("floorKind", r.floorKind == RoomFloor::House ? "house" : "slab");
+        if (r.stepDown >= 0)
+            room.insert("stepDown", r.stepDown);
+        rooms.append(withPhase(room, r.phase));
     }
 
     QJsonArray stairs;
@@ -186,7 +213,10 @@ QJsonObject toJson(const Project &p)
                                 {"salesTax", p.costs.salesTax},
                                 {"prices", prices}};
          }()},
-        {"foundation", QJsonObject{{"kind", p.foundation.kind == FoundationKind::Crawlspace ? "crawlspace" : "slab"},
+        {"foundation", QJsonObject{{"kind", foundationKindKey(p.foundation.kind)},
+                                   {"wallThickness", p.foundation.wallThickness},
+                                   {"basementWallHeight", p.foundation.basementWallHeight},
+                                   {"slabAboveGrade", p.foundation.slabAboveGrade},
                                    {"footingWidth", p.foundation.footingWidth},
                                    {"footingDepth", p.foundation.footingDepth},
                                    {"frostDepth", p.foundation.frostDepth},
@@ -313,6 +343,10 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         r.phase = phaseFrom(o["phase"]) == Phase::Existing ? Phase::Existing : Phase::New;
         if (o.contains("floor"))
             r.floor = floorFinishFromKey(o["floor"].toString());
+        r.type = roomTypeFromKey(o["type"].toString());
+        const QString fk = o["floorKind"].toString();
+        r.floorKind = fk == QLatin1String("house") ? RoomFloor::House : fk == QLatin1String("slab") ? RoomFloor::Slab : RoomFloor::Auto;
+        r.stepDown = o.contains("stepDown") ? std::clamp(o["stepDown"].toDouble(), 0.0, units::feet(6)) : -1.0;
         if (const QString c = o["wallColor"].toString(); c.startsWith(QLatin1Char('#'))) {
             bool ok = false;
             const unsigned v = c.mid(1).toUInt(&ok, 16);
@@ -396,15 +430,18 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
     project.foundation = FoundationSettings{};
     if (const QJsonObject f = json.value("foundation").toObject(); !f.isEmpty()) {
         FoundationSettings &fs = project.foundation;
-        fs.kind = f.value("kind").toString() == QLatin1String("crawlspace") ? FoundationKind::Crawlspace : FoundationKind::Slab;
+        fs.kind = foundationKindFromKey(f.value("kind").toString());
         auto len = [&](const char *key, double fallback, double lo, double hi) {
             return std::clamp(f.value(QLatin1String(key)).toDouble(fallback), lo, hi);
         };
         fs.footingWidth = len("footingWidth", fs.footingWidth, units::inches(8), units::inches(48));
         fs.footingDepth = len("footingDepth", fs.footingDepth, units::inches(6), units::inches(24));
         fs.frostDepth = len("frostDepth", fs.frostDepth, units::inches(6), units::inches(100));
-        fs.stemHeight = len("stemHeight", fs.stemHeight, units::inches(8), units::inches(72));
+        fs.stemHeight = len("stemHeight", fs.stemHeight, units::inches(4), units::inches(72));
         fs.slabThickness = len("slabThickness", fs.slabThickness, units::inches(3), units::inches(8));
+        fs.wallThickness = len("wallThickness", fs.wallThickness, units::inches(6), units::inches(16));
+        fs.basementWallHeight = len("basementWallHeight", fs.basementWallHeight, units::inches(48), units::inches(144));
+        fs.slabAboveGrade = len("slabAboveGrade", fs.slabAboveGrade, units::inches(0), units::inches(36));
     }
 
     project.site = SiteSettings{};

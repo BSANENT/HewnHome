@@ -34,6 +34,16 @@ QString wallPaintName(unsigned rgb);  // the preset's name, or "colour #rrggbb"
 // and laundries, carpet in bedrooms. Empty if the name says nothing.
 std::optional<FloorFinish> usualFloorFor(const QString &name);
 
+QString roomTypeName(RoomType type);
+const char *roomTypeKey(RoomType type);
+RoomType roomTypeFromKey(const QString &key);
+// What a room's name says it is ("Primary bath" is a bathroom); Other if nothing.
+RoomType roomTypeFromName(const QString &name);
+// The room's type, or the one its name says when it has none.
+RoomType roomTypeOf(const Room &room);
+// The usual floor for a type of room.
+FloorFinish usualFloorForType(RoomType type);
+
 // "Siding: board and batten, Navy · Roofing: ... · Trim: White", for drawing notes.
 QString exteriorFinishSummary(const ExteriorFinish &finish);
 

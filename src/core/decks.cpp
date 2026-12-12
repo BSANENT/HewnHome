@@ -1,4 +1,5 @@
 #include "decks.h"
+#include "foundation.h"
 
 #include <algorithm>
 #include <cmath>
@@ -105,9 +106,10 @@ void addDeckToMesh(const Project &project, const Deck &deck, Mesh &mesh)
     if (n < 3)
         return;
     // A step down from the floor inside, but never under the ground plane.
-    const double top = std::max(levelFloor(project, deck.level) - kStepDown, 6.0);
-    // The model puts the lowest floor on the ground (z = 0), so posts never go below it.
-    const double ground = std::max(top - deck.height, 0.0);
+    // The ground is below the first floor by the foundation's height (see floorSystem).
+    const double grade = foundationPlan(project).empty() ? 0.0 : floorSystem(project).grade;
+    const double top = std::max(levelFloor(project, deck.level) - kStepDown, grade + 6.0);
+    const double ground = std::max(top - deck.height, grade);
     const double underside = std::max(top - kBoardThickness - kJoistDepth, ground);
 
     // Board surface.

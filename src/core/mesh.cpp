@@ -2,6 +2,7 @@
 
 #include "decks.h"
 #include "finishes.h"
+#include "foundation.h"
 #include "roof.h"
 #include "stairs.h"
 
@@ -121,6 +122,7 @@ Mesh buildMesh(const Project &p, Id upToLevel)
         return !cap || !l || l->elevation <= cap->elevation;
     };
     Mesh mesh;
+    const Id foundation = foundationLevel(p);
     std::map<Id, Polygon> outlines;  // outside outline of each floor, for which side of a wall is outside
     if (p.isLayerVisible(p.wallLayer())) {
         for (const Wall &w : p.walls()) {
@@ -130,15 +132,37 @@ Mesh buildMesh(const Project &p, Id upToLevel)
             const Vec2 dir = (w.end - w.start).normalized();
             const double half = w.thickness / 2;
             const Level *lvl = p.level(w.level);
-            const double base = lvl ? lvl->elevation : 0.0;
+            double base = lvl ? lvl->elevation : 0.0;
+            // A wall beside a garage or porch slab comes down to that slab.
+            double drop = 0.0;
+            bool houseBeyond = false;  // the other side is the house floor, not outside
+            if (w.level == foundation) {
+                const Vec2 mid = (w.start + w.end) * 0.5, side = dir.perpendicular() * (half + 200.0);
+                for (double sgn : {1.0, -1.0}) {
+                    const Vec2 at = mid + side * sgn;
+                    double here = 0.0;
+                    for (const Room &r : p.rooms())
+                        if (r.level == w.level && containsPoint(r.boundary, at))
+                            here = std::max(here, roomStepDown(p, r));
+                    if (here > drop) {
+                        drop = here;
+                        const Vec2 other = mid - side * sgn;
+                        auto outline = outlines.find(w.level);
+                        if (outline == outlines.end())
+                            outline = outlines.emplace(w.level, exteriorOutline(p, w.level)).first;
+                        houseBeyond = outline->second.size() >= 3 && containsPoint(outline->second, other);
+                    }
+                }
+            }
+            base -= drop;
             // An outside wall under a shown storey runs up through the floor structure
             // (the rim joist), so the house has no gap between floors.
-            double height = w.height;
+            double height = w.height + drop;
             if (lvl && w.kind == WallKind::Exterior) {
                 const auto above = std::find_if(p.levels().begin(), p.levels().end(),
                                                 [&](const Level &l) { return l.elevation > lvl->elevation; });
                 if (above != p.levels().end() && shown(above->id))
-                    height = std::max(height, above->elevation - lvl->elevation);
+                    height = std::max(height, above->elevation - lvl->elevation + drop);
             }
             const size_t first = mesh.triangles.size();
             // Extend joined ends so corners close, as in the plan.
@@ -147,6 +171,10 @@ Mesh buildMesh(const Project &p, Id upToLevel)
 
             auto openings = p.openingsOnWall(w.id);
             std::sort(openings.begin(), openings.end(), [](const Opening &a, const Opening &b) { return a.offset < b.offset; });
+            // Windows, and doors into the house, stay where they are; doors to the outside reach the slab.
+            for (Opening &o : openings)
+                if (o.kind == OpeningKind::Window || houseBeyond)
+                    o.sill += drop;
 
             double cursor = -ext0;
             for (const Opening &o : openings) {
@@ -254,7 +282,7 @@ Mesh buildMesh(const Project &p, Id upToLevel)
             if (!shown(r.level))
                 continue;
             const Level *lvl = p.level(r.level);
-            const double z = (lvl ? lvl->elevation : 0.0) + 2.0;  // just above the slab so floors never flicker
+            const double z = (lvl ? lvl->elevation : 0.0) - roomStepDown(p, r) + 2.0;  // just above the slab so floors never flicker
             // Stair openings from the floor below are cut out of the floor.
             auto holes = openingsOn.find(r.level);
             for (const auto &t : triangulate(r.boundary)) {
@@ -386,6 +414,9 @@ Mesh buildMesh(const Project &p, Id upToLevel)
             }
         }
     }
+
+    // The foundation and the first floor's structure; the ground sits at grade below them.
+    addFoundationToMesh(p, mesh);
 
     for (const Deck &d : p.decks())
         if (shown(d.level) && p.isLayerVisible(d.layer))

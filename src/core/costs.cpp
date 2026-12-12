@@ -99,7 +99,8 @@ const Price kPriceBook[] = {
     // Foundation
     {"Ready-mix concrete", 165.0}, {"#4 rebar", 14.0}, {"Welded wire mesh", 12.0}, {"10 mil vapor barrier", 0.12},
     {"6 mil vapor barrier", 0.08}, {"Gravel base", 45.0}, {"Foundation vents", 25.0}, {"8x8x16 concrete blocks", 2.5},
-    {"Anchor bolts", 3.0}, {"Hurricane ties", 1.6}, {"Expansion joint", 1.2}, {"Sill seal", 15.0}, {"3/4\" T&G subfloor", 38.0}, {"Subfloor adhesive", 7.0},
+    {"Anchor bolts", 3.0}, {"Wall forms, rented", 1.75}, {"Damp-proofing", 1.10}, {"Perforated drain tile", 1.25},
+    {"Drain gravel", 48.0}, {"Adjustable steel columns", 65.0}, {"Joist hangers", 2.5}, {"Hurricane ties", 1.6}, {"Expansion joint", 1.2}, {"Sill seal", 15.0}, {"3/4\" T&G subfloor", 38.0}, {"Subfloor adhesive", 7.0},
     // Plumbing and HVAC
     {"PVC DWV pipe, 4\"", 38.0}, {"PVC DWV pipe, 3\"", 28.0}, {"PVC DWV pipe, 2\"", 16.0}, {"PVC DWV pipe, 1 1/2\"", 12.0},
     {"PVC vent pipe", 16.0}, {"PEX pipe, red (hot), 3/4\"", 0.95}, {"PEX pipe, blue (cold), 3/4\"", 0.95},

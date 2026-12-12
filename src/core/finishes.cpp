@@ -193,6 +193,100 @@ std::optional<FloorFinish> usualFloorFor(const QString &name)
     return std::nullopt;
 }
 
+QString roomTypeName(RoomType t)
+{
+    switch (t) {
+    case RoomType::Unset: return QStringLiteral("From the name");
+    case RoomType::Living: return QStringLiteral("Living or family room");
+    case RoomType::Kitchen: return QStringLiteral("Kitchen");
+    case RoomType::Dining: return QStringLiteral("Dining");
+    case RoomType::Bedroom: return QStringLiteral("Bedroom");
+    case RoomType::Bathroom: return QStringLiteral("Bathroom");
+    case RoomType::Laundry: return QStringLiteral("Laundry or mudroom");
+    case RoomType::Closet: return QStringLiteral("Closet or pantry");
+    case RoomType::Hallway: return QStringLiteral("Hallway");
+    case RoomType::Entry: return QStringLiteral("Entry or foyer");
+    case RoomType::Office: return QStringLiteral("Office or den");
+    case RoomType::Utility: return QStringLiteral("Utility or mechanical");
+    case RoomType::Garage: return QStringLiteral("Garage");
+    case RoomType::Porch: return QStringLiteral("Porch or sunroom");
+    case RoomType::Other: return QStringLiteral("Other");
+    }
+    return {};
+}
+
+const char *roomTypeKey(RoomType t)
+{
+    switch (t) {
+    case RoomType::Unset: return "";
+    case RoomType::Living: return "living";
+    case RoomType::Kitchen: return "kitchen";
+    case RoomType::Dining: return "dining";
+    case RoomType::Bedroom: return "bedroom";
+    case RoomType::Bathroom: return "bathroom";
+    case RoomType::Laundry: return "laundry";
+    case RoomType::Closet: return "closet";
+    case RoomType::Hallway: return "hallway";
+    case RoomType::Entry: return "entry";
+    case RoomType::Office: return "office";
+    case RoomType::Utility: return "utility";
+    case RoomType::Garage: return "garage";
+    case RoomType::Porch: return "porch";
+    case RoomType::Other: return "other";
+    }
+    return "";
+}
+
+RoomType roomTypeFromKey(const QString &key)
+{
+    for (int i = 1; i <= int(kLastRoomType); ++i)
+        if (key == QLatin1String(roomTypeKey(RoomType(i))))
+            return RoomType(i);
+    return RoomType::Unset;
+}
+
+RoomType roomTypeFromName(const QString &name)
+{
+    const QString n = name.toLower();
+    static const std::pair<const char *, RoomType> words[] = {
+        {"garage", RoomType::Garage}, {"carport", RoomType::Garage}, {"shop", RoomType::Garage},
+        {"porch", RoomType::Porch}, {"sunroom", RoomType::Porch}, {"patio", RoomType::Porch},
+        {"kitchen", RoomType::Kitchen}, {"pantry", RoomType::Closet}, {"closet", RoomType::Closet}, {"wic", RoomType::Closet},
+        {"bath", RoomType::Bathroom}, {"powder", RoomType::Bathroom}, {"toilet", RoomType::Bathroom},
+        {"laundry", RoomType::Laundry}, {"mud", RoomType::Laundry}, {"bed", RoomType::Bedroom}, {"nursery", RoomType::Bedroom},
+        {"suite", RoomType::Bedroom}, {"dining", RoomType::Dining}, {"nook", RoomType::Dining},
+        {"living", RoomType::Living}, {"family", RoomType::Living}, {"great", RoomType::Living}, {"bonus", RoomType::Living},
+        {"office", RoomType::Office}, {"den", RoomType::Office}, {"study", RoomType::Office},
+        {"hall", RoomType::Hallway}, {"entry", RoomType::Entry}, {"foyer", RoomType::Entry},
+        {"utility", RoomType::Utility}, {"mechanical", RoomType::Utility}, {"storage", RoomType::Utility},
+    };
+    for (const auto &[w, t] : words)
+        if (n.contains(QLatin1String(w)))
+            return t;
+    return RoomType::Other;
+}
+
+RoomType roomTypeOf(const Room &room)
+{
+    return room.type == RoomType::Unset ? roomTypeFromName(room.name) : room.type;
+}
+
+FloorFinish usualFloorForType(RoomType t)
+{
+    switch (t) {
+    case RoomType::Kitchen:
+    case RoomType::Bathroom:
+    case RoomType::Laundry:
+    case RoomType::Entry:
+    case RoomType::Utility: return FloorFinish::Tile;
+    case RoomType::Bedroom:
+    case RoomType::Office: return FloorFinish::Carpet;
+    case RoomType::Garage:
+    case RoomType::Porch: return FloorFinish::Concrete;
+    default: return FloorFinish::VinylPlank;
+    }
+}
+
 FinishPattern sidingPattern(SidingKind k)
 {
     switch (k) {

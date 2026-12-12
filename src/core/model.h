@@ -102,6 +102,14 @@ struct Opening {
 
 enum class FloorFinish { VinylPlank, Hardwood, Laminate, Carpet, Tile, Concrete };
 
+// What a room is used for. Unset rooms go by their name ("Garage", "Bath 2").
+enum class RoomType { Unset, Living, Kitchen, Dining, Bedroom, Bathroom, Laundry, Closet, Hallway, Entry, Office, Utility, Garage, Porch, Other };
+constexpr RoomType kLastRoomType = RoomType::Other;
+
+// The floor under a room on the first floor: Auto puts garages and porches on
+// a concrete slab stepped down from the house, everything else on the house floor.
+enum class RoomFloor { Auto, House, Slab };
+
 struct Room {
     Id id = 0;
     QString name;
@@ -111,6 +119,9 @@ struct Room {
     FloorFinish floor = FloorFinish::VinylPlank;
     unsigned wallColor = 0xefebe3;  // wall paint, 0xRRGGBB
     Phase phase = Phase::New;  // Existing keeps the floor and paint as they are
+    RoomType type = RoomType::Unset;
+    RoomFloor floorKind = RoomFloor::Auto;
+    double stepDown = -1;  // slab floors: how far below the house floor; negative for the usual
 
     double area() const { return hewn::area(boundary); }
 };
@@ -237,7 +248,10 @@ struct RoofSettings {
     RoofFraming framing = RoofFraming::Trusses;
 };
 
-enum class FoundationKind { Slab, Crawlspace };
+// Slab is a monolithic slab with a thickened edge; StemWallSlab is a slab on
+// grade poured inside a separate footing and stem wall.
+enum class FoundationKind { Slab, Crawlspace, StemWallSlab, Basement };
+constexpr FoundationKind kLastFoundationKind = FoundationKind::Basement;
 
 // What the house sits on. The foundation plan is drawn from the lowest
 // floor's outside walls (see foundation.h).
@@ -246,8 +260,11 @@ struct FoundationSettings {
     double footingWidth = units::inches(16);
     double footingDepth = units::inches(8);  // thickness of the footing
     double frostDepth = units::inches(30);   // bottom of footing below grade
-    double stemHeight = units::inches(24);   // crawlspace: stem wall above the footing to the sill
+    double stemHeight = units::inches(24);   // crawlspace and basement: top of the wall above grade
     double slabThickness = units::inches(4);
+    double wallThickness = units::inches(8);  // stem or basement wall
+    double basementWallHeight = units::inches(96);  // basement: top of footing to top of wall
+    double slabAboveGrade = units::inches(8);  // slab kinds: top of slab above grade
     bool operator==(const FoundationSettings &) const = default;
 };
 

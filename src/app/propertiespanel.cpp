@@ -1,4 +1,6 @@
 #include "propertiespanel.h"
+#include "finishes.h"
+#include "foundation.h"
 
 #include "decks.h"
 #include "finishesdialog.h"
@@ -388,6 +390,74 @@ void PropertiesPanel::showRoom(const Room &room)
             p.replaceRoom(r);
         });
     });
+
+    // Room type: drives the usual floor and, for garages and porches, a slab below the house floor.
+    auto *type = new QComboBox(m_form);
+    const RoomType current = roomTypeOf(room);
+    for (int i = 1; i <= int(kLastRoomType); ++i) {
+        type->addItem(roomTypeName(RoomType(i)), i);
+        if (RoomType(i) == current)
+            type->setCurrentIndex(type->count() - 1);
+    }
+    type->setToolTip(tr("Sets the usual floor for the room. Garages and porches sit on a concrete slab below the house floor."));
+    m_layout->addRow(tr("Type"), type);
+    connect(type, &QComboBox::activated, this, [this, id, type](int index) {
+        const auto t = RoomType(type->itemData(index).toInt());
+        if (t == roomTypeOf(*m_doc->project().room(id)) && m_doc->project().room(id)->type != RoomType::Unset)
+            return;
+        edit(tr("Change room type"), [&](Project &p) {
+            Room r = *p.room(id);
+            r.type = t;
+            r.floor = usualFloorForType(t);
+            if (r.name.trimmed().isEmpty())
+                r.name = roomTypeName(t).section(QLatin1Char(' '), 0, 0);
+            p.replaceRoom(r);
+        });
+    });
+
+    if (room.level == foundationLevel(m_doc->project())) {
+        auto *base = new QComboBox(m_form);
+        base->addItem(tr("Automatic (slab for garages and porches)"), int(RoomFloor::Auto));
+        base->addItem(tr("House floor"), int(RoomFloor::House));
+        base->addItem(tr("Concrete slab, stepped down"), int(RoomFloor::Slab));
+        base->setCurrentIndex(base->findData(int(room.floorKind)));
+        base->setToolTip(tr("A garage usually has a concrete slab below the house floor. Choose House floor for hung joists or "
+                            "a framed floor level with the rest of the house."));
+        m_layout->addRow(tr("Built on"), base);
+        connect(base, &QComboBox::activated, this, [this, id, base](int index) {
+            const auto k = RoomFloor(base->itemData(index).toInt());
+            if (k == m_doc->project().room(id)->floorKind)
+                return;
+            edit(tr("Change room floor"), [&](Project &p) {
+                Room r = *p.room(id);
+                r.floorKind = k;
+                p.replaceRoom(r);
+            });
+        });
+        if (roomOnSlab(m_doc->project(), room)) {
+            const double drop = roomStepDown(m_doc->project(), room);
+            auto *step = new QLineEdit(units::formatLength(drop, system), m_form);
+            step->setToolTip(tr("How far the slab is below the house floor, such as 6\" or 2' 4\". Clear it for the usual step."));
+            m_layout->addRow(tr("Step down"), step);
+            connect(step, &QLineEdit::editingFinished, this, [this, id, step, system] {
+                const QString text = step->text().trimmed();
+                double value = -1;
+                if (!text.isEmpty()) {
+                    const auto parsed = units::parseLength(text, system);
+                    if (!parsed)
+                        return;
+                    value = std::clamp(*parsed, 0.0, units::feet(6));
+                }
+                if (std::abs(value - m_doc->project().room(id)->stepDown) < 0.5)
+                    return;
+                edit(tr("Change step down"), [&](Project &p) {
+                    Room r = *p.room(id);
+                    r.stepDown = value;
+                    p.replaceRoom(r);
+                });
+            });
+        }
+    }
 
     auto *floor = new QComboBox(m_form);
     for (FloorFinish k : {FloorFinish::VinylPlank, FloorFinish::Hardwood, FloorFinish::Laminate, FloorFinish::Carpet,

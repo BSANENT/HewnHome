@@ -18,7 +18,7 @@ struct Vec3 {
 Vec3 cross(Vec3 a, Vec3 b);
 Vec3 normalize(Vec3 v);
 
-enum class Surface { Wall, Floor, Glass, Stair, Roof, Fascia, Cabinet, Counter, Appliance, Porcelain, Deck, Railing, Siding, Trim, Furniture, Fabric };
+enum class Surface { Wall, Floor, Glass, Stair, Roof, Fascia, Cabinet, Counter, Appliance, Porcelain, Deck, Railing, Siding, Trim, Furniture, Fabric, Concrete, Lumber };
 
 struct Triangle {
     std::array<Vec3, 3> p;
@@ -30,6 +30,7 @@ struct Triangle {
 struct Mesh {
     std::vector<Triangle> triangles;
     Vec3 min, max;  // bounding box (zero when empty)
+    double groundZ = 0;  // height of the ground outside, below the first floor
     bool empty() const { return triangles.empty(); }
 };
 

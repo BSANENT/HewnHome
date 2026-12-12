@@ -624,7 +624,7 @@ private slots:
         QCOMPARE(slab.anchorBolts.size(), size_t(2 * 8 + 2 * 6));
         bool concrete = false, mesh = false;
         for (const MaterialLine &l : materialsList(p)) {
-            concrete |= l.item.startsWith(QStringLiteral("Ready-mix concrete")) && l.quantity > 15 && l.quantity < 30;
+            concrete |= l.item.startsWith(QStringLiteral("Ready-mix concrete")) && l.quantity > 30 && l.quantity < 50;  // slab and an edge to frost depth
             mesh |= l.item.startsWith(QStringLiteral("Welded wire mesh"));
         }
         QVERIFY(concrete);
@@ -961,7 +961,7 @@ private slots:
         QCOMPARE(s.marks.size(), size_t(3));             // two floors and the top plate
         QVERIFY(!s.labels.empty());
         QVERIFY(s.yMax > p.levels().back().elevation + p.defaults.wallHeight);  // the roof is above the top floor
-        QVERIFY(s.yMin < -p.foundation.frostDepth);
+        QVERIFY(s.yMin < floorSystem(p).grade - p.foundation.frostDepth);
 
         SectionDrawing w = wallSectionDetail(p);
         QVERIFY(!w.empty());
@@ -981,7 +981,7 @@ private slots:
         QVERIFY(all.contains("stem wall"));
         QVERIFY(all.contains(sidingName(SidingKind::Brick)));
         // The wall is drawn with a break: the detail is shorter than the wall.
-        QVERIFY(w.yMax - w.yMin < p.defaults.wallHeight + units::feet(4));
+        QVERIFY(w.yMax - w.yMin < p.defaults.wallHeight - floorSystem(p).footingBottom + units::feet(2));
         QVERIFY(!buildingSection(p, defaultSectionCut(p)).empty());
     }
 
@@ -1300,6 +1300,111 @@ private slots:
         QCOMPARE(loaded.roofPlanes.front().outline.size(), size_t(4));
         QVERIFY(loaded.roof.style == RoofStyle::Gambrel);
         QVERIFY(loaded.roof.framing == RoofFraming::Rafters);
+    }
+
+    void foundationTypesAndFloorSystem()
+    {
+        Project p;
+        const double f = units::feet(1);
+        addLoop(p, {{0, 0}, {40 * f, 0}, {40 * f, 30 * f}, {0, 30 * f}});
+        auto has = [](const Project &q, const QString &start) {
+            for (const MaterialLine &l : materialsList(q))
+                if (l.item.startsWith(start))
+                    return true;
+            return false;
+        };
+        for (int k = 0; k <= int(kLastFoundationKind); ++k) {
+            p.foundation.kind = FoundationKind(k);
+            const FloorSystem s = floorSystem(p);
+            QVERIFY(s.grade < 0);                 // the floor is above the ground
+            QVERIFY(s.footingBottom < s.footingTop);
+            QVERIFY(s.footingTop <= s.wallTop);
+            QVERIFY(s.framed == hasFramedFloor(p.foundation.kind));
+            const Mesh m = buildMesh(p);
+            QCOMPARE(m.groundZ, s.grade);
+            QVERIFY(m.min.z <= s.footingBottom + 1);  // footings are in the 3D model
+            QVERIFY(std::any_of(m.triangles.begin(), m.triangles.end(), [](const Triangle &t) { return t.surface == Surface::Concrete; }));
+            QVERIFY(!foundationNotes(p, foundationPlan(p)).isEmpty());
+            QVERIFY(!buildingSection(p, defaultSectionCut(p)).empty());
+            QVERIFY(!wallSectionDetail(p).empty());
+        }
+        // A crawlspace: the floor sits on the stem wall, a sill, 2x10 joists and subfloor.
+        p.foundation.kind = FoundationKind::Crawlspace;
+        p.foundation.stemHeight = units::inches(24);
+        FloorSystem s = floorSystem(p);
+        QVERIFY(std::abs(s.aboveGrade() - units::inches(24 + 1.5 + 9.25 + 0.75)) < 1.0);
+        QVERIFY(has(p, QStringLiteral("2x10 x ")));
+        // A basement: full-height walls, a slab at the bottom, drain tile and damp-proofing.
+        p.foundation.kind = FoundationKind::Basement;
+        s = floorSystem(p);
+        QVERIFY(std::abs((s.wallTop - s.footingTop) - p.foundation.basementWallHeight) < 1.0);
+        QVERIFY(s.slab && s.slabTop < s.grade);
+        QVERIFY(has(p, QStringLiteral("Perforated drain tile")));
+        QVERIFY(has(p, QStringLiteral("Damp-proofing")));
+        QVERIFY(has(p, QStringLiteral("Adjustable steel columns")));
+        // Slab on grade with a stem wall: footing, wall and an isolation joint.
+        p.foundation.kind = FoundationKind::StemWallSlab;
+        QVERIFY(has(p, QStringLiteral("Expansion joint")));
+        QVERIFY(has(p, QStringLiteral("Wall forms")));
+
+        // Saves and loads.
+        p.foundation.kind = FoundationKind::Basement;
+        p.foundation.wallThickness = units::inches(10);
+        p.foundation.basementWallHeight = units::inches(108);
+        Project loaded;
+        QVERIFY(fromJson(toJson(p), loaded));
+        QVERIFY(loaded.foundation == p.foundation);
+    }
+
+    void roomTypesAndGarageSlab()
+    {
+        QVERIFY(roomTypeFromName(QStringLiteral("Primary bath")) == RoomType::Bathroom);
+        QVERIFY(roomTypeFromName(QStringLiteral("Two-car garage")) == RoomType::Garage);
+        QVERIFY(roomTypeFromName(QStringLiteral("Bedroom 2")) == RoomType::Bedroom);
+        QVERIFY(usualFloorForType(RoomType::Garage) == FloorFinish::Concrete);
+
+        Project p;
+        const double f = units::feet(1);
+        addLoop(p, {{0, 0}, {64 * f, 0}, {64 * f, 24 * f}, {0, 24 * f}});
+        p.addRoom(p.makeRoom({{0, 0}, {40 * f, 0}, {40 * f, 24 * f}, {0, 24 * f}}, QStringLiteral("Living")));
+        p.addRoom(p.makeRoom({{40 * f, 0}, {64 * f, 0}, {64 * f, 24 * f}, {40 * f, 24 * f}}, QStringLiteral("Garage")));
+        p.foundation.kind = FoundationKind::Crawlspace;
+        const Room living = p.rooms()[0], garage = p.rooms()[1];
+        QVERIFY(!roomOnSlab(p, living));
+        QVERIFY(roomOnSlab(p, garage));
+        const double drop = roomStepDown(p, garage);
+        QVERIFY(std::abs(drop - (floorSystem(p).aboveGrade() - units::inches(4))) < 1.0);
+
+        // The garage floor in 3D is down at its slab; no subfloor over it.
+        const Mesh m = buildMesh(p);
+        bool garageFloorLow = false, subfloorOverGarage = false;
+        for (const Triangle &t : m.triangles) {
+            const double cx = (t.p[0].x + t.p[1].x + t.p[2].x) / 3, cz = (t.p[0].z + t.p[1].z + t.p[2].z) / 3;
+            if (t.surface == Surface::Floor && cx > 41 * f && std::abs(cz - (-drop + 2)) < 1)
+                garageFloorLow = true;
+            if (t.surface == Surface::Lumber && t.normal.z > 0.9 && cx > 42 * f && cx < 62 * f && std::abs(cz) < 1)
+                subfloorOverGarage = true;
+        }
+        QVERIFY(garageFloorLow);
+        QVERIFY(!subfloorOverGarage);
+
+        // Hung joists: the garage is on the house floor.
+        Room level = garage;
+        level.floorKind = RoomFloor::House;
+        p.replaceRoom(level);
+        QCOMPARE(roomStepDown(p, *p.room(garage.id)), 0.0);
+
+        // Type, floor kind and step down save.
+        Room set = garage;
+        set.type = RoomType::Garage;
+        set.floorKind = RoomFloor::Slab;
+        set.stepDown = units::inches(6);
+        p.replaceRoom(set);
+        Project loaded;
+        QVERIFY(fromJson(toJson(p), loaded));
+        const Room *back = loaded.room(garage.id);
+        QVERIFY(back && back->type == RoomType::Garage && back->floorKind == RoomFloor::Slab);
+        QCOMPARE(roomStepDown(loaded, *back), units::inches(6));
     }
 
     void angledWallsGetSimplifiedRoof()

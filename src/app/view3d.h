@@ -46,6 +46,9 @@ public:
 
     // Hour of the day, 6 (sunrise) to 19 (evening). The site plan's north sets where the sun is.
     void setSunHour(double hour);
+    // Hide the ground to see the foundation below grade.
+    void setShowGround(bool on);
+    bool showGround() const { return m_showGround; }
     double sunHour() const { return m_sunHour; }
 
     void setWalking(bool on);
@@ -96,6 +99,7 @@ private:
     QOpenGLBuffer m_vbo{QOpenGLBuffer::VertexBuffer};
     GLuint m_shadowFbo = 0, m_shadowTex = 0;
     bool m_shadows = true;
+    bool m_showGround = true;
 
     // Orbit camera around m_target, in metres.
     QVector3D m_target;
