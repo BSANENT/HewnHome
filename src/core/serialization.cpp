@@ -124,6 +124,8 @@ QJsonObject toJson(const Project &p)
         QJsonObject room{{"id", idStr(r.id)}, {"name", r.name}, {"boundary", boundary}, {"layer", idStr(r.layer)},
                          {"level", idStr(r.level)}, {"floor", floorFinishKey(r.floor)},
                          {"wallColor", QStringLiteral("#%1").arg(r.wallColor, 6, 16, QLatin1Char('0'))}};
+        if (r.floorColor)
+            room.insert("floorColor", QStringLiteral("#%1").arg(r.floorColor, 6, 16, QLatin1Char('0')));
         if (r.type != RoomType::Unset)
             room.insert("type", QString::fromLatin1(roomTypeKey(r.type)));
         if (r.floorKind != RoomFloor::Auto)
@@ -206,11 +208,24 @@ QJsonObject toJson(const Project &p)
         {"annotations", annotations},
         {"decks", decks},
         {"activeLevel", idStr(p.activeLevel())},
-        {"exterior", QJsonObject{{"siding", sidingKey(p.exterior.siding)},
-                                 {"sidingColor", QStringLiteral("#%1").arg(p.exterior.sidingColor, 6, 16, QLatin1Char('0'))},
-                                 {"roofing", roofingKey(p.exterior.roofing)},
-                                 {"roofColor", QStringLiteral("#%1").arg(p.exterior.roofColor, 6, 16, QLatin1Char('0'))},
-                                 {"trimColor", QStringLiteral("#%1").arg(p.exterior.trimColor, 6, 16, QLatin1Char('0'))}}},
+        {"exterior", [&] {
+             QJsonObject e{{"siding", sidingKey(p.exterior.siding)},
+                           {"sidingColor", QStringLiteral("#%1").arg(p.exterior.sidingColor, 6, 16, QLatin1Char('0'))},
+                           {"roofing", roofingKey(p.exterior.roofing)},
+                           {"roofColor", QStringLiteral("#%1").arg(p.exterior.roofColor, 6, 16, QLatin1Char('0'))},
+                           {"trimColor", QStringLiteral("#%1").arg(p.exterior.trimColor, 6, 16, QLatin1Char('0'))}};
+             if (!p.exterior.partColors.empty()) {
+                 QJsonObject parts;
+                 for (const auto &[key, rgb] : p.exterior.partColors)
+                     parts.insert(key, QStringLiteral("#%1").arg(rgb, 6, 16, QLatin1Char('0')));
+                 e.insert("partColors", parts);
+             }
+             if (!p.exterior.sidingProduct.isEmpty())
+                 e.insert("sidingProduct", p.exterior.sidingProduct);
+             if (!p.exterior.roofProduct.isEmpty())
+                 e.insert("roofProduct", p.exterior.roofProduct);
+             return e;
+         }()},
         {"costs", [&] {
              QJsonObject prices;
              for (const auto &[item, price] : p.costs.prices)
@@ -363,6 +378,12 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
             const unsigned v = c.mid(1).toUInt(&ok, 16);
             if (ok && v <= 0xffffff)
                 r.wallColor = v;
+        }
+        if (const QString c = o["floorColor"].toString(); c.startsWith(QLatin1Char('#'))) {
+            bool ok = false;
+            const unsigned v = c.mid(1).toUInt(&ok, 16);
+            if (ok && v <= 0xffffff)
+                r.floorColor = v;
         }
         rooms.push_back(r);
     }
@@ -517,6 +538,12 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         project.exterior.roofing = roofingFromKey(ext.value("roofing").toString());
         project.exterior.roofColor = colour(ext.value("roofColor"), project.exterior.roofColor);
         project.exterior.trimColor = colour(ext.value("trimColor"), project.exterior.trimColor);
+        const QJsonObject parts = ext.value("partColors").toObject();
+        for (auto it = parts.begin(); it != parts.end(); ++it)
+            if (const unsigned c = colour(it.value(), 0x1000000); c <= 0xffffff)
+                project.exterior.partColors[it.key()] = c;
+        project.exterior.sidingProduct = ext.value("sidingProduct").toString();
+        project.exterior.roofProduct = ext.value("roofProduct").toString();
     }
 
     const QJsonObject roof = json.value("roof").toObject();

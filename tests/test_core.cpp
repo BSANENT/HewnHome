@@ -1461,6 +1461,31 @@ private slots:
         QVERIFY(count(buildMesh(p), Surface::Roof) > 0);
     }
 
+    void partColoursSaveAndShow()
+    {
+        Project p;
+        const double f = units::feet(1);
+        addLoop(p, {{0, 0}, {20 * f, 0}, {20 * f, 20 * f}, {0, 20 * f}});
+        p.addRoom(p.makeRoom({{0, 0}, {20 * f, 0}, {20 * f, 20 * f}, {0, 20 * f}}, QStringLiteral("Kitchen")));
+        Room r = p.rooms().front();
+        r.floorColor = 0x123456;
+        p.replaceRoom(r);
+        p.exterior.partColors[surfaceKey(Surface::Cabinet)] = 0x224466;
+        p.exterior.sidingProduct = QStringLiteral("hardie-plank-select-cedarmill");
+        QCOMPARE(surfaceColor(Surface::Cabinet, p.exterior), 0x224466u);
+        QCOMPARE(surfaceColor(Surface::Siding, p.exterior), p.exterior.sidingColor);
+        QVERIFY(surfaceColor(Surface::Counter, p.exterior) != 0);
+        const Mesh m = buildMesh(p);
+        QVERIFY(std::any_of(m.triangles.begin(), m.triangles.end(), [](const Triangle &t) {
+            return t.surface == Surface::Floor && t.color == 0x123456u;
+        }));
+        Project loaded;
+        QVERIFY(fromJson(toJson(p), loaded));
+        QCOMPARE(loaded.rooms().front().floorColor, 0x123456u);
+        QCOMPARE(loaded.exterior.partColors.at(QStringLiteral("cabinet")), 0x224466u);
+        QCOMPARE(loaded.exterior.sidingProduct, p.exterior.sidingProduct);
+    }
+
     void outdoorFlatwork()
     {
         Project p;

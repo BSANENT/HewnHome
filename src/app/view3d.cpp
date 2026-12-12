@@ -77,29 +77,7 @@ QVector3D rgbVec(unsigned rgb)
 
 QVector3D colourFor(Surface s, const ExteriorFinish &ext)
 {
-    const unsigned trim = ext.trimColor ? ext.trimColor : ext.sidingColor;  // 0 = match siding
-    switch (s) {
-    case Surface::Siding: return rgbVec(ext.sidingColor);
-    case Surface::Trim: return rgbVec(trim);
-    case Surface::Wall: return {0.93f, 0.92f, 0.89f};
-    case Surface::Floor: return {0.78f, 0.64f, 0.46f};
-    case Surface::Glass: return {0.55f, 0.72f, 0.85f};
-    case Surface::Stair: return {0.70f, 0.55f, 0.38f};
-    case Surface::Roof: return rgbVec(ext.roofColor);
-    case Surface::Fascia: return rgbVec(trim);
-    case Surface::Cabinet: return {0.62f, 0.47f, 0.32f};
-    case Surface::Counter: return {0.82f, 0.81f, 0.78f};
-    case Surface::Appliance: return {0.74f, 0.76f, 0.78f};
-    case Surface::Porcelain: return {0.97f, 0.97f, 0.96f};
-    case Surface::Deck: return {0.66f, 0.50f, 0.36f};
-    case Surface::Railing: return {0.95f, 0.94f, 0.91f};
-    case Surface::Furniture: return {0.55f, 0.42f, 0.30f};
-    case Surface::Fabric: return {0.62f, 0.64f, 0.66f};
-    case Surface::Concrete: return {0.72f, 0.71f, 0.68f};
-    case Surface::Lumber: return {0.83f, 0.70f, 0.50f};
-    case Surface::Sheathing: return {0.76f, 0.66f, 0.48f};
-    }
-    return {1, 1, 1};
+    return rgbVec(surfaceColor(s, ext));
 }
 
 const char *kVertexShader = R"(#version 410 core
@@ -633,6 +611,10 @@ void View3D::walkTick()
 void View3D::keyPressEvent(QKeyEvent *event)
 {
     if (!m_walking) {
+        if (event->key() == Qt::Key_Escape && m_colorTool != ColorTool::Off) {
+            setColorTool(ColorTool::Off);
+            return;
+        }
         QOpenGLWidget::keyPressEvent(event);
         return;
     }
@@ -665,13 +647,101 @@ void View3D::focusOutEvent(QFocusEvent *event)
 void View3D::mousePressEvent(QMouseEvent *event)
 {
     m_lastMouse = event->pos();
+    m_pressPos = event->pos();
+    m_dragged = false;
     setFocus();
+}
+
+void View3D::mouseReleaseEvent(QMouseEvent *event)
+{
+    if (m_dragged || m_walking)
+        return;
+    const bool menu = event->button() == Qt::RightButton;
+    if (!menu && !(event->button() == Qt::LeftButton && m_colorTool != ColorTool::Off))
+        return;
+    const Pick pick = pickAt(event->position());
+    if (pick.hit)
+        emit surfaceClicked(pick, event->globalPosition().toPoint(), menu);
+}
+
+void View3D::setColorTool(ColorTool tool)
+{
+    if (m_colorTool == tool)
+        return;
+    m_colorTool = tool;
+    emit colorToolChanged(tool);
+    setCursor(tool == ColorTool::Eyedropper ? Qt::CrossCursor
+              : tool == ColorTool::Paint    ? Qt::PointingHandCursor
+                                            : Qt::ArrowCursor);
+}
+
+QVector3D View3D::rayAt(QPointF pos) const
+{
+    const QVector3D eye = eyePosition();
+    const QMatrix4x4 inv = (projectionMatrix(float(std::max(1, width())) / std::max(1, height())) * viewMatrix()).inverted();
+    const float nx = float(2.0 * pos.x() / std::max(1, width()) - 1.0), ny = float(1.0 - 2.0 * pos.y() / std::max(1, height()));
+    const QVector3D far = inv.map(QVector3D(nx, ny, 1.0f));
+    return (far - eye).normalized();
+}
+
+// Nearest triangle hit along a ray (Moller-Trumbore), in metres; 1e9 if none.
+float View3D::hitDistance(QVector3D eye, QVector3D dir, int *triangle) const
+{
+    float best = 1e9f;
+    for (size_t i = 0; i < m_mesh.triangles.size(); ++i) {
+        const Triangle &t = m_mesh.triangles[i];
+        const QVector3D v0 = QVector3D(float(t.p[0].x), float(t.p[0].y), float(t.p[0].z)) * kMm;
+        const QVector3D e1 = QVector3D(float(t.p[1].x), float(t.p[1].y), float(t.p[1].z)) * kMm - v0;
+        const QVector3D e2 = QVector3D(float(t.p[2].x), float(t.p[2].y), float(t.p[2].z)) * kMm - v0;
+        const QVector3D h = QVector3D::crossProduct(dir, e2);
+        const float a = QVector3D::dotProduct(e1, h);
+        if (std::abs(a) < 1e-9f)
+            continue;
+        const QVector3D sv = eye - v0;
+        const float u = QVector3D::dotProduct(sv, h) / a;
+        if (u < 0 || u > 1)
+            continue;
+        const QVector3D q = QVector3D::crossProduct(sv, e1);
+        const float v = QVector3D::dotProduct(dir, q) / a;
+        if (v < 0 || u + v > 1)
+            continue;
+        const float d = QVector3D::dotProduct(e2, q) / a;
+        if (d > 0.01f && d < best) {
+            best = d;
+            if (triangle)
+                *triangle = int(i);
+        }
+    }
+    return best;
+}
+
+View3D::Pick View3D::pickAt(QPointF pos) const
+{
+    Pick pick;
+    const QVector3D eye = eyePosition();
+    const QVector3D dir = rayAt(pos);
+    int index = -1;
+    const float d = hitDistance(eye, dir, &index);
+    if (index < 0)
+        return pick;
+    const Triangle &t = m_mesh.triangles[size_t(index)];
+    const QVector3D at = (eye + dir * d) / kMm;
+    const QVector3D back = (eye + dir * std::max(0.0f, d - 0.15f)) / kMm;
+    pick.hit = true;
+    pick.surface = t.surface;
+    pick.point = {at.x(), at.y(), at.z()};
+    pick.cameraSide = {back.x(), back.y(), back.z()};
+    pick.normal = t.normal;
+    pick.color = t.color ? t.color : surfaceColor(t.surface, m_doc->project().exterior);
+    return pick;
 }
 
 void View3D::mouseMoveEvent(QMouseEvent *event)
 {
     const QPoint d = event->pos() - m_lastMouse;
     m_lastMouse = event->pos();
+    if ((event->pos() - m_pressPos).manhattanLength() > 4)
+        m_dragged = true;
     if (m_walking) {
         if (event->buttons() & Qt::LeftButton) {
             m_walkYaw -= d.x() * 0.25f;
@@ -709,33 +779,8 @@ void View3D::wheelEvent(QWheelEvent *event)
     const float next = std::clamp(m_distance * factor, 1.0f, 500.0f);
     const float f = next / m_distance;
     const QVector3D eye = eyePosition();
-    const QMatrix4x4 inv = (projectionMatrix(float(std::max(1, width())) / std::max(1, height())) * viewMatrix()).inverted();
-    const QPointF pos = event->position();
-    const float nx = float(2.0 * pos.x() / std::max(1, width()) - 1.0), ny = float(1.0 - 2.0 * pos.y() / std::max(1, height()));
-    const QVector3D far = inv.map(QVector3D(nx, ny, 1.0f));
-    const QVector3D dir = (far - eye).normalized();
-    // Nearest triangle hit (Möller-Trumbore), in metres.
-    float best = 1e9f;
-    for (const Triangle &t : m_mesh.triangles) {
-        const QVector3D v0 = QVector3D(float(t.p[0].x), float(t.p[0].y), float(t.p[0].z)) * kMm;
-        const QVector3D e1 = QVector3D(float(t.p[1].x), float(t.p[1].y), float(t.p[1].z)) * kMm - v0;
-        const QVector3D e2 = QVector3D(float(t.p[2].x), float(t.p[2].y), float(t.p[2].z)) * kMm - v0;
-        const QVector3D h = QVector3D::crossProduct(dir, e2);
-        const float a = QVector3D::dotProduct(e1, h);
-        if (std::abs(a) < 1e-9f)
-            continue;
-        const QVector3D sv = eye - v0;
-        const float u = QVector3D::dotProduct(sv, h) / a;
-        if (u < 0 || u > 1)
-            continue;
-        const QVector3D q = QVector3D::crossProduct(sv, e1);
-        const float v = QVector3D::dotProduct(dir, q) / a;
-        if (v < 0 || u + v > 1)
-            continue;
-        const float d = QVector3D::dotProduct(e2, q) / a;
-        if (d > 0.01f && d < best)
-            best = d;
-    }
+    const QVector3D dir = rayAt(event->position());
+    const float best = hitDistance(eye, dir, nullptr);
     QVector3D focus = m_target;
     if (best < 1e8f) {
         focus = eye + dir * best;

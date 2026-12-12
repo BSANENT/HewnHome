@@ -520,6 +520,22 @@ void PropertiesPanel::showRoom(const Room &room)
         });
     });
 
+    // Floor colour: the finish's own, or any colour (also set by right-clicking the floor in 3D).
+    const std::vector<ColorChoice> floorChoices = {{tr("Usual for this floor"), 0}};
+    QComboBox *floorColour = colourChooser(m_form, floorChoices, room.floorColor, floorFinishColor(room.floor));
+    m_layout->addRow(tr("Floor colour"), floorColour);
+    connect(floorColour, &QComboBox::currentIndexChanged, this, [this, id, floorColour](int index) {
+        const QVariant v = floorColour->itemData(index);
+        if (!v.isValid() || v.toUInt() == m_doc->project().room(id)->floorColor)
+            return;
+        const unsigned rgb = v.toUInt();
+        edit(tr("Change floor colour"), [&](Project &p) {
+            Room r = *p.room(id);
+            r.floorColor = rgb;
+            p.replaceRoom(r);
+        });
+    });
+
     m_layout->addRow(tr("Floor area"), new QLabel(units::formatArea(room.area(), system), m_form));
     double perimeter = 0.0;
     for (size_t i = 0; i < room.boundary.size(); ++i)

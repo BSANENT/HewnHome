@@ -45,6 +45,15 @@ struct MeshOptions {
 };
 
 // `upToLevel`: when set, storeys above it are left out (to look inside a lower floor).
+// A surface's file key ("cabinet") and its name for people ("Cabinets").
+QString surfaceKey(Surface s);
+QString surfaceLabel(Surface s);
+// The colour a surface is drawn in, before any per-triangle colour: the
+// exterior finish for siding, roof and trim, a picked part colour, or its own.
+unsigned surfaceColor(Surface s, const ExteriorFinish &finish);
+// Whether a part's colour can be picked for the whole house (not per room).
+bool isPartColorSurface(Surface s);
+
 Mesh buildMesh(const Project &project, Id upToLevel = 0, const MeshOptions &options = {});
 
 // A box centred on the plan line a-b, `halfWidth` either side, from z0 to z1.

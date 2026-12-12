@@ -7,6 +7,8 @@
 #include "roof.h"
 #include "stairs.h"
 
+#include <QCoreApplication>
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -247,6 +249,67 @@ std::vector<std::array<int, 3>> triangulate(const Polygon &poly)
     return out;
 }
 
+namespace {
+struct SurfaceInfo {
+    Surface s;
+    const char *key;
+    const char *label;
+    unsigned rgb;
+};
+const SurfaceInfo kSurfaces[] = {
+    {Surface::Wall, "wall", QT_TRANSLATE_NOOP("Surface", "Walls"), 0xedebe3},
+    {Surface::Floor, "floor", QT_TRANSLATE_NOOP("Surface", "Floor"), 0xc7a375},
+    {Surface::Glass, "glass", QT_TRANSLATE_NOOP("Surface", "Window glass"), 0x8cb8d9},
+    {Surface::Stair, "stair", QT_TRANSLATE_NOOP("Surface", "Stairs"), 0xb38c61},
+    {Surface::Roof, "roof", QT_TRANSLATE_NOOP("Surface", "Roofing"), 0},
+    {Surface::Fascia, "fascia", QT_TRANSLATE_NOOP("Surface", "Fascia and soffit"), 0},
+    {Surface::Cabinet, "cabinet", QT_TRANSLATE_NOOP("Surface", "Cabinets"), 0x9e7852},
+    {Surface::Counter, "counter", QT_TRANSLATE_NOOP("Surface", "Countertops"), 0xd1cfc7},
+    {Surface::Appliance, "appliance", QT_TRANSLATE_NOOP("Surface", "Appliances"), 0xbdc2c7},
+    {Surface::Porcelain, "porcelain", QT_TRANSLATE_NOOP("Surface", "Tubs, toilets and sinks"), 0xf7f7f5},
+    {Surface::Deck, "deck", QT_TRANSLATE_NOOP("Surface", "Deck boards"), 0xa8805c},
+    {Surface::Railing, "railing", QT_TRANSLATE_NOOP("Surface", "Railings"), 0xf2f0e8},
+    {Surface::Siding, "siding", QT_TRANSLATE_NOOP("Surface", "Siding"), 0},
+    {Surface::Trim, "trim", QT_TRANSLATE_NOOP("Surface", "Trim and casings"), 0},
+    {Surface::Furniture, "furniture", QT_TRANSLATE_NOOP("Surface", "Furniture"), 0x8c6b4d},
+    {Surface::Fabric, "fabric", QT_TRANSLATE_NOOP("Surface", "Upholstery and bedding"), 0x9ea3a8},
+    {Surface::Concrete, "concrete", QT_TRANSLATE_NOOP("Surface", "Concrete"), 0xb8b5ad},
+    {Surface::Lumber, "lumber", QT_TRANSLATE_NOOP("Surface", "Framing lumber"), 0xd4b380},
+    {Surface::Sheathing, "sheathing", QT_TRANSLATE_NOOP("Surface", "Sheathing"), 0xc2a87a},
+};
+const SurfaceInfo &info(Surface s)
+{
+    for (const SurfaceInfo &i : kSurfaces)
+        if (i.s == s)
+            return i;
+    return kSurfaces[0];
+}
+} // namespace
+
+QString surfaceKey(Surface s) { return QString::fromLatin1(info(s).key); }
+QString surfaceLabel(Surface s) { return QCoreApplication::translate("Surface", info(s).label); }
+
+bool isPartColorSurface(Surface s)
+{
+    return s != Surface::Siding && s != Surface::Roof && s != Surface::Trim && s != Surface::Fascia &&
+           s != Surface::Floor && s != Surface::Wall;
+}
+
+unsigned surfaceColor(Surface s, const ExteriorFinish &ext)
+{
+    const unsigned trim = ext.trimColor ? ext.trimColor : ext.sidingColor;  // 0 = match siding
+    switch (s) {
+    case Surface::Siding: return ext.sidingColor;
+    case Surface::Roof: return ext.roofColor;
+    case Surface::Trim:
+    case Surface::Fascia: return trim;
+    default: break;
+    }
+    if (auto it = ext.partColors.find(surfaceKey(s)); it != ext.partColors.end())
+        return it->second;
+    return info(s).rgb;
+}
+
 Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
 {
     if (p.hasDemolition())
@@ -445,7 +508,7 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
                         Vec3 c{part[k + 1].x, part[k + 1].y, z};
                         if (cross(b - a, c - a).z < 0)
                             std::swap(b, c);
-                        mesh.triangles.push_back({{a, b, c}, {0, 0, 1}, Surface::Floor, floorFinishColor(r.floor), int(r.floor)});
+                        mesh.triangles.push_back({{a, b, c}, {0, 0, 1}, Surface::Floor, r.floorColor ? r.floorColor : floorFinishColor(r.floor), int(r.floor)});
                     }
             }
         }

@@ -119,6 +119,7 @@ struct Room {
     Id level = 0;
     FloorFinish floor = FloorFinish::VinylPlank;
     unsigned wallColor = 0xefebe3;  // wall paint, 0xRRGGBB
+    unsigned floorColor = 0;        // a picked floor colour, or 0 for the finish's own
     Phase phase = Phase::New;  // Existing keeps the floor and paint as they are
     RoomType type = RoomType::Unset;
     RoomFloor floorKind = RoomFloor::Auto;
@@ -226,6 +227,10 @@ struct ExteriorFinish {
     RoofingKind roofing = RoofingKind::AsphaltShingle;
     unsigned roofColor = 0x4a4440;    // weathered wood shingles
     unsigned trimColor = 0xf7f4ee;    // white trim, fascia and casings
+    // Colours picked for other parts ("cabinet", "counter", "deck", ...), by surfaceKey().
+    std::map<QString, unsigned> partColors;
+    // Catalog products chosen for the siding and roofing ("hardie-plank-select-cedarmill"), or empty.
+    QString sidingProduct, roofProduct;
 };
 
 // Hip: slopes on every side. Gable: triangle walls at the ends. Shed: one slope.

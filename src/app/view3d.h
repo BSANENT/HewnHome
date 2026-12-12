@@ -57,11 +57,29 @@ public:
     void setWalking(bool on);
     bool isWalking() const { return m_walking; }
 
+    // What is under a point of the widget: the nearest surface, in model millimetres.
+    struct Pick {
+        bool hit = false;
+        hewn::Surface surface = hewn::Surface::Wall;
+        hewn::Vec3 point, normal;
+        hewn::Vec3 cameraSide;  // a little way back toward the camera, to find the room it faces
+        unsigned color = 0;     // the colour it is drawn in
+    };
+    Pick pickAt(QPointF pos) const;
+
+    // Colour tools: off, pick up a colour (eyedropper), or paint it on with a click.
+    enum class ColorTool { Off, Eyedropper, Paint };
+    void setColorTool(ColorTool tool);
+    ColorTool colorTool() const { return m_colorTool; }
+
     // The current view at `scale` times the widget's size, for saving.
     QImage renderImage(double scale);
 
 signals:
     void walkingChanged(bool on);
+    // A click without dragging: the right button (a menu), or the left with a colour tool on.
+    void surfaceClicked(const View3D::Pick &pick, QPoint globalPos, bool menu);
+    void colorToolChanged(View3D::ColorTool tool);
 
 protected:
     void initializeGL() override;
@@ -69,6 +87,7 @@ protected:
     void paintGL() override;
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
     void mouseDoubleClickEvent(QMouseEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
@@ -84,6 +103,8 @@ private:
     QMatrix4x4 viewMatrix() const;
     QMatrix4x4 projectionMatrix(float aspect) const;
     QVector3D eyePosition() const;
+    QVector3D rayAt(QPointF pos) const;  // direction from the eye through a widget point
+    float hitDistance(QVector3D eye, QVector3D dir, int *triangle) const;
     QVector3D sunDirection() const;
     void walkTick();
     void startWalk();
@@ -111,6 +132,9 @@ private:
     float m_pitch = 28.0f;   // degrees above the horizon
     float m_distance = 20.0f;
     QPoint m_lastMouse;
+    QPoint m_pressPos;
+    bool m_dragged = false;
+    ColorTool m_colorTool = ColorTool::Off;
     double m_sunHour = 15.0;
 
     // Walk mode: the eye in model millimetres on a floor, looking along m_walkYaw.

@@ -1,4 +1,6 @@
 #pragma once
+#include "view3d.h"
+#include <optional>
 #include <map>
 #include "planview.h"
 #include "model.h"
@@ -69,6 +71,8 @@ private:
     QWidget *m_view3dPane = nullptr;
     QToolBar *m_view3dBar = nullptr;
     QAction *m_darkAction = nullptr;
+    QAction *m_eyedropper = nullptr, *m_paint = nullptr;
+    std::optional<unsigned> m_pickedColour;
     QListWidget *m_layers = nullptr;
     QDockWidget *m_fixtureDock = nullptr;
     QToolBar *m_toolsBar = nullptr;
@@ -80,6 +84,11 @@ private:
     QAction *m_metric = nullptr;
     void setMetric(bool on, bool undoable);
     void addShortcutToTip(QAction *a);
+    void surfaceClicked(const View3D::Pick &pick, QPoint globalPos, bool menu);
+    void setSurfaceColour(const View3D::Pick &pick, std::optional<unsigned> rgb);  // nullopt: back to the default
+    QString surfaceTargetName(const View3D::Pick &pick) const;
+    const hewn::Room *roomAt(const View3D::Pick &pick) const;
+    void setPickedColour(unsigned rgb);
     class StepBar *m_steps = nullptr;
     QAction *m_addFloorAbove = nullptr;
     bool m_planSetSaved = false;
