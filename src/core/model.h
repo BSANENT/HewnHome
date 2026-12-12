@@ -114,6 +114,31 @@ struct Stair {
     Id layer = 0;
 };
 
+// Cabinets, appliances and plumbing fixtures. See fixtures.h for sizes and names.
+enum class FixtureKind {
+    BaseCabinet, SinkBase, WallCabinet, TallCabinet, Island,
+    Refrigerator, Range, Dishwasher,
+    Toilet, Vanity, DoubleVanity, Bathtub, Shower,
+    Washer, Dryer, WaterHeater,
+};
+
+// A box-shaped item standing on the floor (or hung on the wall, for wall
+// cabinets). `facing` points out of its front, into the room.
+struct Fixture {
+    Id id = 0;
+    Id level = 0;
+    FixtureKind kind = FixtureKind::BaseCabinet;
+    Vec2 position;       // centre of the footprint
+    Vec2 facing{0, -1};  // unit vector out of the front
+    double width = 0.0;  // side to side
+    double depth = 0.0;  // front to back
+    double height = 0.0;
+    double elevation = 0.0;  // bottom above the floor
+    Id layer = 0;
+
+    Polygon outline() const;  // back-left, back-right, front-right, front-left
+};
+
 enum class RoofStyle { Hip, Gable };
 
 // The automatic roof. It is built from the outside walls of the top floor,
@@ -145,6 +170,13 @@ public:
     bool replaceStair(const Stair &s);
     const Stair *stair(Id id) const;
 
+    const std::vector<Fixture> &fixtures() const { return m_fixtures; }
+    Fixture makeFixture(FixtureKind kind, Vec2 position, Vec2 facing);
+    void addFixture(const Fixture &f);
+    bool removeFixture(Id id);
+    bool replaceFixture(const Fixture &f);
+    const Fixture *fixture(Id id) const;
+
     // The floor being drawn on. New walls and rooms go here, and the plan shows it.
     Id activeLevel() const { return m_activeLevel; }
     void setActiveLevel(Id id);
@@ -171,6 +203,7 @@ public:
     Id dimensionLayer() const { return m_layers.at(3).id; }
     Id stairLayer() const { return m_layers.at(4).id; }
     Id roofLayer() const { return m_layers.at(5).id; }
+    Id fixtureLayer() const { return m_layers.at(6).id; }
 
     // Factories that apply the defaults. They do not add the object.
     Wall makeWall(Vec2 start, Vec2 end, WallKind kind = WallKind::Exterior);
@@ -207,7 +240,7 @@ public:
     // Restores state when loading a file.
     void setContents(std::vector<Layer> layers, std::vector<Wall> walls, std::vector<Opening> openings,
                      std::vector<Room> rooms, Id nextId, std::vector<Level> levels = {}, Id activeLevel = 0,
-                     std::vector<Stair> stairs = {});
+                     std::vector<Stair> stairs = {}, std::vector<Fixture> fixtures = {});
 
 private:
     void createDefaultLayers();
@@ -220,6 +253,7 @@ private:
     std::vector<Room> m_rooms;
     std::vector<Level> m_levels;
     std::vector<Stair> m_stairs;
+    std::vector<Fixture> m_fixtures;
     Id m_activeLevel = 0;
     Id m_nextId = 1;
 };

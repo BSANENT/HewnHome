@@ -11,8 +11,9 @@ struct Selection {
     std::vector<Wall> walls;
     std::vector<Opening> openings;  // only those hosted by walls in `walls`
     std::vector<Room> rooms;
+    std::vector<Fixture> fixtures;  // picked directly, or standing in a picked room
 
-    bool empty() const { return walls.empty() && rooms.empty(); }
+    bool empty() const { return walls.empty() && rooms.empty() && fixtures.empty(); }
 };
 
 // What a set of selected ids means for editing. A selected room brings the

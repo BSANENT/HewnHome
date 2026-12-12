@@ -1,5 +1,6 @@
 #include "planscene.h"
 
+#include "fixtures.h"
 #include "roof.h"
 #include "stairs.h"
 
@@ -149,6 +150,7 @@ void PlanScene::rebuild(const Project &project)
     addRooms(project);
     addWalls(project);
     addOpenings(project);
+    addFixtures(project);
     addStairs(project);
     addRoof(project);
     addDimensions(project);
@@ -410,6 +412,152 @@ void PlanScene::addStairs(const Project &p)
             label->setZValue(25);
             track(label);
         }
+    }
+}
+
+QPainterPath PlanScene::fixtureSymbol(const Fixture &f)
+{
+    // Draw in the fixture's own frame: x across the front from the left,
+    // y from the back (0) to the front (depth). Then map into the plan.
+    const double w = f.width, d = f.depth;
+    const double in = units::inches(1);
+    QPainterPath s;
+    s.addRect(0, 0, w, d);
+    switch (f.kind) {
+    case FixtureKind::BaseCabinet:
+    case FixtureKind::Island:
+        s.moveTo(0, d - 1.5 * in);  // cabinet face under the counter's front edge
+        s.lineTo(w, d - 1.5 * in);
+        break;
+    case FixtureKind::SinkBase: {
+        const double bowl = std::min(w / 2 - 2 * in, 15 * in);
+        s.addRoundedRect(w / 2 - bowl - in, 3 * in, bowl, d - 7 * in, 2 * in, 2 * in);
+        s.addRoundedRect(w / 2 + in, 3 * in, bowl, d - 7 * in, 2 * in, 2 * in);
+        s.addEllipse(QPointF(w / 2, 2 * in), in, in);  // faucet
+        break;
+    }
+    case FixtureKind::WallCabinet:
+    case FixtureKind::TallCabinet:
+        s.moveTo(0, 0);
+        s.lineTo(w, d);
+        s.moveTo(w, 0);
+        s.lineTo(0, d);
+        break;
+    case FixtureKind::Range: {
+        const double r = std::min(w, d) / 6;
+        for (double x : {w / 4, 3 * w / 4})
+            for (double y : {d * 0.32, d * 0.7})
+                s.addEllipse(QPointF(x, y), r, r);
+        break;
+    }
+    case FixtureKind::Toilet:
+        s = QPainterPath();
+        s.addRoundedRect(0, 0, w, 8 * in, in, in);
+        s.addEllipse(QRectF(w / 2 - 7.5 * in, 8 * in, 15 * in, d - 8 * in));
+        break;
+    case FixtureKind::Vanity:
+        s.addEllipse(QPointF(w / 2, d / 2 + in), std::min(8 * in, w / 2 - 2 * in), 6 * in);
+        break;
+    case FixtureKind::DoubleVanity:
+        for (double x : {w / 4, 3 * w / 4})
+            s.addEllipse(QPointF(x, d / 2 + in), std::min(8 * in, w / 4 - 2 * in), 6 * in);
+        break;
+    case FixtureKind::Bathtub:
+        s.addRoundedRect(3 * in, 3 * in, w - 6 * in, d - 6 * in, 8 * in, 8 * in);
+        s.addEllipse(QPointF(7 * in, d / 2), 1.2 * in, 1.2 * in);
+        break;
+    case FixtureKind::Shower:
+        s.moveTo(0, 0);
+        s.lineTo(w, d);
+        s.moveTo(w, 0);
+        s.lineTo(0, d);
+        s.addEllipse(QPointF(w / 2, d / 2), 1.5 * in, 1.5 * in);
+        break;
+    case FixtureKind::Washer:
+    case FixtureKind::Dryer:
+        s.addEllipse(QPointF(w / 2, d / 2 + in), std::min(w, d) * 0.35, std::min(w, d) * 0.35);
+        break;
+    case FixtureKind::WaterHeater:
+        s = QPainterPath();
+        s.addEllipse(QRectF(0, 0, w, d));
+        break;
+    case FixtureKind::Refrigerator:
+    case FixtureKind::Dishwasher:
+        break;
+    }
+    const Vec2 fw = f.facing.normalized();
+    const Vec2 side{fw.y, -fw.x};
+    const Vec2 origin = f.position - fw * (d / 2) - side * (w / 2);  // back-left corner
+    // local (x, y) -> model origin + side*x + facing*y -> scene (x, -y)
+    const QTransform t(side.x, -side.y, fw.x, -fw.y, origin.x, -origin.y);
+    return t.map(s);
+}
+
+QPainterPath PlanScene::fixtureText(const Fixture &f)
+{
+    QString text;
+    switch (f.kind) {
+    case FixtureKind::Refrigerator: text = QStringLiteral("REF"); break;
+    case FixtureKind::Dishwasher: text = QStringLiteral("DW"); break;
+    case FixtureKind::Washer: text = QStringLiteral("W"); break;
+    case FixtureKind::Dryer: text = QStringLiteral("D"); break;
+    case FixtureKind::WaterHeater: text = QStringLiteral("WH"); break;
+    default: return {};
+    }
+    QFont font;
+    font.setPixelSize(100);
+    font.setBold(true);
+    QPainterPath path;
+    path.addText(0, 0, font, text);
+    const QRectF r = path.boundingRect();
+    const double height = units::inches(5);
+    QTransform t;
+    t.translate(::toScene(f.position).x(), ::toScene(f.position).y());
+    t.scale(height / r.height(), height / r.height());
+    t.translate(-r.center().x(), -r.center().y());
+    return t.map(path);
+}
+
+void PlanScene::addFixtures(const Project &p)
+{
+    if (!p.isLayerVisible(p.fixtureLayer()))
+        return;
+    QPen pen(QColor(60, 60, 60), 1.0);
+    pen.setCosmetic(true);
+    QPen dashed(QColor(60, 60, 60), 1.0, Qt::DashLine);
+    dashed.setCosmetic(true);
+    // Floor items first, then wall cabinets over them, as in a drawn plan.
+    std::vector<const Fixture *> order;
+    for (const Fixture &f : p.fixtures())
+        if (f.level == p.activeLevel())
+            order.push_back(&f);
+    std::stable_sort(order.begin(), order.end(), [](const Fixture *a, const Fixture *b) {
+        return (a->kind == FixtureKind::WallCabinet) < (b->kind == FixtureKind::WallCabinet);
+    });
+    double z = 5;
+    for (const Fixture *f : order) {
+        const bool wall = f->kind == FixtureKind::WallCabinet;
+        auto *hit = new SelectablePolygon(toScene(f->outline()), wall ? QColor(0, 0, 0, 0) : QColor(252, 251, 248),
+                                          kRoomSelected);
+        hit->setZValue(z);
+        hit->setToolTip(QStringLiteral("%1, %2 wide").arg(fixtureSpec(f->kind).name,
+                                                          units::formatLength(f->width, p.unitSystem)));
+        track(hit, f->id);
+        auto *sym = new QGraphicsPathItem(fixtureSymbol(*f));
+        sym->setPen(wall ? dashed : pen);
+        sym->setZValue(z + 0.1);
+        sym->setAcceptedMouseButtons(Qt::NoButton);
+        track(sym);
+        const QPainterPath text = fixtureText(*f);
+        if (!text.isEmpty()) {
+            auto *label = new QGraphicsPathItem(text);
+            label->setPen(Qt::NoPen);
+            label->setBrush(QColor(60, 60, 60));
+            label->setZValue(z + 0.2);
+            label->setAcceptedMouseButtons(Qt::NoButton);
+            track(label);
+        }
+        z += 0.01;
     }
 }
 

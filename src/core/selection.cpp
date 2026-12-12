@@ -35,6 +35,13 @@ Selection gather(const Project &project, const std::vector<Id> &ids)
     for (const Opening &o : project.openings())
         if (wallIds.count(o.wallId))
             sel.openings.push_back(o);
+    for (const Fixture &f : project.fixtures()) {
+        bool take = chosen.count(f.id) > 0;
+        for (const Room &r : sel.rooms)
+            take = take || (f.level == r.level && containsPoint(r.boundary, f.position));
+        if (take)
+            sel.fixtures.push_back(f);
+    }
     return sel;
 }
 
@@ -53,6 +60,9 @@ Bounds bounds(const Selection &sel)
     for (const Room &r : sel.rooms)
         for (Vec2 v : r.boundary)
             add(v);
+    for (const Fixture &f : sel.fixtures)
+        for (Vec2 v : f.outline())
+            add(v);
     if (sel.empty())
         return {};
     return b;
@@ -69,6 +79,12 @@ void transformInPlace(Project &project, const Selection &sel, const PointMap &ma
         for (Vec2 &v : r.boundary)
             v = map(v);
         project.replaceRoom(r);
+    }
+    for (Fixture f : sel.fixtures) {
+        const Vec2 front = map(f.position + f.facing);
+        f.position = map(f.position);
+        f.facing = (front - f.position).normalized();
+        project.replaceFixture(f);
     }
     if (mirrors) {
         // A reflection turns a wall's left side into its right side.
@@ -104,6 +120,14 @@ std::vector<Id> insertCopy(Project &project, const Selection &sel, const PointMa
             v = map(v);
         project.addRoom(r);
         added.push_back(r.id);
+    }
+    for (Fixture f : sel.fixtures) {
+        f.id = project.nextId();
+        const Vec2 front = map(f.position + f.facing);
+        f.position = map(f.position);
+        f.facing = (front - f.position).normalized();
+        project.addFixture(f);
+        added.push_back(f.id);
     }
     return added;
 }

@@ -25,6 +25,7 @@ private:
     void showRoom(const hewn::Room &r);
     void showOpening(const hewn::Opening &o);
     void showStair(const hewn::Stair &s);
+    void showFixture(const hewn::Fixture &f);
     void showMessage(const QString &text);
 
     // A text box for a length. `apply` changes the model; it is wrapped in an undo step.

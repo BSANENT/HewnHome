@@ -16,7 +16,7 @@ class QGraphicsPathItem;
 class QGraphicsEllipseItem;
 class QLabel;
 
-enum class Tool { Select, Wall, InsideWall, Room, CustomRoom, Door, Window, Stairs };
+enum class Tool { Select, Wall, InsideWall, Room, CustomRoom, Door, Window, Stairs, Fixture };
 
 // The 2D plan canvas: grid, zoom and pan, and the drawing tools.
 class PlanView : public QGraphicsView {
@@ -26,6 +26,9 @@ public:
 
     Tool tool() const { return m_tool; }
     void setTool(Tool tool);
+    // Switches to placing cabinets or fixtures of this kind.
+    void setFixtureKind(hewn::FixtureKind kind);
+    hewn::FixtureKind fixtureKind() const { return m_fixtureKind; }
 
     bool buildWallsForRooms() const { return m_buildWalls; }
     void setBuildWallsForRooms(bool on) { m_buildWalls = on; }
@@ -47,6 +50,7 @@ public:
 
 signals:
     void hintChanged(const QString &text);
+    void toolChanged(Tool tool);
     void cursorInfo(const QString &text);
 
 protected:
@@ -74,6 +78,8 @@ private:
     hewn::WallKind wallKind() const;
     bool drawsLines() const;  // tools that lock to angles and take typed lengths
     void placeOpening(const hewn::Vec2 &p);
+    hewn::Fixture fixtureAt(const hewn::Vec2 &cursor) const;  // where the fixture tool would put it
+    void showFixturePreview(const hewn::Vec2 &cursor);
     void commitPoint(const hewn::Vec2 &p);
 
     // Typed lengths: while drawing, the user can type a length (walls) or a
@@ -98,6 +104,7 @@ private:
     Document *m_doc;
     PlanScene *m_scene;
     Tool m_tool = Tool::Select;
+    hewn::FixtureKind m_fixtureKind = hewn::FixtureKind::BaseCabinet;
     bool m_buildWalls = true;
     bool m_snapOn = true;
     bool m_shown = false;

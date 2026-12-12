@@ -4,6 +4,7 @@
 #include "document.h"
 #include "editing.h"
 #include "planscene.h"
+#include "fixtures.h"
 #include "stairs.h"
 
 #include <QComboBox>
@@ -55,7 +56,7 @@ void PropertiesPanel::refresh()
     const auto ids = m_scene->selectedIds();
     const Project &p = m_doc->project();
     if (ids.size() != 1) {
-        showMessage(ids.empty() ? tr("Select a wall, room, door or window to see and change its details.")
+        showMessage(ids.empty() ? tr("Select a wall, room, door, window, stair or cabinet to see and change its details.")
                                 : tr("%1 items selected. Select just one to change its details.").arg(ids.size()));
         return;
     }
@@ -67,6 +68,73 @@ void PropertiesPanel::refresh()
         showOpening(*o);
     else if (const Stair *s = p.stair(ids.front()))
         showStair(*s);
+    else if (const Fixture *f = p.fixture(ids.front()))
+        showFixture(*f);
+}
+
+void PropertiesPanel::showFixture(const Fixture &fixture)
+{
+    const Id id = fixture.id;
+    const FixtureSpec &spec = fixtureSpec(fixture.kind);
+    const auto system = m_doc->project().unitSystem;
+    m_layout->addRow(new QLabel(QStringLiteral("<b>%1</b>").arg(spec.name), m_form));
+
+    auto setWidth = [id](Project &p, double v) {
+        Fixture f = *p.fixture(id);
+        f.width = v;
+        p.replaceFixture(f);
+    };
+    if (!spec.widths.empty()) {
+        // Cabinets and appliances come in standard widths, so offer those.
+        auto *width = new QComboBox(m_form);
+        int current = -1;
+        for (double w : spec.widths) {
+            width->addItem(system == units::System::Imperial ? QStringLiteral("%1\"").arg(std::lround(w / 25.4)) : units::formatLength(w, system), w);
+            if (std::abs(w - fixture.width) < 1)
+                current = width->count() - 1;
+        }
+        if (current < 0) {
+            width->addItem(units::formatLength(fixture.width, system), fixture.width);
+            current = width->count() - 1;
+        }
+        width->setCurrentIndex(current);
+        m_layout->addRow(tr("Width"), width);
+        connect(width, &QComboBox::currentIndexChanged, this, [this, width, setWidth](int index) {
+            const double v = width->itemData(index).toDouble();
+            edit(tr("Change width"), [&](Project &p) { setWidth(p, v); });
+        });
+    } else {
+        lengthField(tr("Width"), fixture.width, tr("Change width"), setWidth, units::inches(6));
+    }
+    lengthField(tr("Depth"), fixture.depth, tr("Change depth"), [id](Project &p, double v) {
+        Fixture f = *p.fixture(id);
+        // Keep the back where it is, so cabinets stay against the wall.
+        f.position = f.position + f.facing * ((v - f.depth) / 2);
+        f.depth = v;
+        p.replaceFixture(f);
+    }, units::inches(6));
+    lengthField(tr("Height"), fixture.height, tr("Change height"), [id](Project &p, double v) {
+        Fixture f = *p.fixture(id);
+        f.height = v;
+        p.replaceFixture(f);
+    }, units::inches(6));
+    if (fixture.kind == FixtureKind::WallCabinet)
+        lengthField(tr("Bottom above floor"), fixture.elevation, tr("Change cabinet height"), [id](Project &p, double v) {
+            Fixture f = *p.fixture(id);
+            f.elevation = v;
+            p.replaceFixture(f);
+        }, 0.0);
+
+    auto *turn = new QPushButton(tr("Turn 90°"), m_form);
+    turn->setToolTip(tr("Turn a quarter turn about its centre"));
+    m_layout->addRow(tr("Direction"), turn);
+    connect(turn, &QPushButton::clicked, this, [this, id] {
+        edit(tr("Turn %1").arg(fixtureSpec(m_doc->project().fixture(id)->kind).name.toLower()), [&](Project &p) {
+            Fixture f = *p.fixture(id);
+            f.facing = f.facing.perpendicular() * -1.0;  // clockwise
+            p.replaceFixture(f);
+        });
+    });
 }
 
 void PropertiesPanel::showMessage(const QString &text)

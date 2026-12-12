@@ -15,7 +15,7 @@ struct WallEnd {
     bool atStart = true;
 };
 
-enum class HitKind { None, Corner, Opening, Stair, Wall };
+enum class HitKind { None, Corner, Opening, Fixture, Stair, Wall };
 
 struct Hit {
     HitKind kind = HitKind::None;

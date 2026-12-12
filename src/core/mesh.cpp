@@ -197,6 +197,59 @@ Mesh buildMesh(const Project &p, Id upToLevel)
         }
     }
 
+    if (p.isLayerVisible(p.fixtureLayer())) {
+        for (const Fixture &f : p.fixtures()) {
+            if (!shown(f.level))
+                continue;
+            const Level *lvl = p.level(f.level);
+            const double base = (lvl ? lvl->elevation : 0.0) + f.elevation;
+            const Vec2 fw = f.facing.normalized();
+            const Vec2 side{fw.y, -fw.x};
+            // A box from `back` to `front` (measured from the back face), between heights.
+            auto box = [&](double back, double front, double z0, double z1, Surface s, double inset = 0) {
+                const Vec2 o = f.position - fw * (f.depth / 2 - (back + front) / 2) - side * (f.width / 2);
+                addWallBox(mesh, o, side, (front - back) / 2, inset, f.width - inset, base + z0, base + z1, s);
+            };
+            const double top = units::inches(1.5);
+            switch (f.kind) {
+            case FixtureKind::BaseCabinet:
+            case FixtureKind::SinkBase:
+            case FixtureKind::Island:
+            case FixtureKind::Vanity:
+            case FixtureKind::DoubleVanity:
+                box(0, f.depth - units::inches(1), 0, f.height - top, Surface::Cabinet);
+                box(0, f.depth, f.height - top, f.height, Surface::Counter);
+                break;
+            case FixtureKind::Dishwasher:
+                box(0, f.depth, 0, f.height - top, Surface::Appliance);
+                box(0, f.depth, f.height - top, f.height, Surface::Counter);
+                break;
+            case FixtureKind::WallCabinet:
+            case FixtureKind::TallCabinet:
+                box(0, f.depth, 0, f.height, Surface::Cabinet);
+                break;
+            case FixtureKind::Refrigerator:
+            case FixtureKind::Range:
+            case FixtureKind::Washer:
+            case FixtureKind::Dryer:
+            case FixtureKind::WaterHeater:
+                box(0, f.depth, 0, f.height, Surface::Appliance);
+                break;
+            case FixtureKind::Toilet:
+                box(0, units::inches(8), 0, f.height, Surface::Porcelain, units::inches(1));
+                box(units::inches(8), f.depth, 0, units::inches(15), Surface::Porcelain, units::inches(3));
+                break;
+            case FixtureKind::Bathtub:
+                box(0, f.depth, 0, f.height, Surface::Porcelain);
+                break;
+            case FixtureKind::Shower:
+                box(0, f.depth, 0, units::inches(3), Surface::Porcelain);
+                box(f.depth - 8, f.depth, units::inches(3), units::inches(76), Surface::Glass);
+                break;
+            }
+        }
+    }
+
     if (p.isLayerVisible(p.roofLayer()) && p.roof.enabled) {
         const Id top = roofLevel(p);
         if (top && shown(top))

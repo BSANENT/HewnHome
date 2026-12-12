@@ -1,0 +1,117 @@
+#include "fixtures.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace hewn {
+
+namespace {
+double in(double v) { return units::inches(v); }
+std::vector<double> ins(std::initializer_list<double> v)
+{
+    std::vector<double> out;
+    for (double x : v)
+        out.push_back(in(x));
+    return out;
+}
+} // namespace
+
+const std::vector<FixtureSpec> &fixtureCatalog()
+{
+    static const std::vector<FixtureSpec> catalog = {
+        {FixtureKind::BaseCabinet, QStringLiteral("Base cabinet"), QStringLiteral("Kitchen"), in(24), in(24), in(36), 0,
+         ins({9, 12, 15, 18, 21, 24, 27, 30, 33, 36})},
+        {FixtureKind::SinkBase, QStringLiteral("Sink base"), QStringLiteral("Kitchen"), in(36), in(24), in(36), 0, ins({30, 33, 36})},
+        {FixtureKind::WallCabinet, QStringLiteral("Wall cabinet"), QStringLiteral("Kitchen"), in(30), in(12), in(30), in(54),
+         ins({9, 12, 15, 18, 21, 24, 27, 30, 33, 36})},
+        {FixtureKind::TallCabinet, QStringLiteral("Pantry cabinet"), QStringLiteral("Kitchen"), in(24), in(24), in(84), 0, ins({18, 24, 30, 36})},
+        {FixtureKind::Island, QStringLiteral("Island"), QStringLiteral("Kitchen"), in(72), in(36), in(36), 0, {}, false},
+        {FixtureKind::Refrigerator, QStringLiteral("Refrigerator"), QStringLiteral("Kitchen"), in(36), in(30), in(70), 0, ins({30, 33, 36})},
+        {FixtureKind::Range, QStringLiteral("Range"), QStringLiteral("Kitchen"), in(30), in(26), in(36), 0, ins({30, 36})},
+        {FixtureKind::Dishwasher, QStringLiteral("Dishwasher"), QStringLiteral("Kitchen"), in(24), in(24), in(34.5), 0, ins({18, 24})},
+        {FixtureKind::Toilet, QStringLiteral("Toilet"), QStringLiteral("Bath"), in(20), in(28), in(30), 0, {}},
+        {FixtureKind::Vanity, QStringLiteral("Vanity"), QStringLiteral("Bath"), in(30), in(21), in(34), 0, ins({24, 30, 36, 48})},
+        {FixtureKind::DoubleVanity, QStringLiteral("Double vanity"), QStringLiteral("Bath"), in(60), in(21), in(34), 0, ins({60, 72})},
+        {FixtureKind::Bathtub, QStringLiteral("Bathtub"), QStringLiteral("Bath"), in(60), in(30), in(20), 0, ins({60, 66, 72})},
+        {FixtureKind::Shower, QStringLiteral("Shower"), QStringLiteral("Bath"), in(36), in(36), in(80), 0, ins({32, 36, 42, 48, 60})},
+        {FixtureKind::Washer, QStringLiteral("Washer"), QStringLiteral("Laundry and utility"), in(27), in(30), in(38), 0, {}},
+        {FixtureKind::Dryer, QStringLiteral("Dryer"), QStringLiteral("Laundry and utility"), in(27), in(30), in(38), 0, {}},
+        {FixtureKind::WaterHeater, QStringLiteral("Water heater"), QStringLiteral("Laundry and utility"), in(24), in(24), in(60), 0, {}},
+    };
+    return catalog;
+}
+
+const FixtureSpec &fixtureSpec(FixtureKind kind)
+{
+    const auto &c = fixtureCatalog();
+    auto it = std::find_if(c.begin(), c.end(), [kind](const FixtureSpec &s) { return s.kind == kind; });
+    return it != c.end() ? *it : c.front();
+}
+
+Fixture Project::makeFixture(FixtureKind kind, Vec2 position, Vec2 facing)
+{
+    const FixtureSpec &s = fixtureSpec(kind);
+    Fixture f;
+    f.id = nextId();
+    f.level = activeLevel();
+    f.kind = kind;
+    f.position = position;
+    f.facing = facing.length() > 0 ? facing.normalized() : Vec2{0, -1};
+    f.width = s.width;
+    f.depth = s.depth;
+    f.height = s.height;
+    f.elevation = s.elevation;
+    f.layer = fixtureLayer();
+    return f;
+}
+
+bool placeAgainstWall(const Project &project, Fixture &f, Vec2 cursor, double reach)
+{
+    f.position = cursor;
+    if (!fixtureSpec(f.kind).againstWall)
+        return false;
+    const Wall *best = nullptr;
+    double bestDist = reach;
+    for (const Wall &w : project.walls()) {
+        if (w.level != f.level || w.length() < 1)
+            continue;
+        const double d = distance(closestPointOnSegment(cursor, w.start, w.end), cursor) - w.thickness / 2;
+        if (d < bestDist) {
+            bestDist = d;
+            best = &w;
+        }
+    }
+    if (!best)
+        return false;
+    const Vec2 dir = (best->end - best->start).normalized();
+    Vec2 n = dir.perpendicular();
+    if (dot(cursor - best->start, n) < 0)
+        n = n * -1;  // face the side the cursor is on
+    // Slide along the wall with the cursor, but keep the whole item clear of
+    // the walls at either end (taken as the same thickness).
+    double along = dot(cursor - best->start, dir);
+    const double len = best->length(), inset = best->thickness / 2 + f.width / 2;
+    if (len > 2 * inset)
+        along = std::clamp(along, inset, len - inset);
+    f.facing = n;
+    f.position = best->start + dir * along + n * (best->thickness / 2 + f.depth / 2);
+
+    // Butt up against a neighbour on the same wall, so cabinet runs close up
+    // and never overlap. Two passes settle a item squeezed between two others.
+    for (int pass = 0; pass < 2; ++pass)
+    for (const Fixture &o : project.fixtures()) {
+        if (o.id == f.id || o.level != f.level || dot(o.facing, n) < 0.999 || o.elevation != f.elevation)
+            continue;
+        const Vec2 oBack = o.position - o.facing * (o.depth / 2), back = f.position - n * (f.depth / 2);
+        if (std::abs(dot(oBack - back, n)) > 1.0)
+            continue;  // not on the same wall face
+        const double gapAlong = dot(f.position - o.position, dir);
+        const double touching = (o.width + f.width) / 2;
+        const double gap = std::abs(gapAlong) - touching;
+        if (gap < units::inches(6))
+            f.position = f.position + dir * ((gapAlong >= 0 ? touching : -touching) - gapAlong);
+    }
+    return true;
+}
+
+} // namespace hewn

@@ -158,6 +158,7 @@ bool Project::removeLevel(Id id)
         removeWall(w);
     std::erase_if(m_rooms, [id](const Room &r) { return r.level == id; });
     std::erase_if(m_stairs, [id](const Stair &s) { return s.level == id; });
+    std::erase_if(m_fixtures, [id](const Fixture &f) { return f.level == id; });
     std::erase_if(m_levels, [id](const Level &l) { return l.id == id; });
     if (m_activeLevel == id)
         m_activeLevel = m_levels.front().id;
@@ -186,6 +187,40 @@ Stair Project::makeStair(Vec2 start, Vec2 direction)
 }
 
 void Project::addStair(const Stair &s) { m_stairs.push_back(s); }
+
+Polygon Fixture::outline() const
+{
+    const Vec2 f = facing.normalized();
+    const Vec2 side{f.y, -f.x};  // to the right when facing the front
+    const Vec2 back = position - f * (depth / 2), front = position + f * (depth / 2);
+    return {back - side * (width / 2), back + side * (width / 2), front + side * (width / 2), front - side * (width / 2)};
+}
+
+void Project::addFixture(const Fixture &f) { m_fixtures.push_back(f); }
+
+bool Project::removeFixture(Id id)
+{
+    auto it = findById(m_fixtures, id);
+    if (it == m_fixtures.end())
+        return false;
+    m_fixtures.erase(it);
+    return true;
+}
+
+bool Project::replaceFixture(const Fixture &f)
+{
+    auto it = findById(m_fixtures, f.id);
+    if (it == m_fixtures.end())
+        return false;
+    *it = f;
+    return true;
+}
+
+const Fixture *Project::fixture(Id id) const
+{
+    auto it = findById(m_fixtures, id);
+    return it == m_fixtures.end() ? nullptr : &*it;
+}
 
 bool Project::removeStair(Id id)
 {
@@ -223,7 +258,7 @@ double Project::roomAreaOnLevel(Id levelId) const
 void Project::createDefaultLayers()
 {
     m_layers.clear();
-    for (const char *name : {"Walls", "Doors and windows", "Rooms", "Dimensions", "Stairs", "Roof"})
+    for (const char *name : {"Walls", "Doors and windows", "Rooms", "Dimensions", "Stairs", "Roof", "Cabinets and fixtures"})
         m_layers.push_back(Layer{nextId(), QString::fromLatin1(name)});
 }
 
@@ -392,6 +427,7 @@ void Project::clear()
     m_openings.clear();
     m_rooms.clear();
     m_stairs.clear();
+    m_fixtures.clear();
     m_nextId = 1;
     defaults = Defaults{};
     roof = RoofSettings{};
@@ -401,8 +437,9 @@ void Project::clear()
 
 void Project::setContents(std::vector<Layer> layers, std::vector<Wall> walls, std::vector<Opening> openings,
                           std::vector<Room> rooms, Id nextId, std::vector<Level> levels, Id activeLevel,
-                          std::vector<Stair> stairs)
+                          std::vector<Stair> stairs, std::vector<Fixture> fixtures)
 {
+    m_fixtures = std::move(fixtures);
     m_stairs = std::move(stairs);
     m_layers = std::move(layers);
     m_walls = std::move(walls);
@@ -415,6 +452,8 @@ void Project::setContents(std::vector<Layer> layers, std::vector<Wall> walls, st
         m_layers.push_back(Layer{this->nextId(), QStringLiteral("Stairs")});  // files from before stairs
     if (m_layers.size() == 5)
         m_layers.push_back(Layer{this->nextId(), QStringLiteral("Roof")});  // files from before roofs
+    if (m_layers.size() == 6)
+        m_layers.push_back(Layer{this->nextId(), QStringLiteral("Cabinets and fixtures")});
     m_levels = std::move(levels);
     if (m_levels.empty()) {
         // Files from before storeys existed: everything is on the first floor.

@@ -30,6 +30,10 @@ Hit hitTest(const Project &project, Vec2 p, double tolerance)
         if (std::abs(along - o.offset) <= o.width / 2 && across <= w->thickness / 2 + tolerance)
             return {HitKind::Opening, o.id, {}};
     }
+    if (project.isLayerVisible(project.fixtureLayer()))
+        for (auto it = project.fixtures().rbegin(); it != project.fixtures().rend(); ++it)  // topmost first
+            if (it->level == project.activeLevel() && containsPoint(it->outline(), p))
+                return {HitKind::Fixture, it->id, {}};
     if (project.isLayerVisible(project.stairLayer()))
         for (const Stair &s : project.stairs()) {
             if (s.level != project.activeLevel())

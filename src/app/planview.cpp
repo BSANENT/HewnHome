@@ -2,6 +2,7 @@
 
 #include "commands.h"
 #include "document.h"
+#include "fixtures.h"
 #include "planscene.h"
 #include "stairs.h"
 
@@ -55,6 +56,7 @@ void PlanView::setTool(Tool tool)
     if (tool != Tool::Select)
         m_scene->clearSelection();
     emit hintChanged(hintForTool());
+    emit toolChanged(tool);
 }
 
 QString PlanView::hintForTool() const
@@ -78,6 +80,11 @@ QString PlanView::hintForTool() const
     case Tool::Stairs:
         return m_anchor ? tr("Point the way up and click. Change width or make it L-shaped in Details.")
                         : tr("Click where the bottom step starts.");
+    case Tool::Fixture:
+        return fixtureSpec(m_fixtureKind).againstWall
+                   ? tr("Click to place the %1. Near a wall it backs up against it; turn or resize it in Details.")
+                         .arg(fixtureSpec(m_fixtureKind).name.toLower())
+                   : tr("Click to place the %1. Turn or resize it in Details.").arg(fixtureSpec(m_fixtureKind).name.toLower());
     case Tool::Door:
         return tr("Click on a wall to place a door.");
     case Tool::Window:
@@ -242,6 +249,45 @@ void PlanView::finishCustomRoom()
     cancelTool();
 }
 
+void PlanView::setFixtureKind(FixtureKind kind)
+{
+    m_fixtureKind = kind;
+    setTool(Tool::Fixture);
+}
+
+Fixture PlanView::fixtureAt(const Vec2 &cursor) const
+{
+    const Project &proj = m_doc->project();
+    const FixtureSpec &spec = fixtureSpec(m_fixtureKind);
+    Fixture f;
+    f.level = proj.activeLevel();
+    f.kind = m_fixtureKind;
+    f.facing = {0, -1};
+    f.width = spec.width;
+    f.depth = spec.depth;
+    f.height = spec.height;
+    f.elevation = spec.elevation;
+    f.layer = proj.fixtureLayer();
+    const double reach = units::inches(24) + kSnapPixels / transform().m11();
+    if (!placeAgainstWall(proj, f, cursor, reach) && m_snapOn)
+        f.position = snapToGrid(cursor, proj.defaults.gridSpacing);
+    return f;
+}
+
+void PlanView::showFixturePreview(const Vec2 &cursor)
+{
+    clearPreview();
+    const Fixture f = fixtureAt(cursor);
+    QPen pen(QColor(40, 110, 220), 1.5);
+    pen.setCosmetic(true);
+    QPainterPath path = PlanScene::fixtureSymbol(f);
+    path.addPath(PlanScene::fixtureText(f));
+    m_preview = m_scene->addPath(path, pen, QColor(40, 110, 220, 30));
+    m_preview->setZValue(50);
+    m_preview->setData(kKindRole, QStringLiteral("preview"));
+    emit cursorInfo(tr("%1, %2 wide").arg(fixtureSpec(f.kind).name, units::formatLength(f.width, m_doc->project().unitSystem)));
+}
+
 void PlanView::placeOpening(const Vec2 &p)
 {
     Project &proj = m_doc->project();
@@ -309,6 +355,12 @@ void PlanView::mousePressEvent(QMouseEvent *event)
 
     if (m_tool == Tool::Door || m_tool == Tool::Window) {
         placeOpening(toModel(mapToScene(event->pos())));
+        return;
+    }
+    if (m_tool == Tool::Fixture) {
+        Fixture f = fixtureAt(toModel(mapToScene(event->pos())));
+        f.id = m_doc->project().nextId();
+        m_doc->undoStack()->push(new AddFixtureCommand(m_doc, f));
         return;
     }
     const SnapResult snapped = snap(event->position(), angleAnchor());
@@ -439,6 +491,18 @@ void PlanView::updateDrag(QMouseEvent *event)
         emit cursorInfo(tr("Moved wall %1").arg(units::formatLength(std::abs(dist), system)));
         break;
     }
+    case HitKind::Fixture: {
+        Fixture f = *proj.fixture(d.hit.id);
+        Vec2 delta = raw - d.pressModel;
+        if (m_snapOn)
+            delta = snapToGrid(delta, proj.defaults.gridSpacing);
+        // Things that belong against a wall stick to one when dragged close.
+        if (!placeAgainstWall(proj, f, f.position + delta, f.depth / 2 + units::inches(6)))
+            f.position = d.before.fixture(f.id)->position + delta;
+        proj.replaceFixture(f);
+        emit cursorInfo(tr("Moved %1").arg(fixtureSpec(f.kind).name.toLower()));
+        break;
+    }
     case HitKind::Stair: {
         Stair s = *proj.stair(d.hit.id);
         Vec2 delta = raw - d.pressModel;
@@ -481,6 +545,7 @@ void PlanView::endDrag()
     case HitKind::Corner: text = tr("Move corner"); break;
     case HitKind::Wall: text = tr("Move wall"); break;
     case HitKind::Stair: text = tr("Move stairs"); break;
+    case HitKind::Fixture: text = tr("Move %1").arg(fixtureSpec(m_doc->project().fixture(d.hit.id)->kind).name.toLower()); break;
     case HitKind::Opening: text = tr("Slide %1").arg(m_doc->project().opening(d.hit.id)->kind == OpeningKind::Door ? tr("door") : tr("window")); break;
     case HitKind::None: return;
     }
@@ -608,6 +673,7 @@ void PlanView::updateHoverCursor(QPointF viewPos)
     case HitKind::Corner: viewport()->setCursor(Qt::SizeAllCursor); break;
     case HitKind::Wall:
     case HitKind::Stair:
+    case HitKind::Fixture:
     case HitKind::Opening: viewport()->setCursor(Qt::OpenHandCursor); break;
     case HitKind::None: viewport()->setCursor(Qt::ArrowCursor); break;
     }
@@ -742,6 +808,8 @@ void PlanView::mouseMoveEvent(QMouseEvent *event)
     } else if (m_snapMarker) {
         m_snapMarker->setVisible(false);
     }
+    if (m_tool == Tool::Fixture)
+        showFixturePreview(toModel(mapToScene(event->pos())));
     QGraphicsView::mouseMoveEvent(event);
 }
 
@@ -864,7 +932,9 @@ void PlanView::keyPressEvent(QKeyEvent *event)
     }
     switch (event->key()) {
     case Qt::Key_Escape:
-        if (m_anchor)
+        if (m_tool == Tool::Fixture)
+            setTool(Tool::Select);
+        else if (m_anchor)
             cancelTool();
         else
             m_scene->clearSelection();

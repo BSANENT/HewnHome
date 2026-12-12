@@ -40,6 +40,17 @@ private:
     hewn::Opening m_opening;
 };
 
+class AddFixtureCommand : public QUndoCommand {
+public:
+    AddFixtureCommand(Document *doc, const hewn::Fixture &fixture);
+    void redo() override;
+    void undo() override;
+
+private:
+    Document *m_doc;
+    hewn::Fixture m_fixture;
+};
+
 class AddStairCommand : public QUndoCommand {
 public:
     AddStairCommand(Document *doc, const hewn::Stair &stair);
@@ -56,7 +67,7 @@ public:
     DeleteCommand(Document *doc, const std::vector<hewn::Id> &ids);
     void redo() override;
     void undo() override;
-    bool isEmpty() const { return m_walls.empty() && m_rooms.empty() && m_openings.empty() && m_stairs.empty(); }
+    bool isEmpty() const { return m_walls.empty() && m_rooms.empty() && m_openings.empty() && m_stairs.empty() && m_fixtures.empty(); }
 
 private:
     Document *m_doc;
@@ -64,6 +75,7 @@ private:
     std::vector<hewn::Room> m_rooms;
     std::vector<hewn::Opening> m_openings;  // includes openings hosted by deleted walls
     std::vector<hewn::Stair> m_stairs;
+    std::vector<hewn::Fixture> m_fixtures;
 };
 
 // Records an edit that was already applied live (a drag): redo the first time

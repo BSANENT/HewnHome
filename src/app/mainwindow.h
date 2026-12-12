@@ -12,6 +12,7 @@ class View3D;
 class QSplitter;
 class QLabel;
 class QListWidget;
+class QDockWidget;
 class QActionGroup;
 class QComboBox;
 
@@ -29,6 +30,7 @@ protected:
 private:
     void createActions();
     void createLayersPanel();
+    void createFixturePanel();
     void createFloorControls();
     void editRoof();
     void floorEdit(const QString &undoText, const std::function<void(hewn::Project &)> &change);
@@ -49,6 +51,8 @@ private:
     View3D *m_view3d;
     QSplitter *m_split;
     QListWidget *m_layers = nullptr;
+    QDockWidget *m_fixtureDock = nullptr;
+    QListWidget *m_fixtureList = nullptr;
     QLabel *m_hint = nullptr;
     QLabel *m_cursorInfo = nullptr;
     QLabel *m_totals = nullptr;

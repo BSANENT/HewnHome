@@ -7,6 +7,7 @@
 #include "pdfexport.h"
 #include "planscene.h"
 #include "planview.h"
+#include "fixtures.h"
 #include "roof.h"
 #include "propertiespanel.h"
 #include "view3d.h"
@@ -72,6 +73,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 
     createActions();
     createLayersPanel();
+    createFixturePanel();
     createFloorControls();
     refresh();
     m_view->setTool(Tool::Wall);
@@ -154,9 +156,21 @@ void MainWindow::createActions()
         a->setChecked(d.tool == Tool::Wall);
         const Tool t = d.tool;
         connect(a, &QAction::triggered, this, [this, t] { m_view->setTool(t); });
+        connect(m_view, &PlanView::toolChanged, a, [a, t](Tool now) { a->setChecked(now == t); });
         bar->addAction(a);
         toolMenu->addAction(a);
     }
+    QAction *fixtures = tools->addAction(tr("Cabinets"));
+    fixtures->setCheckable(true);
+    fixtures->setShortcut(QKeySequence(Qt::Key_F));
+    fixtures->setToolTip(tr("Kitchen cabinets, appliances, bathroom and laundry fixtures (F)"));
+    connect(fixtures, &QAction::triggered, this, [this] {
+        m_fixtureDock->show();
+        m_view->setFixtureKind(m_view->fixtureKind());
+    });
+    connect(m_view, &PlanView::toolChanged, fixtures, [fixtures](Tool now) { fixtures->setChecked(now == Tool::Fixture); });
+    bar->addAction(fixtures);
+    toolMenu->addAction(fixtures);
 
     bar->addSeparator();
     QAction *buildWalls = bar->addAction(tr("Build walls around rooms"));
@@ -199,12 +213,53 @@ void MainWindow::createActions()
     fit->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_0));
 }
 
+void MainWindow::createFixturePanel()
+{
+    m_fixtureDock = new QDockWidget(tr("Cabinets and fixtures"), this);
+    m_fixtureDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetClosable);
+    m_fixtureList = new QListWidget(m_fixtureDock);
+    QString group;
+    for (const FixtureSpec &s : fixtureCatalog()) {
+        if (s.group != group) {
+            group = s.group;
+            auto *heading = new QListWidgetItem(group, m_fixtureList);
+            QFont f = heading->font();
+            f.setBold(true);
+            heading->setFont(f);
+            heading->setFlags(Qt::NoItemFlags);
+            heading->setForeground(palette().color(QPalette::WindowText));
+        }
+        auto *item = new QListWidgetItem(QStringLiteral("   %1").arg(s.name), m_fixtureList);
+        item->setData(Qt::UserRole, int(s.kind));
+        item->setToolTip(QStringLiteral("%1 x %2").arg(units::formatLength(s.width), units::formatLength(s.depth)));
+    }
+    m_fixtureList->setMaximumWidth(190);
+    m_fixtureDock->setWidget(m_fixtureList);
+    addDockWidget(Qt::LeftDockWidgetArea, m_fixtureDock);
+    m_fixtureDock->hide();
+    connect(m_fixtureList, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
+        if (item->flags() & Qt::ItemIsEnabled)
+            m_view->setFixtureKind(FixtureKind(item->data(Qt::UserRole).toInt()));
+    });
+    connect(m_view, &PlanView::toolChanged, this, [this](Tool now) {
+        if (now != Tool::Fixture) {
+            m_fixtureList->clearSelection();
+            return;
+        }
+        for (int i = 0; i < m_fixtureList->count(); ++i) {
+            QListWidgetItem *item = m_fixtureList->item(i);
+            if ((item->flags() & Qt::ItemIsEnabled) && item->data(Qt::UserRole).toInt() == int(m_view->fixtureKind()))
+                m_fixtureList->setCurrentItem(item);
+        }
+    });
+}
+
 void MainWindow::createLayersPanel()
 {
     auto *dock = new QDockWidget(tr("Layers"), this);
     dock->setFeatures(QDockWidget::DockWidgetMovable);
     m_layers = new QListWidget(dock);
-    m_layers->setMaximumHeight(110);  // four layers; leave the rest of the column for Details
+    m_layers->setMaximumHeight(150);  // a short list; leave the rest of the column for Details
     dock->setWidget(m_layers);
     addDockWidget(Qt::RightDockWidgetArea, dock);
 

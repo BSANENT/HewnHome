@@ -1,4 +1,5 @@
 #include "editing.h"
+#include "fixtures.h"
 #include "geometry.h"
 #include "materials.h"
 #include "mesh.h"
@@ -140,7 +141,7 @@ private slots:
         const Wall in = p.makeWall({0, 0}, {1000, 0}, WallKind::Interior);
         QVERIFY(ext.thickness > in.thickness);
         QCOMPARE(units::formatLength(ext.height), QStringLiteral("9' 0\""));
-        QCOMPARE(p.layers().size(), size_t(6));
+        QCOMPARE(p.layers().size(), size_t(7));
     }
 
     void saveAndLoadRoundTrip()
@@ -582,6 +583,54 @@ private slots:
         const QString csv = materialsCsv(list);
         QVERIFY(csv.startsWith("Category,Item,Quantity,Unit,Notes\n"));
         QVERIFY(csv.contains("\"2x6 studs, 104 5/8\"\" precut (9' walls)\""));
+    }
+
+    void fixturesBackUpToWalls()
+    {
+        Project p;
+        const double f = units::feet(1);
+        addLoop(p, {{0, 0}, {20 * f, 0}, {20 * f, 12 * f}, {0, 12 * f}});
+        // Click a foot inside the north wall: the cabinet's back goes on the wall's inside face.
+        Fixture cab = p.makeFixture(FixtureKind::BaseCabinet, {}, {0, -1});
+        QVERIFY(placeAgainstWall(p, cab, {10 * f, 11 * f}, units::inches(24)));
+        QVERIFY(std::abs(cab.facing.y + 1) < 1e-9);  // faces south, into the room
+        const double face = 12 * f - units::inches(6.5) / 2;
+        QVERIFY(std::abs(cab.position.y - (face - units::inches(12))) < 0.01);
+        QVERIFY(std::abs(cab.position.x - 10 * f) < 0.01);
+        // Near a corner it stays fully on the wall.
+        QVERIFY(placeAgainstWall(p, cab, {0.9 * f, 11.5 * f}, units::inches(24)));
+        QVERIFY(std::abs(cab.position.x - units::inches(12 + 3.25)) < 0.01);
+        // Islands stand where you click.
+        Fixture island = p.makeFixture(FixtureKind::Island, {}, {0, -1});
+        QVERIFY(!placeAgainstWall(p, island, {10 * f, 6 * f}, units::inches(24)));
+        QCOMPARE(island.position, Vec2(10 * f, 6 * f));
+
+        p.addFixture(cab);
+        p.addFixture(island);
+        // A second cabinet clicked a few inches away closes up against the first.
+        Fixture next = p.makeFixture(FixtureKind::SinkBase, {}, {0, -1});
+        QVERIFY(placeAgainstWall(p, next, {cab.position.x + units::inches(12 + 18 + 4), 11 * f}, units::inches(24)));
+        QVERIFY(std::abs(next.position.x - (cab.position.x + units::inches(12 + 18))) < 0.01);
+        QCOMPARE(hitTest(p, cab.position, 1).kind, HitKind::Fixture);
+        QVERIFY(std::abs(area(cab.outline()) - units::inches(24) * units::inches(24)) < 1);
+
+        // Saved and loaded, mirrored with the room, and shown in 3D.
+        Project loaded;
+        QVERIFY(fromJson(toJson(p), loaded));
+        QCOMPARE(loaded.fixtures().size(), size_t(2));
+        QVERIFY(loaded.fixtures()[0].kind == FixtureKind::BaseCabinet);
+        QCOMPARE(loaded.fixtures()[0].facing, cab.facing);
+
+        p.addRoom(p.makeRoom({{0, 0}, {20 * f, 0}, {20 * f, 12 * f}, {0, 12 * f}}));
+        const Selection sel = gather(p, {p.rooms().front().id});
+        QCOMPARE(sel.fixtures.size(), size_t(2));
+        transformInPlace(p, sel, mirrorTopBottom(6 * f), true);
+        QVERIFY(std::abs(p.fixture(cab.id)->facing.y - 1) < 1e-9);  // now on the south wall, facing north
+
+        const Mesh m = buildMesh(p);
+        QVERIFY(std::any_of(m.triangles.begin(), m.triangles.end(), [](const Triangle &t) { return t.surface == Surface::Counter; }));
+        const auto list = materialsList(p);
+        QVERIFY(std::any_of(list.begin(), list.end(), [](const MaterialLine &l) { return l.item == "Base cabinet, 24\" wide"; }));
     }
 
     void rejectsForeignFiles()

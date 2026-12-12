@@ -78,6 +78,19 @@ QJsonObject toJson(const Project &p)
                                   {"shape", int(s.shape)},
                                   {"layer", idStr(s.layer)}});
 
+    QJsonArray fixtures;
+    for (const Fixture &f : p.fixtures())
+        fixtures.append(QJsonObject{{"id", idStr(f.id)},
+                                    {"level", idStr(f.level)},
+                                    {"kind", int(f.kind)},
+                                    {"position", pointToJson(f.position)},
+                                    {"facing", pointToJson(f.facing)},
+                                    {"width", f.width},
+                                    {"depth", f.depth},
+                                    {"height", f.height},
+                                    {"elevation", f.elevation},
+                                    {"layer", idStr(f.layer)}});
+
     QJsonArray levels;
     for (const Level &l : p.levels())
         levels.append(QJsonObject{{"id", idStr(l.id)}, {"name", l.name}, {"elevation", l.elevation}, {"height", l.height}});
@@ -93,6 +106,7 @@ QJsonObject toJson(const Project &p)
         {"rooms", rooms},
         {"levels", levels},
         {"stairs", stairs},
+        {"fixtures", fixtures},
         {"activeLevel", idStr(p.activeLevel())},
         {"roof", QJsonObject{{"enabled", p.roof.enabled},
                              {"style", p.roof.style == RoofStyle::Gable ? "gable" : "hip"},
@@ -195,6 +209,23 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         stairs.push_back(s);
     }
 
+    std::vector<Fixture> fixtures;
+    for (const QJsonValue &v : json.value("fixtures").toArray()) {
+        const QJsonObject o = v.toObject();
+        Fixture f;
+        f.id = track(idFrom(o["id"]));
+        f.level = idFrom(o["level"]);
+        f.kind = FixtureKind(std::clamp(o["kind"].toInt(0), 0, int(FixtureKind::WaterHeater)));
+        f.position = pointFromJson(o["position"]);
+        f.facing = pointFromJson(o["facing"]);
+        f.width = o["width"].toDouble();
+        f.depth = o["depth"].toDouble();
+        f.height = o["height"].toDouble();
+        f.elevation = o["elevation"].toDouble();
+        f.layer = idFrom(o["layer"]);
+        fixtures.push_back(f);
+    }
+
     const QJsonObject roof = json.value("roof").toObject();
     project.roof = RoofSettings{};
     project.roof.enabled = roof.value("enabled").toBool(false);
@@ -203,7 +234,8 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
     project.roof.overhang = std::clamp(roof.value("overhang").toDouble(units::inches(12)), 0.0, units::feet(4));
 
     project.setContents(std::move(layers), std::move(walls), std::move(openings), std::move(rooms), maxId + 1,
-                        std::move(levels), idFrom(json.value("activeLevel")), std::move(stairs));
+                        std::move(levels), idFrom(json.value("activeLevel")), std::move(stairs),
+                        std::move(fixtures));
     return true;
 }
 

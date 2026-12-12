@@ -1,5 +1,6 @@
 #include "materials.h"
 
+#include "fixtures.h"
 #include "roof.h"
 #include "stairs.h"
 
@@ -195,6 +196,24 @@ std::vector<MaterialLine> materialsList(const Project &p)
     }
     for (const auto &[name, n] : openingCounts)
         add(QStringLiteral("Doors and windows"), name, n, QStringLiteral("pcs"));
+
+    // ---- Cabinets, appliances and fixtures, grouped by kind and width
+    std::map<std::pair<int, QString>, int> fixtureCounts;
+    for (const Fixture &f : p.fixtures()) {
+        const FixtureSpec &spec = fixtureSpec(f.kind);
+        const QString name = f.kind == FixtureKind::Toilet ? spec.name
+                                                             : QStringLiteral("%1, %2 wide").arg(spec.name, bareInches(f.width));
+        ++fixtureCounts[{int(f.kind), name}];
+    }
+    for (const auto &[key, n] : fixtureCounts)
+        add(QStringLiteral("Cabinets and fixtures"), key.second, n, QStringLiteral("pcs"));
+    double counterLf = 0;
+    for (const Fixture &f : p.fixtures())
+        if (f.kind == FixtureKind::BaseCabinet || f.kind == FixtureKind::SinkBase || f.kind == FixtureKind::Dishwasher ||
+            f.kind == FixtureKind::Island)
+            counterLf += ft(f.width);
+    add(QStringLiteral("Cabinets and fixtures"), QStringLiteral("Countertop"), std::round(counterLf * 10) / 10,
+        QStringLiteral("lin ft"), QStringLiteral("Over base cabinets, the dishwasher and the island"));
 
     // ---- Stairs
     const QString stairCat = QStringLiteral("Stairs");
