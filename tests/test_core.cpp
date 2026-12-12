@@ -1,3 +1,5 @@
+#include <QJsonDocument>
+#include "catalog.h"
 #include "annotations.h"
 #include "costs.h"
 #include "decks.h"
@@ -1484,6 +1486,54 @@ private slots:
         QCOMPARE(loaded.rooms().front().floorColor, 0x123456u);
         QCOMPARE(loaded.exterior.partColors.at(QStringLiteral("cabinet")), 0x224466u);
         QCOMPARE(loaded.exterior.sidingProduct, p.exterior.sidingProduct);
+    }
+
+    void productCatalog()
+    {
+        QVERIFY(catalogProducts(ProductPart::Siding).size() >= 15);
+        const CatalogProduct *hardie = catalogProduct(QStringLiteral("hardie-plank-select-cedarmill-8"));
+        QVERIFY(hardie && hardie->brand == QLatin1String("James Hardie"));
+        QVERIFY(!productColorName(hardie, 0xf1f0ea).isEmpty());  // Arctic White
+        Project p;
+        const double f = units::feet(1);
+        addLoop(p, {{0, 0}, {40 * f, 0}, {40 * f, 30 * f}, {0, 30 * f}});
+        p.roof.enabled = true;
+        p.exterior.siding = SidingKind::FiberCementLap;
+        p.exterior.sidingProduct = QStringLiteral("lp-smartside-38-lap-8");
+        p.exterior.sidingColor = 0x4c6478;  // Rapids Blue
+        p.exterior.roofProduct = QStringLiteral("gaf-timberline-hdz");
+        QCOMPARE(sidingPattern(p.exterior).courses, units::inches(6.875));
+        double lp = 0, generic = 0, roof = 0;
+        QString note;
+        for (const MaterialLine &l : materialsList(p)) {
+            if (l.item.startsWith(QStringLiteral("LP SmartSide"))) {
+                lp = l.quantity;
+                note = l.note;
+            }
+            if (l.item.startsWith(QStringLiteral("Fiber cement lap siding")))
+                generic = l.quantity;
+            if (l.item.startsWith(QStringLiteral("GAF Timberline")))
+                roof = l.quantity;
+        }
+        QVERIFY(lp > 0);
+        QCOMPARE(generic, 0.0);
+        QVERIFY(note.contains(QStringLiteral("Rapids Blue")));
+        QVERIFY(roof > 0);
+        MaterialLine priced;
+        priced.item = QStringLiteral("LP SmartSide 38 Series lap siding, Cedar texture, 8\" x 16'");
+        QCOMPARE(typicalUnitPrice(priced), 28.0);
+        // A product for another kind is ignored.
+        p.exterior.siding = SidingKind::Brick;
+        QVERIFY(sidingProduct(p.exterior) == nullptr);
+        // Catalogs can be added from JSON.
+        const QJsonArray extra = QJsonDocument::fromJson(
+            "[{\"id\":\"acme-lap\",\"brand\":\"Acme\",\"line\":\"Lap\",\"name\":\"8 in\",\"part\":\"siding\","
+            "\"kind\":\"vinyl-lap\",\"exposureIn\":4,\"coverageSqFt\":8,\"price\":12,"
+            "\"colors\":[{\"name\":\"Harbor Gray\",\"hex\":\"#6f7477\"}]}]").array();
+        QCOMPARE(addCatalogProducts(extra), 1);
+        const CatalogProduct *acme = catalogProduct(QStringLiteral("acme-lap"));
+        QVERIFY(acme && acme->siding == SidingKind::VinylLap && acme->colors.size() == 1);
+        QCOMPARE(acme->colors.front().rgb, 0x6f7477u);
     }
 
     void outdoorFlatwork()

@@ -1,4 +1,5 @@
 #include "elevation.h"
+#include "catalog.h"
 
 #include "finishes.h"
 
@@ -178,8 +179,8 @@ Elevation renderElevation(const Project &project, Facing facing, double pxPerMm)
     }
 
     // Siding courses, battens, brick and roofing drawn as fine lines, as on a drafted elevation.
-    const FinishPattern sidingP = sidingPattern(project.exterior.siding);
-    const FinishPattern roofP = roofingPattern(project.exterior.roofing);
+    const FinishPattern sidingP = sidingPattern(project.exterior);
+    const FinishPattern roofP = roofingPattern(project.exterior);
     auto fit = [pxPerMm](double spacing, double minPx) {
         if (spacing <= 0)
             return 0.0;

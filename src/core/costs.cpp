@@ -1,4 +1,5 @@
 #include "costs.h"
+#include "catalog.h"
 
 #include "foundation.h"
 #include "mep.h"
@@ -212,6 +213,8 @@ double typicalUnitPrice(const MaterialLine &l)
         const auto m = tons.match(item);
         return m.hasMatch() ? 2300.0 * m.captured(1).toDouble() : 0.0;
     }
+    if (const CatalogProduct *product = catalogProductNamed(item); product && product->price > 0)
+        return product->price;
     for (const Price &p : kPriceBook)
         if (item.startsWith(QLatin1String(p.startsWith)))
             return p.price;

@@ -4,6 +4,7 @@
 #include "document.h"
 #include "walk.h"
 #include "finishes.h"
+#include "catalog.h"
 
 #include <QKeyEvent>
 #include <QOpenGLFramebufferObject>
@@ -44,14 +45,14 @@ TexParams texFor(const Triangle &t, const ExteriorFinish &ext)
     case Surface::Siding:
         switch (ext.siding) {
         case SidingKind::Stucco: return {TexStucco, 0, 0, 0};
-        case SidingKind::Brick: return pattern(TexBrick, sidingPattern(ext.siding));
-        case SidingKind::CedarShingle: return pattern(TexShingles, sidingPattern(ext.siding));
-        default: return pattern(TexGrooves, sidingPattern(ext.siding));
+        case SidingKind::Brick: return pattern(TexBrick, sidingPattern(ext));
+        case SidingKind::CedarShingle: return pattern(TexShingles, sidingPattern(ext));
+        default: return pattern(TexGrooves, sidingPattern(ext));
         }
     case Surface::Roof:
         if (ext.roofing == RoofingKind::StandingSeamMetal)
-            return pattern(TexSeams, roofingPattern(ext.roofing));
-        return pattern(TexShingles, roofingPattern(ext.roofing));
+            return pattern(TexSeams, roofingPattern(ext));
+        return pattern(TexShingles, roofingPattern(ext));
     case Surface::Floor:
         switch (FloorFinish(t.finish)) {
         case FloorFinish::VinylPlank:

@@ -1,4 +1,5 @@
 #include "materials.h"
+#include "catalog.h"
 
 #include <set>
 #include "remodel.h"
@@ -463,7 +464,18 @@ std::vector<MaterialLine> materialsList(const Project &p)
         }
         const double wall = sqft(t.wallArea);
         const QString colour = QStringLiteral("%1 sq ft of outside wall").arg(formatQuantity(std::round(wall)));
-        if (wall > 0) {
+        const CatalogProduct *product = sidingProduct(p.exterior);
+        if (wall > 0 && product && product->coverage > 0) {
+            // The chosen product, counted by its own coverage, then the usual extras for its kind below.
+            QString colourNote = productColorName(product, p.exterior.sidingColor);
+            colourNote = colourNote.isEmpty() ? QString() : colourNote + QStringLiteral(". ");
+            add(cat, product->displayName(), up(wall * kWaste / product->coverage), product->unit,
+                colourNote + colour + QStringLiteral(", ") + product->note);
+            if (product->siding == SidingKind::BoardAndBatten && product->boardSpacing >= units::inches(12))
+                add(cat, QStringLiteral("Battens, 1x3 or 5/4 x 2 1/2, 12'"),
+                    up(wall * kWaste / (ft(product->boardSpacing) * 12)), QStringLiteral("pcs"), QStringLiteral("One at each panel groove line"));
+            add(cat, QStringLiteral("Siding nails, 2 1/4\" stainless or as the maker calls for, 5 lb"), up(wall / 500), QStringLiteral("boxes"));
+        } else if (wall > 0) {
             switch (p.exterior.siding) {
             case SidingKind::FiberCementLap:
                 add(cat, QStringLiteral("Fiber cement lap siding, 8 1/4\" x 12' planks"), up(wall * kWaste / 7.0), QStringLiteral("pcs"),
@@ -616,10 +628,18 @@ std::vector<MaterialLine> materialsList(const Project &p)
         add(cat, QStringLiteral("7/16\" OSB roof sheathing, 4x8"), up(roofArea * kWaste / kSheet), QStringLiteral("sheets"),
             QStringLiteral("%1 sq ft of roof at %2 in 12").arg(formatQuantity(std::round(roofArea))).arg(p.roof.pitch));
         const QString sq = formatQuantity(std::round(squares * 10) / 10);
+        const CatalogProduct *roofing = roofProduct(p.exterior);
         switch (p.exterior.roofing) {
         case RoofingKind::AsphaltShingle:
-            add(cat, QStringLiteral("Architectural shingles, bundles"), up(squares * 3), QStringLiteral("bundles"),
-                QStringLiteral("%1 squares with 10% extra, 3 bundles a square").arg(sq));
+            if (roofing) {
+                const QString colourName = productColorName(roofing, p.exterior.roofColor);
+                add(cat, roofing->displayName(), up(squares * 3), roofing->unit,
+                    (colourName.isEmpty() ? QString() : colourName + QStringLiteral(". ")) +
+                        QStringLiteral("%1 squares with 10% extra, 3 bundles a square").arg(sq));
+            } else {
+                add(cat, QStringLiteral("Architectural shingles, bundles"), up(squares * 3), QStringLiteral("bundles"),
+                    QStringLiteral("%1 squares with 10% extra, 3 bundles a square").arg(sq));
+            }
             add(cat, QStringLiteral("Starter strip shingles"), up(eaves * kWaste), QStringLiteral("lin ft"));
             break;
         case RoofingKind::StandingSeamMetal:

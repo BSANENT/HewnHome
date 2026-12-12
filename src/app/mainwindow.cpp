@@ -1,5 +1,6 @@
 #include "mainwindow.h"
 #include "decks.h"
+#include "catalog.h"
 #include "finishesdialog.h"
 
 #include "autosave.h"
@@ -51,6 +52,11 @@
 #include <QLocale>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QDir>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QStandardPaths>
 #include <QVBoxLayout>
 #include <QSplitter>
@@ -66,9 +72,28 @@
 
 using namespace hewn;
 
+// Product catalogs the user added, loaded at start.
+static QString catalogFolder()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/catalogs");
+}
+
+static void loadSavedCatalogs()
+{
+    const QDir dir(catalogFolder());
+    for (const QString &name : dir.entryList({QStringLiteral("*.json")}, QDir::Files)) {
+        QFile f(dir.filePath(name));
+        if (!f.open(QIODevice::ReadOnly))
+            continue;
+        const QJsonDocument json = QJsonDocument::fromJson(f.readAll());
+        addCatalogProducts(json.isArray() ? json.array() : json.object().value("products").toArray());
+    }
+}
+
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 {
     setDarkPlan(QSettings().value(QStringLiteral("darkPlan"), true).toBool());
+    loadSavedCatalogs();
     m_doc = new Document(this);
     m_autosave = new Autosave(m_doc, this);
     m_scene = new PlanScene(this);
@@ -154,6 +179,29 @@ void MainWindow::createActions()
         }
         statusBar()->showMessage(tr("Saved %1. AutoCAD opens it and can save it as DWG.").arg(QFileInfo(path).fileName()), 10000);
     })->setToolTip(tr("Floor plans for AutoCAD, DraftSight, LibreCAD and other CAD programs, on standard layers"));
+    file->addSeparator();
+    file->addAction(tr("Add product &catalog…"), this, [this] {
+        const QString path = QFileDialog::getOpenFileName(this, tr("Add product catalog"),
+                                                          QStandardPaths::writableLocation(QStandardPaths::DownloadLocation),
+                                                          tr("Product catalog (*.json)"));
+        if (path.isEmpty())
+            return;
+        QFile f(path);
+        const QJsonDocument json = f.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(f.readAll()) : QJsonDocument();
+        const QJsonArray products = json.isArray() ? json.array() : json.object().value("products").toArray();
+        QString error;
+        const int added = addCatalogProducts(products, &error);
+        if (added == 0) {
+            QMessageBox::warning(this, tr("Add product catalog"),
+                                 tr("No products were found in that file. %1").arg(error));
+            return;
+        }
+        // Keep a copy so it loads every time.
+        QDir().mkpath(catalogFolder());
+        QFile::remove(catalogFolder() + QLatin1Char('/') + QFileInfo(path).fileName());
+        QFile::copy(path, catalogFolder() + QLatin1Char('/') + QFileInfo(path).fileName());
+        statusBar()->showMessage(tr("Added %n product(s). Pick them in Finishes…", nullptr, added), 8000);
+    })->setToolTip(tr("Load siding and roofing products from a JSON catalog file: names, sizes, coverage, prices and colours"));
     file->addSeparator();
     file->addAction(tr("&Quit"), QKeySequence::Quit, qApp, &QApplication::closeAllWindows);
 

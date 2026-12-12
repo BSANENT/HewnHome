@@ -1,4 +1,5 @@
 #include "section.h"
+#include "catalog.h"
 
 #include "finishes.h"
 #include "foundation.h"
@@ -310,7 +311,7 @@ SectionDrawing buildingSection(const Project &p, const SectionCut &cut)
     if (!segs.empty()) {
         const Seg &s = segs.front();
         const Vec2 at{s.t0 + (s.t1 - s.t0) * 0.6, s.z0 + (s.z1 - s.z0) * 0.6 + rt / 2};
-        b.callout(at, roofingName(p.exterior.roofing) + QStringLiteral(" on underlayment and 7/16\" OSB"));
+        b.callout(at, roofingDisplayName(p.exterior) + QStringLiteral(" on underlayment and 7/16\" OSB"));
         const Vec2 tr{s.t0 + (s.t1 - s.t0) * 0.75, s.z0 + (s.z1 - s.z0) * 0.75 - sv - chord / 2};
         b.callout(tr, p.roof.framing == RoofFraming::Rafters ? QStringLiteral("Rafters at 16\" o.c.")
                                                              : QStringLiteral("Roof trusses at 24\" o.c."));
@@ -511,7 +512,7 @@ SectionDrawing wallSectionDetail(const Project &p)
             b.line({m + in(0.5), y - in(1.5)}, {m + in(1.5), y});
             b.line({m + in(1.5), y}, {x1, y});
         }
-    b.callout({(s0 + s1) / 2, keep - in(6)}, sidingName(p.exterior.siding), true);
+    b.callout({(s0 + s1) / 2, keep - in(6)}, sidingDisplayName(p.exterior), true);
     b.callout({sh / 2, keep - in(14)}, QStringLiteral("7/16\" OSB sheathing, house wrap"), true);
     b.callout({xs0 + D / 2, keep - in(10)}, QStringLiteral("%1 studs at 16\" o.c., %2 batts").arg(size, six ? QStringLiteral("R-21") : QStringLiteral("R-13")));
     b.callout({xs1 + dw / 2, keep - in(22)}, QStringLiteral("1/2\" drywall"));
@@ -538,7 +539,7 @@ SectionDrawing wallSectionDetail(const Project &p)
         }
         b.poly(SectionPart::Insulation, ins);
     }
-    b.callout({xe + in(8), zb(xe + in(8)) + cd + sv + rt / 2}, roofingName(p.exterior.roofing) + QStringLiteral(" on synthetic underlayment"), true);
+    b.callout({xe + in(8), zb(xe + in(8)) + cd + sv + rt / 2}, roofingDisplayName(p.exterior) + QStringLiteral(" on synthetic underlayment"), true);
     b.callout({xe - in(0.4), (fasciaTop + fasciaBottom) / 2}, QStringLiteral("1x6 fascia with drip edge"), true);
     b.callout({(xe + s0) / 2, soffit}, QStringLiteral("Vented soffit"), true);
     b.callout({W - in(8), zb(W - in(8)) + cd + sv / 2}, QStringLiteral("7/16\" OSB roof sheathing, %1 in 12 pitch").arg(p.roof.pitch));

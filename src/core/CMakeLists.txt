@@ -14,6 +14,7 @@ add_library(hewn_core STATIC
   annotations.h annotations.cpp
   decks.h decks.cpp
   finishes.h finishes.cpp
+  catalog.h catalog.cpp
   templates.h templates.cpp
   costs.h costs.cpp
   foundation.h foundation.cpp

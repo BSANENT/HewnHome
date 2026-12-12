@@ -1,4 +1,5 @@
 #include "finishes.h"
+#include "catalog.h"
 
 #include "roof.h"
 
@@ -10,7 +11,7 @@ namespace hewn {
 QString sidingName(SidingKind k)
 {
     switch (k) {
-    case SidingKind::FiberCementLap: return QStringLiteral("Fiber cement lap siding");
+    case SidingKind::FiberCementLap: return QStringLiteral("Lap siding, fiber cement or engineered wood");
     case SidingKind::VinylLap: return QStringLiteral("Vinyl lap siding");
     case SidingKind::BoardAndBatten: return QStringLiteral("Board and batten");
     case SidingKind::CedarShingle: return QStringLiteral("Cedar shingles");
@@ -108,9 +109,14 @@ QString colourName(const std::vector<ColorChoice> &choices, unsigned rgb)
 QString exteriorFinishSummary(const ExteriorFinish &f)
 {
     const QString trim = f.trimColor ? colourName(trimColors(), f.trimColor) : QStringLiteral("to match siding");
+    const CatalogProduct *sp = sidingProduct(f), *rp = roofProduct(f);
+    const QString sidingColour = sp && !productColorName(sp, f.sidingColor).isEmpty() ? productColorName(sp, f.sidingColor)
+                                                                                      : colourName(sidingColors(), f.sidingColor);
+    const QString roofColour = rp && !productColorName(rp, f.roofColor).isEmpty() ? productColorName(rp, f.roofColor)
+                                                                                  : colourName(roofColors(), f.roofColor);
     return QStringLiteral("Siding: %1, %2  \u00b7  Roofing: %3, %4  \u00b7  Trim: %5")
-        .arg(sidingName(f.siding).toLower(), colourName(sidingColors(), f.sidingColor), roofingName(f.roofing).toLower(),
-             colourName(roofColors(), f.roofColor), trim);
+        .arg(sp ? sp->displayName() : sidingName(f.siding).toLower(), sidingColour,
+             rp ? rp->displayName() : roofingName(f.roofing).toLower(), roofColour, trim);
 }
 
 QString floorFinishName(FloorFinish f)
