@@ -236,17 +236,6 @@ double paintElevation(QPainter &painter, QPointF origin, double unitsPerMm, cons
     return (x1 - target.left()) + fontPoints * 0.4 + widest;
 }
 
-namespace {
-struct Scale {
-    double paperInchesPerFoot;
-    const char *label;
-};
-constexpr Scale kScales[] = {
-    {0.25, "1/4\" = 1'-0\""}, {3.0 / 16.0, "3/16\" = 1'-0\""}, {0.125, "1/8\" = 1'-0\""}, {3.0 / 32.0, "3/32\" = 1'-0\""},
-    {1.0 / 16.0, "1/16\" = 1'-0\""},
-};
-} // namespace
-
 bool paintElevationsSheet(QPainter &painter, const QRectF &printable, const Project &project, const QString &title,
                           const QString &sheet)
 {
@@ -264,15 +253,14 @@ bool paintElevationsSheet(QPainter &painter, const QRectF &printable, const Proj
     const QSizeF cell(area.width() / 2, area.height() / 2);
     const double captionH = 24, markerRoom = 150, ground = units::feet(3);
 
-    const Scale *chosen = &kScales[std::size(kScales) - 1];
-    for (const Scale &s : kScales) {
-        const double k = s.paperInchesPerFoot * 72.0 / units::kMmPerFoot;
-        if ((maxW + 2 * ground) * k + markerRoom <= cell.width() - 12 && maxH * k + captionH + 16 <= cell.height()) {
+    const auto scales = drawingScales(project.unitSystem);
+    const DrawingScale *chosen = &scales.back();
+    for (const DrawingScale &s : scales)
+        if ((maxW + 2 * ground) * s.ptPerMm + markerRoom <= cell.width() - 12 && maxH * s.ptPerMm + captionH + 16 <= cell.height()) {
             chosen = &s;
             break;
         }
-    }
-    const double k = chosen->paperInchesPerFoot * 72.0 / units::kMmPerFoot;
+    const double k = chosen->ptPerMm;
     const double pxPerMm = k * 200.0 / 72.0;  // images at about 200 dpi on paper
 
     painter.save();
@@ -293,7 +281,7 @@ bool paintElevationsSheet(QPainter &painter, const QRectF &printable, const Proj
     }
     painter.restore();
     paintTitleBlock(painter, printable, {QObject::tr("Project"), QObject::tr("Sheet"), QObject::tr("Scale"), QObject::tr("Date")},
-                    {title, QStringLiteral("%1  %2").arg(sheet, QObject::tr("Elevations")), QString::fromLatin1(chosen->label),
+                    {title, QStringLiteral("%1  %2").arg(sheet, QObject::tr("Elevations")), chosen->label,
                      QDate::currentDate().toString(Qt::ISODate)});
     return true;
 }
@@ -307,7 +295,7 @@ bool exportElevationsPdf(const Project &project, const QString &title, const QSt
     }
     QPdfWriter pdf(path);
     pdf.setResolution(72);
-    pdf.setPageLayout(QPageLayout(QPageSize(QPageSize::Tabloid), QPageLayout::Landscape, QMarginsF(36, 36, 36, 36)));
+    pdf.setPageLayout(QPageLayout(sheetSize(project.unitSystem), QPageLayout::Landscape, QMarginsF(36, 36, 36, 36)));
     pdf.setTitle(title);
     pdf.setCreator(QStringLiteral("HewnHome"));
     QPainter painter;

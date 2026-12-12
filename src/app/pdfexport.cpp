@@ -17,17 +17,6 @@
 
 namespace {
 
-struct Scale {
-    double paperInchesPerFoot;
-    const char *label;
-};
-
-// Common architectural scales, largest first.
-constexpr Scale kScales[] = {
-    {0.5, "1/2\" = 1'-0\""}, {0.25, "1/4\" = 1'-0\""}, {3.0 / 16.0, "3/16\" = 1'-0\""},
-    {0.125, "1/8\" = 1'-0\""}, {1.0 / 16.0, "1/16\" = 1'-0\""},
-};
-
 QRectF modelBounds(PlanScene *scene)
 {
     QRectF bounds;
@@ -66,6 +55,29 @@ double paintTitleBlock(QPainter &painter, const QRectF &printable, const QString
     return kTitleBlockHeight;
 }
 
+std::vector<DrawingScale> drawingScales(hewn::units::System system)
+{
+    if (system == hewn::units::System::Metric) {
+        std::vector<DrawingScale> out;
+        for (int ratio : {20, 50, 100, 200, 500})
+            out.push_back({72.0 / 25.4 / ratio, QStringLiteral("1:%1").arg(ratio)});
+        return out;
+    }
+    std::vector<DrawingScale> out;
+    const std::pair<double, const char *> imperial[] = {
+        {0.5, "1/2\" = 1'-0\""}, {0.25, "1/4\" = 1'-0\""}, {3.0 / 16.0, "3/16\" = 1'-0\""},
+        {0.125, "1/8\" = 1'-0\""}, {3.0 / 32.0, "3/32\" = 1'-0\""}, {1.0 / 16.0, "1/16\" = 1'-0\""},
+    };
+    for (const auto &[inchesPerFoot, label] : imperial)
+        out.push_back({inchesPerFoot * 72.0 / hewn::units::kMmPerFoot, QString::fromLatin1(label)});
+    return out;
+}
+
+QPageSize sheetSize(hewn::units::System system)
+{
+    return QPageSize(system == hewn::units::System::Metric ? QPageSize::A3 : QPageSize::Tabloid);
+}
+
 bool paintPlanSheet(QPainter &painter, const QRectF &printable, PlanScene *scene, const hewn::Project &project,
                     const QString &title, const QString &sheet)
 {
@@ -77,15 +89,14 @@ bool paintPlanSheet(QPainter &painter, const QRectF &printable, PlanScene *scene
                                           hewn::units::feet(4));
     const QRectF drawingArea = printable.adjusted(0, 0, 0, -kTitleBlockHeight - 12);
 
-    const Scale *chosen = &kScales[std::size(kScales) - 1];
-    for (const Scale &s : kScales) {
-        const double ptPerMm = s.paperInchesPerFoot * 72.0 / hewn::units::kMmPerFoot;
-        if (source.width() * ptPerMm <= drawingArea.width() && source.height() * ptPerMm <= drawingArea.height()) {
+    const auto scales = drawingScales(project.unitSystem);
+    const DrawingScale *chosen = &scales.back();
+    for (const DrawingScale &s : scales)
+        if (source.width() * s.ptPerMm <= drawingArea.width() && source.height() * s.ptPerMm <= drawingArea.height()) {
             chosen = &s;
             break;
         }
-    }
-    const double ptPerMm = chosen->paperInchesPerFoot * 72.0 / hewn::units::kMmPerFoot;
+    const double ptPerMm = chosen->ptPerMm;
     QRectF target(QPointF(0, 0), source.size() * ptPerMm);
     target.moveCenter(drawingArea.center());
 
@@ -117,16 +128,17 @@ bool paintPlanSheet(QPainter &painter, const QRectF &printable, PlanScene *scene
                     {title,
                      QStringLiteral("%1  %2").arg(sheet, level && project.levels().size() > 1 ? level->name + QObject::tr(" plan")
                                                                                                  : QObject::tr("Floor plan")),
-                     QString::fromLatin1(chosen->label),
+                     chosen->label,
                      QStringLiteral("%1  ·  %2").arg(area, QDate::currentDate().toString(Qt::ISODate))});
     return true;
 }
 
 namespace {
-bool beginSheetPdf(QPdfWriter &pdf, QPainter &painter, const QString &title, const QString &path, QString *error)
+bool beginSheetPdf(QPdfWriter &pdf, QPainter &painter, const QString &title, const QString &path, QString *error,
+                   hewn::units::System system)
 {
     pdf.setResolution(72);  // 1 unit = 1 point; keeps on-screen label sizes sensible on paper
-    pdf.setPageLayout(QPageLayout(QPageSize(QPageSize::Tabloid), QPageLayout::Landscape, QMarginsF(36, 36, 36, 36)));
+    pdf.setPageLayout(QPageLayout(sheetSize(system), QPageLayout::Landscape, QMarginsF(36, 36, 36, 36)));
     pdf.setTitle(title);
     pdf.setCreator(QStringLiteral("HewnHome"));
     if (!painter.begin(&pdf)) {
@@ -153,7 +165,7 @@ bool exportPlanPdf(PlanScene *scene, const hewn::Project &project, const QString
     }
     QPdfWriter pdf(path);
     QPainter painter;
-    if (!beginSheetPdf(pdf, painter, title, path, error))
+    if (!beginSheetPdf(pdf, painter, title, path, error, project.unitSystem))
         return false;
     paintPlanSheet(painter, printableOf(pdf), scene, project, title, QStringLiteral("A-1"));
     painter.end();
@@ -169,7 +181,7 @@ bool exportPlanSet(PlanScene *scene, hewn::Project &project, const QString &titl
     }
     QPdfWriter pdf(path);
     QPainter painter;
-    if (!beginSheetPdf(pdf, painter, title, path, error))
+    if (!beginSheetPdf(pdf, painter, title, path, error, project.unitSystem))
         return false;
     const QRectF printable = printableOf(pdf);
     const hewn::Id active = project.activeLevel();

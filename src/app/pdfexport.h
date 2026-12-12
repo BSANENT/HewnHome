@@ -1,11 +1,26 @@
 #pragma once
+#include <QPageSize>
 #include <QString>
 #include <QStringList>
+#include <vector>
+
+#include "units.h"
 
 class PlanScene;
 class QPainter;
 class QRectF;
 namespace hewn { class Project; }
+
+// A drawing scale: points on paper per model millimetre, and its label.
+struct DrawingScale {
+    double ptPerMm;
+    QString label;
+};
+// Standard scales, largest first: architectural (1/4" = 1'-0") for imperial
+// plans, ratio (1:50) for metric ones.
+std::vector<DrawingScale> drawingScales(hewn::units::System system);
+// 11x17 for imperial plans, A3 for metric.
+QPageSize sheetSize(hewn::units::System system);
 
 // Writes the plan as a one-sheet PDF on 11x17 paper at a standard
 // architectural scale (the largest one that fits), with a title block.

@@ -26,6 +26,8 @@
 #include <QDockWidget>
 #include <QInputDialog>
 #include <QLineEdit>
+#include <QSettings>
+#include <numbers>
 #include <QSignalBlocker>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -78,6 +80,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     createFixturePanel();
     createFloorControls();
     createStepBar();
+    setMetric(QSettings().value(QStringLiteral("metric"), false).toBool(), false);
     refresh();
     m_view->setTool(Tool::Room);
     resize(1280, 820);
@@ -208,7 +211,7 @@ void MainWindow::createActions()
     QAction *snapAction = bar->addAction(tr("Snap"));
     snapAction->setCheckable(true);
     snapAction->setChecked(true);
-    snapAction->setToolTip(tr("Snap to the 6\" grid, wall ends and 15° angles"));
+    snapAction->setToolTip(tr("Snap to the grid, wall ends and 15° angles"));
     connect(snapAction, &QAction::toggled, m_view, &PlanView::setSnappingEnabled);
 
     // ---- View
@@ -218,6 +221,10 @@ void MainWindow::createActions()
     QAction *fit = view->addAction(tr("&Fit plan to window"), this, [this] { m_view->zoomToFit(); });
     fit->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_0));
     view->addSeparator();
+    m_metric = view->addAction(tr("&Metric units (metres)"));
+    m_metric->setCheckable(true);
+    m_metric->setToolTip(tr("Show and type lengths in metres and millimetres, with metric drawing scales"));
+    connect(m_metric, &QAction::triggered, this, [this](bool on) { setMetric(on, true); });
     QAction *elevations = view->addAction(tr("&Elevations…"), this, [this] {
         ElevationsDialog dialog(m_doc->project(), displayName(), this);
         dialog.exec();
@@ -244,7 +251,8 @@ void MainWindow::createFixturePanel()
         }
         auto *item = new QListWidgetItem(QStringLiteral("   %1").arg(s.name), m_fixtureList);
         item->setData(Qt::UserRole, int(s.kind));
-        item->setToolTip(QStringLiteral("%1 x %2").arg(units::formatLength(s.width), units::formatLength(s.depth)));
+        item->setToolTip(QStringLiteral("%1 x %2").arg(units::formatLength(s.width, m_doc->project().unitSystem),
+                                                        units::formatLength(s.depth, m_doc->project().unitSystem)));
     }
     m_fixtureList->setMaximumWidth(190);
     m_fixtureDock->setWidget(m_fixtureList);
@@ -319,11 +327,11 @@ void MainWindow::editRoof()
 
     auto *pitch = new QComboBox(&dialog);
     for (int rise = 3; rise <= 12; ++rise)
-        pitch->addItem(rise == 4 ? tr("%1 in 12 (low)").arg(rise)
-                       : rise == 6 ? tr("%1 in 12 (typical)").arg(rise)
-                       : rise == 12 ? tr("%1 in 12 (steep)").arg(rise)
-                                    : tr("%1 in 12").arg(rise),
+    {
+        const QString degrees = QStringLiteral(" (%1°)").arg(std::atan(rise / 12.0) * 180 / std::numbers::pi, 0, 'f', 1);
+        pitch->addItem((rise == 4 ? tr("%1 in 12, low") : rise == 6 ? tr("%1 in 12, typical") : rise == 12 ? tr("%1 in 12, steep") : tr("%1 in 12")).arg(rise) + degrees,
                        rise);
+    }
     pitch->setCurrentIndex(std::clamp(int(std::lround(p.roof.pitch)) - 3, 0, 9));
     pitch->setToolTip(tr("How many inches the roof rises for every 12 inches it runs"));
     form->addRow(tr("Slope"), pitch);
@@ -471,6 +479,8 @@ void MainWindow::refresh()
     m_floors->setCurrentIndex(m_floors->findData(QVariant::fromValue<qulonglong>(p.activeLevel())));
     if (m_steps)
         m_steps->refresh(p, m_planSetSaved);
+    if (m_metric)
+        m_metric->setChecked(p.unitSystem == units::System::Metric);
     updateTitle();
 }
 
@@ -555,8 +565,27 @@ bool MainWindow::confirmDiscard()
 
 void MainWindow::newPlan()
 {
-    if (confirmDiscard())
-        m_doc->newProject();
+    if (!confirmDiscard())
+        return;
+    m_doc->newProject();
+    setMetric(QSettings().value(QStringLiteral("metric"), false).toBool(), false);  // new plans use your last choice
+}
+
+void MainWindow::setMetric(bool on, bool undoable)
+{
+    const auto system = on ? units::System::Metric : units::System::Imperial;
+    QSettings().setValue(QStringLiteral("metric"), on);
+    if (m_doc->project().unitSystem == system)
+        return;
+    Project before = m_doc->project();
+    Project &p = m_doc->project();
+    p.unitSystem = system;
+    // A round grid in the new units: 100 mm or 6".
+    p.defaults.gridSpacing = on ? 100.0 : units::inches(6);
+    m_doc->notifyChanged();
+    if (undoable)
+        m_doc->undoStack()->push(new SnapshotCommand(m_doc, on ? tr("Switch to metric") : tr("Switch to feet and inches"),
+                                                     std::move(before), m_doc->project()));
 }
 
 void MainWindow::open()

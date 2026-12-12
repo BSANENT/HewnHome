@@ -54,6 +54,8 @@ private:
     QSplitter *m_split;
     QListWidget *m_layers = nullptr;
     QDockWidget *m_fixtureDock = nullptr;
+    QAction *m_metric = nullptr;
+    void setMetric(bool on, bool undoable);
     class StepBar *m_steps = nullptr;
     QAction *m_addFloorAbove = nullptr;
     bool m_planSetSaved = false;

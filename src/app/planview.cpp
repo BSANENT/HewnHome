@@ -130,8 +130,9 @@ void PlanView::drawBackground(QPainter *painter, const QRectF &rect)
 {
     painter->fillRect(rect, theme().paper);
     const double px = transform().m11();
-    const double minor = units::feet(1);
-    const double major = units::feet(5);
+    const bool metric = m_doc->project().unitSystem == units::System::Metric;
+    const double minor = metric ? 500.0 : units::feet(1);
+    const double major = metric ? 2500.0 : units::feet(5);
 
     auto drawGrid = [&](double step, QColor color) {
         if (step * px < 6.0)
