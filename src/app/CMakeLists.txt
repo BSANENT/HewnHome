@@ -15,10 +15,20 @@ qt_add_executable(HewnHome
   mainwindow.h mainwindow.cpp
 )
 
+# The app icon is made from packaging/macos/icon-1024.png by make-icns.sh (macOS only).
+set(HEWN_ICNS ${PROJECT_SOURCE_DIR}/packaging/macos/HewnHome.icns)
+if(APPLE AND EXISTS ${HEWN_ICNS})
+  target_sources(HewnHome PRIVATE ${HEWN_ICNS})
+  set_source_files_properties(${HEWN_ICNS} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+endif()
+
+target_compile_definitions(HewnHome PRIVATE HEWN_VERSION="${PROJECT_VERSION}")
+
 target_link_libraries(HewnHome PRIVATE hewn_core Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets)
 
 set_target_properties(HewnHome PROPERTIES
   MACOSX_BUNDLE ON
+  MACOSX_BUNDLE_INFO_PLIST ${PROJECT_SOURCE_DIR}/packaging/macos/Info.plist.in
   MACOSX_BUNDLE_GUI_IDENTIFIER "app.hewnhome.HewnHome"
   MACOSX_BUNDLE_BUNDLE_NAME "HewnHome"
   MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"

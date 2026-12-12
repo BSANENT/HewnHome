@@ -54,3 +54,21 @@ docs/       roadmap and architecture
 ```
 
 See [docs/roadmap.md](docs/roadmap.md) for the plan.
+
+## Mac installer
+
+The **release** workflow (`.github/workflows/release.yml`) builds `HewnHome-<version>.dmg` for Apple silicon and Intel Macs (macOS 12 or later) with Qt 6.8 LTS. Run it from the Actions tab (the .dmg appears under Artifacts), or push a tag such as `v0.2.0` to attach it to a GitHub release.
+
+Without signing secrets the app is signed ad hoc: it opens with right-click > Open the first time. To make a signed, notarized .dmg that opens with a double-click, add these repository secrets (Settings > Secrets and variables > Actions):
+
+| Secret | What it is |
+|---|---|
+| `MACOS_CERTIFICATE` | Your "Developer ID Application" certificate exported from Keychain Access as a .p12, then base64 encoded (`base64 -i cert.p12 \| pbcopy`) |
+| `MACOS_CERTIFICATE_PASSWORD` | The password you gave the .p12 when exporting it |
+| `MACOS_SIGN_IDENTITY` | The certificate's name, such as `Developer ID Application: Your Name (TEAMID)` |
+| `APPLE_ID` | The Apple ID email of your developer account |
+| `APPLE_TEAM_ID` | Your 10-character team ID (developer.apple.com > Account > Membership) |
+| `APPLE_APP_PASSWORD` | An app-specific password from account.apple.com > Sign-In and Security |
+
+To build a .dmg on your own Mac: build Release, then run `packaging/macos/make-icns.sh` and `packaging/macos/make-dmg.sh build/src/app/HewnHome.app HewnHome.dmg` (the same secrets as environment variables turn on signing and notarizing).
+

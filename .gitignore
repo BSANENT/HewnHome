@@ -3,3 +3,5 @@ build/
 *.user
 .vscode/
 .idea/
+packaging/macos/HewnHome.icns
+*.dmg
