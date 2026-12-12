@@ -15,6 +15,7 @@ qt_add_executable(HewnHome
   propertiespanel.h propertiespanel.cpp
   view3d.h view3d.cpp
   mainwindow.h mainwindow.cpp
+  sketchimport.h sketchimport.cpp
 )
 
 # The app icon is made from packaging/macos/icon-1024.png by make-icns.sh (macOS only).
@@ -27,6 +28,10 @@ endif()
 target_compile_definitions(HewnHome PRIVATE HEWN_VERSION="${PROJECT_VERSION}")
 
 target_link_libraries(HewnHome PRIVATE hewn_core Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets)
+if(TARGET Qt6::Pdf)
+  target_link_libraries(HewnHome PRIVATE Qt6::Pdf)
+  target_compile_definitions(HewnHome PRIVATE HEWN_HAVE_PDF)
+endif()
 
 set_target_properties(HewnHome PROPERTIES
   MACOSX_BUNDLE ON

@@ -16,7 +16,7 @@ class QGraphicsPathItem;
 class QGraphicsEllipseItem;
 class QLabel;
 
-enum class Tool { Select, Wall, InsideWall, Room, CustomRoom, Door, Window, Stairs, Fixture, Note, Dimension, Deck, Preset };
+enum class Tool { Select, Wall, InsideWall, Room, CustomRoom, Door, Window, Stairs, Fixture, Note, Dimension, Deck, Preset, TraceScale, TraceMove };
 
 // The 2D plan canvas: grid, zoom and pan, and the drawing tools.
 class PlanView : public QGraphicsView {
@@ -52,6 +52,9 @@ public:
     void mirrorSelection(bool leftRight);
     void rotateSelection(bool clockwise);
     void nudgeSelection(hewn::Vec2 delta);
+
+    // One undoable change to the project, without moving the view.
+    void applyEdit(const QString &undoText, const std::function<void(hewn::Project &)> &change);
 
 signals:
     void hintChanged(const QString &text);
@@ -105,7 +108,6 @@ private:
     void endDrag();
     void selectOnly(hewn::Id id);
     void selectIds(const std::vector<hewn::Id> &ids);
-    void applyEdit(const QString &undoText, const std::function<void(hewn::Project &)> &change);
     void updateHoverCursor(QPointF viewPos);
     QString hintForTool() const;
 

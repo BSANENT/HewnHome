@@ -7,10 +7,12 @@
 #include "planscene.h"
 #include "presets.h"
 #include "stairs.h"
+#include "trace.h"
 
 #include <QGraphicsEllipseItem>
 #include <QGraphicsPathItem>
 #include <QInputDialog>
+#include <QMessageBox>
 #include <QCursor>
 #include <QKeyEvent>
 #include <QLabel>
@@ -104,6 +106,12 @@ QString PlanView::hintForTool() const
             return tr("Move to one side to place the dimension line, then click.");
         return m_anchor ? tr("Click the second point, or type a length and press Return.")
                         : tr("Click the first point to measure from. Corners and wall ends snap.");
+    case Tool::TraceScale:
+        return m_anchor ? tr("Click the other end of that line. You'll type its real length next.")
+                        : tr("Click one end of a line on the sketch whose length you know, like a wall with a dimension.");
+    case Tool::TraceMove:
+        return m_anchor ? tr("Click where that point should go.")
+                        : tr("Click a point on the sketch, like a corner, then click where it should go.");
     case Tool::Door:
         return tr("Click on a wall to place a door.");
     case Tool::Window:
@@ -255,6 +263,11 @@ void PlanView::updatePreview(const Vec2 &p)
         emit cursorInfo(tr("Side %1, area %2")
                             .arg(units::formatLength(distance(*m_anchor, p), proj.unitSystem),
                                  units::formatArea(area(closed), proj.unitSystem)));
+    } else if (m_tool == Tool::TraceScale || m_tool == Tool::TraceMove) {
+        path.moveTo(toScene(*m_anchor));
+        path.lineTo(toScene(p));
+        if (m_tool == Tool::TraceScale)
+            emit cursorInfo(tr("Measures %1 at the sketch's current scale").arg(units::formatLength(distance(*m_anchor, p), proj.unitSystem)));
     } else if (isRectTool()) {
         const QRectF r = QRectF(toScene(*m_anchor), toScene(p)).normalized();
         path.addRect(r);
@@ -421,6 +434,44 @@ void PlanView::mousePressEvent(QMouseEvent *event)
         return;
     }
 
+    if (m_tool == Tool::TraceScale || m_tool == Tool::TraceMove) {
+        // Sketch points are picked where clicked: snapping to the grid would throw the scale off.
+        const Vec2 at = toModel(mapToScene(event->pos()));
+        if (!m_anchor) {
+            m_anchor = at;
+            emit hintChanged(hintForTool());
+            return;
+        }
+        const Vec2 a = *m_anchor;
+        const Tool tool = m_tool;
+        cancelTool();
+        if (tool == Tool::TraceMove) {
+            applyEdit(tr("Move sketch"), [&](Project &p) {
+                if (TraceImage *t = traceFor(p, p.activeLevel()))
+                    t->origin = t->origin + (at - a);
+            });
+        } else if (distance(a, at) > 1.0) {
+            bool ok = false;
+            const QString text = QInputDialog::getText(this, tr("Set sketch scale"),
+                                                       tr("How long is that line really? For example 12' 6\" or 3.8 m."),
+                                                       QLineEdit::Normal, {}, &ok);
+            if (!ok)
+                return;
+            const auto length = units::parseLength(text, m_doc->project().unitSystem);
+            if (!length || *length <= 0) {
+                QMessageBox::information(this, tr("Set sketch scale"), tr("That isn't a length HewnHome understands. Try again with something like 12' 6\"."));
+                return;
+            }
+            applyEdit(tr("Set sketch scale"), [&](Project &p) {
+                if (TraceImage *t = traceFor(p, p.activeLevel()))
+                    calibrateTrace(*t, a, at, *length);
+            });
+        } else {
+            return;
+        }
+        setTool(Tool::Select);
+        return;
+    }
     if (m_tool == Tool::Door || m_tool == Tool::Window) {
         placeOpening(toModel(mapToScene(event->pos())));
         return;
@@ -950,6 +1001,12 @@ void PlanView::mouseMoveEvent(QMouseEvent *event)
     if (m_tool == Tool::Select && !(event->buttons() & Qt::LeftButton))
         updateHoverCursor(event->position());
 
+    if (m_tool == Tool::TraceScale || m_tool == Tool::TraceMove) {
+        m_cursor = toModel(mapToScene(event->pos()));
+        if (m_anchor)
+            updatePreview(m_cursor);
+        return;
+    }
     if (isDrawingTool()) {
         const SnapResult s = snap(event->position(), angleAnchor());
         if (!m_snapMarker) {
@@ -1099,7 +1156,8 @@ void PlanView::keyPressEvent(QKeyEvent *event)
     case Qt::Key_Escape:
         if (m_anchor)
             cancelTool();
-        else if (m_tool == Tool::Fixture || m_tool == Tool::Note || m_tool == Tool::Dimension)
+        else if (m_tool == Tool::Fixture || m_tool == Tool::Note || m_tool == Tool::Dimension ||
+                 m_tool == Tool::TraceScale || m_tool == Tool::TraceMove)
             setTool(Tool::Select);
         else if (m_anchor)
             cancelTool();

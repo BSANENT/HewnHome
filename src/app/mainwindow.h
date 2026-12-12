@@ -37,6 +37,8 @@ private:
     void editRoof();
     void editFinishes();
     void editFoundation();
+    void createSketchMenu();
+    void importSketch();
     void setPlanMode(PlanMode mode);
     void floorEdit(const QString &undoText, const std::function<void(hewn::Project &)> &change);
     void refresh();

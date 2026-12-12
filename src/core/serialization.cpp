@@ -161,6 +161,17 @@ QJsonObject toJson(const Project &p)
                                    {"frostDepth", p.foundation.frostDepth},
                                    {"stemHeight", p.foundation.stemHeight},
                                    {"slabThickness", p.foundation.slabThickness}}},
+        {"traces", [&] {
+             QJsonArray traces;
+             for (const TraceImage &t : p.traces)
+                 traces.append(QJsonObject{{"level", idStr(t.level)},
+                                           {"image", QString::fromLatin1(t.image.toBase64())},
+                                           {"origin", pointToJson(t.origin)},
+                                           {"mmPerPixel", t.mmPerPixel},
+                                           {"opacity", t.opacity},
+                                           {"visible", t.visible}});
+             return traces;
+         }()},
         {"roof", QJsonObject{{"enabled", p.roof.enabled},
                              {"style", p.roof.style == RoofStyle::Gable ? "gable" : "hip"},
                              {"pitch", p.roof.pitch},
@@ -383,6 +394,19 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         if (!project.layer(d.layer))
             d.layer = project.deckLayer();
     project.setDecks(std::move(decks));
+    project.traces.clear();
+    for (const QJsonValue &v : json.value("traces").toArray()) {
+        const QJsonObject o = v.toObject();
+        TraceImage t;
+        t.level = idFrom(o["level"]);
+        t.image = QByteArray::fromBase64(o["image"].toString().toLatin1());
+        t.origin = pointFromJson(o["origin"]);
+        t.mmPerPixel = std::clamp(o["mmPerPixel"].toDouble(10.0), 1e-3, 1e4);
+        t.opacity = std::clamp(o["opacity"].toDouble(0.5), 0.05, 1.0);
+        t.visible = o["visible"].toBool(true);
+        if (!t.image.isEmpty() && project.level(t.level) && std::none_of(project.traces.begin(), project.traces.end(), [&](const TraceImage &x) { return x.level == t.level; }))
+            project.traces.push_back(t);
+    }
     return true;
 }
 

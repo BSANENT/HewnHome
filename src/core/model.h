@@ -4,6 +4,7 @@
 #include "geometry.h"
 #include "units.h"
 
+#include <QByteArray>
 #include <QString>
 #include <cstdint>
 #include <map>
@@ -236,6 +237,19 @@ struct CostSettings {
     bool operator==(const CostSettings &) const = default;
 };
 
+// A photo, scan or PDF page of a sketch shown under one floor's plan, so
+// walls can be drawn over it. The bytes are kept as imported (PNG or
+// JPEG). It is never printed. See trace.h for scaling it.
+struct TraceImage {
+    Id level = 0;
+    QByteArray image;
+    Vec2 origin;              // model position of the image's top-left corner
+    double mmPerPixel = 10.0; // model millimetres per image pixel
+    double opacity = 0.5;
+    bool visible = true;
+    bool operator==(const TraceImage &) const = default;
+};
+
 class Project {
 public:
     Project();
@@ -246,6 +260,7 @@ public:
     ExteriorFinish exterior;
     CostSettings costs;
     FoundationSettings foundation;
+    std::vector<TraceImage> traces;  // at most one per floor
 
     const std::vector<Layer> &layers() const { return m_layers; }
     const std::vector<Wall> &walls() const { return m_walls; }

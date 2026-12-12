@@ -1,4 +1,6 @@
 #include "planscene.h"
+#include "trace.h"
+#include <QGraphicsPixmapItem>
 
 #include "annotations.h"
 #include "decks.h"
@@ -138,6 +140,8 @@ std::vector<Id> PlanScene::selectedIds() const
 void PlanScene::setPrintMode(bool on)
 {
     SelectablePolygon::printMode = on;
+    if (m_traceItem)
+        m_traceItem->setVisible(!on);  // a traced sketch is never printed
     update();
 }
 
@@ -149,6 +153,7 @@ void PlanScene::rebuild(const Project &project)
         delete item;
     }
     m_modelItems.clear();
+    m_traceItem = nullptr;
 
     if (m_mode == PlanMode::Foundation) {
         addFoundation(project);
@@ -162,6 +167,7 @@ void PlanScene::rebuild(const Project &project)
         addMep(project, m_mode == PlanMode::Plumbing);
         return;
     }
+    addTrace(project);
     addFloorBelow(project);
     addDecks(project);
     addRooms(project);
@@ -177,6 +183,30 @@ void PlanScene::rebuild(const Project &project)
     for (QGraphicsItem *item : m_modelItems)
         if (keep.count(item->data(kIdRole).toULongLong()))
             item->setSelected(true);
+}
+
+void PlanScene::addTrace(const Project &p)
+{
+    const TraceImage *t = traceFor(p, p.activeLevel());
+    if (!t || !t->visible)
+        return;
+    if (t->image != m_traceBytes) {
+        m_traceBytes = t->image;
+        m_tracePixmap = QPixmap();
+        m_tracePixmap.loadFromData(m_traceBytes);
+    }
+    if (m_tracePixmap.isNull())
+        return;
+    auto *item = new QGraphicsPixmapItem(m_tracePixmap);
+    item->setTransformationMode(Qt::SmoothTransformation);
+    item->setPos(toScene(t->origin));
+    item->setScale(t->mmPerPixel);
+    item->setOpacity(t->opacity);
+    item->setZValue(-50);
+    item->setAcceptedMouseButtons(Qt::NoButton);
+    addItem(item);
+    m_modelItems.push_back(item);
+    m_traceItem = item;
 }
 
 void PlanScene::addFloorBelow(const Project &p)

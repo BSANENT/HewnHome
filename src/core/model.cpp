@@ -532,6 +532,7 @@ void Project::clear()
     exterior = ExteriorFinish{};
     costs = CostSettings{};
     foundation = FoundationSettings{};
+    traces.clear();
     createDefaultLayers();
     createDefaultLevel();
 }

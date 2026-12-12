@@ -10,6 +10,8 @@ if(APPLE)
 endif()
 
 find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets Test)
+# Qt PDF lets a PDF sketch be traced. Without it, photos and scans still work.
+find_package(Qt6 6.4 QUIET OPTIONAL_COMPONENTS Pdf)
 qt_standard_project_setup()
 
 option(HEWN_BUILD_TESTS "Build unit tests" ON)

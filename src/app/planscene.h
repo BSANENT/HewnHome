@@ -5,6 +5,7 @@
 
 #include <QGraphicsItem>
 #include <QGraphicsScene>
+#include <QPixmap>
 #include <QPainterPath>
 #include <QPointF>
 #include <vector>
@@ -68,6 +69,7 @@ private:
     void addWalls(const hewn::Project &p);
     void addOpenings(const hewn::Project &p);
     void addFloorBelow(const hewn::Project &p);
+    void addTrace(const hewn::Project &p);
     void addStairs(const hewn::Project &p);
     void addRoof(const hewn::Project &p);
     void addFixtures(const hewn::Project &p);
@@ -77,6 +79,10 @@ private:
     void addRooms(const hewn::Project &p);
     void addDimensions(const hewn::Project &p);
     void track(QGraphicsItem *item, hewn::Id id = 0);
+    // The traced sketch decodes once and is reused across rebuilds.
+    QByteArray m_traceBytes;
+    QPixmap m_tracePixmap;
+    QGraphicsItem *m_traceItem = nullptr;
 
     std::vector<QGraphicsItem *> m_modelItems;
     PlanMode m_mode = PlanMode::Floor;

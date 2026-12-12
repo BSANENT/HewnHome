@@ -21,6 +21,7 @@
 #include "units.h"
 
 #include <QTemporaryDir>
+#include "trace.h"
 #include <QJsonArray>
 #include <QTest>
 
@@ -740,6 +741,43 @@ private slots:
         QVERIFY(pex);
         QVERIFY(heatPump);
         QVERIFY(!allowance);
+    }
+
+    void traceSketch()
+    {
+        Project p;
+        const Id level = p.levels().front().id;
+        TraceImage t;
+        t.level = level;
+        t.image = QByteArray("fake image bytes");
+        fitTraceWidth(t, 1000, {0, 0}, 500, units::feet(40));
+        QCOMPARE(tracePixelToModel(t, {500, 250}).x, 0.0);
+        QVERIFY(std::abs(tracePixelToModel(t, {500, 250}).y) < 1e-9);
+        QVERIFY(std::abs(tracePixelToModel(t, {1000, 0}).x - units::feet(20)) < 1e-6);
+        // A line drawn 100 px long on the sketch is really 10 feet.
+        const Vec2 a = tracePixelToModel(t, {100, 100}), b = tracePixelToModel(t, {200, 100});
+        QVERIFY(calibrateTrace(t, a, b, units::feet(10)));
+        QVERIFY(std::abs(t.mmPerPixel - units::feet(10) / 100) < 1e-9);
+        // The first picked point stays put, so the sketch doesn't jump.
+        const Vec2 a2 = tracePixelToModel(t, {100, 100});
+        QVERIFY((a2 - a).length() < 1e-6);
+        QVERIFY(std::abs((tracePixelToModel(t, {200, 100}) - a).length() - units::feet(10)) < 1e-6);
+        QVERIFY(!calibrateTrace(t, a, a, units::feet(10)));
+        const Vec2 px = traceModelToPixel(t, tracePixelToModel(t, {37, 81}));
+        QVERIFY(std::abs(px.x - 37) < 1e-9 && std::abs(px.y - 81) < 1e-9);
+
+        setTrace(p, t);
+        t.opacity = 0.3;
+        setTrace(p, t);
+        QCOMPARE(p.traces.size(), size_t(1));
+        QCOMPARE(traceFor(p, level)->opacity, 0.3);
+
+        Project loaded;
+        QVERIFY(fromJson(toJson(p), loaded));
+        QCOMPARE(loaded.traces.size(), size_t(1));
+        QVERIFY(loaded.traces.front() == p.traces.front());
+        QVERIFY(removeTrace(p, level));
+        QVERIFY(!traceFor(p, level));
     }
 
     void roomPresetsAndFurniture()

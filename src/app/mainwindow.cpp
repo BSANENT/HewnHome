@@ -14,6 +14,8 @@
 #include "templates.h"
 #include "presets.h"
 #include "foundation.h"
+#include "sketchimport.h"
+#include "trace.h"
 #include "stepbar.h"
 #include "propertiespanel.h"
 #include "view3d.h"
@@ -617,6 +619,104 @@ void MainWindow::createFloorControls()
             return;
         floorEdit(tr("Delete floor"), [](Project &q) { q.removeLevel(q.activeLevel()); });
     });
+    createSketchMenu();
+}
+
+void MainWindow::createSketchMenu()
+{
+    QMenu *menu = menuBar()->addMenu(tr("S&ketch"));
+    menu->setToolTipsVisible(true);
+    menu->addAction(tr("Trace a sketch…"), this, &MainWindow::importSketch)
+        ->setToolTip(tr("Put a photo, scan or PDF of a drawing under this floor and draw walls over it"));
+    menu->addSeparator();
+    auto *scale = menu->addAction(tr("Set scale…"), this, [this] {
+        setPlanMode(PlanMode::Floor);
+        m_view->setTool(Tool::TraceScale);
+    });
+    scale->setToolTip(tr("Click both ends of a line you know the length of, then type it"));
+    auto *move = menu->addAction(tr("Move sketch"), this, [this] {
+        setPlanMode(PlanMode::Floor);
+        m_view->setTool(Tool::TraceMove);
+    });
+    move->setToolTip(tr("Line a corner of the sketch up with a corner you've drawn"));
+    auto *turn = menu->addAction(tr("Turn a quarter turn"), this, [this] {
+        m_view->applyEdit(tr("Turn sketch"), [](Project &p) {
+            TraceImage *t = traceFor(p, p.activeLevel());
+            QImage image;
+            if (!t || !image.loadFromData(t->image))
+                return;
+            // Turn about the middle, so the sketch stays where it is on screen.
+            const Vec2 centre = tracePixelToModel(*t, {image.width() / 2.0, image.height() / 2.0});
+            image = image.transformed(QTransform().rotate(90));
+            t->image = encodeSketch(image);
+            t->origin = centre + Vec2{-image.width() * t->mmPerPixel / 2, image.height() * t->mmPerPixel / 2};
+        });
+    });
+    QMenu *strength = menu->addMenu(tr("Fade"));
+    for (auto [label, opacity] : {std::pair{tr("Faint"), 0.25}, {tr("Medium"), 0.5}, {tr("Strong"), 0.8}}) {
+        QAction *a = strength->addAction(label, this, [this, opacity] {
+            m_view->applyEdit(tr("Fade sketch"), [opacity](Project &p) {
+                if (TraceImage *t = traceFor(p, p.activeLevel()))
+                    t->opacity = opacity;
+            });
+        });
+        a->setData(opacity);
+        a->setCheckable(true);
+    }
+    auto *show = menu->addAction(tr("Show sketch"), this, [this](bool on) {
+        m_view->applyEdit(on ? tr("Show sketch") : tr("Hide sketch"), [on](Project &p) {
+            if (TraceImage *t = traceFor(p, p.activeLevel()))
+                t->visible = on;
+        });
+    });
+    show->setCheckable(true);
+    menu->addSeparator();
+    auto *remove = menu->addAction(tr("Remove sketch"), this, [this] {
+        m_view->applyEdit(tr("Remove sketch"), [](Project &p) { removeTrace(p, p.activeLevel()); });
+    });
+    connect(menu, &QMenu::aboutToShow, this, [=, this] {
+        const TraceImage *t = traceFor(m_doc->project(), m_doc->project().activeLevel());
+        for (QAction *a : {scale, move, turn, show, remove})
+            a->setEnabled(t);
+        strength->setEnabled(t);
+        show->setChecked(t && t->visible);
+        for (QAction *a : strength->actions())
+            a->setChecked(t && std::abs(a->data().toDouble() - t->opacity) < 0.01);
+    });
+}
+
+void MainWindow::importSketch()
+{
+    QSettings settings;
+    const QString path = QFileDialog::getOpenFileName(this, tr("Trace a sketch"), settings.value("sketchDir").toString(),
+                                                      sketchFileFilter());
+    if (path.isEmpty())
+        return;
+    settings.setValue("sketchDir", QFileInfo(path).absolutePath());
+    QString error;
+    const LoadedSketch sketch = loadSketch(path, this, &error);
+    if (sketch.image.isNull()) {
+        if (!error.isEmpty())
+            QMessageBox::warning(this, tr("Trace a sketch"), error);
+        return;
+    }
+    TraceImage t;
+    t.level = m_doc->project().activeLevel();
+    t.image = encodeSketch(sketch.image);
+    const QPointF c = m_view->mapToScene(m_view->viewport()->rect().center());
+    const Vec2 centre{c.x(), -c.y()};
+    // A first guess until the scale is set: a printed plan at 1/4" = 1', or a photo about 50' across.
+    if (sketch.dotsPerInch > 0)
+        fitTraceWidth(t, sketch.image.width(), centre, sketch.image.height(),
+                      sketch.image.width() / sketch.dotsPerInch * units::inches(48));
+    else
+        fitTraceWidth(t, sketch.image.width(), centre, sketch.image.height(), units::feet(50));
+    const bool replacing = traceFor(m_doc->project(), t.level);
+    floorEdit(replacing ? tr("Replace sketch") : tr("Trace a sketch"), [&](Project &p) { setTrace(p, t); });
+    setPlanMode(PlanMode::Floor);
+    m_view->zoomToFit();
+    m_view->setTool(Tool::TraceScale);
+    statusBar()->showMessage(tr("Now set the sketch's scale: click both ends of a line you know the length of."), 15000);
 }
 
 void MainWindow::refresh()
