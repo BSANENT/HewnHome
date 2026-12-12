@@ -4,6 +4,7 @@
 #include "editing.h"
 #include "finishes.h"
 #include "foundation.h"
+#include "framing.h"
 #include "fixtures.h"
 #include "geometry.h"
 #include "materials.h"
@@ -637,6 +638,42 @@ private slots:
         Project loaded;
         QVERIFY(fromJson(toJson(p), loaded));
         QVERIFY(loaded.foundation == p.foundation);
+    }
+
+    void framingPlans()
+    {
+        Project p;
+        const double f = units::feet(1);
+        p.addWall(p.makeWall({0, 0}, {16 * f, 0}));
+        const Id wallId = p.walls().front().id;
+        WallFraming plain = wallFraming(p, p.walls().front());
+        QCOMPARE(plain.stud, QStringLiteral("2x6"));
+        QCOMPARE(plain.studs.size(), size_t(13));  // 16' at 16" on centre: 12 spaces, 13 studs
+        QVERIFY(plain.headers.empty());
+
+        // A 36" window: its 37" rough opening takes out common studs and adds kings, jacks and a header.
+        p.addOpening(p.makeOpening(wallId, OpeningKind::Window, 8 * f));
+        const WallFraming framed = wallFraming(p, p.walls().front());
+        QCOMPARE(framed.headers.size(), size_t(1));
+        QCOMPARE(framed.kings.size(), size_t(2));
+        QCOMPARE(framed.jacks.size(), size_t(2));
+        QCOMPARE(framed.headers.front().size, QStringLiteral("(2) 2x8"));
+        for (double c : framed.studs)
+            QVERIFY(c < 8 * f - units::inches(18.5) - kStudThickness || c > 8 * f + units::inches(18.5) + kStudThickness);
+        QCOMPARE(headerSize(units::feet(3), true), QStringLiteral("(2) 2x6"));
+        QCOMPARE(headerSize(units::feet(6), true), QStringLiteral("(2) 2x10"));
+        QVERIFY(headerSize(units::feet(16), true).contains(QStringLiteral("LVL")));
+        QCOMPARE(headerSize(units::feet(3), false), QStringLiteral("2x4 flat"));
+
+        // Over a closed one-storey house: trusses if there is a roof, spanning the short way.
+        Project house;
+        addLoop(house, {{0, 10 * f}, {40 * f, 10 * f}, {40 * f, 40 * f}, {0, 40 * f}});
+        house.roof.enabled = true;
+        const OverheadFraming over = overheadFraming(house, house.activeLevel());
+        QVERIFY(over.valid);
+        QVERIFY(over.text.contains(QStringLiteral("trusses")));
+        QCOMPARE(over.direction.y, 1.0);
+        QVERIFY(!framingNotes(p, p.activeLevel()).isEmpty());
     }
 
     static void addLoop(Project &p, const Polygon &pts)

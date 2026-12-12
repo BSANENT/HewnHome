@@ -7,6 +7,7 @@
 #include "fixtures.h"
 #include "roof.h"
 #include "foundation.h"
+#include "framing.h"
 #include "stairs.h"
 
 #include <QFont>
@@ -150,6 +151,10 @@ void PlanScene::rebuild(const Project &project)
 
     if (m_mode == PlanMode::Foundation) {
         addFoundation(project);
+        return;
+    }
+    if (m_mode == PlanMode::Framing) {
+        addFraming(project);
         return;
     }
     addFloorBelow(project);
@@ -963,6 +968,138 @@ void PlanScene::addFoundation(const Project &p)
                            ::toScene(c) - QPointF(units::feet(4), 0), units::inches(14), true),
                  Qt::NoPen, theme().ink, 8);
     }
+}
+
+void PlanScene::addFraming(const Project &p)
+{
+    const Id level = p.activeLevel();
+    auto pathItem = [&](const QPainterPath &path, const QPen &pen, const QBrush &brush, double z) {
+        auto *item = new QGraphicsPathItem(path);
+        item->setPen(pen);
+        item->setBrush(brush);
+        item->setZValue(z);
+        item->setAcceptedMouseButtons(Qt::NoButton);
+        track(item);
+        return item;
+    };
+    QPen faint(theme().faintInk, 0.8);
+    faint.setCosmetic(true);
+    QPen thin(theme().ink, 0.8);
+    thin.setCosmetic(true);
+    QPen header(theme().ink, 2.2, Qt::DashLine);
+    header.setCosmetic(true);
+
+    QPainterPath faces, studs, trimmers, headers, labels;
+    const double t = kStudThickness;
+    double minX = 1e18, minY = 1e18, maxX = -1e18, maxY = -1e18;
+    for (const Wall &w : p.walls()) {
+        if (w.level != level || w.length() < 1.0)
+            continue;
+        QPolygonF outline = toScene(w.outline());
+        outline << outline.first();
+        faces.addPolygon(outline);
+        for (Vec2 v : w.outline()) {
+            minX = std::min(minX, v.x);
+            maxX = std::max(maxX, v.x);
+            minY = std::min(minY, v.y);
+            maxY = std::max(maxY, v.y);
+        }
+        const WallFraming f = wallFraming(p, w);
+        const Vec2 dir = (w.end - w.start).normalized(), n = dir.perpendicular();
+        // Studs sit against the outside face; any space left is sheathing and drywall.
+        const double inset = (w.thickness - f.studDepth) / 2;
+        auto stud = [&](QPainterPath &path, double c) {
+            const Vec2 a = w.start + dir * (c - t / 2), b = w.start + dir * (c + t / 2);
+            const double h0 = -w.thickness / 2 + inset, h1 = h0 + f.studDepth;
+            QPolygonF q{::toScene(a + n * h0), ::toScene(b + n * h0), ::toScene(b + n * h1), ::toScene(a + n * h1)};
+            q << q.first();
+            path.addPolygon(q);
+        };
+        for (double c : f.studs)
+            stud(studs, c);
+        for (double c : f.kings)
+            stud(studs, c);
+        for (double c : f.jacks)
+            stud(trimmers, c);
+        for (const HeaderSpec &hd : f.headers) {
+            headers.moveTo(::toScene(w.start + dir * hd.from));
+            headers.lineTo(::toScene(w.start + dir * hd.to));
+            const Vec2 mid = w.start + dir * ((hd.from + hd.to) / 2);
+            // Label on the inside of outside walls (the plus side for counter-clockwise loops is unknown, so use the room side).
+            Vec2 side = n;
+            bool roomPlus = false;
+            for (const Room &r : p.rooms())
+                if (r.level == level && containsPoint(r.boundary, mid + n * (w.thickness / 2 + units::inches(12))))
+                    roomPlus = true;
+            if (!roomPlus)
+                side = n * -1.0;
+            QPainterPath text = modelText({hd.size}, QPointF(0, 0), units::inches(9));
+            const QRectF b = text.boundingRect();
+            // Clear of the wall whichever way it runs: half the label's extent across the wall, plus a gap.
+            const double clearance = std::abs(side.x) * b.width() / 2 + std::abs(side.y) * b.height() / 2 + units::inches(4);
+            const QPointF at = ::toScene(mid + side * (w.thickness / 2 + clearance));
+            text.translate(at - b.center());
+            labels.addPath(text);
+        }
+    }
+    if (faces.isEmpty())
+        return;
+    pathItem(faces, faint, QColor(0, 0, 0, 10), 1);
+    pathItem(studs, Qt::NoPen, theme().ink, 3);
+    pathItem(trimmers, Qt::NoPen, QColor(0x8a, 0x5a, 0x2b), 3);
+    pathItem(headers, header, Qt::NoBrush, 4);
+    pathItem(labels, Qt::NoPen, theme().ink, 5);
+
+    // What spans over this floor.
+    const OverheadFraming over = overheadFraming(p, level);
+    if (over.valid) {
+        const Vec2 c{(minX + maxX) / 2, (minY + maxY) / 2};
+        const Vec2 d = over.direction, across = d.perpendicular();
+        const double half = over.span / 2 - units::feet(1.5);
+        const Vec2 a = c - d * half + across * units::feet(2), z = c + d * half + across * units::feet(2);
+        const double head = units::inches(14);
+        QPainterPath arrow;
+        arrow.moveTo(::toScene(a));
+        arrow.lineTo(::toScene(z));
+        for (const auto &[tip, back] : {std::pair{a, d}, std::pair{z, d * -1.0}}) {
+            arrow.moveTo(::toScene(tip + back * head + across * (head / 2)));
+            arrow.lineTo(::toScene(tip));
+            arrow.lineTo(::toScene(tip + back * head - across * (head / 2)));
+        }
+        QPen arrowPen(QColor(0x8a, 0x5a, 0x2b), 1.4);
+        arrowPen.setCosmetic(true);
+        pathItem(arrow, arrowPen, Qt::NoBrush, 6);
+    }
+    // Stair openings in this floor: doubled headers and trimmers around them.
+    QPainterPath wells, wellText;
+    for (const StairOpening &o : floorOpenings(p, level))
+        for (const Segment &e : o.edges) {
+            const Vec2 in = (e.b - e.a).normalized().perpendicular();
+            for (double off : {0.0, 2 * t}) {
+                wells.moveTo(::toScene(e.a + in * off));
+                wells.lineTo(::toScene(e.b + in * off));
+            }
+        }
+    if (!wells.isEmpty()) {
+        QPen wellPen(theme().ink, 1.4);
+        wellPen.setCosmetic(true);
+        pathItem(wells, wellPen, Qt::NoBrush, 4);
+    }
+
+    const Level *lvl = p.level(level);
+    const QPointF at = ::toScene({minX, minY - units::feet(5)});
+    const double line = units::inches(12);
+    pathItem(modelText({QObject::tr("FRAMING PLAN: %1").arg(lvl ? lvl->name.toUpper() : QString())}, at, line * 1.4, true),
+             Qt::NoPen, theme().ink, 8);
+    QStringList notes;
+    if (over.valid)
+        notes << QObject::tr("•  Overhead (arrow): %1").arg(over.text);
+    if (!floorOpenings(p, level).empty())
+        notes << QObject::tr("•  Stair opening framed with doubled headers and trimmers");
+    for (const QString &n : framingNotes(p, level))
+        notes << QStringLiteral("•  ") + n;
+    notes << QObject::tr("•  Black: studs and king studs.  Brown: jack studs under headers.  Dashed: headers");
+    pathItem(modelText(notes, at + QPointF(0, line * 1.8), line), Qt::NoPen, theme().ink, 8);
 }
 
 QPainterPath PlanScene::noteText(const Annotation &note)

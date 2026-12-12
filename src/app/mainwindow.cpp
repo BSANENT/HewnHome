@@ -337,6 +337,8 @@ void MainWindow::setPlanMode(PlanMode mode)
     if (m_planMode)
         m_planMode->setCurrentIndex(m_planMode->findData(int(mode)));
     m_view->zoomToFit();
+    if (mode == PlanMode::Framing)
+        statusBar()->showMessage(tr("Studs, headers and joists worked out from this floor's walls. Pick another floor to see its framing."), 10000);
     if (mode == PlanMode::Foundation)
         statusBar()->showMessage(tr("The foundation follows the first floor's outside walls. Floors > Foundation… changes its type and sizes."), 10000);
 }
@@ -501,6 +503,7 @@ void MainWindow::createFloorControls()
     m_planMode = new QComboBox(bar);
     m_planMode->addItem(tr("Floor plan"), int(PlanMode::Floor));
     m_planMode->addItem(tr("Foundation plan"), int(PlanMode::Foundation));
+    m_planMode->addItem(tr("Framing plan"), int(PlanMode::Framing));
     m_planMode->setToolTip(tr("Draw on the floor plan, or see the drawings worked out from it"));
     bar->addWidget(m_planMode);
     connect(m_planMode, &QComboBox::activated, this,

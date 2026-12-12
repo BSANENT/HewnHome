@@ -63,6 +63,7 @@ public:
 
 private:
     void addFoundation(const hewn::Project &p);
+    void addFraming(const hewn::Project &p);
     void addWalls(const hewn::Project &p);
     void addOpenings(const hewn::Project &p);
     void addFloorBelow(const hewn::Project &p);

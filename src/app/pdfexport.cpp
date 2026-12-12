@@ -212,6 +212,19 @@ bool exportPlanSet(PlanScene *scene, hewn::Project &project, const QString &titl
         paintPlanSheet(painter, printable, scene, project, title, QStringLiteral("S-1"), QObject::tr("Foundation plan"));
         scene->setMode(PlanMode::Floor);
     }
+    // A framing plan for every floor.
+    int structural = hewn::foundationPlan(project).empty() ? 1 : 2;
+    scene->setMode(PlanMode::Framing);
+    for (const hewn::Level &l : std::vector<hewn::Level>(project.levels())) {
+        project.setActiveLevel(l.id);
+        scene->rebuild(project);
+        if (modelBounds(scene).isEmpty())
+            continue;
+        pdf.newPage();
+        paintPlanSheet(painter, printable, scene, project, title, QStringLiteral("S-%1").arg(structural++),
+                       QObject::tr("%1 framing").arg(l.name));
+    }
+    scene->setMode(PlanMode::Floor);
     project.setActiveLevel(active);
     scene->setMode(mode);
     scene->rebuild(project);
