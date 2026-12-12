@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
 
 namespace hewn {
 
@@ -117,6 +118,7 @@ Mesh buildMesh(const Project &p, Id upToLevel)
         return !cap || !l || l->elevation <= cap->elevation;
     };
     Mesh mesh;
+    std::map<Id, Polygon> outlines;  // outside outline of each floor, for which side of a wall is outside
     if (p.isLayerVisible(p.wallLayer())) {
         for (const Wall &w : p.walls()) {
             const double len = w.length();
@@ -157,6 +159,42 @@ Mesh buildMesh(const Project &p, Id upToLevel)
                 cursor = b;
             }
             addWallBox(mesh, w.start, dir, half, cursor, len + ext1, 0, height);
+
+            if (w.kind == WallKind::Exterior) {
+                // Which side is outside: the side away from the inside of the floor's outline.
+                auto outline = outlines.find(w.level);
+                if (outline == outlines.end())
+                    outline = outlines.emplace(w.level, exteriorOutline(p, w.level)).first;
+                const Vec2 left = dir.perpendicular();
+                const Vec2 mid = (w.start + w.end) * 0.5;
+                const bool leftInside = outline->second.size() >= 3 && containsPoint(outline->second, mid + left * (half + 50));
+                const Vec2 out = leftInside ? left * -1.0 : left;
+                // The outside face and the exposed ends take the siding.
+                for (size_t i = first; i < mesh.triangles.size(); ++i) {
+                    Triangle &t = mesh.triangles[i];
+                    if (t.surface != Surface::Wall || std::abs(t.normal.z) > 0.1)
+                        continue;
+                    const double facing = t.normal.x * out.x + t.normal.y * out.y;
+                    const Vec2 c{(t.p[0].x + t.p[1].x + t.p[2].x) / 3, (t.p[0].y + t.p[1].y + t.p[2].y) / 3};
+                    const double along = dot(c - w.start, dir);
+                    const bool wallEnd = along < -ext0 + 1 || along > len + ext1 - 1;  // not the sides of an opening
+                    if (facing > 0.9 || (std::abs(facing) < 0.1 && wallEnd))
+                        t.surface = Surface::Siding;
+                }
+                // Casings around doors and windows, standing 1" proud of the siding.
+                const double trim = units::inches(3.5), proud = units::inches(1);
+                const Vec2 o = w.start + out * (half + proud / 2);
+                for (const Opening &op : openings) {
+                    const double a = op.offset - op.width / 2, b = op.offset + op.width / 2;
+                    const double bottom = op.kind == OpeningKind::Door ? 0.0 : op.sill;
+                    const double top = op.sill + op.height;
+                    addWallBox(mesh, o, dir, proud / 2, a - trim, b + trim, top, top + trim, Surface::Trim);
+                    addWallBox(mesh, o, dir, proud / 2, a - trim, a, bottom, top, Surface::Trim);
+                    addWallBox(mesh, o, dir, proud / 2, b, b + trim, bottom, top, Surface::Trim);
+                    if (op.kind == OpeningKind::Window)
+                        addWallBox(mesh, o, dir, proud / 2, a - trim, b + trim, bottom - units::inches(2), bottom, Surface::Trim);
+                }
+            }
             for (size_t i = first; i < mesh.triangles.size(); ++i)
                 for (Vec3 &v : mesh.triangles[i].p)
                     v.z += base;

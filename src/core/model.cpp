@@ -527,6 +527,7 @@ void Project::clear()
     m_nextId = 1;
     defaults = Defaults{};
     roof = RoofSettings{};
+    exterior = ExteriorFinish{};
     createDefaultLayers();
     createDefaultLevel();
 }

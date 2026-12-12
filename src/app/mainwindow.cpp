@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "finishesdialog.h"
 
 #include "autosave.h"
 #include "commands.h"
@@ -80,8 +81,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     createActions();
     createLayersPanel();
     createFixturePanel();
-    createFloorControls();
     createStepBar();
+    createFloorControls();  // on the step bar's row, where there is room
     setMetric(QSettings().value(QStringLiteral("metric"), false).toBool(), false);
     refresh();
     m_view->setTool(Tool::Room);
@@ -209,8 +210,12 @@ void MainWindow::createActions()
     QAction *roofAction = bar->addAction(tr("Roof…"));
     roofAction->setToolTip(tr("Put a roof on the house and choose its style and slope"));
     connect(roofAction, &QAction::triggered, this, &MainWindow::editRoof);
+    QAction *finishAction = bar->addAction(tr("Finishes…"));
+    finishAction->setToolTip(tr("Choose siding, roofing and trim, and their colours"));
+    connect(finishAction, &QAction::triggered, this, &MainWindow::editFinishes);
     toolMenu->addSeparator();
     toolMenu->addAction(roofAction);
+    toolMenu->addAction(finishAction);
     materials->setIconText(tr("Materials"));
     bar->addAction(materials);
 
@@ -312,6 +317,17 @@ void MainWindow::floorEdit(const QString &undoText, const std::function<void(Pro
     m_doc->notifyChanged();
     m_doc->undoStack()->push(new SnapshotCommand(m_doc, undoText, std::move(before), m_doc->project()));
     m_view->zoomToFit();
+}
+
+void MainWindow::editFinishes()
+{
+    ExteriorFinish next = m_doc->project().exterior;
+    if (!editExteriorFinish(this, next))
+        return;
+    Project before = m_doc->project();
+    m_doc->project().exterior = next;
+    m_doc->notifyChanged();
+    m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Change outside finishes"), std::move(before), m_doc->project()));
 }
 
 void MainWindow::editRoof()

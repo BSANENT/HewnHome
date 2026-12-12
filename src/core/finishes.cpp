@@ -1,0 +1,184 @@
+#include "finishes.h"
+
+#include "roof.h"
+
+#include <cmath>
+#include <map>
+
+namespace hewn {
+
+QString sidingName(SidingKind k)
+{
+    switch (k) {
+    case SidingKind::FiberCementLap: return QStringLiteral("Fiber cement lap siding");
+    case SidingKind::VinylLap: return QStringLiteral("Vinyl lap siding");
+    case SidingKind::BoardAndBatten: return QStringLiteral("Board and batten");
+    case SidingKind::CedarShingle: return QStringLiteral("Cedar shingles");
+    case SidingKind::Stucco: return QStringLiteral("Stucco");
+    case SidingKind::Brick: return QStringLiteral("Brick veneer");
+    }
+    return {};
+}
+
+QString roofingName(RoofingKind k)
+{
+    switch (k) {
+    case RoofingKind::AsphaltShingle: return QStringLiteral("Architectural asphalt shingles");
+    case RoofingKind::StandingSeamMetal: return QStringLiteral("Standing seam metal roofing");
+    case RoofingKind::ConcreteTile: return QStringLiteral("Concrete roof tile");
+    }
+    return {};
+}
+
+namespace {
+const std::map<SidingKind, QString> kSidingKeys = {
+    {SidingKind::FiberCementLap, QStringLiteral("fiber-cement-lap")}, {SidingKind::VinylLap, QStringLiteral("vinyl-lap")},
+    {SidingKind::BoardAndBatten, QStringLiteral("board-and-batten")}, {SidingKind::CedarShingle, QStringLiteral("cedar-shingle")},
+    {SidingKind::Stucco, QStringLiteral("stucco")},                   {SidingKind::Brick, QStringLiteral("brick")},
+};
+const std::map<RoofingKind, QString> kRoofingKeys = {
+    {RoofingKind::AsphaltShingle, QStringLiteral("asphalt-shingle")},
+    {RoofingKind::StandingSeamMetal, QStringLiteral("standing-seam-metal")},
+    {RoofingKind::ConcreteTile, QStringLiteral("concrete-tile")},
+};
+} // namespace
+
+QString sidingKey(SidingKind k) { return kSidingKeys.at(k); }
+QString roofingKey(RoofingKind k) { return kRoofingKeys.at(k); }
+
+SidingKind sidingFromKey(const QString &key)
+{
+    for (const auto &[k, v] : kSidingKeys)
+        if (v == key)
+            return k;
+    return SidingKind::FiberCementLap;
+}
+
+RoofingKind roofingFromKey(const QString &key)
+{
+    for (const auto &[k, v] : kRoofingKeys)
+        if (v == key)
+            return k;
+    return RoofingKind::AsphaltShingle;
+}
+
+const std::vector<ColorChoice> &sidingColors()
+{
+    static const std::vector<ColorChoice> c = {
+        {QStringLiteral("Warm grey"), 0xd9d4c7},  {QStringLiteral("Bright white"), 0xf4f2ec},
+        {QStringLiteral("Sage"), 0x9fae95},       {QStringLiteral("Slate blue"), 0x6f8396},
+        {QStringLiteral("Navy"), 0x2f3e55},       {QStringLiteral("Charcoal"), 0x45474a},
+        {QStringLiteral("Barn red"), 0x8c3b2e},   {QStringLiteral("Tan"), 0xc8b08c},
+        {QStringLiteral("Hewn brown"), 0x8a5a2b}, {QStringLiteral("Red brick"), 0xa0533d},
+    };
+    return c;
+}
+
+const std::vector<ColorChoice> &roofColors()
+{
+    static const std::vector<ColorChoice> c = {
+        {QStringLiteral("Weathered wood"), 0x4a4440}, {QStringLiteral("Charcoal"), 0x3a3b3d},
+        {QStringLiteral("Black"), 0x1f1f20},          {QStringLiteral("Driftwood"), 0x7d7266},
+        {QStringLiteral("Galvalume"), 0xa9adb0},      {QStringLiteral("Forest green"), 0x34503c},
+        {QStringLiteral("Terra cotta"), 0xa65a3a},
+    };
+    return c;
+}
+
+const std::vector<ColorChoice> &trimColors()
+{
+    static const std::vector<ColorChoice> c = {
+        {QStringLiteral("White"), 0xf7f4ee},     {QStringLiteral("Cream"), 0xece2cc},
+        {QStringLiteral("Black"), 0x232323},     {QStringLiteral("Hewn gold"), 0xe6c08f},
+        {QStringLiteral("Dark bronze"), 0x4b3a2c}, {QStringLiteral("Match siding"), 0},
+    };
+    return c;
+}
+
+namespace {
+QString colourName(const std::vector<ColorChoice> &choices, unsigned rgb)
+{
+    for (const ColorChoice &c : choices)
+        if (c.rgb == rgb)
+            return c.name;
+    return QStringLiteral("colour #%1").arg(rgb, 6, 16, QLatin1Char('0'));
+}
+} // namespace
+
+QString exteriorFinishSummary(const ExteriorFinish &f)
+{
+    const QString trim = f.trimColor ? colourName(trimColors(), f.trimColor) : QStringLiteral("to match siding");
+    return QStringLiteral("Siding: %1, %2  \u00b7  Roofing: %3, %4  \u00b7  Trim: %5")
+        .arg(sidingName(f.siding).toLower(), colourName(sidingColors(), f.sidingColor), roofingName(f.roofing).toLower(),
+             colourName(roofColors(), f.roofColor), trim);
+}
+
+FinishPattern sidingPattern(SidingKind k)
+{
+    switch (k) {
+    case SidingKind::FiberCementLap: return {units::inches(7), 0, false};
+    case SidingKind::VinylLap: return {units::inches(4), 0, false};
+    case SidingKind::BoardAndBatten: return {0, units::inches(16), false};
+    case SidingKind::CedarShingle: return {units::inches(5), units::inches(8), true};
+    case SidingKind::Stucco: return {};
+    case SidingKind::Brick: return {units::inches(2.67), units::inches(8), true};
+    }
+    return {};
+}
+
+FinishPattern roofingPattern(RoofingKind k)
+{
+    switch (k) {
+    case RoofingKind::AsphaltShingle: return {units::inches(5.625), units::inches(13.25), true};
+    case RoofingKind::StandingSeamMetal: return {0, units::inches(16), false};
+    case RoofingKind::ConcreteTile: return {units::inches(13), units::inches(12), false};
+    }
+    return {};
+}
+
+ExteriorTakeoff exteriorTakeoff(const Project &p)
+{
+    ExteriorTakeoff t;
+    for (const Wall &w : p.walls()) {
+        if (w.kind != WallKind::Exterior || w.length() < 1)
+            continue;
+        // The outside face is longer than the centre line by half a thickness at each joined end.
+        double face = w.length() * w.height;
+        for (const Opening &o : p.openingsOnWall(w.id)) {
+            face -= o.width * o.height;
+            t.openingPerimeter += 2 * (o.width + o.height);
+        }
+        t.wallArea += face;
+        if (!p.levels().empty() && w.level == p.levels().front().id)
+            t.basePerimeter += w.length();
+    }
+    // Outside corners: wall ends where two outside walls meet at an angle that turns outward.
+    // Counted from the outline of each floor: convex corners of the outer loop.
+    for (const Level &l : p.levels()) {
+        const Polygon outline = exteriorOutline(p, l.id);
+        if (outline.size() < 3)
+            continue;
+        const double orient = signedArea(outline) > 0 ? 1.0 : -1.0;
+        double height = 0;
+        for (const Wall &w : p.walls())
+            if (w.level == l.id && w.kind == WallKind::Exterior)
+                height = std::max(height, w.height);
+        for (size_t i = 0; i < outline.size(); ++i) {
+            const Vec2 a = outline[(i + outline.size() - 1) % outline.size()], b = outline[i], c = outline[(i + 1) % outline.size()];
+            const double turn = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+            if (turn * orient > 1e-6) {
+                ++t.outsideCorners;
+                t.cornerHeight += height;
+            }
+        }
+    }
+    const RoofModel roof = buildRoof(p);
+    if (roof.valid()) {
+        for (size_t i = 0; i < roof.eaves.size(); ++i)
+            t.eaveLength += distance(roof.eaves[i], roof.eaves[(i + 1) % roof.eaves.size()]);
+        t.soffitArea = std::max(0.0, area(roof.eaves) - area(roof.wallOutline));
+    }
+    return t;
+}
+
+} // namespace hewn

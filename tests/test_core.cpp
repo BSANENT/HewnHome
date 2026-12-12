@@ -1,6 +1,7 @@
 #include "annotations.h"
 #include "decks.h"
 #include "editing.h"
+#include "finishes.h"
 #include "fixtures.h"
 #include "geometry.h"
 #include "materials.h"
@@ -340,8 +341,11 @@ private slots:
         QCOMPARE(solid, size_t(12));  // one box
         p.addOpening(p.makeOpening(w.id, OpeningKind::Window, units::feet(5)));
         const Mesh m = buildMesh(p);
-        // Left piece, below sill, above head, right piece, glass = 5 boxes.
-        QCOMPARE(m.triangles.size(), size_t(60));
+        // Left piece, below sill, above head, right piece, glass = 5 boxes,
+        // plus casing on the outside: head, two sides and a sill.
+        const auto trim = std::count_if(m.triangles.begin(), m.triangles.end(), [](const Triangle &t) { return t.surface == Surface::Trim; });
+        QCOMPARE(m.triangles.size() - size_t(trim), size_t(60));
+        QCOMPARE(trim, 48);
         QCOMPARE(m.max.z, w.height);
     }
 
@@ -802,6 +806,64 @@ private slots:
         QCOMPARE(loaded.decks().size(), size_t(1));
         QCOMPARE(loaded.decks().front().boundary.size(), size_t(4));
         QCOMPARE(loaded.decks().front().height, d.height);
+    }
+
+    void exteriorFinishes()
+    {
+        Project p;
+        const double f = units::feet(1);
+        // A 20' x 16' box with a window on the south wall.
+        const Vec2 c[4] = {{0, 0}, {20 * f, 0}, {20 * f, 16 * f}, {0, 16 * f}};
+        Id south = 0;
+        for (int i = 0; i < 4; ++i) {
+            const Wall w = p.makeWall(c[i], c[(i + 1) % 4]);
+            if (i == 0)
+                south = w.id;
+            p.addWall(w);
+        }
+        p.addOpening(p.makeOpening(south, OpeningKind::Window, 10 * f));
+        p.roof.enabled = true;
+
+        // Siding goes on the outside faces only.
+        const Mesh m = buildMesh(p);
+        int siding = 0;
+        for (const Triangle &t : m.triangles)
+            if (t.surface == Surface::Siding) {
+                ++siding;
+                const Vec2 mid{(t.p[0].x + t.p[1].x + t.p[2].x) / 3, (t.p[0].y + t.p[1].y + t.p[2].y) / 3};
+                QVERIFY(!containsPoint(Polygon(c, c + 4), mid));  // outside faces and wall ends, never inside
+            }
+        QVERIFY(siding > 0);
+
+        const ExteriorTakeoff t = exteriorTakeoff(p);
+        QCOMPARE(t.outsideCorners, 4);
+        QVERIFY(t.eaveLength > 2 * (20 + 16) * f);
+        QVERIFY(t.wallArea > 0 && t.openingPerimeter > 0);
+
+        auto has = [&](const QString &needle) {
+            for (const MaterialLine &l : materialsList(p))
+                if (l.item.contains(needle) && l.quantity > 0)
+                    return true;
+            return false;
+        };
+        QVERIFY(has("Fiber cement lap siding"));
+        QVERIFY(has("Architectural shingles"));
+        QVERIFY(has("fascia"));
+        p.exterior.siding = SidingKind::Brick;
+        p.exterior.roofing = RoofingKind::StandingSeamMetal;
+        QVERIFY(has("Modular brick"));
+        QVERIFY(has("Standing seam"));
+        QVERIFY(!has("Architectural shingles"));
+
+        // Saved and loaded with the colours.
+        p.exterior.sidingColor = 0x2f3e55;
+        p.exterior.trimColor = 0;
+        Project q;
+        QVERIFY(fromJson(toJson(p), q));
+        QCOMPARE(q.exterior.siding, SidingKind::Brick);
+        QCOMPARE(q.exterior.roofing, RoofingKind::StandingSeamMetal);
+        QCOMPARE(q.exterior.sidingColor, 0x2f3e55u);
+        QCOMPARE(q.exterior.trimColor, 0u);
     }
 
     void rejectsForeignFiles()

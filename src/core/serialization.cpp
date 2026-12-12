@@ -1,5 +1,7 @@
 #include "serialization.h"
 
+#include "finishes.h"
+
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -135,6 +137,11 @@ QJsonObject toJson(const Project &p)
         {"annotations", annotations},
         {"decks", decks},
         {"activeLevel", idStr(p.activeLevel())},
+        {"exterior", QJsonObject{{"siding", sidingKey(p.exterior.siding)},
+                                 {"sidingColor", QStringLiteral("#%1").arg(p.exterior.sidingColor, 6, 16, QLatin1Char('0'))},
+                                 {"roofing", roofingKey(p.exterior.roofing)},
+                                 {"roofColor", QStringLiteral("#%1").arg(p.exterior.roofColor, 6, 16, QLatin1Char('0'))},
+                                 {"trimColor", QStringLiteral("#%1").arg(p.exterior.trimColor, 6, 16, QLatin1Char('0'))}}},
         {"roof", QJsonObject{{"enabled", p.roof.enabled},
                              {"style", p.roof.style == RoofStyle::Gable ? "gable" : "hip"},
                              {"pitch", p.roof.pitch},
@@ -282,6 +289,22 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         d.layer = idFrom(o["layer"]);
         if (d.boundary.size() >= 3)
             decks.push_back(d);
+    }
+
+    const QJsonObject ext = json.value("exterior").toObject();
+    project.exterior = ExteriorFinish{};
+    auto colour = [](const QJsonValue &v, unsigned fallback) {
+        const QString s = v.toString();
+        bool ok = false;
+        const unsigned c = s.startsWith(QLatin1Char('#')) ? s.mid(1).toUInt(&ok, 16) : 0;
+        return ok && c <= 0xffffff ? c : fallback;
+    };
+    if (!ext.isEmpty()) {
+        project.exterior.siding = sidingFromKey(ext.value("siding").toString());
+        project.exterior.sidingColor = colour(ext.value("sidingColor"), project.exterior.sidingColor);
+        project.exterior.roofing = roofingFromKey(ext.value("roofing").toString());
+        project.exterior.roofColor = colour(ext.value("roofColor"), project.exterior.roofColor);
+        project.exterior.trimColor = colour(ext.value("trimColor"), project.exterior.trimColor);
     }
 
     const QJsonObject roof = json.value("roof").toObject();

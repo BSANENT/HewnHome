@@ -1,6 +1,7 @@
 #include "materials.h"
 
 #include "decks.h"
+#include "finishes.h"
 #include "fixtures.h"
 #include "roof.h"
 #include "stairs.h"
@@ -321,6 +322,65 @@ std::vector<MaterialLine> materialsList(const Project &p)
         add(stairCat, QStringLiteral("Riser boards, %1 wide (%2)").arg(inches(s.width), from), l.risers, QStringLiteral("pcs"));
     }
 
+    // ---- Siding and trim
+    {
+        const QString cat = QStringLiteral("Siding and trim");
+        const ExteriorTakeoff t = exteriorTakeoff(p);
+        const double wall = sqft(t.wallArea);
+        const QString colour = QStringLiteral("%1 sq ft of outside wall").arg(formatQuantity(std::round(wall)));
+        if (wall > 0) {
+            switch (p.exterior.siding) {
+            case SidingKind::FiberCementLap:
+                add(cat, QStringLiteral("Fiber cement lap siding, 8 1/4\" x 12' planks"), up(wall * kWaste / 7.0), QStringLiteral("pcs"),
+                    colour + QStringLiteral(", 7\" exposure covers 7 sq ft a plank"));
+                add(cat, QStringLiteral("Siding nails, 2 1/4\" stainless, 5 lb"), up(wall / 500), QStringLiteral("boxes"));
+                break;
+            case SidingKind::VinylLap:
+                add(cat, QStringLiteral("Vinyl siding, double 4\", squares"), up(wall * kWaste / 100), QStringLiteral("squares"), colour);
+                add(cat, QStringLiteral("Vinyl starter strip, 12'"), up(ft(t.basePerimeter) * kWaste / 12), QStringLiteral("pcs"));
+                add(cat, QStringLiteral("J-channel, 12'"), up(ft(t.openingPerimeter) * kWaste / 12), QStringLiteral("pcs"),
+                    QStringLiteral("Around doors and windows"));
+                add(cat, QStringLiteral("Outside corner posts, 10'"), t.outsideCorners * int(std::ceil(ft(t.cornerHeight / std::max(1, t.outsideCorners)) / 10)), QStringLiteral("pcs"));
+                break;
+            case SidingKind::BoardAndBatten:
+                add(cat, QStringLiteral("1x10 boards, 10'"), up(wall * kWaste / (9.25 / 12 * 10)), QStringLiteral("pcs"), colour);
+                add(cat, QStringLiteral("1x3 battens, 10'"), up(wall * kWaste / (9.25 / 12 * 10)), QStringLiteral("pcs"));
+                break;
+            case SidingKind::CedarShingle:
+                add(cat, QStringLiteral("Cedar shingles, bundles"), up(wall * kWaste / 25), QStringLiteral("bundles"),
+                    colour + QStringLiteral(", 25 sq ft a bundle at 7 1/2\" exposure"));
+                break;
+            case SidingKind::Stucco:
+                add(cat, QStringLiteral("Stucco, three-coat, sq yd"), up(wall * kWaste / 9), QStringLiteral("sq yd"), colour);
+                add(cat, QStringLiteral("Metal lath, 27\" x 8' sheets"), up(wall * kWaste / 18), QStringLiteral("sheets"));
+                add(cat, QStringLiteral("Weep screed, 10'"), up(ft(t.basePerimeter) * kWaste / 10), QStringLiteral("pcs"), QStringLiteral("Along the bottom of the walls"));
+                break;
+            case SidingKind::Brick:
+                add(cat, QStringLiteral("Modular brick"), up(wall * 6.75 * kWaste), QStringLiteral("pcs"), colour + QStringLiteral(", 6.75 bricks a sq ft"));
+                add(cat, QStringLiteral("Mortar, 80 lb bags"), up(wall / 30), QStringLiteral("bags"));
+                add(cat, QStringLiteral("Brick ties"), up(wall / 2.67), QStringLiteral("pcs"), QStringLiteral("One every 2.67 sq ft"));
+                add(cat, QStringLiteral("Steel lintels over openings, lin ft"), up(ft(t.openingPerimeter) / 4), QStringLiteral("lin ft"));
+                break;
+            }
+            if (p.exterior.siding != SidingKind::VinylLap && p.exterior.siding != SidingKind::Brick) {
+                add(cat, QStringLiteral("1x4 casing trim, 12'"), up(ft(t.openingPerimeter) * kWaste / 12), QStringLiteral("pcs"),
+                    QStringLiteral("Around doors and windows"));
+                add(cat, QStringLiteral("1x4 corner boards, 10'"), up(2 * ft(t.cornerHeight) / 10), QStringLiteral("pcs"),
+                    QStringLiteral("%1 outside corners, two boards each").arg(t.outsideCorners));
+            }
+            if (p.exterior.siding != SidingKind::VinylLap && p.exterior.siding != SidingKind::Brick) {
+                add(cat, QStringLiteral("Exterior paint, siding and trim"), up(wall * 2 / 300), QStringLiteral("gal"),
+                    QStringLiteral("Two coats at 300 sq ft a gallon"));
+            }
+        }
+        if (t.eaveLength > 0) {
+            add(cat, QStringLiteral("1x6 fascia board, 16'"), up(ft(t.eaveLength) * kWaste / 16), QStringLiteral("pcs"));
+            add(cat, QStringLiteral("Vented soffit panels"), up(sqft(t.soffitArea) * kWaste), QStringLiteral("sq ft"));
+            add(cat, QStringLiteral("Gutters, lin ft"), up(ft(t.eaveLength)), QStringLiteral("lin ft"),
+                QStringLiteral("Plus a downspout every 35 feet: %1").arg(std::max(2, int(std::ceil(ft(t.eaveLength) / 35)))));
+        }
+    }
+
     // ---- Roof
     const RoofModel roof = buildRoof(p);
     if (roof.valid()) {
@@ -335,8 +395,27 @@ std::vector<MaterialLine> materialsList(const Project &p)
             eaves += ft(distance(roof.eaves[i], roof.eaves[(i + 1) % roof.eaves.size()]));
         add(cat, QStringLiteral("7/16\" OSB roof sheathing, 4x8"), up(roofArea * kWaste / kSheet), QStringLiteral("sheets"),
             QStringLiteral("%1 sq ft of roof at %2 in 12").arg(formatQuantity(std::round(roofArea))).arg(p.roof.pitch));
-        add(cat, QStringLiteral("Architectural shingles, bundles"), up(squares * 3), QStringLiteral("bundles"),
-            QStringLiteral("%1 squares with 10% extra, 3 bundles a square").arg(formatQuantity(std::round(squares * 10) / 10)));
+        const QString sq = formatQuantity(std::round(squares * 10) / 10);
+        switch (p.exterior.roofing) {
+        case RoofingKind::AsphaltShingle:
+            add(cat, QStringLiteral("Architectural shingles, bundles"), up(squares * 3), QStringLiteral("bundles"),
+                QStringLiteral("%1 squares with 10% extra, 3 bundles a square").arg(sq));
+            add(cat, QStringLiteral("Starter strip shingles"), up(eaves * kWaste), QStringLiteral("lin ft"));
+            break;
+        case RoofingKind::StandingSeamMetal:
+            add(cat, QStringLiteral("Standing seam metal panels, 16\" wide"), up(roofArea * kWaste), QStringLiteral("sq ft"),
+                QStringLiteral("%1 squares with 10% extra; panels are cut to length from the eave to the ridge").arg(sq));
+            add(cat, QStringLiteral("Metal ridge and hip cap"), up(creases * kWaste), QStringLiteral("lin ft"));
+            add(cat, QStringLiteral("Panel clips and pancake screws, per square"), up(squares), QStringLiteral("squares"));
+            break;
+        case RoofingKind::ConcreteTile:
+            add(cat, QStringLiteral("Concrete roof tiles"), up(squares * 90), QStringLiteral("pcs"),
+                QStringLiteral("%1 squares with 10% extra, about 90 tiles a square").arg(sq));
+            add(cat, QStringLiteral("Ridge and hip tiles"), up(creases * kWaste * 12 / 16), QStringLiteral("pcs"));
+            add(cat, QStringLiteral("1x4 tile battens, 8'"), up(roofArea / 1.08 / 8 * kWaste), QStringLiteral("pcs"),
+                QStringLiteral("At 13\" spacing. Check the rafters are sized for tile weight"));
+            break;
+        }
         add(cat, QStringLiteral("Synthetic underlayment, 10-square roll"), up(squares / 10), QStringLiteral("rolls"));
         add(cat, QStringLiteral("Drip edge, 10' lengths"), up(eaves * kWaste / 10), QStringLiteral("pcs"),
             QStringLiteral("%1 lin ft of roof edge").arg(formatQuantity(std::round(eaves))));

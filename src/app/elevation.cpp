@@ -1,5 +1,7 @@
 #include "elevation.h"
 
+#include "finishes.h"
+
 #include "mesh.h"
 #include "pdfexport.h"
 #include "roof.h"
@@ -55,11 +57,25 @@ Vec3 towardViewer(Facing f)
     return {};
 }
 
-QColor fillFor(Surface s, double light)
+QColor fromRgb(unsigned rgb) { return QColor((rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff); }
+
+// A chosen finish colour, softened toward white so the drawing's lines stay readable.
+QColor softened(unsigned rgb)
+{
+    const QColor c = fromRgb(rgb);
+    auto mix = [](int v) { return int(v * 0.6 + 255 * 0.4); };
+    return QColor(mix(c.red()), mix(c.green()), mix(c.blue()));
+}
+
+QColor fillFor(Surface s, double light, const ExteriorFinish &ext)
 {
     QColor base;
+    const unsigned trim = ext.trimColor ? ext.trimColor : ext.sidingColor;
     switch (s) {
-    case Surface::Roof: base = QColor(200, 194, 188); break;
+    case Surface::Siding: base = softened(ext.sidingColor); break;
+    case Surface::Trim:
+    case Surface::Fascia: base = softened(trim); break;
+    case Surface::Roof: base = softened(ext.roofColor); break;
     case Surface::Glass: base = QColor(205, 222, 235); break;
     case Surface::Deck: base = QColor(225, 218, 208); break;
     case Surface::Cabinet:
@@ -102,6 +118,7 @@ Elevation renderElevation(const Project &project, Facing facing, double pxPerMm)
     std::vector<float> depth(size_t(w) * h, std::numeric_limits<float>::infinity());
     std::vector<int> group(size_t(w) * h, -1);
     std::vector<QRgb> colour(size_t(w) * h, 0);
+    std::vector<signed char> surface(size_t(w) * h, -1);
 
     // Surfaces in the same plane with the same finish share a group, so the
     // triangles inside one wall face draw no lines between them.
@@ -123,7 +140,7 @@ Elevation renderElevation(const Project &project, Facing facing, double pxPerMm)
                                          std::lround(s.z * 1000), std::lround(d / 5.0));
         const int id = groups.emplace(key, int(groups.size())).first->second;
         const double light = std::clamp(std::abs(facingAmount) * 0.6 + std::max(0.0, s.z) * 0.4, 0.0, 1.0);
-        const QRgb rgb = fillFor(t.surface, light).rgba();
+        const QRgb rgb = fillFor(t.surface, light, project.exterior).rgba();
 
         double px[3], py[3];
         for (int i = 0; i < 3; ++i) {
@@ -151,9 +168,53 @@ Elevation renderElevation(const Project &project, Facing facing, double pxPerMm)
                     depth[i] = dz;
                     group[i] = id;
                     colour[i] = rgb;
+                    surface[i] = static_cast<signed char>(t.surface);
                 }
             }
     }
+
+    // Siding courses, battens, brick and roofing drawn as fine lines, as on a drafted elevation.
+    const FinishPattern sidingP = sidingPattern(project.exterior.siding);
+    const FinishPattern roofP = roofingPattern(project.exterior.roofing);
+    auto fit = [pxPerMm](double spacing, double minPx) {
+        if (spacing <= 0)
+            return 0.0;
+        const double k = std::ceil(minPx / (spacing * pxPerMm));
+        return spacing * std::max(1.0, k);
+    };
+    const double sideCourse = fit(sidingP.courses, 3), sideBoard = sidingP.staggered ? (sidingP.boards * pxPerMm >= 4 ? sidingP.boards : 0) : fit(sidingP.boards, 4);
+    const double roofCourse = fit(roofP.courses, 3), roofBoard = roofP.staggered ? (roofP.boards * pxPerMm >= 4 ? roofP.boards : 0) : fit(roofP.boards, 4);
+    auto patterned = [&](int x, int y, size_t i) -> QRgb {
+        double course = 0, board = 0;
+        bool stagger = false;
+        if (surface[i] == int(Surface::Siding)) {
+            course = sideCourse;
+            board = sideBoard;
+            stagger = sidingP.staggered;
+        } else if (surface[i] == int(Surface::Roof)) {
+            course = roofCourse;
+            board = roofBoard;
+            stagger = roofP.staggered;
+        } else {
+            return colour[i];
+        }
+        const double z0 = e.zMax - (y + 0.5) / pxPerMm, z1 = e.zMax - (y + 1.5) / pxPerMm;
+        const double h0 = hMin + (x - 0.5) / pxPerMm, h1 = hMin + (x + 0.5) / pxPerMm;
+        bool line = false;
+        long row = 0;
+        if (course > 0) {
+            row = long(std::floor(z0 / course));
+            line = row != long(std::floor(z1 / course));
+        }
+        if (!line && board > 0) {
+            const double shift = stagger && (row & 1) ? board / 2 : 0;
+            line = std::floor((h0 + shift) / board) != std::floor((h1 + shift) / board);
+        }
+        if (!line)
+            return colour[i];
+        const QColor c = QColor::fromRgb(colour[i]);
+        return qRgb(int(c.red() * 0.72 + 40 * 0.28), int(c.green() * 0.72 + 40 * 0.28), int(c.blue() * 0.72 + 40 * 0.28));
+    };
 
     // Lines where one surface meets another, or meets the sky.
     QImage img(w, h, QImage::Format_ARGB32_Premultiplied);
@@ -179,7 +240,7 @@ Elevation renderElevation(const Project &project, Facing facing, double pxPerMm)
                     break;
                 }
             }
-            line[x] = edge ? ink : colour[i];
+            line[x] = edge ? ink : patterned(x, y, i);
         }
     }
     e.image = img;
@@ -250,7 +311,8 @@ bool paintElevationsSheet(QPainter &painter, const QRectF &printable, const Proj
         maxW = std::max(maxW, probe.width());
         maxH = std::max(maxH, probe.height());
     }
-    const QRectF area = printable.adjusted(0, 0, 0, -kTitleBlockHeight - 12);
+    const double notesH = 18;
+    const QRectF area = printable.adjusted(0, 0, 0, -kTitleBlockHeight - 12 - notesH);
     const QSizeF cell(area.width() / 2, area.height() / 2);
     const double captionH = 24, markerRoom = 150, ground = units::feet(3);
 
@@ -280,6 +342,13 @@ bool paintElevationsSheet(QPainter &painter, const QRectF &printable, const Proj
         painter.drawText(QRectF(cellTop.x(), bottom + 4, cell.width(), captionH), Qt::AlignHCenter | Qt::AlignTop,
                          QStringLiteral("%1 %2").arg(i + 1).arg(facingName(order[i]).toUpper()));
     }
+    // Finish notes across the bottom of the drawings.
+    QFont nf = painter.font();
+    nf.setPointSizeF(9);
+    nf.setBold(false);
+    painter.setFont(nf);
+    painter.drawText(QRectF(area.left(), area.bottom() + 2, area.width(), notesH), Qt::AlignLeft | Qt::AlignVCenter,
+                     QObject::tr("FINISHES   %1").arg(exteriorFinishSummary(project.exterior)));
     painter.restore();
     paintTitleBlock(painter, printable, {QObject::tr("Project"), QObject::tr("Sheet"), QObject::tr("Scale"), QObject::tr("Date")},
                     {title, QStringLiteral("%1  %2").arg(sheet, QObject::tr("Elevations")), chosen->label,

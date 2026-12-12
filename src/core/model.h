@@ -176,6 +176,18 @@ struct Annotation {
     Id layer = 0;
 };
 
+// What the outside of the house is covered with, and its colours (0xRRGGBB).
+enum class SidingKind { FiberCementLap, VinylLap, BoardAndBatten, CedarShingle, Stucco, Brick };
+enum class RoofingKind { AsphaltShingle, StandingSeamMetal, ConcreteTile };
+
+struct ExteriorFinish {
+    SidingKind siding = SidingKind::FiberCementLap;
+    unsigned sidingColor = 0xd9d4c7;  // warm light grey
+    RoofingKind roofing = RoofingKind::AsphaltShingle;
+    unsigned roofColor = 0x4a4440;    // weathered wood shingles
+    unsigned trimColor = 0xf7f4ee;    // white trim, fascia and casings
+};
+
 enum class RoofStyle { Hip, Gable };
 
 // The automatic roof. It is built from the outside walls of the top floor,
@@ -194,6 +206,7 @@ public:
     Defaults defaults;
     units::System unitSystem = units::System::Imperial;
     RoofSettings roof;
+    ExteriorFinish exterior;
 
     const std::vector<Layer> &layers() const { return m_layers; }
     const std::vector<Wall> &walls() const { return m_walls; }

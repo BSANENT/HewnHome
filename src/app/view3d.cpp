@@ -21,15 +21,23 @@ struct Vertex {
     float r, g, b;
 };
 
-QVector3D colourFor(Surface s)
+QVector3D rgbVec(unsigned rgb)
 {
+    return {((rgb >> 16) & 0xff) / 255.0f, ((rgb >> 8) & 0xff) / 255.0f, (rgb & 0xff) / 255.0f};
+}
+
+QVector3D colourFor(Surface s, const ExteriorFinish &ext)
+{
+    const unsigned trim = ext.trimColor ? ext.trimColor : ext.sidingColor;  // 0 = match siding
     switch (s) {
+    case Surface::Siding: return rgbVec(ext.sidingColor);
+    case Surface::Trim: return rgbVec(trim);
     case Surface::Wall: return {0.93f, 0.92f, 0.89f};
     case Surface::Floor: return {0.78f, 0.64f, 0.46f};
     case Surface::Glass: return {0.55f, 0.72f, 0.85f};
     case Surface::Stair: return {0.70f, 0.55f, 0.38f};
-    case Surface::Roof: return {0.45f, 0.38f, 0.34f};
-    case Surface::Fascia: return {0.96f, 0.95f, 0.93f};
+    case Surface::Roof: return rgbVec(ext.roofColor);
+    case Surface::Fascia: return rgbVec(trim);
     case Surface::Cabinet: return {0.62f, 0.47f, 0.32f};
     case Surface::Counter: return {0.82f, 0.81f, 0.78f};
     case Surface::Appliance: return {0.74f, 0.76f, 0.78f};
@@ -160,7 +168,7 @@ void View3D::upload()
     std::vector<Vertex> verts;
     verts.reserve(m_mesh.triangles.size() * 3 + 6);
     for (const Triangle &t : m_mesh.triangles) {
-        const QVector3D c = colourFor(t.surface);
+        const QVector3D c = colourFor(t.surface, m_doc->project().exterior);
         for (const Vec3 &p : t.p)
             verts.push_back({float(p.x) * kMm, float(p.y) * kMm, float(p.z) * kMm, float(t.normal.x),
                              float(t.normal.y), float(t.normal.z), c.x(), c.y(), c.z()});

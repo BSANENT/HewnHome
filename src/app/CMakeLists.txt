@@ -7,6 +7,7 @@ qt_add_executable(HewnHome
   planview.h planview.cpp
   pdfexport.h pdfexport.cpp
   materialsdialog.h materialsdialog.cpp
+  finishesdialog.h finishesdialog.cpp
   elevation.h elevation.cpp
   elevationsdialog.h elevationsdialog.cpp
   stepbar.h stepbar.cpp
