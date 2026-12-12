@@ -50,6 +50,14 @@ struct Wall {
 };
 
 enum class OpeningKind { Door, Window };
+enum class DoorStyle { Hinged, Double, Sliding, Pocket, Bifold };
+enum class WindowStyle { Fixed, Sliding, Casement, DoubleHung };
+
+QString doorStyleName(DoorStyle s);
+QString windowStyleName(WindowStyle s);
+// The usual width for a style, used when switching styles.
+double typicalWidth(DoorStyle s);
+double typicalWidth(WindowStyle s);
 
 // A door or window lives inside a wall, at `offset` mm from the wall's start
 // point to the opening's centre.
@@ -62,6 +70,11 @@ struct Opening {
     double height = 0.0;
     double sill = 0.0;  // 0 for doors
     Id layer = 0;
+
+    DoorStyle doorStyle = DoorStyle::Hinged;
+    WindowStyle windowStyle = WindowStyle::Sliding;
+    bool swingFlipped = false;  // hinged doors: swing to the other side of the wall
+    bool hingeAtEnd = false;    // hinged doors: hinge on the other jamb
 };
 
 struct Room {

@@ -8,7 +8,9 @@
 #include <QComboBox>
 #include <QFormLayout>
 #include <QLabel>
+#include <QHBoxLayout>
 #include <QLineEdit>
+#include <QPushButton>
 #include <QTimer>
 #include <QUndoStack>
 #include <QVBoxLayout>
@@ -170,6 +172,64 @@ void PropertiesPanel::showOpening(const Opening &opening)
     const Id id = opening.id;
     const bool door = opening.kind == OpeningKind::Door;
     m_layout->addRow(new QLabel(QStringLiteral("<b>%1</b>").arg(door ? tr("Door") : tr("Window")), m_form));
+
+    auto *style = new QComboBox(m_form);
+    if (door) {
+        for (int i = 0; i <= int(DoorStyle::Bifold); ++i)
+            style->addItem(doorStyleName(DoorStyle(i)));
+        style->setCurrentIndex(int(opening.doorStyle));
+    } else {
+        for (int i = 0; i <= int(WindowStyle::DoubleHung); ++i)
+            style->addItem(windowStyleName(WindowStyle(i)));
+        style->setCurrentIndex(int(opening.windowStyle));
+    }
+    m_layout->addRow(tr("Style"), style);
+    connect(style, &QComboBox::currentIndexChanged, this, [this, id, door](int index) {
+        edit(door ? tr("Change door style") : tr("Change window style"), [&](Project &p) {
+            Opening o = *p.opening(id);
+            // If the width was the usual one for the old style, switch to the usual one for the new style.
+            if (door) {
+                if (std::abs(o.width - typicalWidth(o.doorStyle)) < 1.0)
+                    o.width = typicalWidth(DoorStyle(index));
+                o.doorStyle = DoorStyle(index);
+            } else {
+                if (std::abs(o.width - typicalWidth(o.windowStyle)) < 1.0)
+                    o.width = typicalWidth(WindowStyle(index));
+                o.windowStyle = WindowStyle(index);
+            }
+            p.replaceOpening(o);
+        });
+    });
+
+    if (door && (opening.doorStyle == DoorStyle::Hinged || opening.doorStyle == DoorStyle::Double ||
+                 opening.doorStyle == DoorStyle::Bifold)) {
+        auto *flips = new QWidget(m_form);
+        auto *row = new QHBoxLayout(flips);
+        row->setContentsMargins(0, 0, 0, 0);
+        auto *swingButton = new QPushButton(tr("Flip swing"), flips);
+        swingButton->setToolTip(tr("Open into the other room"));
+        row->addWidget(swingButton);
+        connect(swingButton, &QPushButton::clicked, this, [this, id] {
+            edit(tr("Flip door swing"), [&](Project &p) {
+                Opening o = *p.opening(id);
+                o.swingFlipped = !o.swingFlipped;
+                p.replaceOpening(o);
+            });
+        });
+        if (opening.doorStyle == DoorStyle::Hinged) {
+            auto *hingeButton = new QPushButton(tr("Flip hinge"), flips);
+            hingeButton->setToolTip(tr("Put the hinges on the other side of the door"));
+            row->addWidget(hingeButton);
+            connect(hingeButton, &QPushButton::clicked, this, [this, id] {
+                edit(tr("Flip door hinge"), [&](Project &p) {
+                    Opening o = *p.opening(id);
+                    o.hingeAtEnd = !o.hingeAtEnd;
+                    p.replaceOpening(o);
+                });
+            });
+        }
+        m_layout->addRow(tr("Opens"), flips);
+    }
 
     lengthField(tr("Width"), opening.width, door ? tr("Change door width") : tr("Change window width"),
                 [id](Project &p, double v) {

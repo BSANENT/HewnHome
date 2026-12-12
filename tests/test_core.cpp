@@ -142,7 +142,13 @@ private slots:
         Project p;
         const Wall w = p.makeWall({0, 0}, {units::feet(20), 0});
         p.addWall(w);
-        p.addOpening(p.makeOpening(w.id, OpeningKind::Window, units::feet(10)));
+        Opening win = p.makeOpening(w.id, OpeningKind::Window, units::feet(10));
+        win.windowStyle = WindowStyle::Casement;
+        p.addOpening(win);
+        Opening door = p.makeOpening(w.id, OpeningKind::Door, units::feet(4));
+        door.doorStyle = DoorStyle::Pocket;
+        door.swingFlipped = true;
+        p.addOpening(door);
         p.addRoom(p.makeRoom({{0, 0}, {units::feet(20), 0}, {units::feet(20), units::feet(12)}, {0, units::feet(12)}},
                              QStringLiteral("Living room")));
         p.setLayerVisible(p.dimensionLayer(), false);
@@ -158,8 +164,11 @@ private slots:
         QCOMPARE(loaded.walls().size(), size_t(1));
         QCOMPARE(loaded.walls().front().start, w.start);
         QCOMPARE(loaded.walls().front().end, w.end);
-        QCOMPARE(loaded.openings().size(), size_t(1));
+        QCOMPARE(loaded.openings().size(), size_t(2));
         QCOMPARE(loaded.openings().front().wallId, w.id);
+        QCOMPARE(loaded.openings().at(0).windowStyle, WindowStyle::Casement);
+        QCOMPARE(loaded.openings().at(1).doorStyle, DoorStyle::Pocket);
+        QVERIFY(loaded.openings().at(1).swingFlipped);
         QCOMPARE(loaded.rooms().front().name, QStringLiteral("Living room"));
         QVERIFY(qAbs(loaded.totalRoomArea() - p.totalRoomArea()) < 1e-3);
         QVERIFY(!loaded.isLayerVisible(loaded.dimensionLayer()));

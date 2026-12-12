@@ -17,6 +17,52 @@ auto findById(const std::vector<T> &v, Id id)
 }
 } // namespace
 
+QString doorStyleName(DoorStyle s)
+{
+    switch (s) {
+    case DoorStyle::Hinged: return QStringLiteral("Hinged");
+    case DoorStyle::Double: return QStringLiteral("Double (French)");
+    case DoorStyle::Sliding: return QStringLiteral("Sliding patio");
+    case DoorStyle::Pocket: return QStringLiteral("Pocket");
+    case DoorStyle::Bifold: return QStringLiteral("Bifold closet");
+    }
+    return {};
+}
+
+QString windowStyleName(WindowStyle s)
+{
+    switch (s) {
+    case WindowStyle::Fixed: return QStringLiteral("Fixed (picture)");
+    case WindowStyle::Sliding: return QStringLiteral("Sliding");
+    case WindowStyle::Casement: return QStringLiteral("Casement (crank-out)");
+    case WindowStyle::DoubleHung: return QStringLiteral("Double hung");
+    }
+    return {};
+}
+
+double typicalWidth(DoorStyle s)
+{
+    switch (s) {
+    case DoorStyle::Hinged: return units::inches(32);
+    case DoorStyle::Double: return units::inches(60);
+    case DoorStyle::Sliding: return units::inches(72);
+    case DoorStyle::Pocket: return units::inches(30);
+    case DoorStyle::Bifold: return units::inches(48);
+    }
+    return units::inches(32);
+}
+
+double typicalWidth(WindowStyle s)
+{
+    switch (s) {
+    case WindowStyle::Fixed: return units::inches(48);
+    case WindowStyle::Sliding: return units::inches(36);
+    case WindowStyle::Casement: return units::inches(24);
+    case WindowStyle::DoubleHung: return units::inches(32);
+    }
+    return units::inches(36);
+}
+
 Polygon Wall::outline() const
 {
     const Vec2 n = (end - start).normalized().perpendicular() * (thickness / 2.0);

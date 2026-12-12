@@ -252,6 +252,16 @@ void PlanView::placeOpening(const Vec2 &p)
     // Round to the inch and keep the opening fully inside the wall.
     offset = std::round(offset / units::kMmPerInch) * units::kMmPerInch;
     o.offset = std::clamp(offset, o.width / 2, len - o.width / 2);
+    if (kind == OpeningKind::Door) {
+        // Smart default: outside doors swing into the house.
+        const Vec2 c = best->start + dir * o.offset;
+        const Vec2 n = dir.perpendicular() * (best->thickness / 2 + units::inches(12));
+        auto inRoom = [&proj](Vec2 pt) {
+            return std::any_of(proj.rooms().begin(), proj.rooms().end(),
+                               [pt](const Room &r) { return containsPoint(r.boundary, pt); });
+        };
+        o.swingFlipped = !inRoom(c + n) && inRoom(c - n);
+    }
     m_doc->undoStack()->push(new AddOpeningCommand(m_doc, o));
 }
 

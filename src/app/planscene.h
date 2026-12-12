@@ -5,6 +5,7 @@
 
 #include <QGraphicsItem>
 #include <QGraphicsScene>
+#include <QPainterPath>
 #include <QPointF>
 #include <vector>
 
@@ -38,6 +39,9 @@ public:
 
     // A dimension line between a and b (model coords), offset to one side.
     static QGraphicsItemGroup *makeDimension(hewn::Vec2 a, hewn::Vec2 b, double offset, const QString &text);
+
+    // The plan symbol for a door or window, in scene coordinates.
+    static QPainterPath openingSymbol(const hewn::Wall &wall, const hewn::Opening &opening);
 
     // Used by PDF export: hide selection highlights while printing.
     void setPrintMode(bool on);

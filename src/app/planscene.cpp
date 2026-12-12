@@ -202,6 +202,111 @@ void PlanScene::addWalls(const Project &p)
     }
 }
 
+namespace {
+
+void line(QPainterPath &path, Vec2 a, Vec2 b)
+{
+    path.moveTo(::toScene(a));
+    path.lineTo(::toScene(b));
+}
+
+// Quarter-circle door swing: leaf from `hinge` along `out`, arc back to the wall.
+void swing(QPainterPath &path, Vec2 hinge, Vec2 along, Vec2 out, double leaf)
+{
+    line(path, hinge, hinge + out * leaf);
+    const int steps = 24;
+    for (int i = 0; i <= steps; ++i) {
+        const double ang = (std::numbers::pi / 2) * i / steps;
+        const Vec2 pt = hinge + (out * std::cos(ang) + along * std::sin(ang)) * leaf;
+        if (i == 0)
+            path.moveTo(::toScene(pt));
+        else
+            path.lineTo(::toScene(pt));
+    }
+}
+
+} // namespace
+
+QPainterPath PlanScene::openingSymbol(const Wall &w, const Opening &o)
+{
+    const Vec2 dir = (w.end - w.start).normalized();
+    const Vec2 n = dir.perpendicular();
+    const Vec2 c = w.start + dir * o.offset;
+    const Vec2 a = c - dir * (o.width / 2);
+    const Vec2 b = c + dir * (o.width / 2);
+    const double half = w.thickness / 2;
+    QPainterPath path;
+
+    if (o.kind == OpeningKind::Window) {
+        // Jamb faces on both sides of the wall, then the glass by style.
+        line(path, a + n * half, b + n * half);
+        line(path, a - n * half, b - n * half);
+        switch (o.windowStyle) {
+        case WindowStyle::Fixed:
+            line(path, a, b);
+            break;
+        case WindowStyle::Sliding: {
+            const double off = half / 3;
+            line(path, a + n * off, c + dir * (o.width * 0.1) + n * off);
+            line(path, c - dir * (o.width * 0.1) - n * off, b - n * off);
+            break;
+        }
+        case WindowStyle::Casement:
+            line(path, a, b);
+            // Sash drawn opened out, as plans usually show it.
+            line(path, a - n * half, a - n * half + (dir * 0.7 - n * 0.7) * (o.width * 0.6));
+            break;
+        case WindowStyle::DoubleHung:
+            line(path, a + n * (half / 4), b + n * (half / 4));
+            line(path, a - n * (half / 4), b - n * (half / 4));
+            break;
+        }
+        return path;
+    }
+
+    const Vec2 out = o.swingFlipped ? n * -1.0 : n;
+    switch (o.doorStyle) {
+    case DoorStyle::Hinged:
+        if (o.hingeAtEnd)
+            swing(path, b, dir * -1.0, out, o.width);
+        else
+            swing(path, a, dir, out, o.width);
+        break;
+    case DoorStyle::Double:
+        swing(path, a, dir, out, o.width / 2);
+        swing(path, b, dir * -1.0, out, o.width / 2);
+        break;
+    case DoorStyle::Sliding: {
+        // Two panels in the wall's thickness, overlapping in the middle.
+        const double off = half / 3;
+        const double panel = o.width * 0.55;
+        line(path, a + n * off, a + dir * panel + n * off);
+        line(path, b - n * off, b - dir * panel - n * off);
+        break;
+    }
+    case DoorStyle::Pocket: {
+        // The door slides into the wall past one jamb; the pocket is dashed.
+        line(path, a, b - dir * (o.width * 0.15));
+        for (double s = 0; s < o.width; s += units::inches(4)) {
+            const double e = std::min(s + units::inches(2), o.width);
+            line(path, a - dir * s, a - dir * e);
+        }
+        break;
+    }
+    case DoorStyle::Bifold: {
+        // Two pairs of panels folding into a V on each side.
+        const double fold = o.width / 4;
+        const Vec2 tip = out * (fold * 0.7);
+        line(path, a, a + dir * (fold * 0.7) + tip);
+        line(path, a + dir * (fold * 0.7) + tip, a + dir * (fold * 1.4));
+        line(path, b, b - dir * (fold * 0.7) + tip);
+        line(path, b - dir * (fold * 0.7) + tip, b - dir * (fold * 1.4));
+        break;
+    }
+    }
+    return path;
+}
+
 void PlanScene::addOpenings(const Project &p)
 {
     if (!p.isLayerVisible(p.openingLayer()))
@@ -225,35 +330,13 @@ void PlanScene::addOpenings(const Project &p)
         auto *gapItem = new SelectablePolygon(toScene(gap), Qt::white, kRoomSelected);
         gapItem->setPen(pen);
         gapItem->setZValue(12);
-        gapItem->setToolTip(o.kind == OpeningKind::Door
-                                ? QObject::tr("Door, %1 wide").arg(units::formatLength(o.width, p.unitSystem))
-                                : QObject::tr("Window, %1 wide").arg(units::formatLength(o.width, p.unitSystem)));
+        gapItem->setToolTip(QObject::tr("%1 %2, %3 wide")
+                                .arg(o.kind == OpeningKind::Door ? doorStyleName(o.doorStyle) : windowStyleName(o.windowStyle),
+                                     o.kind == OpeningKind::Door ? QObject::tr("door") : QObject::tr("window"),
+                                     units::formatLength(o.width, p.unitSystem)));
         track(gapItem, o.id);
 
-        QPainterPath symbol;
-        if (o.kind == OpeningKind::Door) {
-            // Door leaf hinged at `a`, swinging to the +n side, with a quarter-circle swing.
-            const Vec2 leafEnd = a + n * o.width;
-            symbol.moveTo(toScene(a));
-            symbol.lineTo(toScene(leafEnd));
-            const int steps = 24;
-            for (int i = 0; i <= steps; ++i) {
-                const double ang = (std::numbers::pi / 2) * i / steps;
-                const Vec2 pt = a + (n * std::cos(ang) + dir * std::sin(ang)) * o.width;
-                if (i == 0)
-                    symbol.moveTo(::toScene(pt));
-                else
-                    symbol.lineTo(::toScene(pt));
-            }
-        } else {
-            // Window: glass line plus the two jamb faces.
-            symbol.moveTo(::toScene(a + n * (w->thickness / 2)));
-            symbol.lineTo(::toScene(b + n * (w->thickness / 2)));
-            symbol.moveTo(::toScene(a));
-            symbol.lineTo(::toScene(b));
-            symbol.moveTo(::toScene(a - n * (w->thickness / 2)));
-            symbol.lineTo(::toScene(b - n * (w->thickness / 2)));
-        }
+        const QPainterPath symbol = openingSymbol(*w, o);
         auto *sym = new QGraphicsPathItem(symbol);
         sym->setPen(pen);
         sym->setZValue(13);

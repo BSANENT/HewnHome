@@ -4,6 +4,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSaveFile>
+#include <algorithm>
 
 namespace hewn {
 
@@ -51,7 +52,11 @@ QJsonObject toJson(const Project &p)
                                     {"width", o.width},
                                     {"height", o.height},
                                     {"sill", o.sill},
-                                    {"layer", idStr(o.layer)}});
+                                    {"layer", idStr(o.layer)},
+                                    {"doorStyle", int(o.doorStyle)},
+                                    {"windowStyle", int(o.windowStyle)},
+                                    {"swingFlipped", o.swingFlipped},
+                                    {"hingeAtEnd", o.hingeAtEnd}});
 
     QJsonArray rooms;
     for (const Room &r : p.rooms()) {
@@ -123,6 +128,11 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         op.height = o["height"].toDouble();
         op.sill = o["sill"].toDouble();
         op.layer = idFrom(o["layer"]);
+        // Added after the first release of format 1; missing keys keep the defaults.
+        op.doorStyle = DoorStyle(std::clamp(o["doorStyle"].toInt(0), 0, int(DoorStyle::Bifold)));
+        op.windowStyle = WindowStyle(std::clamp(o["windowStyle"].toInt(int(WindowStyle::Sliding)), 0, int(WindowStyle::DoubleHung)));
+        op.swingFlipped = o["swingFlipped"].toBool(false);
+        op.hingeAtEnd = o["hingeAtEnd"].toBool(false);
         openings.push_back(op);
     }
 
