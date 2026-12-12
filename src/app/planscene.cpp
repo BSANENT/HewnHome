@@ -480,6 +480,17 @@ QPainterPath PlanScene::openingSymbol(const Wall &w, const Opening &o)
         line(path, b - dir * (fold * 0.7) + tip, b - dir * (fold * 1.4));
         break;
     }
+    case DoorStyle::Garage: {
+        // The door panel in the wall, and its overhead track dashed into the garage.
+        line(path, a, b);
+        const double depth = std::max(o.height, units::feet(7));
+        for (const Vec2 side : {a, b})
+            for (double s = 0; s < depth; s += units::inches(12)) {
+                const double e = std::min(s + units::inches(6), depth);
+                line(path, side + out * s, side + out * e);
+            }
+        break;
+    }
     }
     return path;
 }

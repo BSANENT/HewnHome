@@ -22,6 +22,8 @@ public:
     bool recover(const QString &autosavePath, const QString &originalPath, QString *error);
 
     void newProject();
+    // A new, unsaved plan that starts as `start` (a starter template).
+    void newProject(const hewn::Project &start);
     bool load(const QString &path, QString *error);
     bool save(const QString &path, QString *error);
 

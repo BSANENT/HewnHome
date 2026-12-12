@@ -25,6 +25,7 @@ QString doorStyleName(DoorStyle s)
     case DoorStyle::Sliding: return QStringLiteral("Sliding patio");
     case DoorStyle::Pocket: return QStringLiteral("Pocket");
     case DoorStyle::Bifold: return QStringLiteral("Bifold closet");
+    case DoorStyle::Garage: return QStringLiteral("Overhead garage");
     }
     return {};
 }
@@ -48,6 +49,7 @@ double typicalWidth(DoorStyle s)
     case DoorStyle::Sliding: return units::inches(72);
     case DoorStyle::Pocket: return units::inches(30);
     case DoorStyle::Bifold: return units::inches(48);
+    case DoorStyle::Garage: return units::feet(16);
     }
     return units::inches(32);
 }

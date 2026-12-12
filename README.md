@@ -6,6 +6,7 @@ Status: early scaffold (phase 1a). Mac first, Windows later from the same code.
 
 ## What works today
 
+- **Starter templates:** File > New from template… starts from a finished plan instead of a blank page: a 3 bed 2 bath ranch (1,568 sq ft), a two-story 3 bed 2.5 bath with a stair (1,664 sq ft), a detached two-car garage with a 16' overhead door, or a 600 sq ft backyard cottage (ADU). Each comes with walls, rooms and floors, doors, windows, kitchen and bath fixtures and a roof, all editable.
 - **Room tool (R):** click two corners. The room gets a name and live square footage, and its outside walls are built for you (turn off "Auto walls" to draw just the room).
 - **Custom room tool (P):** click corner by corner for L-shaped or angled rooms, with 15° angle snapping and typed side lengths. Click the first corner, double-click or press Return to finish; Backspace removes the last corner.
 - **Wall tool (W):** click to click, walls chain together. Snaps to a 6" grid, wall ends, other walls and 15° angles, with a live dimension while you draw. Esc or double-click stops.

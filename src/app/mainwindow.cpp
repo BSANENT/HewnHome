@@ -11,6 +11,7 @@
 #include "planview.h"
 #include "fixtures.h"
 #include "roof.h"
+#include "templates.h"
 #include "stepbar.h"
 #include "propertiespanel.h"
 #include "view3d.h"
@@ -40,6 +41,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QStandardPaths>
+#include <QVBoxLayout>
 #include <QSplitter>
 #include <QStatusBar>
 #include <QTimer>
@@ -94,6 +96,8 @@ void MainWindow::createActions()
     // ---- File
     QMenu *file = menuBar()->addMenu(tr("&File"));
     file->addAction(tr("&New plan"), QKeySequence::New, this, &MainWindow::newPlan);
+    file->addAction(tr("New from &template…"), this, &MainWindow::newFromTemplate)
+        ->setToolTip(tr("Start from a finished ranch, two-story, garage or backyard cottage"));
     file->addAction(tr("&Open…"), QKeySequence::Open, this, &MainWindow::open);
     file->addAction(tr("&Save"), QKeySequence::Save, this, &MainWindow::save);
     file->addAction(tr("Save &as…"), QKeySequence::SaveAs, this, &MainWindow::saveAs);
@@ -591,6 +595,37 @@ void MainWindow::newPlan()
         return;
     m_doc->newProject();
     setMetric(QSettings().value(QStringLiteral("metric"), false).toBool(), false);  // new plans use your last choice
+}
+
+void MainWindow::newFromTemplate()
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("New from template"));
+    auto *layout = new QVBoxLayout(&dialog);
+    layout->addWidget(new QLabel(tr("Pick a starting plan. Everything in it can be changed."), &dialog));
+    auto *list = new QListWidget(&dialog);
+    for (const TemplateInfo &t : starterTemplates()) {
+        auto *item = new QListWidgetItem(QStringLiteral("%1\n%2").arg(t.name, t.description), list);
+        item->setData(Qt::UserRole, int(t.kind));
+        item->setSizeHint(QSize(0, 64));
+    }
+    list->setWordWrap(true);
+    list->setCurrentRow(0);
+    list->setMinimumSize(520, 300);
+    layout->addWidget(list);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    buttons->button(QDialogButtonBox::Ok)->setText(tr("Start plan"));
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect(list, &QListWidget::itemDoubleClicked, &dialog, &QDialog::accept);
+    layout->addWidget(buttons);
+    if (dialog.exec() != QDialog::Accepted || !list->currentItem())
+        return;
+    if (!confirmDiscard())
+        return;
+    m_doc->newProject(buildTemplate(StarterTemplate(list->currentItem()->data(Qt::UserRole).toInt())));
+    setMetric(QSettings().value(QStringLiteral("metric"), false).toBool(), false);
+    m_view->zoomToFit();
 }
 
 void MainWindow::setMetric(bool on, bool undoable)

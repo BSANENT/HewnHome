@@ -44,6 +44,7 @@ private:
     bool saveAs();
     void open();
     void newPlan();
+    void newFromTemplate();
     void exportPdf();
     QString displayName() const;
 

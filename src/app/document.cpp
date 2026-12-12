@@ -13,6 +13,15 @@ void Document::newProject()
     emit changed();
 }
 
+void Document::newProject(const hewn::Project &start)
+{
+    m_recovered = false;
+    m_undo.clear();
+    m_project = start;
+    m_path.clear();
+    emit changed();
+}
+
 bool Document::load(const QString &path, QString *error)
 {
     hewn::Project loaded;

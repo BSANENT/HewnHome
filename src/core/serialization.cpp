@@ -202,7 +202,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         op.sill = o["sill"].toDouble();
         op.layer = idFrom(o["layer"]);
         // Added after the first release of format 1; missing keys keep the defaults.
-        op.doorStyle = DoorStyle(std::clamp(o["doorStyle"].toInt(0), 0, int(DoorStyle::Bifold)));
+        op.doorStyle = DoorStyle(std::clamp(o["doorStyle"].toInt(0), 0, int(kLastDoorStyle)));
         op.windowStyle = WindowStyle(std::clamp(o["windowStyle"].toInt(int(WindowStyle::Sliding)), 0, int(WindowStyle::DoubleHung)));
         op.swingFlipped = o["swingFlipped"].toBool(false);
         op.hingeAtEnd = o["hingeAtEnd"].toBool(false);

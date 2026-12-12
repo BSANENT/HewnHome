@@ -63,7 +63,8 @@ struct Wall {
 };
 
 enum class OpeningKind { Door, Window };
-enum class DoorStyle { Hinged, Double, Sliding, Pocket, Bifold };
+enum class DoorStyle { Hinged, Double, Sliding, Pocket, Bifold, Garage };
+constexpr DoorStyle kLastDoorStyle = DoorStyle::Garage;
 enum class WindowStyle { Fixed, Sliding, Casement, DoubleHung };
 
 QString doorStyleName(DoorStyle s);

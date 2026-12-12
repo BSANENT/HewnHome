@@ -453,7 +453,7 @@ void PropertiesPanel::showOpening(const Opening &opening)
 
     auto *style = new QComboBox(m_form);
     if (door) {
-        for (int i = 0; i <= int(DoorStyle::Bifold); ++i)
+        for (int i = 0; i <= int(kLastDoorStyle); ++i)
             style->addItem(doorStyleName(DoorStyle(i)));
         style->setCurrentIndex(int(opening.doorStyle));
     } else {

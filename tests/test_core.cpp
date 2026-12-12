@@ -12,6 +12,7 @@
 #include "snapping.h"
 #include "roof.h"
 #include "stairs.h"
+#include "templates.h"
 #include "units.h"
 
 #include <QTemporaryDir>
@@ -501,6 +502,47 @@ private slots:
         p.replaceStair(s);
         QCOMPARE(stairOpening(p, s).pieces.size(), size_t(3));
         Q_UNUSED(l);
+    }
+
+    void starterTemplatesAreComplete()
+    {
+        const double sqft = 304.8 * 304.8;
+        for (const TemplateInfo &t : starterTemplates()) {
+            const Project p = buildTemplate(t.kind);
+            QVERIFY2(!p.walls().empty() && !p.rooms().empty() && !p.openings().empty(), qPrintable(t.name));
+            QVERIFY2(p.roof.enabled, qPrintable(t.name));
+            // Every opening sits on a wall and fits on it.
+            for (const Opening &o : p.openings()) {
+                const Wall *w = p.wall(o.wallId);
+                QVERIFY2(w, qPrintable(t.name));
+                QVERIFY2(o.offset - o.width / 2 >= -1 && o.offset + o.width / 2 <= w->length() + 1, qPrintable(t.name));
+            }
+            // Rooms tile the outline: their areas add up to the stated size.
+            double rooms = 0;
+            for (const Room &r : p.rooms())
+                rooms += area(r.boundary);
+            QVERIFY2(t.description.contains(QStringLiteral("%L1 sq ft").arg(qRound(rooms / sqft))), qPrintable(t.name));
+            // Fixtures are against a wall, inside a room on their floor.
+            for (const Fixture &f : p.fixtures()) {
+                bool inRoom = false;
+                for (const Room &r : p.rooms())
+                    inRoom |= r.level == f.level && containsPoint(r.boundary, f.position);
+                QVERIFY2(inRoom, qPrintable(t.name + QStringLiteral(": ") + fixtureSpec(f.kind).name));
+            }
+            QVERIFY(!materialsList(p).empty());
+            Project loaded;
+            QVERIFY(fromJson(toJson(p), loaded));
+            QCOMPARE(loaded.openings().size(), p.openings().size());
+        }
+        const Project two = buildTemplate(StarterTemplate::TwoStory);
+        QCOMPARE(two.levels().size(), size_t(2));
+        QCOMPARE(two.activeLevel(), two.levels().front().id);
+        QCOMPARE(floorOpenings(two, two.levels().back().id).size(), size_t(1));
+        const Project garage = buildTemplate(StarterTemplate::Garage);
+        bool overhead = false;
+        for (const Opening &o : garage.openings())
+            overhead |= o.doorStyle == DoorStyle::Garage && std::abs(o.width - units::feet(16)) < 1;
+        QVERIFY(overhead);
     }
 
     static void addLoop(Project &p, const Polygon &pts)
