@@ -3,6 +3,7 @@
 // The model always stores millimetres; only display changes with the unit system.
 #include <QString>
 #include <optional>
+#include <utility>
 
 namespace hewn::units {
 
@@ -23,5 +24,9 @@ QString formatArea(double mm2, System system = System::Imperial);
 // Parses what a user types in a dimension box: 12', 12'6", 12' 6 1/2", 150", 3.5m, 350cm, 3500mm, 12.5
 // A bare number is read as feet (imperial) or millimetres (metric).
 std::optional<double> parseLength(const QString &text, System system = System::Imperial);
+
+// Parses a room size such as 12x14, 12' 6" x 14', 12 by 14 or 3.5m x 4m.
+// Returns {width, depth} in millimetres.
+std::optional<std::pair<double, double>> parseSize(const QString &text, System system = System::Imperial);
 
 } // namespace hewn::units

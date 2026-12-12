@@ -67,6 +67,30 @@ private slots:
         QVERIFY2(qAbs(*parsed - mm) < 1e-6, qPrintable(QStringLiteral("%1 -> %2").arg(text).arg(*parsed)));
     }
 
+    void parseSize_data()
+    {
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<double>("w");
+        QTest::addColumn<double>("d");
+        QTest::newRow("bare feet") << "12x14" << units::feet(12) << units::feet(14);
+        QTest::newRow("spaced") << "12 x 14" << units::feet(12) << units::feet(14);
+        QTest::newRow("by") << "12 by 14" << units::feet(12) << units::feet(14);
+        QTest::newRow("feet inches") << "12' 6\" x 14'" << units::feet(12.5) << units::feet(14);
+        QTest::newRow("metric") << "3.5m x 4m" << 3500.0 << 4000.0;
+    }
+    void parseSize()
+    {
+        QFETCH(QString, text);
+        QFETCH(double, w);
+        QFETCH(double, d);
+        const auto size = units::parseSize(text);
+        QVERIFY2(size.has_value(), qPrintable(text));
+        QVERIFY(qAbs(size->first - w) < 1e-6);
+        QVERIFY(qAbs(size->second - d) < 1e-6);
+        QVERIFY(!units::parseSize(QStringLiteral("12")).has_value());
+        QVERIFY(!units::parseSize(QStringLiteral("12 x")).has_value());
+    }
+
     void parseRejectsJunk() { QVERIFY(!units::parseLength(QStringLiteral("abc")).has_value()); }
 
     void snapsToGridAndEndpoints()

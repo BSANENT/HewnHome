@@ -8,6 +8,7 @@ Status: early scaffold (phase 1a). Mac first, Windows later from the same code.
 
 - **Room tool (R):** click two corners. The room gets a name and live square footage, and its outside walls are built for you (turn off "Build walls around rooms" to draw just the room).
 - **Wall tool (W):** click to click, walls chain together. Snaps to a 6" grid, wall ends, other walls and 15° angles, with a live dimension while you draw. Esc or double-click stops.
+- **Typed lengths:** while drawing a wall, type `12' 6"`, `14` (feet) or `3.5m` and press Return; the wall goes toward the mouse. While drawing a room, type a size such as `12 x 14`.
 - **Door (D) and Window (N):** click any wall.
 - **Select (V):** click or drag a box, Delete to remove. Deleting a wall removes its doors and windows.
 - Automatic wall dimensions in feet and inches, merged wall outlines at corners.

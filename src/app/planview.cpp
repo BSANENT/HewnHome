@@ -7,6 +7,7 @@
 #include <QGraphicsEllipseItem>
 #include <QGraphicsPathItem>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QScrollBar>
@@ -36,6 +37,11 @@ PlanView::PlanView(Document *doc, PlanScene *scene, QWidget *parent)
     scene->setSceneRect(-500000, -500000, 1000000, 1000000);
     scale(kInitialScale, kInitialScale);
     centerOn(units::feet(20), -units::feet(15));
+
+    m_entry = new QLabel(viewport());
+    m_entry->setStyleSheet(QStringLiteral(
+        "QLabel { background: white; border: 1px solid #286edc; border-radius: 4px; padding: 3px 6px; color: #1e1e1e; }"));
+    m_entry->hide();
 }
 
 void PlanView::setTool(Tool tool)
@@ -55,10 +61,11 @@ QString PlanView::hintForTool() const
     case Tool::Select:
         return tr("Click to select. Drag to select an area. Press Delete to remove. Scroll to zoom, hold Space to pan.");
     case Tool::Wall:
-        return m_anchor ? tr("Click to end this wall and start the next. Esc or double-click to stop.")
+        return m_anchor ? tr("Click to end this wall, or type a length like 12' 6\" and press Return. Esc or double-click to stop.")
                         : tr("Click where the wall starts.");
     case Tool::Room:
-        return m_anchor ? tr("Click the opposite corner of the room.") : tr("Click one corner of the room.");
+        return m_anchor ? tr("Click the opposite corner, or type a size like 12 x 14 and press Return.")
+                        : tr("Click one corner of the room.");
     case Tool::Door:
         return tr("Click on a wall to place a door.");
     case Tool::Window:
@@ -121,6 +128,7 @@ void PlanView::clearPreview()
 
 void PlanView::cancelTool()
 {
+    setTyped({});
     m_anchor.reset();
     clearPreview();
     emit hintChanged(hintForTool());
@@ -170,6 +178,7 @@ void PlanView::updatePreview(const Vec2 &p)
 
 void PlanView::finishRoom()
 {
+    setTyped({});
     m_anchor.reset();
     clearPreview();
     emit hintChanged(hintForTool());
@@ -226,24 +235,35 @@ void PlanView::mousePressEvent(QMouseEvent *event)
         return;
     }
 
-    const SnapResult s = snap(event->position(), angleAnchor());
-    Project &proj = m_doc->project();
+    if (m_tool == Tool::Door || m_tool == Tool::Window) {
+        placeOpening(toModel(mapToScene(event->pos())));
+        return;
+    }
+    const SnapResult snapped = snap(event->position(), angleAnchor());
+    m_cursor = snapped.point;
+    // A valid typed length wins over the click position's distance, but keeps its direction.
+    commitPoint(effectivePoint());
+}
 
+void PlanView::commitPoint(const Vec2 &point)
+{
+    Project &proj = m_doc->project();
     switch (m_tool) {
     case Tool::Wall:
         if (!m_anchor) {
-            m_anchor = s.point;
-        } else if (distance(*m_anchor, s.point) > 1.0) {
-            m_doc->undoStack()->push(new AddWallCommand(m_doc, proj.makeWall(*m_anchor, s.point)));
+            m_anchor = point;
+        } else if (distance(*m_anchor, point) > 1.0) {
+            m_doc->undoStack()->push(new AddWallCommand(m_doc, proj.makeWall(*m_anchor, point)));
             // Chain: the next wall starts where this one ended.
-            m_anchor = s.point;
+            m_anchor = point;
         }
+        setTyped({});
         break;
     case Tool::Room:
         if (!m_anchor) {
-            m_anchor = s.point;
+            m_anchor = point;
         } else {
-            const Vec2 a = *m_anchor, b = s.point;
+            const Vec2 a = *m_anchor, b = point;
             if (std::abs(a.x - b.x) > 1.0 && std::abs(a.y - b.y) > 1.0) {
                 const Polygon boundary{{a.x, a.y}, {b.x, a.y}, {b.x, b.y}, {a.x, b.y}};
                 m_doc->undoStack()->push(makeRoomWithWallsCommand(m_doc, boundary, m_buildWalls));
@@ -252,15 +272,101 @@ void PlanView::mousePressEvent(QMouseEvent *event)
             return;
         }
         break;
-    case Tool::Door:
-    case Tool::Window:
-        placeOpening(toModel(mapToScene(event->pos())));
+    default:
         return;
-    case Tool::Select:
-        break;
     }
     emit hintChanged(hintForTool());
-    updatePreview(s.point);
+    updatePreview(effectivePoint());
+}
+
+// ----------------------------------------------------------------- typed lengths
+
+bool PlanView::acceptsTyping() const { return (m_tool == Tool::Wall || m_tool == Tool::Room) && m_anchor.has_value(); }
+
+bool PlanView::isTypingKey(const QKeyEvent *event) const
+{
+    if (!acceptsTyping() || (event->modifiers() & (Qt::ControlModifier | Qt::MetaModifier | Qt::AltModifier)))
+        return false;
+    const QString t = event->text();
+    if (t.size() != 1)
+        return false;
+    const QChar c = t.at(0);
+    // Space only counts once typing has started; otherwise it pans.
+    if (c == QLatin1Char(' '))
+        return !m_typed.isEmpty();
+    static const QString allowed = QStringLiteral("0123456789.'\"/-xXbymcfitn×");
+    return allowed.contains(c);
+}
+
+std::optional<Vec2> PlanView::typedPoint() const
+{
+    if (!m_anchor || m_typed.trimmed().isEmpty())
+        return std::nullopt;
+    const auto system = m_doc->project().unitSystem;
+    const Vec2 a = *m_anchor;
+    if (m_tool == Tool::Wall) {
+        const auto len = units::parseLength(m_typed, system);
+        if (!len || *len <= 0)
+            return std::nullopt;
+        Vec2 dir = (m_cursor - a).normalized();
+        if (dir.length() == 0.0)
+            dir = {1, 0};
+        return a + dir * *len;
+    }
+    if (m_tool == Tool::Room) {
+        const auto size = units::parseSize(m_typed, system);
+        if (!size)
+            return std::nullopt;
+        // The room grows toward the mouse.
+        const double sx = m_cursor.x >= a.x ? 1.0 : -1.0;
+        const double sy = m_cursor.y >= a.y ? 1.0 : -1.0;
+        return a + Vec2{sx * size->first, sy * size->second};
+    }
+    return std::nullopt;
+}
+
+Vec2 PlanView::effectivePoint() const { return typedPoint().value_or(m_cursor); }
+
+void PlanView::setTyped(const QString &text)
+{
+    m_typed = text;
+    updateEntryLabel();
+    if (m_anchor)
+        updatePreview(effectivePoint());
+}
+
+void PlanView::updateEntryLabel()
+{
+    if (m_typed.isEmpty()) {
+        m_entry->hide();
+        return;
+    }
+    const bool ok = typedPoint().has_value();
+    const QString what = m_tool == Tool::Room ? tr("Size") : tr("Length");
+    m_entry->setText(ok ? QStringLiteral("%1: %2").arg(what, m_typed)
+                        : QStringLiteral("%1: %2  <span style='color:#b00020'>?</span>").arg(what, m_typed.toHtmlEscaped()));
+    m_entry->setTextFormat(ok ? Qt::PlainText : Qt::RichText);
+    m_entry->adjustSize();
+    const QPoint at = mapFromScene(toScene(m_cursor)) + QPoint(18, 18);
+    m_entry->move(at);
+    m_entry->show();
+}
+
+bool PlanView::event(QEvent *event)
+{
+    // While drawing, let digits and unit letters reach keyPressEvent instead
+    // of triggering single-key tool shortcuts (N for window, and so on).
+    if (event->type() == QEvent::ShortcutOverride) {
+        auto *key = static_cast<QKeyEvent *>(event);
+        const bool editing = acceptsTyping() && !m_typed.isEmpty() &&
+                             (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter ||
+                              key->key() == Qt::Key_Backspace || key->key() == Qt::Key_Escape);
+        if (isTypingKey(key) || editing) {
+            event->accept();
+            return true;
+        }
+    }
+    return QGraphicsView::event(event);
 }
 
 void PlanView::mouseMoveEvent(QMouseEvent *event)
@@ -284,8 +390,11 @@ void PlanView::mouseMoveEvent(QMouseEvent *event)
         m_snapMarker->setVisible(true);
         m_snapMarker->setPos(toScene(s.point));
         m_snapMarker->setBrush(s.kind == SnapKind::Endpoint ? QBrush(QColor(40, 110, 220)) : Qt::NoBrush);
-        if (m_anchor)
-            updatePreview(s.point);
+        m_cursor = s.point;
+        if (m_anchor) {
+            updatePreview(effectivePoint());
+            updateEntryLabel();
+        }
         else
             emit cursorInfo({});
     } else if (m_snapMarker) {
@@ -363,6 +472,30 @@ void PlanView::deleteSelection()
 
 void PlanView::keyPressEvent(QKeyEvent *event)
 {
+    if (isTypingKey(event)) {
+        setTyped(m_typed + event->text());
+        return;
+    }
+    if (acceptsTyping() && !m_typed.isEmpty()) {
+        switch (event->key()) {
+        case Qt::Key_Return:
+        case Qt::Key_Enter:
+            if (const auto p = typedPoint())
+                commitPoint(*p);
+            else
+                emit hintChanged(m_tool == Tool::Room ? tr("Type a size like 12 x 14 or 12' 6\" x 14', then Return.")
+                                                      : tr("Type a length like 12, 12' 6\" or 3.5m, then Return."));
+            return;
+        case Qt::Key_Backspace:
+            setTyped(m_typed.chopped(1));
+            return;
+        case Qt::Key_Escape:
+            setTyped({});
+            return;
+        default:
+            break;
+        }
+    }
     switch (event->key()) {
     case Qt::Key_Escape:
         if (m_anchor)

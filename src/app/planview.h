@@ -11,6 +11,7 @@ class QGraphicsItem;
 class QGraphicsItemGroup;
 class QGraphicsPathItem;
 class QGraphicsEllipseItem;
+class QLabel;
 
 enum class Tool { Select, Wall, Room, Door, Window };
 
@@ -38,6 +39,7 @@ signals:
     void cursorInfo(const QString &text);
 
 protected:
+    bool event(QEvent *event) override;
     void drawBackground(QPainter *painter, const QRectF &rect) override;
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
@@ -56,6 +58,16 @@ private:
     void cancelTool();
     void finishRoom();
     void placeOpening(const hewn::Vec2 &p);
+    void commitPoint(const hewn::Vec2 &p);
+
+    // Typed lengths: while drawing, the user can type a length (walls) or a
+    // size like 12x14 (rooms) and press Return instead of clicking.
+    bool acceptsTyping() const;
+    bool isTypingKey(const QKeyEvent *event) const;
+    std::optional<hewn::Vec2> typedPoint() const;
+    hewn::Vec2 effectivePoint() const;
+    void setTyped(const QString &text);
+    void updateEntryLabel();
     QString hintForTool() const;
 
     Document *m_doc;
@@ -70,6 +82,9 @@ private:
     QGraphicsPathItem *m_preview = nullptr;
     QGraphicsItemGroup *m_previewDim = nullptr;
     QGraphicsEllipseItem *m_snapMarker = nullptr;
+    hewn::Vec2 m_cursor;                 // last snapped mouse position
+    QString m_typed;                     // what the user has typed so far
+    QLabel *m_entry = nullptr;           // floating box showing m_typed
 
     // Panning with the middle button or space + drag.
     bool m_panning = false;

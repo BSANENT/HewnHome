@@ -87,4 +87,18 @@ std::optional<double> parseLength(const QString &input, System system)
     return system == System::Imperial ? bare * kMmPerFoot : bare;
 }
 
+std::optional<std::pair<double, double>> parseSize(const QString &text, System system)
+{
+    static const QRegularExpression sep(QStringLiteral(R"(\s*(?:x|×|\*|\bby\b)\s*)"),
+                                        QRegularExpression::CaseInsensitiveOption);
+    const QStringList parts = text.trimmed().split(sep, Qt::SkipEmptyParts);
+    if (parts.size() != 2)
+        return std::nullopt;
+    const auto w = parseLength(parts.at(0), system);
+    const auto d = parseLength(parts.at(1), system);
+    if (!w || !d || *w <= 0 || *d <= 0)
+        return std::nullopt;
+    return std::make_pair(*w, *d);
+}
+
 } // namespace hewn::units
