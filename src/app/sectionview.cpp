@@ -1,0 +1,415 @@
+#include "sectionview.h"
+
+#include "pdfexport.h"
+
+#include <QDate>
+#include <QDialogButtonBox>
+#include <QFileDialog>
+#include <QFontMetricsF>
+#include <QLabel>
+#include <QMessageBox>
+#include <QPageLayout>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPdfWriter>
+#include <QPushButton>
+#include <QStandardPaths>
+#include <QTabWidget>
+#include <QVBoxLayout>
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+using namespace hewn;
+
+namespace {
+
+constexpr double kGap = 10;
+
+double colWidth(double fontPt, bool left) { return (left ? 105 : 128) * fontPt / 7.0; }
+
+QFont sectionFont(double pt, bool bold = false)
+{
+    QFont f(QStringLiteral("Helvetica"));
+    f.setPointSizeF(pt);
+    f.setBold(bold);
+    return f;
+}
+
+void hatch(QPainter &p, const QRectF &r, double spacing, bool forward)
+{
+    for (double c = -r.height(); c < r.width(); c += spacing) {
+        if (forward)
+            p.drawLine(QPointF(r.left() + c, r.bottom()), QPointF(r.left() + c + r.height(), r.top()));
+        else
+            p.drawLine(QPointF(r.left() + c, r.top()), QPointF(r.left() + c + r.height(), r.bottom()));
+    }
+}
+
+void dots(QPainter &p, const QRectF &r, double spacing, double radius)
+{
+    int row = 0;
+    for (double y = r.top() + spacing / 2; y < r.bottom(); y += spacing, ++row)
+        for (double x = r.left() + (row % 2 ? spacing / 2 : 0); x < r.right(); x += spacing)
+            p.drawEllipse(QPointF(x, y), radius, radius);
+}
+
+void wave(QPainter &p, const QRectF &r)
+{
+    // Batt insulation: a loose wave along the longer side.
+    QPainterPath path;
+    const bool alongX = r.width() >= r.height();
+    const double across = alongX ? r.height() : r.width();
+    const double length = alongX ? r.width() : r.height();
+    const double amp = across * 0.4, period = std::max(2.0, across * 0.9);
+    const double mid = alongX ? r.center().y() : r.center().x();
+    for (double s = 0; s <= length; s += period / 12) {
+        const double off = amp * std::sin(2 * std::numbers::pi * s / period);
+        const QPointF pt = alongX ? QPointF(r.left() + s, mid + off) : QPointF(mid + off, r.top() + s);
+        if (s == 0)
+            path.moveTo(pt);
+        else
+            path.lineTo(pt);
+    }
+    p.drawPath(path);
+}
+
+struct Place {
+    double drawX = 0, marksX = 0, rightX = 0;
+};
+
+Place placeOf(const SectionLayout &l)
+{
+    Place pl;
+    if (l.marksLeft) {
+        pl.marksX = 0;
+        pl.drawX = l.marksCol > 0 ? l.marksCol + kGap : 0;
+        pl.rightX = pl.drawX + l.drawing.width() + kGap;
+        return pl;
+    }
+    pl.drawX = l.leftCol > 0 ? l.leftCol + kGap : 0;
+    pl.marksX = pl.drawX + l.drawing.width() + kGap;
+    pl.rightX = pl.marksX + (l.marksCol > 0 ? l.marksCol + kGap : 0);
+    return pl;
+}
+
+} // namespace
+
+QSizeF SectionLayout::size() const
+{
+    const double w = (leftCol > 0 ? leftCol + kGap : 0) + drawing.width() + kGap + (marksCol > 0 ? marksCol + kGap : 0) + rightCol;
+    return {w, drawing.height()};
+}
+
+SectionLayout layoutSection(const SectionDrawing &d, double k, double fontPt)
+{
+    SectionLayout l;
+    l.k = k;
+    l.fontPt = fontPt;
+    l.drawing = QSizeF((d.xMax - d.xMin) * k, (d.yMax - d.yMin) * k);
+    const bool anyLeft = std::any_of(d.callouts.begin(), d.callouts.end(), [](const SectionCallout &c) { return c.left; });
+    const bool anyRight = std::any_of(d.callouts.begin(), d.callouts.end(), [](const SectionCallout &c) { return !c.left; });
+    l.leftCol = anyLeft ? colWidth(fontPt, true) : 0;
+    l.rightCol = anyRight ? colWidth(fontPt, false) : 0;
+    l.marksCol = d.marks.empty() ? 0 : 104 * fontPt / 7.0;
+    l.marksLeft = !anyLeft;
+    return l;
+}
+
+void paintSection(QPainter &painter, QPointF topLeft, const SectionDrawing &d, const SectionLayout &l)
+{
+    const Place pl = placeOf(l);
+    const double k = l.k;
+    auto map = [&](Vec2 v) { return QPointF(topLeft.x() + pl.drawX + (v.x - d.xMin) * k, topLeft.y() + (d.yMax - v.y) * k); };
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+
+    for (const SectionShape &s : d.shapes) {
+        QPolygonF poly;
+        for (Vec2 v : s.shape)
+            poly << map(v);
+        QPainterPath path;
+        path.addPolygon(poly);
+        path.closeSubpath();
+        const QRectF r = path.boundingRect();
+        QColor fill;
+        switch (s.part) {
+        case SectionPart::Earth: fill = QColor(0xea, 0xe2, 0xd0); break;
+        case SectionPart::Gravel: fill = QColor(0xec, 0xe8, 0xe0); break;
+        case SectionPart::Concrete: fill = QColor(0xd9, 0xd6, 0xd0); break;
+        case SectionPart::Framing: fill = QColor(0xee, 0xe4, 0xd0); break;
+        case SectionPart::Lumber: fill = QColor(0xe6, 0xcf, 0xa4); break;
+        case SectionPart::Insulation: fill = QColor(0xf8, 0xe6, 0xe8); break;
+        case SectionPart::Board: fill = Qt::white; break;
+        case SectionPart::Siding: fill = QColor(0xf2, 0xee, 0xe6); break;
+        case SectionPart::Roofing: fill = QColor(0x5a, 0x5d, 0x62); break;
+        case SectionPart::Glass: fill = QColor(0xc4, 0xdf, 0xee); break;
+        }
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(fill);
+        painter.drawPath(path);
+        painter.save();
+        painter.setClipPath(path);
+        painter.setBrush(Qt::NoBrush);
+        switch (s.part) {
+        case SectionPart::Earth:
+            painter.setPen(QPen(QColor(0xa8, 0x94, 0x70), 0.5));
+            hatch(painter, r, 5, true);
+            break;
+        case SectionPart::Gravel:
+            painter.setPen(QPen(QColor(0x80, 0x7a, 0x70), 0.5));
+            dots(painter, r, 3.2, 0.9);
+            break;
+        case SectionPart::Concrete:
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor(0x8a, 0x86, 0x80));
+            dots(painter, r, 4.5, 0.45);
+            break;
+        case SectionPart::Lumber:
+            painter.setPen(QPen(QColor(0x8a, 0x6a, 0x3a), 0.4));
+            if (r.width() < 16 && r.height() < 16 && poly.size() == 5) {
+                painter.drawLine(r.topLeft(), r.bottomRight());
+                painter.drawLine(r.bottomLeft(), r.topRight());
+            }
+            break;
+        case SectionPart::Insulation:
+            painter.setPen(QPen(QColor(0xc0, 0x6a, 0x7a), 0.5));
+            wave(painter, r);
+            break;
+        case SectionPart::Siding:
+            painter.setPen(QPen(QColor(0x8a, 0x84, 0x78), 0.4));
+            hatch(painter, r, 2.5, false);
+            break;
+        default: break;
+        }
+        painter.restore();
+        if (s.part != SectionPart::Earth) {
+            painter.setPen(QPen(Qt::black, s.part == SectionPart::Board || s.part == SectionPart::Glass ? 0.35 : 0.6));
+            painter.setBrush(Qt::NoBrush);
+            painter.drawPath(path);
+        }
+    }
+    painter.setPen(QPen(Qt::black, 1.0));
+    for (const auto &[a, b] : d.lines)
+        painter.drawLine(map(a), map(b));
+
+    painter.setFont(sectionFont(l.fontPt + 0.5, true));
+    const QFontMetricsF bfm(painter.font());
+    for (const SectionLabel &lab : d.labels) {
+        const QPointF c = map(lab.at);
+        const double w = bfm.horizontalAdvance(lab.text);
+        if (lab.room > 0 && w + 4 > lab.room * k)
+            continue;  // too narrow a room to name here
+        painter.drawText(QRectF(c.x() - w / 2 - 2, c.y() - bfm.height() / 2, w + 4, bfm.height()), Qt::AlignCenter, lab.text);
+    }
+
+    // Floor heights, to the right of the drawing.
+    painter.setFont(sectionFont(l.fontPt));
+    const QFontMetricsF fm(painter.font());
+    if (l.marksCol > 0) {
+        const double x0 = topLeft.x() + pl.marksX;
+        for (const auto &[h, text] : d.marks) {
+            const double y = map({d.xMax, h}).y();
+            painter.setPen(QPen(QColor(0x88, 0x88, 0x88), 0.4, Qt::DashLine));
+            if (l.marksLeft)
+                painter.drawLine(QPointF(x0 + l.marksCol, y), QPointF(topLeft.x() + pl.drawX - 2, y));
+            else
+                painter.drawLine(QPointF(topLeft.x() + pl.drawX + l.drawing.width() + 2, y), QPointF(x0, y));
+            painter.setPen(QPen(Qt::black, 0.6));
+            painter.drawLine(QPointF(x0, y), QPointF(x0 + l.marksCol, y));
+            QPolygonF tri;
+            tri << QPointF(x0 + 4, y) << QPointF(x0 + 1, y - 4) << QPointF(x0 + 7, y - 4);
+            painter.setBrush(Qt::black);
+            painter.drawPolygon(tri);
+            painter.setBrush(Qt::NoBrush);
+            painter.drawText(QRectF(x0 + 10, y - fm.height() - 1, l.marksCol - 10, fm.height()), Qt::AlignLeft | Qt::AlignBottom, text);
+        }
+    }
+
+    // Callouts in their columns, kept from overlapping, with leaders.
+    for (bool left : {true, false}) {
+        const double colW = left ? l.leftCol : l.rightCol;
+        if (colW <= 0)
+            continue;
+        const double colX = topLeft.x() + (left ? 0 : pl.rightX);
+        struct Item {
+            QPointF target;
+            QString text;
+            double h;
+        };
+        std::vector<Item> items;
+        for (const SectionCallout &c : d.callouts)
+            if (c.left == left) {
+                const QRectF br = fm.boundingRect(QRectF(0, 0, colW, 10000), Qt::TextWordWrap, c.text);
+                items.push_back({map(c.target), c.text, br.height()});
+            }
+        std::sort(items.begin(), items.end(), [](const Item &a, const Item &b) { return a.target.y() < b.target.y(); });
+        std::vector<double> ys(items.size());
+        double bottom = -1e18;
+        for (size_t i = 0; i < items.size(); ++i) {
+            ys[i] = std::max(items[i].target.y() - fm.height() / 2, bottom + 3);
+            bottom = ys[i] + items[i].h;
+        }
+        for (size_t i = 0; i < items.size(); ++i) {
+            const Item &it = items[i];
+            const QRectF box(colX, ys[i], colW, it.h);
+            painter.setPen(Qt::black);
+            painter.drawText(box, (left ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignTop | Qt::TextWordWrap, it.text);
+            const QPointF end(left ? colX + colW + 3 : colX - 3, ys[i] + fm.height() / 2);
+            painter.setPen(QPen(Qt::black, 0.45));
+            painter.drawLine(it.target, end);
+            painter.setBrush(Qt::black);
+            painter.drawEllipse(it.target, 1.1, 1.1);
+            painter.setBrush(Qt::NoBrush);
+        }
+    }
+    painter.restore();
+}
+
+namespace {
+
+std::vector<DrawingScale> detailScales(units::System system)
+{
+    std::vector<DrawingScale> out;
+    if (system == units::System::Metric) {
+        for (int ratio : {5, 10, 20, 25, 50})
+            out.push_back({72.0 / 25.4 / ratio, QStringLiteral("1:%1").arg(ratio)});
+        return out;
+    }
+    const std::pair<double, const char *> imperial[] = {
+        {1.5, "1 1/2\" = 1'-0\""}, {1.0, "1\" = 1'-0\""}, {0.75, "3/4\" = 1'-0\""},
+        {0.5, "1/2\" = 1'-0\""},   {0.375, "3/8\" = 1'-0\""}, {0.25, "1/4\" = 1'-0\""},
+    };
+    for (const auto &[inchesPerFoot, label] : imperial)
+        out.push_back({inchesPerFoot * 72.0 / units::kMmPerFoot, QString::fromLatin1(label)});
+    return out;
+}
+
+// Paints `d` centred in `cell` at the largest scale that fits, with a caption. Returns false if it is empty.
+bool paintFitted(QPainter &painter, const QRectF &cell, const SectionDrawing &d, const std::vector<DrawingScale> &scales,
+                 const QString &caption)
+{
+    if (d.empty())
+        return false;
+    const double captionH = 30, fontPt = 6.5;
+    const DrawingScale *chosen = &scales.back();
+    for (const DrawingScale &s : scales) {
+        const QSizeF size = layoutSection(d, s.ptPerMm, fontPt).size();
+        if (size.width() <= cell.width() && size.height() + captionH + 24 <= cell.height()) {
+            chosen = &s;
+            break;
+        }
+    }
+    const SectionLayout l = layoutSection(d, chosen->ptPerMm, fontPt);
+    const QSizeF size = l.size();
+    const double top = cell.top() + std::max(12.0, (cell.height() - captionH - size.height()) / 2);
+    paintSection(painter, QPointF(cell.left() + std::max(0.0, (cell.width() - size.width()) / 2), top), d, l);
+    painter.save();
+    painter.setPen(Qt::black);
+    painter.setFont(sectionFont(11, true));
+    const double capY = top + size.height() + 12;
+    painter.drawText(QRectF(cell.left(), capY, cell.width(), 16), Qt::AlignHCenter | Qt::AlignTop, caption);
+    painter.setFont(sectionFont(8));
+    painter.drawText(QRectF(cell.left(), capY + 15, cell.width(), 12), Qt::AlignHCenter | Qt::AlignTop, chosen->label);
+    painter.restore();
+    return true;
+}
+
+} // namespace
+
+bool paintSectionsSheet(QPainter &painter, const QRectF &printable, const Project &project, const QString &title, const QString &sheet)
+{
+    const SectionDrawing building = buildingSection(project, defaultSectionCut(project));
+    if (building.empty())
+        return false;
+    const SectionDrawing detail = wallSectionDetail(project);
+    const QRectF area = printable.adjusted(0, 0, 0, -kTitleBlockHeight - 12);
+    const QRectF left(area.left(), area.top(), area.width() * 0.58, area.height());
+    const QRectF right(left.right() + 12, area.top(), area.right() - left.right() - 12, area.height());
+    paintFitted(painter, left, building, drawingScales(project.unitSystem), QObject::tr("A   BUILDING SECTION"));
+    paintFitted(painter, right, detail, detailScales(project.unitSystem), QObject::tr("B   TYPICAL WALL SECTION"));
+    painter.save();
+    painter.setPen(QPen(Qt::black, 0.5));
+    painter.drawLine(QPointF(left.right() + 6, area.top() + 10), QPointF(left.right() + 6, area.bottom() - 10));
+    painter.restore();
+    paintTitleBlock(painter, printable, {QObject::tr("Project"), QObject::tr("Sheet"), QObject::tr("Scale"), QObject::tr("Date")},
+                    {title, QStringLiteral("%1  %2").arg(sheet, QObject::tr("Sections")), QObject::tr("As noted"),
+                     QDate::currentDate().toString(Qt::ISODate)});
+    return true;
+}
+
+namespace {
+
+bool exportSectionsPdf(const Project &project, const QString &title, const QString &path, QString *error)
+{
+    QPdfWriter pdf(path);
+    pdf.setResolution(72);
+    pdf.setPageLayout(QPageLayout(sheetSize(project.unitSystem), QPageLayout::Landscape, QMarginsF(36, 36, 36, 36)));
+    pdf.setTitle(title);
+    pdf.setCreator(QStringLiteral("HewnHome"));
+    QPainter painter;
+    if (!painter.begin(&pdf)) {
+        *error = QObject::tr("Could not write the PDF to %1.").arg(path);
+        return false;
+    }
+    const QRectF page = pdf.pageLayout().paintRect(QPageLayout::Point);
+    const bool ok = paintSectionsSheet(painter, QRectF(0, 0, page.width(), page.height()), project, title, QStringLiteral("A-3"));
+    painter.end();
+    if (!ok)
+        *error = QObject::tr("There is nothing to cut through yet. Draw the first floor's outside walls first.");
+    return ok;
+}
+
+} // namespace
+
+SectionsDialog::SectionsDialog(const Project &project, const QString &planName, QWidget *parent) : QDialog(parent)
+{
+    setWindowTitle(tr("Sections"));
+    resize(1100, 700);
+    auto *layout = new QVBoxLayout(this);
+    auto *tabs = new QTabWidget(this);
+    layout->addWidget(tabs, 1);
+    const QSize view(1040, 600);
+    const SectionDrawing drawings[] = {buildingSection(project, defaultSectionCut(project)), wallSectionDetail(project)};
+    const QString names[] = {tr("Building section"), tr("Typical wall section")};
+    for (int i = 0; i < 2; ++i) {
+        auto *label = new QLabel(tabs);
+        label->setAlignment(Qt::AlignCenter);
+        label->setStyleSheet(QStringLiteral("background: white; color: black;"));
+        const SectionDrawing &d = drawings[i];
+        if (d.empty()) {
+            label->setText(tr("Draw the first floor's outside walls, and the sections appear here."));
+        } else {
+            const double fontPt = 8;
+            const SectionLayout probe = layoutSection(d, 1.0, fontPt);
+            const double cols = probe.size().width() - probe.drawing.width();
+            const double k = std::min((view.width() - 40 - cols) / (d.xMax - d.xMin), (view.height() - 60) / (d.yMax - d.yMin));
+            const SectionLayout l = layoutSection(d, k, fontPt);
+            const qreal dpr = devicePixelRatioF();
+            QPixmap pm(view * dpr);
+            pm.setDevicePixelRatio(dpr);
+            pm.fill(Qt::white);
+            QPainter p(&pm);
+            paintSection(p, QPointF((view.width() - l.size().width()) / 2, (view.height() - l.size().height()) / 2), d, l);
+            p.end();
+            label->setPixmap(pm);
+        }
+        tabs->addTab(label, names[i]);
+    }
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
+    QPushButton *pdf = buttons->addButton(tr("Save as PDF…"), QDialogButtonBox::ActionRole);
+    pdf->setEnabled(!drawings[0].empty());
+    connect(pdf, &QPushButton::clicked, this, [this, &project, planName] {
+        const QString path = QFileDialog::getSaveFileName(
+            this, tr("Save sections"),
+            QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + QLatin1Char('/') + planName + tr(" sections.pdf"),
+            tr("PDF (*.pdf)"));
+        if (path.isEmpty())
+            return;
+        QString error;
+        if (!exportSectionsPdf(project, planName, path, &error))
+            QMessageBox::warning(this, tr("Save sections"), error);
+    });
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    layout->addWidget(buttons);
+}

@@ -5,6 +5,7 @@
 #include "commands.h"
 #include "document.h"
 #include "elevationsdialog.h"
+#include "sectionview.h"
 #include "materialsdialog.h"
 #include "pdfexport.h"
 #include "planscene.h"
@@ -266,6 +267,12 @@ void MainWindow::createActions()
     });
     elevations->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_E));
     elevations->setToolTip(tr("Front, back and side views of the house"));
+    QAction *sections = view->addAction(tr("&Sections…"), this, [this] {
+        SectionsDialog dialog(m_doc->project(), displayName(), this);
+        dialog.exec();
+    });
+    sections->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E));
+    sections->setToolTip(tr("A cut through the house, and a wall from footing to roof"));
 }
 
 void MainWindow::createFixturePanel()

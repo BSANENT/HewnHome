@@ -23,6 +23,7 @@
 #include <QTemporaryDir>
 #include "trace.h"
 #include "site.h"
+#include "section.h"
 #include <QJsonArray>
 #include <QTest>
 
@@ -742,6 +743,54 @@ private slots:
         QVERIFY(pex);
         QVERIFY(heatPump);
         QVERIFY(!allowance);
+    }
+
+    void sectionsAndWallDetail()
+    {
+        // A square cut by a line through it.
+        const Polygon sq{{0, 0}, {100, 0}, {100, 100}, {0, 100}};
+        const auto iv = cutIntervals(sq, {-50, 50}, {1, 0}, 200);
+        QCOMPARE(iv.size(), size_t(1));
+        QVERIFY(std::abs(iv[0].first - 50) < 1e-6 && std::abs(iv[0].second - 150) < 1e-6);
+        QVERIFY(cutIntervals(sq, {-50, 150}, {1, 0}, 200).empty());
+
+        QVERIFY(!defaultSectionCut(Project{}).valid());
+        Project p = buildTemplate(StarterTemplate::TwoStory);
+        const SectionCut cut = defaultSectionCut(p);
+        QVERIFY(cut.valid());
+        const SectionDrawing s = buildingSection(p, cut);
+        QVERIFY(!s.empty());
+        auto count = [](const SectionDrawing &d, SectionPart part) {
+            return std::count_if(d.shapes.begin(), d.shapes.end(), [&](const SectionShape &x) { return x.part == part; });
+        };
+        QVERIFY(count(s, SectionPart::Roofing) >= 2);   // both slopes
+        QVERIFY(count(s, SectionPart::Insulation) >= 3);  // two outside walls and the attic
+        QVERIFY(count(s, SectionPart::Concrete) >= 3);
+        QCOMPARE(s.marks.size(), size_t(3));             // two floors and the top plate
+        QVERIFY(!s.labels.empty());
+        QVERIFY(s.yMax > p.levels().back().elevation + p.defaults.wallHeight);  // the roof is above the top floor
+        QVERIFY(s.yMin < -p.foundation.frostDepth);
+
+        SectionDrawing w = wallSectionDetail(p);
+        QVERIFY(!w.empty());
+        QString all;
+        for (const SectionCallout &c : w.callouts)
+            all += c.text + '\n';
+        QVERIFY(all.contains(sidingName(p.exterior.siding)));
+        QVERIFY(all.contains(roofingName(p.exterior.roofing)));
+        QVERIFY(all.contains("slab"));
+        QVERIFY(all.contains("R-21"));
+        p.foundation.kind = FoundationKind::Crawlspace;
+        p.exterior.siding = SidingKind::Brick;
+        w = wallSectionDetail(p);
+        all.clear();
+        for (const SectionCallout &c : w.callouts)
+            all += c.text + '\n';
+        QVERIFY(all.contains("stem wall"));
+        QVERIFY(all.contains(sidingName(SidingKind::Brick)));
+        // The wall is drawn with a break: the detail is shorter than the wall.
+        QVERIFY(w.yMax - w.yMin < p.defaults.wallHeight + units::feet(4));
+        QVERIFY(!buildingSection(p, defaultSectionCut(p)).empty());
     }
 
     void sitePlanAndSetbacks()

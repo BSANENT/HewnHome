@@ -1,5 +1,6 @@
 #include "pdfexport.h"
 #include "site.h"
+#include "sectionview.h"
 
 #include "model.h"
 #include "planscene.h"
@@ -26,7 +27,7 @@ QRectF modelBounds(PlanScene *scene)
     QRectF bounds;
     for (QGraphicsItem *item : scene->items())
         if (item->isVisible() && !(item->flags() & QGraphicsItem::ItemIgnoresTransformations) &&
-            (!item->data(kIdRole).isNull() ||
+            (!item->data(kIdRole).isNull() || item->data(kKindRole).toString() == QLatin1String("sectionmark") ||
              // Worked-out drawings (foundation, framing) have no selectable items: take all but tool previews.
              (scene->mode() != PlanMode::Floor && item->data(kKindRole).toString() != QLatin1String("preview"))))
             bounds |= item->sceneBoundingRect();
@@ -219,6 +220,10 @@ bool exportPlanSet(PlanScene *scene, hewn::Project &project, const QString &titl
     if (!first)
         pdf.newPage();
     paintElevationsSheet(painter, printable, project, title, QStringLiteral("A-%1").arg(sheet++));
+    if (!hewn::buildingSection(project, hewn::defaultSectionCut(project)).empty()) {
+        pdf.newPage();
+        paintSectionsSheet(painter, printable, project, title, QStringLiteral("A-%1").arg(sheet++));
+    }
     // The foundation plan, on its own structural sheet.
     if (!hewn::foundationPlan(project).empty()) {
         scene->setMode(PlanMode::Foundation);

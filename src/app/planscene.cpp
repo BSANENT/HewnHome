@@ -10,6 +10,7 @@
 #include "roof.h"
 #include "foundation.h"
 #include "site.h"
+#include "section.h"
 #include "framing.h"
 #include "mep.h"
 #include "stairs.h"
@@ -183,6 +184,7 @@ void PlanScene::rebuild(const Project &project)
     addRoof(project);
     addDimensions(project);
     addAnnotations(project);
+    addSectionMark(project);
 
     const std::unordered_set<Id> keep(previous.begin(), previous.end());
     for (QGraphicsItem *item : m_modelItems)
@@ -212,6 +214,43 @@ void PlanScene::addTrace(const Project &p)
     addItem(item);
     m_modelItems.push_back(item);
     m_traceItem = item;
+}
+
+void PlanScene::addSectionMark(const Project &p)
+{
+    // Where the building section (Sections sheet, drawing A) cuts, with arrows the way it looks.
+    const SectionCut cut = defaultSectionCut(p);
+    if (!cut.valid() || !roofLevel(p) ||
+        std::none_of(p.walls().begin(), p.walls().end(), [&](const Wall &w) { return w.level == p.activeLevel(); }))
+        return;
+    const Vec2 dir = (cut.b - cut.a).normalized(), look = dir.perpendicular();
+    const double tail = units::feet(4), r = units::inches(15);
+    QPainterPath line, bubbles, arrows;
+    for (const auto &[end, out] : {std::pair{cut.a, dir * -1.0}, std::pair{cut.b, dir}}) {
+        line.moveTo(::toScene(end));
+        line.lineTo(::toScene(end - out * tail));
+        const Vec2 c = end + out * r;
+        bubbles.addEllipse(::toScene(c), r, r);
+        QPolygonF tri;
+        tri << ::toScene(c + look * (r * 2.1)) << ::toScene(c + out * (r * 0.7)) << ::toScene(c - out * (r * 0.7));
+        arrows.addPolygon(tri);
+        arrows.closeSubpath();
+        arrows.addPath(modelText({QStringLiteral("A")}, ::toScene(c) - QPointF(r * 0.38, r * 0.62), r * 1.2, true));
+    }
+    QPen heavy(theme().ink, 2.0, Qt::DashDotLine);
+    heavy.setCosmetic(true);
+    QPen thin(theme().ink, 1.0);
+    thin.setCosmetic(true);
+    for (auto [path, pen, brush] : {std::tuple{line, heavy, QBrush(Qt::NoBrush)}, std::tuple{arrows, thin, QBrush(theme().ink)},
+                                    std::tuple{bubbles, thin, QBrush(Qt::NoBrush)}}) {
+        auto *item = new QGraphicsPathItem(path);
+        item->setPen(pen);
+        item->setBrush(brush);
+        item->setZValue(40);
+        item->setAcceptedMouseButtons(Qt::NoButton);
+        item->setData(kKindRole, QStringLiteral("sectionmark"));
+        track(item);
+    }
 }
 
 void PlanScene::addFloorBelow(const Project &p)
