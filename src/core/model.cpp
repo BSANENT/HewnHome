@@ -159,6 +159,7 @@ bool Project::removeLevel(Id id)
     std::erase_if(m_rooms, [id](const Room &r) { return r.level == id; });
     std::erase_if(m_stairs, [id](const Stair &s) { return s.level == id; });
     std::erase_if(m_fixtures, [id](const Fixture &f) { return f.level == id; });
+    std::erase_if(m_annotations, [id](const Annotation &a) { return a.level == id; });
     std::erase_if(m_levels, [id](const Level &l) { return l.id == id; });
     if (m_activeLevel == id)
         m_activeLevel = m_levels.front().id;
@@ -194,6 +195,57 @@ Polygon Fixture::outline() const
     const Vec2 side{f.y, -f.x};  // to the right when facing the front
     const Vec2 back = position - f * (depth / 2), front = position + f * (depth / 2);
     return {back - side * (width / 2), back + side * (width / 2), front + side * (width / 2), front - side * (width / 2)};
+}
+
+Annotation Project::makeNote(Vec2 at, const QString &text)
+{
+    Annotation a;
+    a.id = nextId();
+    a.level = m_activeLevel;
+    a.kind = AnnotationKind::Note;
+    a.start = a.end = at;
+    a.text = text;
+    a.layer = noteLayer();
+    return a;
+}
+
+Annotation Project::makeDimension(Vec2 start, Vec2 end, double offset)
+{
+    Annotation a;
+    a.id = nextId();
+    a.level = m_activeLevel;
+    a.kind = AnnotationKind::Dimension;
+    a.start = start;
+    a.end = end;
+    a.offset = offset;
+    a.layer = dimensionLayer();
+    return a;
+}
+
+void Project::addAnnotation(const Annotation &a) { m_annotations.push_back(a); }
+
+bool Project::removeAnnotation(Id id)
+{
+    auto it = findById(m_annotations, id);
+    if (it == m_annotations.end())
+        return false;
+    m_annotations.erase(it);
+    return true;
+}
+
+bool Project::replaceAnnotation(const Annotation &a)
+{
+    auto it = findById(m_annotations, a.id);
+    if (it == m_annotations.end())
+        return false;
+    *it = a;
+    return true;
+}
+
+const Annotation *Project::annotation(Id id) const
+{
+    auto it = findById(m_annotations, id);
+    return it == m_annotations.end() ? nullptr : &*it;
 }
 
 void Project::addFixture(const Fixture &f) { m_fixtures.push_back(f); }
@@ -258,7 +310,7 @@ double Project::roomAreaOnLevel(Id levelId) const
 void Project::createDefaultLayers()
 {
     m_layers.clear();
-    for (const char *name : {"Walls", "Doors and windows", "Rooms", "Dimensions", "Stairs", "Roof", "Cabinets and fixtures"})
+    for (const char *name : {"Walls", "Doors and windows", "Rooms", "Dimensions", "Stairs", "Roof", "Cabinets and fixtures", "Notes"})
         m_layers.push_back(Layer{nextId(), QString::fromLatin1(name)});
 }
 
@@ -428,6 +480,7 @@ void Project::clear()
     m_rooms.clear();
     m_stairs.clear();
     m_fixtures.clear();
+    m_annotations.clear();
     m_nextId = 1;
     defaults = Defaults{};
     roof = RoofSettings{};
@@ -454,6 +507,8 @@ void Project::setContents(std::vector<Layer> layers, std::vector<Wall> walls, st
         m_layers.push_back(Layer{this->nextId(), QStringLiteral("Roof")});  // files from before roofs
     if (m_layers.size() == 6)
         m_layers.push_back(Layer{this->nextId(), QStringLiteral("Cabinets and fixtures")});
+    if (m_layers.size() == 7)
+        m_layers.push_back(Layer{this->nextId(), QStringLiteral("Notes")});
     m_levels = std::move(levels);
     if (m_levels.empty()) {
         // Files from before storeys existed: everything is on the first floor.

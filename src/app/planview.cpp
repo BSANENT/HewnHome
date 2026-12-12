@@ -9,6 +9,7 @@
 
 #include <QGraphicsEllipseItem>
 #include <QGraphicsPathItem>
+#include <QInputDialog>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMouseEvent>
@@ -52,6 +53,7 @@ PlanView::PlanView(Document *doc, PlanScene *scene, QWidget *parent)
 void PlanView::setTool(Tool tool)
 {
     cancelTool();
+    emit cursorInfo({});
     m_tool = tool;
     setDragMode(tool == Tool::Select ? QGraphicsView::RubberBandDrag : QGraphicsView::NoDrag);
     viewport()->setCursor(tool == Tool::Select ? Qt::ArrowCursor : Qt::CrossCursor);
@@ -87,6 +89,13 @@ QString PlanView::hintForTool() const
                    ? tr("Click to place the %1. Near a wall it backs up against it; turn or resize it in Details.")
                          .arg(fixtureSpec(m_fixtureKind).name.toLower())
                    : tr("Click to place the %1. Turn or resize it in Details.").arg(fixtureSpec(m_fixtureKind).name.toLower());
+    case Tool::Note:
+        return tr("Click where the note goes, then type it. Drag a note to move it; change its words in Details.");
+    case Tool::Dimension:
+        if (m_dimEnd)
+            return tr("Move to one side to place the dimension line, then click.");
+        return m_anchor ? tr("Click the second point, or type a length and press Return.")
+                        : tr("Click the first point to measure from. Corners and wall ends snap.");
     case Tool::Door:
         return tr("Click on a wall to place a door.");
     case Tool::Window:
@@ -97,10 +106,14 @@ QString PlanView::hintForTool() const
 
 bool PlanView::isDrawingTool() const
 {
-    return isWallTool() || m_tool == Tool::Room || m_tool == Tool::CustomRoom || m_tool == Tool::Stairs;
+    return isWallTool() || m_tool == Tool::Room || m_tool == Tool::CustomRoom || m_tool == Tool::Stairs ||
+           m_tool == Tool::Dimension;
 }
 
-bool PlanView::drawsLines() const { return isWallTool() || m_tool == Tool::CustomRoom || m_tool == Tool::Stairs; }
+bool PlanView::drawsLines() const
+{
+    return isWallTool() || m_tool == Tool::CustomRoom || m_tool == Tool::Stairs || (m_tool == Tool::Dimension && !m_dimEnd);
+}
 
 WallKind PlanView::wallKind() const { return m_tool == Tool::InsideWall ? WallKind::Interior : WallKind::Exterior; }
 
@@ -164,6 +177,7 @@ void PlanView::cancelTool()
 {
     setTyped({});
     m_anchor.reset();
+    m_dimEnd.reset();
     m_points.clear();
     clearPreview();
     emit hintChanged(hintForTool());
@@ -198,6 +212,16 @@ void PlanView::updatePreview(const Vec2 &p)
             m_scene->addItem(m_previewDim);
         }
         emit cursorInfo(tr("Length %1").arg(units::formatLength(distance(*m_anchor, p), proj.unitSystem)));
+    } else if (m_tool == Tool::Dimension) {
+        const Vec2 end = m_dimEnd ? *m_dimEnd : p;
+        if (distance(*m_anchor, end) > 1.0) {
+            const double offset = m_dimEnd ? dimensionOffset(p) : 0.0;
+            m_previewDim = PlanScene::makeDimension(*m_anchor, end, offset,
+                                                    units::formatLength(distance(*m_anchor, end), proj.unitSystem));
+            m_previewDim->setData(kKindRole, QStringLiteral("preview"));
+            m_scene->addItem(m_previewDim);
+        }
+        emit cursorInfo(tr("Length %1").arg(units::formatLength(distance(*m_anchor, end), proj.unitSystem)));
     } else if (m_tool == Tool::Stairs) {
         if (distance(*m_anchor, p) > 1.0) {
             Stair s;  // a preview only, so it takes no id
@@ -360,6 +384,14 @@ void PlanView::mousePressEvent(QMouseEvent *event)
         placeOpening(toModel(mapToScene(event->pos())));
         return;
     }
+    if (m_tool == Tool::Note) {
+        const Vec2 at = snap(event->position(), nullptr).point;
+        bool ok = false;
+        const QString text = QInputDialog::getMultiLineText(this, tr("Add a note"), tr("Note:"), {}, &ok);
+        if (ok)
+            addNote(at, text);
+        return;
+    }
     if (m_tool == Tool::Fixture) {
         Fixture f = fixtureAt(toModel(mapToScene(event->pos())));
         f.id = m_doc->project().nextId();
@@ -397,6 +429,20 @@ void PlanView::commitPoint(const Vec2 &point)
         }
             // Chain: the next wall starts where this one ended.
             m_anchor = point;
+        }
+        setTyped({});
+        break;
+    case Tool::Dimension:
+        if (!m_anchor) {
+            m_anchor = point;
+        } else if (!m_dimEnd) {
+            if (distance(*m_anchor, point) > 1.0)
+                m_dimEnd = point;
+        } else {
+            const Annotation dim = proj.makeDimension(*m_anchor, *m_dimEnd, dimensionOffset(point));
+            applyEdit(tr("Add dimension"), [&](Project &p) { p.addAnnotation(dim); });
+            cancelTool();
+            return;
         }
         setTyped({});
         break;
@@ -519,6 +565,27 @@ void PlanView::updateDrag(QMouseEvent *event)
         emit cursorInfo(tr("Moved %1").arg(fixtureSpec(f.kind).name.toLower()));
         break;
     }
+    case HitKind::Annotation: {
+        Annotation a = *proj.annotation(d.hit.id);
+        Vec2 delta = raw - d.pressModel;
+        if (a.kind == AnnotationKind::Note) {
+            if (m_snapOn)
+                delta = snapToGrid(delta, proj.defaults.gridSpacing / 2);
+            a.start = a.start + delta;
+            a.end = a.start;
+            emit cursorInfo(tr("Moved note"));
+        } else {
+            // Dragging a dimension slides its line nearer or further from what it measures.
+            const Vec2 left = (a.end - a.start).normalized().perpendicular();
+            double shift = dot(delta, left);
+            if (m_snapOn)
+                shift = std::round(shift / units::inches(3)) * units::inches(3);
+            a.offset += shift;
+            emit cursorInfo(tr("Dimension %1 from what it measures").arg(units::formatLength(std::abs(a.offset), system)));
+        }
+        proj.replaceAnnotation(a);
+        break;
+    }
     case HitKind::Stair: {
         Stair s = *proj.stair(d.hit.id);
         Vec2 delta = raw - d.pressModel;
@@ -561,6 +628,9 @@ void PlanView::endDrag()
     case HitKind::Corner: text = tr("Move corner"); break;
     case HitKind::Wall: text = tr("Move wall"); break;
     case HitKind::Stair: text = tr("Move stairs"); break;
+    case HitKind::Annotation:
+        text = m_doc->project().annotation(d.hit.id)->kind == AnnotationKind::Note ? tr("Move note") : tr("Move dimension");
+        break;
     case HitKind::Fixture: text = tr("Move %1").arg(fixtureSpec(m_doc->project().fixture(d.hit.id)->kind).name.toLower()); break;
     case HitKind::Opening: text = tr("Slide %1").arg(m_doc->project().opening(d.hit.id)->kind == OpeningKind::Door ? tr("door") : tr("window")); break;
     case HitKind::None: return;
@@ -690,6 +760,7 @@ void PlanView::updateHoverCursor(QPointF viewPos)
     case HitKind::Wall:
     case HitKind::Stair:
     case HitKind::Fixture:
+    case HitKind::Annotation:
     case HitKind::Opening: viewport()->setCursor(Qt::OpenHandCursor); break;
     case HitKind::None: viewport()->setCursor(Qt::ArrowCursor); break;
     }
@@ -697,7 +768,23 @@ void PlanView::updateHoverCursor(QPointF viewPos)
 
 // ----------------------------------------------------------------- typed lengths
 
-bool PlanView::acceptsTyping() const { return isDrawingTool() && m_anchor.has_value(); }
+bool PlanView::acceptsTyping() const { return isDrawingTool() && m_anchor.has_value() && !m_dimEnd; }
+
+double PlanView::dimensionOffset(const Vec2 &cursor) const
+{
+    const Vec2 left = (*m_dimEnd - *m_anchor).normalized().perpendicular();
+    const double offset = dot(cursor - *m_anchor, left);
+    return m_snapOn ? std::round(offset / units::inches(3)) * units::inches(3) : offset;
+}
+
+void PlanView::addNote(const Vec2 &at, const QString &text)
+{
+    const QString words = text.trimmed();
+    if (words.isEmpty())
+        return;
+    const Annotation note = m_doc->project().makeNote(at, words);
+    applyEdit(tr("Add note"), [&](Project &p) { p.addAnnotation(note); });
+}
 
 bool PlanView::isTypingKey(const QKeyEvent *event) const
 {
@@ -948,7 +1035,9 @@ void PlanView::keyPressEvent(QKeyEvent *event)
     }
     switch (event->key()) {
     case Qt::Key_Escape:
-        if (m_tool == Tool::Fixture)
+        if (m_anchor)
+            cancelTool();
+        else if (m_tool == Tool::Fixture || m_tool == Tool::Note || m_tool == Tool::Dimension)
             setTool(Tool::Select);
         else if (m_anchor)
             cancelTool();

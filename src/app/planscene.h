@@ -48,6 +48,7 @@ public:
     static QPainterPath fixtureSymbol(const hewn::Fixture &fixture);
     // Short text such as REF or DW, upright, centred on the fixture (empty if none).
     static QPainterPath fixtureText(const hewn::Fixture &fixture);
+    static QPainterPath noteText(const hewn::Annotation &note);
     static QPainterPath stairSymbol(const hewn::Project &project, const hewn::Stair &stair, bool arrow = true);
 
     // Used by PDF export: hide selection highlights while printing.
@@ -60,6 +61,7 @@ private:
     void addStairs(const hewn::Project &p);
     void addRoof(const hewn::Project &p);
     void addFixtures(const hewn::Project &p);
+    void addAnnotations(const hewn::Project &p);
     void addRooms(const hewn::Project &p);
     void addDimensions(const hewn::Project &p);
     void track(QGraphicsItem *item, hewn::Id id = 0);

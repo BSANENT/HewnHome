@@ -1,0 +1,25 @@
+#pragma once
+// Geometry for notes and user-drawn dimensions, shared by the plan, hit
+// testing and printing. Note text is sized in model units (like a printed
+// drawing), so it scales with the plan.
+#include "model.h"
+
+namespace hewn {
+
+// Height of one line of note text: 9 inches on the plan, which prints at
+// about 3/32" on a 1/4" = 1' sheet.
+constexpr double kNoteTextHeight = 228.6;
+
+// The rectangle a note's text covers, centred on its anchor: min and max corners.
+std::pair<Vec2, Vec2> noteBox(const Annotation &note);
+
+// A dimension's line, moved off the measured points by its offset.
+std::pair<Vec2, Vec2> dimensionLine(const Annotation &dim);
+
+// What a dimension's label says: its own text, or the measured length.
+QString dimensionText(const Annotation &dim, units::System system);
+
+// Whether p is on the note's text or the dimension's line.
+bool annotationHit(const Annotation &a, Vec2 p, double tolerance);
+
+} // namespace hewn

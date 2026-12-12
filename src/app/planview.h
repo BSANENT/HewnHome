@@ -16,7 +16,7 @@ class QGraphicsPathItem;
 class QGraphicsEllipseItem;
 class QLabel;
 
-enum class Tool { Select, Wall, InsideWall, Room, CustomRoom, Door, Window, Stairs, Fixture };
+enum class Tool { Select, Wall, InsideWall, Room, CustomRoom, Door, Window, Stairs, Fixture, Note, Dimension };
 
 // The 2D plan canvas: grid, zoom and pan, and the drawing tools.
 class PlanView : public QGraphicsView {
@@ -39,6 +39,8 @@ public:
     void zoomToFit();
     void zoomBy(double factor);
     void deleteSelection();
+    // Puts a note on the plan at `at` (the Note tool asks for the words first).
+    void addNote(const hewn::Vec2 &at, const QString &text);
 
     // Whole-selection edits (Edit menu).
     void copySelection();
@@ -81,6 +83,7 @@ private:
     hewn::Fixture fixtureAt(const hewn::Vec2 &cursor) const;  // where the fixture tool would put it
     void showFixturePreview(const hewn::Vec2 &cursor);
     void commitPoint(const hewn::Vec2 &p);
+    double dimensionOffset(const hewn::Vec2 &cursor) const;
 
     // Typed lengths: while drawing, the user can type a length (walls) or a
     // size like 12x14 (rooms) and press Return instead of clicking.
@@ -110,6 +113,7 @@ private:
     bool m_shown = false;
 
     // In-progress drawing state.
+    std::optional<hewn::Vec2> m_dimEnd;  // a dimension's second point, while its offset is chosen
     std::optional<hewn::Vec2> m_anchor;  // wall start, room first corner, or last custom-room corner
     hewn::Polygon m_points;              // custom-room corners placed so far
     QGraphicsPathItem *m_preview = nullptr;

@@ -1,3 +1,4 @@
+#include "annotations.h"
 #include "editing.h"
 #include "fixtures.h"
 #include "geometry.h"
@@ -141,7 +142,7 @@ private slots:
         const Wall in = p.makeWall({0, 0}, {1000, 0}, WallKind::Interior);
         QVERIFY(ext.thickness > in.thickness);
         QCOMPARE(units::formatLength(ext.height), QStringLiteral("9' 0\""));
-        QCOMPARE(p.layers().size(), size_t(7));
+        QCOMPARE(p.layers().size(), size_t(8));
     }
 
     void saveAndLoadRoundTrip()
@@ -669,6 +670,48 @@ private slots:
         QCOMPARE(splitRoomsAlong(p, {5 * f, 0}, {5 * f, 5 * f}), 0);
         QCOMPARE(splitRoomsAlong(p, {0, 0}, {6 * f, 0}), 0);
         QCOMPARE(p.rooms().size(), size_t(3));
+    }
+
+    void notesAndDimensions()
+    {
+        Project p;
+        const double f = units::feet(1);
+        p.addAnnotation(p.makeNote({5 * f, 5 * f}, "New 200 A panel\nverify location"));
+        p.addAnnotation(p.makeDimension({0, 0}, {12 * f, 0}, -2 * f));
+        QCOMPARE(p.annotations().size(), size_t(2));
+        QCOMPARE(p.annotations()[0].layer, p.noteLayer());
+        QCOMPARE(p.annotations()[1].layer, p.dimensionLayer());
+        QCOMPARE(dimensionText(p.annotations()[1], units::System::Imperial), QString("12' 0\""));
+
+        // Offset is to the left of start-to-end: negative puts it below a left-to-right line.
+        const auto [s, e] = dimensionLine(p.annotations()[1]);
+        QVERIFY(std::abs(s.y + 2 * f) < 0.01 && std::abs(e.x - 12 * f) < 0.01);
+
+        // Hits: the note's text and the dimension's line, but not empty space.
+        QCOMPARE(hitTest(p, {5 * f, 5 * f}, 10).kind, HitKind::Annotation);
+        QCOMPARE(hitTest(p, {6 * f, -2 * f}, 10).id, p.annotations()[1].id);
+        QCOMPARE(hitTest(p, {6 * f, 2 * f}, 10).kind, HitKind::None);
+
+        // Save and load keep them.
+        Project q;
+        QVERIFY(fromJson(toJson(p), q));
+        QCOMPARE(q.annotations().size(), size_t(2));
+        QCOMPARE(q.annotations()[0].text, p.annotations()[0].text);
+        QCOMPARE(q.annotations()[1].kind, AnnotationKind::Dimension);
+        QCOMPARE(q.annotations()[1].offset, -2 * f);
+
+        // They move with the selection, and mirroring keeps the dimension on the same side.
+        const Selection sel = gather(p, {p.annotations()[1].id});
+        transformInPlace(p, sel, mirrorLeftRight(6 * f), true);
+        const auto [s2, e2] = dimensionLine(p.annotations()[1]);
+        QVERIFY(std::abs(s2.y + 2 * f) < 0.01 && std::abs(e2.y + 2 * f) < 0.01);
+
+        // Removing a floor removes its notes.
+        const Id up = p.addLevelAbove();
+        p.setActiveLevel(up);
+        p.addAnnotation(p.makeNote({0, 0}, "Attic access"));
+        QVERIFY(p.removeLevel(up));
+        QCOMPARE(p.annotations().size(), size_t(2));
     }
 
     void rejectsForeignFiles()

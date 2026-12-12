@@ -158,6 +158,8 @@ void MainWindow::createActions()
         {Tool::Stairs, tr("Stairs"), tr("Click the bottom step, then the way up; risers fit the floor height (S)"), Qt::Key_S},
         {Tool::Door, tr("Door"), tr("Click a wall to add a door (D)"), Qt::Key_D},
         {Tool::Window, tr("Window"), tr("Click a wall to add a window (N)"), Qt::Key_N},
+        {Tool::Dimension, tr("Dimension"), tr("Measure between any two points and show it on the plan (M)"), Qt::Key_M},
+        {Tool::Note, tr("Note"), tr("Write a note on the plan, like \"New 200 A panel\" (T)"), Qt::Key_T},
     };
     for (const ToolDef &d : defs) {
         QAction *a = tools->addAction(d.label);
@@ -184,13 +186,13 @@ void MainWindow::createActions()
     toolMenu->addAction(fixtures);
 
     bar->addSeparator();
-    QAction *buildWalls = bar->addAction(tr("Build walls around rooms"));
+    QAction *buildWalls = bar->addAction(tr("Auto walls"));
     buildWalls->setCheckable(true);
     buildWalls->setChecked(m_view->buildWallsForRooms());
-    buildWalls->setToolTip(tr("When on, drawing a room also draws its outside walls"));
+    buildWalls->setToolTip(tr("When on, drawing a room also builds the walls around it"));
     connect(buildWalls, &QAction::toggled, m_view, &PlanView::setBuildWallsForRooms);
 
-    QAction *show3d = bar->addAction(tr("3D view"));
+    QAction *show3d = bar->addAction(tr("3D"));
     show3d->setCheckable(true);
     show3d->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_3));
     show3d->setToolTip(tr("Show the house in 3D beside the plan (Cmd+3)"));
@@ -208,6 +210,7 @@ void MainWindow::createActions()
     connect(roofAction, &QAction::triggered, this, &MainWindow::editRoof);
     toolMenu->addSeparator();
     toolMenu->addAction(roofAction);
+    materials->setIconText(tr("Materials"));
     bar->addAction(materials);
 
     QAction *snapAction = bar->addAction(tr("Snap"));

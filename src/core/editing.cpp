@@ -1,5 +1,6 @@
 #include "editing.h"
 
+#include "annotations.h"
 #include "stairs.h"
 
 #include <algorithm>
@@ -30,6 +31,9 @@ Hit hitTest(const Project &project, Vec2 p, double tolerance)
         if (std::abs(along - o.offset) <= o.width / 2 && across <= w->thickness / 2 + tolerance)
             return {HitKind::Opening, o.id, {}};
     }
+    for (auto it = project.annotations().rbegin(); it != project.annotations().rend(); ++it)
+        if (it->level == project.activeLevel() && project.isLayerVisible(it->layer) && annotationHit(*it, p, tolerance))
+            return {HitKind::Annotation, it->id, {}};
     if (project.isLayerVisible(project.fixtureLayer()))
         for (auto it = project.fixtures().rbegin(); it != project.fixtures().rend(); ++it)  // topmost first
             if (it->level == project.activeLevel() && containsPoint(it->outline(), p))

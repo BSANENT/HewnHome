@@ -139,6 +139,21 @@ struct Fixture {
     Polygon outline() const;  // back-left, back-right, front-right, front-left
 };
 
+// Things written on the plan: a note (text at a point) or a dimension line
+// the user drew themselves between two points.
+enum class AnnotationKind { Note, Dimension };
+
+struct Annotation {
+    Id id = 0;
+    Id level = 0;
+    AnnotationKind kind = AnnotationKind::Note;
+    Vec2 start;           // a note's anchor; a dimension's first point
+    Vec2 end;             // a dimension's second point
+    double offset = 0.0;  // a dimension's distance from the measured line, to its left
+    QString text;         // a note's words; a dimension's label (empty shows the length)
+    Id layer = 0;
+};
+
 enum class RoofStyle { Hip, Gable };
 
 // The automatic roof. It is built from the outside walls of the top floor,
@@ -177,6 +192,15 @@ public:
     bool replaceFixture(const Fixture &f);
     const Fixture *fixture(Id id) const;
 
+    const std::vector<Annotation> &annotations() const { return m_annotations; }
+    Annotation makeNote(Vec2 at, const QString &text);
+    Annotation makeDimension(Vec2 start, Vec2 end, double offset);
+    void addAnnotation(const Annotation &a);
+    bool removeAnnotation(Id id);
+    bool replaceAnnotation(const Annotation &a);
+    const Annotation *annotation(Id id) const;
+    void setAnnotations(std::vector<Annotation> annotations) { m_annotations = std::move(annotations); }
+
     // The floor being drawn on. New walls and rooms go here, and the plan shows it.
     Id activeLevel() const { return m_activeLevel; }
     void setActiveLevel(Id id);
@@ -204,6 +228,7 @@ public:
     Id stairLayer() const { return m_layers.at(4).id; }
     Id roofLayer() const { return m_layers.at(5).id; }
     Id fixtureLayer() const { return m_layers.at(6).id; }
+    Id noteLayer() const { return m_layers.at(7).id; }
 
     // Factories that apply the defaults. They do not add the object.
     Wall makeWall(Vec2 start, Vec2 end, WallKind kind = WallKind::Exterior);
@@ -254,6 +279,7 @@ private:
     std::vector<Level> m_levels;
     std::vector<Stair> m_stairs;
     std::vector<Fixture> m_fixtures;
+    std::vector<Annotation> m_annotations;
     Id m_activeLevel = 0;
     Id m_nextId = 1;
 };

@@ -6,12 +6,15 @@ Status: early scaffold (phase 1a). Mac first, Windows later from the same code.
 
 ## What works today
 
-- **Room tool (R):** click two corners. The room gets a name and live square footage, and its outside walls are built for you (turn off "Build walls around rooms" to draw just the room).
+- **Room tool (R):** click two corners. The room gets a name and live square footage, and its outside walls are built for you (turn off "Auto walls" to draw just the room).
 - **Custom room tool (P):** click corner by corner for L-shaped or angled rooms, with 15° angle snapping and typed side lengths. Click the first corner, double-click or press Return to finish; Backspace removes the last corner.
 - **Wall tool (W):** click to click, walls chain together. Snaps to a 6" grid, wall ends, other walls and 15° angles, with a live dimension while you draw. Esc or double-click stops.
 - **Typed lengths:** while drawing a wall, type `12' 6"`, `14` (feet) or `3.5m` and press Return; the wall goes toward the mouse. While drawing a room, type a size such as `12 x 14`.
 - **Inside wall tool (I):** the same as the Wall tool but draws thinner 2x4 partition walls (4 1/2" finished) instead of 6 1/2" outside walls.
 - **Door (D) and Window (N):** click any wall.
+- **Rooms share walls:** a room drawn against existing walls only builds the walls that are missing, and an inside wall drawn clean across a room splits it into two rooms.
+- **Dimension (M):** click two points (wall ends and corners snap, or type a length), then move to one side and click to place the line. Drag it nearer or further later; in Details, write your own label such as "Verify in field" or flip it to the other side.
+- **Note (T):** click and type a note, on one line or several. Notes scale with the plan, print on the plan set and have their own Notes layer. Drag to move; change the words in Details.
 - **Select (V):** drag a corner to reshape walls and rooms together, drag a wall to push it in or out (joined walls stretch to follow), drag a door or window to slide it along its wall. Drag empty space to select an area; Delete removes. Deleting a wall removes its doors and windows.
 - Automatic wall dimensions in feet and inches, merged wall outlines at corners.
 - **Copy, paste, duplicate (Cmd+C, Cmd+V, Cmd+D), mirror (Edit menu) and rotate 90° (Cmd+R, Shift+Cmd+R):** a selected room brings its walls, doors and windows. Select all and mirror to flip a whole plan. Arrow keys move the selection 6" (Shift: 1').

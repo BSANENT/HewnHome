@@ -1,10 +1,14 @@
 #include "planscene.h"
+
+#include "annotations.h"
 #include "theme.h"
 
 #include "fixtures.h"
 #include "roof.h"
 #include "stairs.h"
 
+#include <QFont>
+#include <QFontMetricsF>
 #include <QGraphicsPathItem>
 #include <QGraphicsPolygonItem>
 #include <QPainter>
@@ -150,6 +154,7 @@ void PlanScene::rebuild(const Project &project)
     addStairs(project);
     addRoof(project);
     addDimensions(project);
+    addAnnotations(project);
 
     const std::unordered_set<Id> keep(previous.begin(), previous.end());
     for (QGraphicsItem *item : m_modelItems)
@@ -512,6 +517,56 @@ QPainterPath PlanScene::fixtureText(const Fixture &f)
     t.scale(height / r.height(), height / r.height());
     t.translate(-r.center().x(), -r.center().y());
     return t.map(path);
+}
+
+QPainterPath PlanScene::noteText(const Annotation &note)
+{
+    // Text as outlines in model units, so it scales and prints like the drawing.
+    QFont font;
+    font.setPixelSize(100);
+    const QFontMetricsF fm(font);
+    const QStringList lines = note.text.split(QLatin1Char('\n'));
+    QPainterPath path;
+    for (int i = 0; i < lines.size(); ++i) {
+        const double w = fm.horizontalAdvance(lines[i]);
+        path.addText(-w / 2, fm.ascent() + i * fm.lineSpacing(), font, lines[i]);
+    }
+    const double scale = kNoteTextHeight / fm.lineSpacing();
+    const QPointF at = ::toScene(note.start);
+    QTransform t;
+    t.translate(at.x(), at.y());
+    t.scale(scale, scale);
+    t.translate(0, -lines.size() * fm.lineSpacing() / 2);
+    return t.map(path);
+}
+
+void PlanScene::addAnnotations(const Project &p)
+{
+    for (const Annotation &a : p.annotations()) {
+        if (a.level != p.activeLevel() || !p.isLayerVisible(a.layer))
+            continue;
+        QPolygonF area;
+        if (a.kind == AnnotationKind::Note) {
+            const auto [lo, hi] = noteBox(a);
+            area = toScene(Polygon{lo, {hi.x, lo.y}, hi, {lo.x, hi.y}});
+            auto *text = new QGraphicsPathItem(noteText(a));
+            text->setPen(Qt::NoPen);
+            text->setBrush(theme().ink);
+            text->setZValue(31);
+            text->setAcceptedMouseButtons(Qt::NoButton);
+            track(text);
+        } else {
+            if (distance(a.start, a.end) < 1.0)
+                continue;
+            track(makeDimension(a.start, a.end, a.offset, dimensionText(a, p.unitSystem)));
+            const auto [s, e] = dimensionLine(a);
+            const Vec2 n = (e - s).normalized().perpendicular() * (kNoteTextHeight * 0.6);
+            area = toScene(Polygon{s - n, e - n, e + n, s + n});
+        }
+        auto *hit = new SelectablePolygon(area, QColor(0, 0, 0, 0), theme().selectionFill);
+        hit->setZValue(30);
+        track(hit, a.id);
+    }
 }
 
 void PlanScene::addFixtures(const Project &p)

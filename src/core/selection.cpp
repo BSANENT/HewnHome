@@ -42,6 +42,9 @@ Selection gather(const Project &project, const std::vector<Id> &ids)
         if (take)
             sel.fixtures.push_back(f);
     }
+    for (const Annotation &a : project.annotations())
+        if (chosen.count(a.id))
+            sel.annotations.push_back(a);
     return sel;
 }
 
@@ -63,6 +66,10 @@ Bounds bounds(const Selection &sel)
     for (const Fixture &f : sel.fixtures)
         for (Vec2 v : f.outline())
             add(v);
+    for (const Annotation &a : sel.annotations) {
+        add(a.start);
+        add(a.end);
+    }
     if (sel.empty())
         return {};
     return b;
@@ -85,6 +92,13 @@ void transformInPlace(Project &project, const Selection &sel, const PointMap &ma
         f.position = map(f.position);
         f.facing = (front - f.position).normalized();
         project.replaceFixture(f);
+    }
+    for (Annotation a : sel.annotations) {
+        a.start = map(a.start);
+        a.end = map(a.end);
+        if (mirrors)
+            a.offset = -a.offset;  // stays on the same side of the line
+        project.replaceAnnotation(a);
     }
     if (mirrors) {
         // A reflection turns a wall's left side into its right side.
@@ -128,6 +142,13 @@ std::vector<Id> insertCopy(Project &project, const Selection &sel, const PointMa
         f.facing = (front - f.position).normalized();
         project.addFixture(f);
         added.push_back(f.id);
+    }
+    for (Annotation a : sel.annotations) {
+        a.id = project.nextId();
+        a.start = map(a.start);
+        a.end = map(a.end);
+        project.addAnnotation(a);
+        added.push_back(a.id);
     }
     return added;
 }

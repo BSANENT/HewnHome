@@ -91,6 +91,17 @@ QJsonObject toJson(const Project &p)
                                     {"elevation", f.elevation},
                                     {"layer", idStr(f.layer)}});
 
+    QJsonArray annotations;
+    for (const Annotation &a : p.annotations())
+        annotations.append(QJsonObject{{"id", idStr(a.id)},
+                                       {"level", idStr(a.level)},
+                                       {"kind", a.kind == AnnotationKind::Dimension ? "dimension" : "note"},
+                                       {"start", pointToJson(a.start)},
+                                       {"end", pointToJson(a.end)},
+                                       {"offset", a.offset},
+                                       {"text", a.text},
+                                       {"layer", idStr(a.layer)}});
+
     QJsonArray levels;
     for (const Level &l : p.levels())
         levels.append(QJsonObject{{"id", idStr(l.id)}, {"name", l.name}, {"elevation", l.elevation}, {"height", l.height}});
@@ -107,6 +118,7 @@ QJsonObject toJson(const Project &p)
         {"levels", levels},
         {"stairs", stairs},
         {"fixtures", fixtures},
+        {"annotations", annotations},
         {"activeLevel", idStr(p.activeLevel())},
         {"roof", QJsonObject{{"enabled", p.roof.enabled},
                              {"style", p.roof.style == RoofStyle::Gable ? "gable" : "hip"},
@@ -226,6 +238,21 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         fixtures.push_back(f);
     }
 
+    std::vector<Annotation> annotations;
+    for (const QJsonValue &v : json.value("annotations").toArray()) {
+        const QJsonObject o = v.toObject();
+        Annotation a;
+        a.id = track(idFrom(o["id"]));
+        a.level = idFrom(o["level"]);
+        a.kind = o["kind"].toString() == QLatin1String("dimension") ? AnnotationKind::Dimension : AnnotationKind::Note;
+        a.start = pointFromJson(o["start"]);
+        a.end = pointFromJson(o["end"]);
+        a.offset = o["offset"].toDouble();
+        a.text = o["text"].toString();
+        a.layer = idFrom(o["layer"]);
+        annotations.push_back(a);
+    }
+
     const QJsonObject roof = json.value("roof").toObject();
     project.roof = RoofSettings{};
     project.roof.enabled = roof.value("enabled").toBool(false);
@@ -236,6 +263,11 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
     project.setContents(std::move(layers), std::move(walls), std::move(openings), std::move(rooms), maxId + 1,
                         std::move(levels), idFrom(json.value("activeLevel")), std::move(stairs),
                         std::move(fixtures));
+    // Notes from files saved before the Notes layer existed land on it.
+    for (Annotation &a : annotations)
+        if (!project.layer(a.layer))
+            a.layer = a.kind == AnnotationKind::Note ? project.noteLayer() : project.dimensionLayer();
+    project.setAnnotations(std::move(annotations));
     return true;
 }
 

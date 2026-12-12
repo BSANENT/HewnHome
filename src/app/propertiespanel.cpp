@@ -12,6 +12,7 @@
 #include <QLabel>
 #include <QHBoxLayout>
 #include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QTimer>
 #include <QUndoStack>
@@ -56,7 +57,7 @@ void PropertiesPanel::refresh()
     const auto ids = m_scene->selectedIds();
     const Project &p = m_doc->project();
     if (ids.size() != 1) {
-        showMessage(ids.empty() ? tr("Select a wall, room, door, window, stair or cabinet to see and change its details.")
+        showMessage(ids.empty() ? tr("Select a wall, room, door, window, stair, cabinet, note or dimension to see and change its details.")
                                 : tr("%1 items selected. Select just one to change its details.").arg(ids.size()));
         return;
     }
@@ -70,6 +71,59 @@ void PropertiesPanel::refresh()
         showStair(*s);
     else if (const Fixture *f = p.fixture(ids.front()))
         showFixture(*f);
+    else if (const Annotation *a = p.annotation(ids.front()))
+        showAnnotation(*a);
+}
+
+void PropertiesPanel::showAnnotation(const Annotation &a)
+{
+    const Id id = a.id;
+    const auto system = m_doc->project().unitSystem;
+    if (a.kind == AnnotationKind::Note) {
+        m_layout->addRow(new QLabel(QStringLiteral("<b>%1</b>").arg(tr("Note")), m_form));
+        auto *text = new QPlainTextEdit(a.text, m_form);
+        text->setMaximumHeight(90);
+        m_layout->addRow(tr("Words"), text);
+        auto *apply = new QPushButton(tr("Update note"), m_form);
+        m_layout->addRow(QString(), apply);
+        connect(apply, &QPushButton::clicked, this, [this, id, text] {
+            const QString words = text->toPlainText().trimmed();
+            if (words.isEmpty() || words == m_doc->project().annotation(id)->text)
+                return;
+            edit(tr("Change note"), [&](Project &p) {
+                Annotation n = *p.annotation(id);
+                n.text = words;
+                p.replaceAnnotation(n);
+            });
+        });
+        return;
+    }
+    m_layout->addRow(new QLabel(QStringLiteral("<b>%1</b>").arg(tr("Dimension")), m_form));
+    m_layout->addRow(tr("Measures"), new QLabel(units::formatLength(distance(a.start, a.end), system), m_form));
+    auto *label = new QLineEdit(a.text, m_form);
+    label->setPlaceholderText(tr("Shows the length"));
+    label->setToolTip(tr("Leave empty to show the measured length, or write your own, like \"Verify in field\""));
+    m_layout->addRow(tr("Label"), label);
+    connect(label, &QLineEdit::editingFinished, this, [this, id, label] {
+        const QString words = label->text().trimmed();
+        if (words == m_doc->project().annotation(id)->text)
+            return;
+        edit(tr("Change dimension label"), [&](Project &p) {
+            Annotation d = *p.annotation(id);
+            d.text = words;
+            p.replaceAnnotation(d);
+        });
+    });
+    auto *flip = new QPushButton(tr("Other side"), m_form);
+    flip->setToolTip(tr("Put the dimension line on the other side of what it measures"));
+    m_layout->addRow(tr("Side"), flip);
+    connect(flip, &QPushButton::clicked, this, [this, id] {
+        edit(tr("Flip dimension"), [&](Project &p) {
+            Annotation d = *p.annotation(id);
+            d.offset = -d.offset;
+            p.replaceAnnotation(d);
+        });
+    });
 }
 
 void PropertiesPanel::showFixture(const Fixture &fixture)
