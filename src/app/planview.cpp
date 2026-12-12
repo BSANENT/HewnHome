@@ -66,6 +66,11 @@ QString PlanView::hintForTool() const
     case Tool::Room:
         return m_anchor ? tr("Click the opposite corner, or type a size like 12 x 14 and press Return.")
                         : tr("Click one corner of the room.");
+    case Tool::CustomRoom:
+        if (m_points.size() >= 3)
+            return tr("Click the next corner or type a length. Click the first corner, double-click or press Return to finish.");
+        return m_anchor ? tr("Click the next corner, or type a length and press Return.")
+                        : tr("Click the first corner of the room.");
     case Tool::Door:
         return tr("Click on a wall to place a door.");
     case Tool::Window:
@@ -74,10 +79,17 @@ QString PlanView::hintForTool() const
     return {};
 }
 
+bool PlanView::isDrawingTool() const
+{
+    return m_tool == Tool::Wall || m_tool == Tool::Room || m_tool == Tool::CustomRoom;
+}
+
+bool PlanView::drawsLines() const { return m_tool == Tool::Wall || m_tool == Tool::CustomRoom; }
+
 const Vec2 *PlanView::angleAnchor() const
 {
     // Only walls lock to 15-degree angles; a room's second corner is free.
-    return m_tool == Tool::Wall && m_anchor ? &*m_anchor : nullptr;
+    return drawsLines() && m_anchor ? &*m_anchor : nullptr;
 }
 
 SnapResult PlanView::snap(QPointF viewPos, const Vec2 *anchor) const
@@ -88,6 +100,9 @@ SnapResult PlanView::snap(QPointF viewPos, const Vec2 *anchor) const
     SnapSettings s;
     s.gridSpacing = m_doc->project().defaults.gridSpacing;
     s.tolerance = kSnapPixels / transform().m11();
+    // A custom room closes when you come back to its first corner.
+    if (m_tool == Tool::CustomRoom && m_points.size() >= 3 && distance(raw, m_points.front()) <= s.tolerance)
+        return {m_points.front(), SnapKind::Endpoint};
     return snapPoint(m_doc->project(), raw, s, anchor);
 }
 
@@ -130,6 +145,7 @@ void PlanView::cancelTool()
 {
     setTyped({});
     m_anchor.reset();
+    m_points.clear();
     clearPreview();
     emit hintChanged(hintForTool());
 }
@@ -162,6 +178,17 @@ void PlanView::updatePreview(const Vec2 &p)
             m_scene->addItem(m_previewDim);
         }
         emit cursorInfo(tr("Length %1").arg(units::formatLength(distance(*m_anchor, p), proj.unitSystem)));
+    } else if (m_tool == Tool::CustomRoom) {
+        QPolygonF poly;
+        for (Vec2 v : m_points)
+            poly << toScene(v);
+        poly << toScene(p);
+        path.addPolygon(poly);  // open outline; the fill shows the closed shape
+        Polygon closed = m_points;
+        closed.push_back(p);
+        emit cursorInfo(tr("Side %1, area %2")
+                            .arg(units::formatLength(distance(*m_anchor, p), proj.unitSystem),
+                                 units::formatArea(area(closed), proj.unitSystem)));
     } else if (m_tool == Tool::Room) {
         const QRectF r = QRectF(toScene(*m_anchor), toScene(p)).normalized();
         path.addRect(r);
@@ -182,6 +209,13 @@ void PlanView::finishRoom()
     m_anchor.reset();
     clearPreview();
     emit hintChanged(hintForTool());
+}
+
+void PlanView::finishCustomRoom()
+{
+    if (m_points.size() >= 3 && area(m_points) > 1.0)
+        m_doc->undoStack()->push(makeRoomWithWallsCommand(m_doc, m_points, m_buildWalls));
+    cancelTool();
 }
 
 void PlanView::placeOpening(const Vec2 &p)
@@ -259,6 +293,19 @@ void PlanView::commitPoint(const Vec2 &point)
         }
         setTyped({});
         break;
+    case Tool::CustomRoom:
+        if (!m_anchor) {
+            m_points = {point};
+            m_anchor = point;
+        } else if (m_points.size() >= 3 && distance(point, m_points.front()) < 1.0) {
+            finishCustomRoom();
+            return;
+        } else if (distance(*m_anchor, point) > 1.0) {
+            m_points.push_back(point);
+            m_anchor = point;
+        }
+        setTyped({});
+        break;
     case Tool::Room:
         if (!m_anchor) {
             m_anchor = point;
@@ -281,7 +328,7 @@ void PlanView::commitPoint(const Vec2 &point)
 
 // ----------------------------------------------------------------- typed lengths
 
-bool PlanView::acceptsTyping() const { return (m_tool == Tool::Wall || m_tool == Tool::Room) && m_anchor.has_value(); }
+bool PlanView::acceptsTyping() const { return isDrawingTool() && m_anchor.has_value(); }
 
 bool PlanView::isTypingKey(const QKeyEvent *event) const
 {
@@ -304,7 +351,7 @@ std::optional<Vec2> PlanView::typedPoint() const
         return std::nullopt;
     const auto system = m_doc->project().unitSystem;
     const Vec2 a = *m_anchor;
-    if (m_tool == Tool::Wall) {
+    if (drawsLines()) {
         const auto len = units::parseLength(m_typed, system);
         if (!len || *len <= 0)
             return std::nullopt;
@@ -358,9 +405,10 @@ bool PlanView::event(QEvent *event)
     // of triggering single-key tool shortcuts (N for window, and so on).
     if (event->type() == QEvent::ShortcutOverride) {
         auto *key = static_cast<QKeyEvent *>(event);
-        const bool editing = acceptsTyping() && !m_typed.isEmpty() &&
-                             (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter ||
-                              key->key() == Qt::Key_Backspace || key->key() == Qt::Key_Escape);
+        const bool editKey = key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter ||
+                             key->key() == Qt::Key_Backspace || key->key() == Qt::Key_Escape;
+        // Backspace removes the last custom-room corner rather than deleting the selection.
+        const bool editing = editKey && acceptsTyping() && (!m_typed.isEmpty() || m_tool == Tool::CustomRoom);
         if (isTypingKey(key) || editing) {
             event->accept();
             return true;
@@ -379,7 +427,7 @@ void PlanView::mouseMoveEvent(QMouseEvent *event)
         return;
     }
 
-    if (m_tool == Tool::Wall || m_tool == Tool::Room) {
+    if (isDrawingTool()) {
         const SnapResult s = snap(event->position(), angleAnchor());
         if (!m_snapMarker) {
             m_snapMarker = m_scene->addEllipse(-4, -4, 8, 8, QPen(QColor(40, 110, 220)), Qt::NoBrush);
@@ -418,6 +466,10 @@ void PlanView::mouseDoubleClickEvent(QMouseEvent *event)
 {
     if (m_tool == Tool::Wall) {
         cancelTool();
+        return;
+    }
+    if (m_tool == Tool::CustomRoom) {
+        finishCustomRoom();
         return;
     }
     QGraphicsView::mouseDoubleClickEvent(event);
@@ -494,6 +546,22 @@ void PlanView::keyPressEvent(QKeyEvent *event)
             return;
         default:
             break;
+        }
+    }
+    if (m_tool == Tool::CustomRoom && m_anchor && m_typed.isEmpty()) {
+        if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
+            finishCustomRoom();
+            return;
+        }
+        if (event->key() == Qt::Key_Backspace) {
+            m_points.pop_back();
+            if (m_points.empty())
+                m_anchor.reset();
+            else
+                m_anchor = m_points.back();
+            emit hintChanged(hintForTool());
+            updatePreview(effectivePoint());
+            return;
         }
     }
     switch (event->key()) {

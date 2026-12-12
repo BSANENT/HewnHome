@@ -317,18 +317,21 @@ void PlanScene::addDimensions(const Project &p)
             continue;
         const Vec2 mid = (w.start + w.end) * 0.5;
         const Vec2 n = (w.end - w.start).normalized().perpendicular();
-        const double side = dot(mid - middle, n) >= 0 ? 1.0 : -1.0;
-        const double offset = side * (w.thickness / 2 + units::inches(18));
-        // Walls with a room on both sides are inside walls; their length is
-        // already shown by the outside dimensions, so skip them to keep the plan clean.
+        // Dimensions go outside the rooms. Walls with a room on both sides are
+        // inside walls; the outside dimensions already cover them, so skip them.
         const Vec2 probe = mid + n * (w.thickness / 2 + units::inches(12));
         const Vec2 probe2 = mid - n * (w.thickness / 2 + units::inches(12));
         auto inRoom = [&p](Vec2 pt) {
             return std::any_of(p.rooms().begin(), p.rooms().end(),
                                [pt](const Room &r) { return containsPoint(r.boundary, pt); });
         };
-        if (inRoom(probe) && inRoom(probe2))
+        const bool roomOnPlus = inRoom(probe), roomOnMinus = inRoom(probe2);
+        if (roomOnPlus && roomOnMinus)
             continue;
+        double side = dot(mid - middle, n) >= 0 ? 1.0 : -1.0;  // no rooms: away from the middle of the house
+        if (roomOnPlus != roomOnMinus)
+            side = roomOnPlus ? -1.0 : 1.0;
+        const double offset = side * (w.thickness / 2 + units::inches(18));
         track(makeDimension(w.start, w.end, offset, units::formatLength(w.length(), p.unitSystem)));
     }
 }

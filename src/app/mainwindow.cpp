@@ -96,7 +96,8 @@ void MainWindow::createActions()
     };
     const ToolDef defs[] = {
         {Tool::Select, tr("Select"), tr("Pick and delete things (V)"), Qt::Key_V},
-        {Tool::Room, tr("Room"), tr("Draw a room by two corners; walls are built for you (R)"), Qt::Key_R},
+        {Tool::Room, tr("Room"), tr("Draw a rectangular room by two corners; walls are built for you (R)"), Qt::Key_R},
+        {Tool::CustomRoom, tr("Custom room"), tr("Draw a room of any shape, corner by corner (P)"), Qt::Key_P},
         {Tool::Wall, tr("Wall"), tr("Draw walls one click at a time (W)"), Qt::Key_W},
         {Tool::Door, tr("Door"), tr("Click a wall to add a door (D)"), Qt::Key_D},
         {Tool::Window, tr("Window"), tr("Click a wall to add a window (N)"), Qt::Key_N},

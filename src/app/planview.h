@@ -13,7 +13,7 @@ class QGraphicsPathItem;
 class QGraphicsEllipseItem;
 class QLabel;
 
-enum class Tool { Select, Wall, Room, Door, Window };
+enum class Tool { Select, Wall, Room, CustomRoom, Door, Window };
 
 // The 2D plan canvas: grid, zoom and pan, and the drawing tools.
 class PlanView : public QGraphicsView {
@@ -57,6 +57,9 @@ private:
     void clearPreview();
     void cancelTool();
     void finishRoom();
+    void finishCustomRoom();
+    bool isDrawingTool() const;
+    bool drawsLines() const;  // tools that lock to angles and take typed lengths
     void placeOpening(const hewn::Vec2 &p);
     void commitPoint(const hewn::Vec2 &p);
 
@@ -78,7 +81,8 @@ private:
     bool m_shown = false;
 
     // In-progress drawing state.
-    std::optional<hewn::Vec2> m_anchor;  // wall start or room first corner
+    std::optional<hewn::Vec2> m_anchor;  // wall start, room first corner, or last custom-room corner
+    hewn::Polygon m_points;              // custom-room corners placed so far
     QGraphicsPathItem *m_preview = nullptr;
     QGraphicsItemGroup *m_previewDim = nullptr;
     QGraphicsEllipseItem *m_snapMarker = nullptr;
