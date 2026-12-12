@@ -1,4 +1,5 @@
 #include "view3d.h"
+#include "theme.h"
 
 #include "document.h"
 
@@ -205,7 +206,7 @@ void View3D::paintGL()
         upload();
         m_dirty = false;
     }
-    glClearColor(0.86f, 0.91f, 0.96f, 1.0f);  // pale sky
+    glClearColor(theme().sky.redF(), theme().sky.greenF(), theme().sky.blueF(), 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     QMatrix4x4 projection;

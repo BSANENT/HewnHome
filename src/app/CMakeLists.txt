@@ -10,6 +10,7 @@ qt_add_executable(HewnHome
   elevation.h elevation.cpp
   elevationsdialog.h elevationsdialog.cpp
   stepbar.h stepbar.cpp
+  theme.h theme.cpp
   propertiespanel.h propertiespanel.cpp
   view3d.h view3d.cpp
   mainwindow.h mainwindow.cpp

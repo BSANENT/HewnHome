@@ -1,4 +1,5 @@
 #include "planscene.h"
+#include "theme.h"
 
 #include "fixtures.h"
 #include "roof.h"
@@ -19,11 +20,6 @@ using namespace hewn;
 
 namespace {
 
-const QColor kWallFill(70, 74, 82);
-const QColor kWallSelected(40, 110, 220);
-const QColor kRoomFill(240, 236, 226);
-const QColor kRoomSelected(205, 222, 250);
-const QColor kDimension(60, 60, 60);
 
 QPolygonF toScene(const Polygon &poly)
 {
@@ -97,7 +93,7 @@ void LabelItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidg
 {
     QFont f = painter->font();
     f.setPointSizeF(11);
-    painter->setPen(QColor(30, 30, 30));
+    painter->setPen(theme().ink);
     const double h = 16.0 * m_lines.size();
     for (int i = 0; i < m_lines.size(); ++i) {
         f.setBold(m_bold && i == 0);
@@ -167,7 +163,7 @@ void PlanScene::addFloorBelow(const Project &p)
     const Level *below = p.levelBelow(p.activeLevel());
     if (!below)
         return;
-    QPen pen(QColor(150, 150, 150), 1.0, Qt::DashLine);
+    QPen pen(theme().faintInk, 1.0, Qt::DashLine);
     pen.setCosmetic(true);
     QPainterPath path;
     for (const Wall &w : p.walls())
@@ -193,7 +189,7 @@ void PlanScene::addRooms(const Project &p)
     for (const Room &r : p.rooms()) {
         if (!p.onActiveLevel(r))
             continue;
-        auto *poly = new SelectablePolygon(toScene(r.boundary), kRoomFill, kRoomSelected);
+        auto *poly = new SelectablePolygon(toScene(r.boundary), theme().roomFill, theme().selectionFill);
         poly->setZValue(0);
         track(poly, r.id);
         auto *label = new LabelItem({r.name, units::formatArea(r.area(), p.unitSystem)});
@@ -216,7 +212,7 @@ void PlanScene::addWalls(const Project &p)
         if (!p.onActiveLevel(w))
             continue;
         const QPolygonF poly = toScene(jointedOutline(w, p));
-        auto *item = new SelectablePolygon(poly, kWallFill, kWallSelected);
+        auto *item = new SelectablePolygon(poly, theme().wallFill, theme().selection);
         item->setZValue(10);
         item->setToolTip(QObject::tr("%1 wall, %2 long")
                              .arg(w.kind == WallKind::Exterior ? QObject::tr("Outside") : QObject::tr("Inside"),
@@ -374,7 +370,7 @@ void PlanScene::addStairs(const Project &p)
         return;
     QPen pen(Qt::black, 1.0);
     pen.setCosmetic(true);
-    QPen dashed(QColor(90, 90, 90), 1.0, Qt::DashLine);
+    QPen dashed(theme().dimension, 1.0, Qt::DashLine);
     dashed.setCosmetic(true);
     const Level *below = p.levelBelow(p.activeLevel());
 
@@ -393,7 +389,7 @@ void PlanScene::addStairs(const Project &p)
                 part.closeSubpath();
                 outline = outline.united(part);
             }
-            auto *hit = new SelectablePolygon(outline.simplified().toFillPolygon(), QColor(250, 248, 243), kRoomSelected);
+            auto *hit = new SelectablePolygon(outline.simplified().toFillPolygon(), theme().stairFill, theme().selectionFill);
             hit->setZValue(14);
             hit->setToolTip(QObject::tr("Stairs: %1 risers of %2, %3 treads")
                                 .arg(layout.risers)
@@ -522,9 +518,9 @@ void PlanScene::addFixtures(const Project &p)
 {
     if (!p.isLayerVisible(p.fixtureLayer()))
         return;
-    QPen pen(QColor(60, 60, 60), 1.0);
+    QPen pen(theme().dimension, 1.0);
     pen.setCosmetic(true);
-    QPen dashed(QColor(60, 60, 60), 1.0, Qt::DashLine);
+    QPen dashed(theme().dimension, 1.0, Qt::DashLine);
     dashed.setCosmetic(true);
     // Floor items first, then wall cabinets over them, as in a drawn plan.
     std::vector<const Fixture *> order;
@@ -537,8 +533,8 @@ void PlanScene::addFixtures(const Project &p)
     double z = 5;
     for (const Fixture *f : order) {
         const bool wall = f->kind == FixtureKind::WallCabinet;
-        auto *hit = new SelectablePolygon(toScene(f->outline()), wall ? QColor(0, 0, 0, 0) : QColor(252, 251, 248),
-                                          kRoomSelected);
+        auto *hit = new SelectablePolygon(toScene(f->outline()), wall ? QColor(0, 0, 0, 0) : theme().fixtureFill,
+                                          theme().selectionFill);
         hit->setZValue(z);
         hit->setToolTip(QStringLiteral("%1, %2 wide").arg(fixtureSpec(f->kind).name,
                                                           units::formatLength(f->width, p.unitSystem)));
@@ -552,7 +548,7 @@ void PlanScene::addFixtures(const Project &p)
         if (!text.isEmpty()) {
             auto *label = new QGraphicsPathItem(text);
             label->setPen(Qt::NoPen);
-            label->setBrush(QColor(60, 60, 60));
+            label->setBrush(theme().dimension);
             label->setZValue(z + 0.2);
             label->setAcceptedMouseButtons(Qt::NoButton);
             track(label);
@@ -569,7 +565,7 @@ void PlanScene::addRoof(const Project &p)
     const RoofModel roof = buildRoof(p);
     if (!roof.valid())
         return;
-    const QColor colour(120, 90, 60);
+    const QColor colour = theme().roofLines;
     QPen eaves(colour, 1.0, Qt::DashLine);
     eaves.setCosmetic(true);
     QPen lines(colour, 1.0);
@@ -626,7 +622,7 @@ void PlanScene::addOpenings(const Project &p)
 
         // Clear the wall where the opening is.
         Polygon gap{a + n * t, b + n * t, b - n * t, a - n * t};
-        auto *gapItem = new SelectablePolygon(toScene(gap), Qt::white, kRoomSelected);
+        auto *gapItem = new SelectablePolygon(toScene(gap), Qt::white, theme().selectionFill);
         gapItem->setPen(pen);
         gapItem->setZValue(12);
         gapItem->setToolTip(QObject::tr("%1 %2, %3 wide")
@@ -652,7 +648,7 @@ QGraphicsItemGroup *PlanScene::makeDimension(Vec2 a, Vec2 b, double offset, cons
     const Vec2 a2 = a + n * offset;
     const Vec2 b2 = b + n * offset;
 
-    QPen pen(kDimension, 1.0);
+    QPen pen(theme().dimension, 1.0);
     pen.setCosmetic(true);
 
     QPainterPath path;

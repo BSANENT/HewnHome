@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "theme.h"
 #include "view3d.h"
 
 #include <QApplication>
@@ -33,6 +34,7 @@ int main(int argc, char *argv[])
 {
     View3D::setDefaultSurfaceFormat();
     App app(argc, argv);
+    applyTheme(app);
     QApplication::setApplicationName(QStringLiteral("HewnHome"));
     QApplication::setOrganizationName(QStringLiteral("HewnHome"));
     QApplication::setApplicationVersion(QStringLiteral(HEWN_VERSION));

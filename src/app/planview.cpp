@@ -1,4 +1,5 @@
 #include "planview.h"
+#include "theme.h"
 
 #include "commands.h"
 #include "document.h"
@@ -42,8 +43,9 @@ PlanView::PlanView(Document *doc, PlanScene *scene, QWidget *parent)
     centerOn(units::feet(20), -units::feet(15));
 
     m_entry = new QLabel(viewport());
-    m_entry->setStyleSheet(QStringLiteral(
-        "QLabel { background: white; border: 1px solid #286edc; border-radius: 4px; padding: 3px 6px; color: #1e1e1e; }"));
+    m_entry->setStyleSheet(
+        QStringLiteral("QLabel { background: white; border: 1px solid %1; border-radius: 4px; padding: 3px 6px; color: #1e1e1e; }")
+            .arg(theme().selection.name()));
     m_entry->hide();
 }
 
@@ -126,7 +128,7 @@ SnapResult PlanView::snap(QPointF viewPos, const Vec2 *anchor) const
 
 void PlanView::drawBackground(QPainter *painter, const QRectF &rect)
 {
-    painter->fillRect(rect, QColor(252, 252, 250));
+    painter->fillRect(rect, theme().paper);
     const double px = transform().m11();
     const double minor = units::feet(1);
     const double major = units::feet(5);
@@ -145,8 +147,8 @@ void PlanView::drawBackground(QPainter *painter, const QRectF &rect)
             lines.append(QLineF(rect.left(), y, rect.right(), y));
         painter->drawLines(lines);
     };
-    drawGrid(minor, QColor(234, 234, 230));
-    drawGrid(major, QColor(214, 214, 208));
+    drawGrid(minor, theme().gridMinor);
+    drawGrid(major, theme().gridMajor);
 }
 
 void PlanView::clearPreview()
@@ -173,7 +175,7 @@ void PlanView::updatePreview(const Vec2 &p)
         return;
     const Project &proj = m_doc->project();
     QPainterPath path;
-    QPen pen(QColor(40, 110, 220), 2.0, Qt::DashLine);
+    QPen pen(theme().selection, 2.0, Qt::DashLine);
     pen.setCosmetic(true);
 
     if (isWallTool()) {
@@ -229,7 +231,7 @@ void PlanView::updatePreview(const Vec2 &p)
                             .arg(units::formatLength(wmm, proj.unitSystem), units::formatLength(hmm, proj.unitSystem),
                                  units::formatArea(wmm * hmm, proj.unitSystem)));
     }
-    m_preview = m_scene->addPath(path, pen, QColor(40, 110, 220, 30));
+    m_preview = m_scene->addPath(path, pen, QColor(theme().selection.red(), theme().selection.green(), theme().selection.blue(), 30));
     m_preview->setZValue(50);
     m_preview->setData(kKindRole, QStringLiteral("preview"));
 }
@@ -278,11 +280,11 @@ void PlanView::showFixturePreview(const Vec2 &cursor)
 {
     clearPreview();
     const Fixture f = fixtureAt(cursor);
-    QPen pen(QColor(40, 110, 220), 1.5);
+    QPen pen(theme().selection, 1.5);
     pen.setCosmetic(true);
     QPainterPath path = PlanScene::fixtureSymbol(f);
     path.addPath(PlanScene::fixtureText(f));
-    m_preview = m_scene->addPath(path, pen, QColor(40, 110, 220, 30));
+    m_preview = m_scene->addPath(path, pen, QColor(theme().selection.red(), theme().selection.green(), theme().selection.blue(), 30));
     m_preview->setZValue(50);
     m_preview->setData(kKindRole, QStringLiteral("preview"));
     emit cursorInfo(tr("%1, %2 wide").arg(fixtureSpec(f.kind).name, units::formatLength(f.width, m_doc->project().unitSystem)));
@@ -790,14 +792,14 @@ void PlanView::mouseMoveEvent(QMouseEvent *event)
     if (isDrawingTool()) {
         const SnapResult s = snap(event->position(), angleAnchor());
         if (!m_snapMarker) {
-            m_snapMarker = m_scene->addEllipse(-4, -4, 8, 8, QPen(QColor(40, 110, 220)), Qt::NoBrush);
+            m_snapMarker = m_scene->addEllipse(-4, -4, 8, 8, QPen(theme().selection), Qt::NoBrush);
             m_snapMarker->setFlag(QGraphicsItem::ItemIgnoresTransformations);
             m_snapMarker->setZValue(60);
             m_snapMarker->setData(kKindRole, QStringLiteral("preview"));
         }
         m_snapMarker->setVisible(true);
         m_snapMarker->setPos(toScene(s.point));
-        m_snapMarker->setBrush(s.kind == SnapKind::Endpoint ? QBrush(QColor(40, 110, 220)) : Qt::NoBrush);
+        m_snapMarker->setBrush(s.kind == SnapKind::Endpoint ? QBrush(theme().selection) : Qt::NoBrush);
         m_cursor = s.point;
         if (m_anchor) {
             updatePreview(effectivePoint());
