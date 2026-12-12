@@ -61,6 +61,7 @@ QString PlanView::hintForTool() const
     case Tool::Select:
         return tr("Click to select. Drag to select an area. Press Delete to remove. Scroll to zoom, hold Space to pan.");
     case Tool::Wall:
+    case Tool::InsideWall:
         return m_anchor ? tr("Click to end this wall, or type a length like 12' 6\" and press Return. Esc or double-click to stop.")
                         : tr("Click where the wall starts.");
     case Tool::Room:
@@ -81,10 +82,12 @@ QString PlanView::hintForTool() const
 
 bool PlanView::isDrawingTool() const
 {
-    return m_tool == Tool::Wall || m_tool == Tool::Room || m_tool == Tool::CustomRoom;
+    return isWallTool() || m_tool == Tool::Room || m_tool == Tool::CustomRoom;
 }
 
-bool PlanView::drawsLines() const { return m_tool == Tool::Wall || m_tool == Tool::CustomRoom; }
+bool PlanView::drawsLines() const { return isWallTool() || m_tool == Tool::CustomRoom; }
+
+WallKind PlanView::wallKind() const { return m_tool == Tool::InsideWall ? WallKind::Interior : WallKind::Exterior; }
 
 const Vec2 *PlanView::angleAnchor() const
 {
@@ -160,11 +163,12 @@ void PlanView::updatePreview(const Vec2 &p)
     QPen pen(QColor(40, 110, 220), 2.0, Qt::DashLine);
     pen.setCosmetic(true);
 
-    if (m_tool == Tool::Wall) {
+    if (isWallTool()) {
         Wall w;
         w.start = *m_anchor;
         w.end = p;
-        w.thickness = proj.defaults.exteriorWallThickness;
+        w.thickness = wallKind() == WallKind::Interior ? proj.defaults.interiorWallThickness
+                                                       : proj.defaults.exteriorWallThickness;
         Polygon o = w.outline();
         QPolygonF poly;
         for (Vec2 v : o)
@@ -284,10 +288,11 @@ void PlanView::commitPoint(const Vec2 &point)
     Project &proj = m_doc->project();
     switch (m_tool) {
     case Tool::Wall:
+    case Tool::InsideWall:
         if (!m_anchor) {
             m_anchor = point;
         } else if (distance(*m_anchor, point) > 1.0) {
-            m_doc->undoStack()->push(new AddWallCommand(m_doc, proj.makeWall(*m_anchor, point)));
+            m_doc->undoStack()->push(new AddWallCommand(m_doc, proj.makeWall(*m_anchor, point, wallKind())));
             // Chain: the next wall starts where this one ended.
             m_anchor = point;
         }
@@ -464,7 +469,7 @@ void PlanView::mouseReleaseEvent(QMouseEvent *event)
 
 void PlanView::mouseDoubleClickEvent(QMouseEvent *event)
 {
-    if (m_tool == Tool::Wall) {
+    if (isWallTool()) {
         cancelTool();
         return;
     }

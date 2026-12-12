@@ -164,7 +164,7 @@ void PlanScene::addRooms(const Project &p)
         auto *label = new LabelItem({r.name, units::formatArea(r.area(), p.unitSystem)});
         label->setBold(true);
         label->setPos(::toScene(centroid(r.boundary)));
-        label->setZValue(5);
+        label->setZValue(25);  // above walls so names stay readable
         track(label);
     }
 }
