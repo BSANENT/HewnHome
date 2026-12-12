@@ -1,0 +1,333 @@
+#include "costs.h"
+
+#include <QLocale>
+#include <QRegularExpression>
+#include <algorithm>
+#include <cmath>
+
+namespace hewn {
+
+const std::vector<CostRegion> &costRegions()
+{
+    static const std::vector<CostRegion> regions{
+        {QStringLiteral("US average"), 1.00},
+        {QStringLiteral("Northeast metro (New York, Boston)"), 1.28},
+        {QStringLiteral("Mid-Atlantic (Philadelphia, Washington DC)"), 1.10},
+        {QStringLiteral("Southeast (Atlanta, Charlotte, Florida)"), 0.90},
+        {QStringLiteral("Texas and South Central"), 0.88},
+        {QStringLiteral("Midwest metro (Chicago, Minneapolis)"), 1.08},
+        {QStringLiteral("Midwest towns"), 0.95},
+        {QStringLiteral("Mountain West (Denver, Salt Lake City, Boise)"), 1.00},
+        {QStringLiteral("Southwest (Phoenix, Las Vegas, Albuquerque)"), 0.94},
+        {QStringLiteral("California coast"), 1.30},
+        {QStringLiteral("Pacific Northwest (Seattle, Portland)"), 1.15},
+        {QStringLiteral("Alaska and Hawaii"), 1.35},
+        {QStringLiteral("Rural areas"), 0.88},
+    };
+    return regions;
+}
+
+namespace {
+
+// Dimensional lumber, per linear foot, by nominal size.
+double lumberPerFoot(const QString &size, bool treated)
+{
+    struct Row {
+        const char *size;
+        double perFoot;
+        bool alwaysTreated;
+    };
+    static const Row rows[] = {
+        {"1x3", 0.45, false}, {"1x4", 0.75, false}, {"1x6", 1.30, false}, {"1x10", 2.60, false},
+        {"2x2", 0.45, false}, {"2x4", 0.62, false}, {"2x6", 0.95, false}, {"2x8", 1.30, false},
+        {"2x10", 1.75, false}, {"2x12", 2.30, false}, {"4x4", 1.60, true}, {"6x6", 4.00, true},
+        {"5/4x6", 1.45, true},
+    };
+    for (const Row &r : rows)
+        if (size == QLatin1String(r.size))
+            return r.perFoot * (treated && !r.alwaysTreated ? 1.25 : 1.0);
+    return 0.0;
+}
+
+double lumberPrice(const QString &item)
+{
+    const bool treated = item.contains(QLatin1String("treated"));
+    // Precut studs: "2x4 studs, 92 5/8" precut (8' walls)"
+    static const QRegularExpression precut(QStringLiteral("^(\\d+x\\d+) studs.*\\((\\d+)' walls\\)"));
+    if (auto m = precut.match(item); m.hasMatch())
+        return lumberPerFoot(m.captured(1), treated) * (m.captured(2).toDouble() - 0.3);
+    // "2x6 x 16' plates", "2x12 x 18' stringers", "5/4x6 x 16' deck boards", "2x6 x 12' studs, cut to …"
+    static const QRegularExpression sized(QStringLiteral("^(\\d+(?:/\\d+)?x\\d+) x (\\d+)'"));
+    if (auto m = sized.match(item); m.hasMatch())
+        return lumberPerFoot(m.captured(1), treated) * m.captured(2).toDouble();
+    // "1x4 casing trim, 12'", "1x10 boards, 10'"
+    static const QRegularExpression trailing(QStringLiteral("^(\\d+x\\d+) .*, (\\d+)'$"));
+    if (auto m = trailing.match(item); m.hasMatch())
+        return lumberPerFoot(m.captured(1), treated) * m.captured(2).toDouble();
+    // "2x2 x 36" balusters"
+    static const QRegularExpression inches(QStringLiteral("^(\\d+x\\d+) x (\\d+)\""));
+    if (auto m = inches.match(item); m.hasMatch())
+        return lumberPerFoot(m.captured(1), true) * m.captured(2).toDouble() / 12.0;
+    return 0.0;
+}
+
+// Width in inches from "…, 36" wide" or "…, 36" x 80"".
+double widthInches(const QString &item)
+{
+    static const QRegularExpression w(QStringLiteral(", (\\d+(?:\\.\\d+)?)(?: \\d+/\\d+)?\" (?:wide|x)"));
+    const auto m = w.match(item);
+    return m.hasMatch() ? m.captured(1).toDouble() : 0.0;
+}
+
+double heightInches(const QString &item)
+{
+    static const QRegularExpression h(QStringLiteral(" x (\\d+(?:\\.\\d+)?)(?: \\d+/\\d+)?\"$"));
+    const auto m = h.match(item);
+    return m.hasMatch() ? m.captured(1).toDouble() : 0.0;
+}
+
+struct Price {
+    const char *startsWith;
+    double price;
+};
+
+// Items priced per unit as listed, matched on how the name starts. First match wins.
+const Price kPriceBook[] = {
+    // Sheets, wraps and insulation
+    {"7/16\" OSB", 16.0}, {"1/2\" drywall", 15.0}, {"1/2\" cement board", 13.0}, {"House wrap", 180.0},
+    {"R-21 wall insulation", 0.95}, {"R-49 attic insulation", 1.40},
+    // Flooring, per sq ft
+    {"Luxury vinyl plank,", 3.00}, {"Laminate,", 2.50}, {"Hardwood,", 6.50}, {"Carpet,", 3.00}, {"Tile,", 4.00},
+    {"Sealed concrete,", 0.0}, {"Thinset mortar", 25.0}, {"Grout", 28.0}, {"Carpet pad", 5.0},
+    {"Underlayment, 100 sq ft", 35.0}, {"Concrete sealer", 45.0},
+    // Trim, drywall finishing and paint
+    {"Baseboard, 16'", 16.0}, {"Door casing sets", 30.0}, {"Window casing sets", 35.0}, {"Joint compound", 20.0},
+    {"Drywall tape", 8.0}, {"Primer", 28.0}, {"Ceiling paint", 32.0}, {"Wall paint", 42.0}, {"Exterior paint", 55.0},
+    // Appliances and plumbing fixtures
+    {"Refrigerator", 1800.0}, {"Range", 950.0}, {"Dishwasher", 750.0}, {"Washer", 850.0}, {"Dryer", 800.0},
+    {"Water heater", 1300.0}, {"Toilet", 280.0}, {"Bathtub", 550.0}, {"Shower", 950.0}, {"Countertop", 95.0},
+    // Electrical
+    {"GFCI outlet", 24.0}, {"Outlet", 3.5}, {"Light switch", 3.5}, {"3-way switch", 8.0}, {"Ceiling light", 55.0},
+    {"Recessed light", 28.0}, {"Wall light", 65.0}, {"Ceiling fan", 180.0}, {"Smoke alarm", 38.0}, {"Bath fan", 95.0},
+    {"Single-gang wall box", 1.2}, {"Round ceiling box", 3.5}, {"Fan-rated ceiling box", 16.0}, {"Cover plate", 1.5},
+    // Decks
+    {"2x8 joist hangers", 2.25}, {"1/2\" ledger lag", 3.5}, {"Deck screws, 5 lb", 48.0}, {"Concrete footings", 18.0},
+    // Stairs
+    {"Treads,", 45.0}, {"Riser boards,", 20.0}, {"Doubled header and trimmer", 45.0}, {"Guard rail", 38.0},
+    {"Balusters", 6.0},
+    // Siding
+    {"Fiber cement lap siding", 17.0}, {"Siding nails", 65.0}, {"Vinyl siding", 140.0}, {"Vinyl starter strip", 9.0},
+    {"J-channel", 9.0}, {"Outside corner posts", 28.0}, {"Cedar shingles", 75.0}, {"Stucco, three-coat", 48.0},
+    {"Metal lath", 11.0}, {"Weep screed", 8.0}, {"Modular brick", 0.75}, {"Mortar, 80 lb", 11.0}, {"Brick ties", 0.25},
+    {"Steel lintels", 7.0}, {"Vented soffit panels", 4.0}, {"Gutters", 9.0},
+    // Roofing
+    {"Architectural shingles", 42.0}, {"Starter strip shingles", 1.1}, {"Standing seam metal panels", 6.0},
+    {"Metal ridge and hip cap", 9.0}, {"Panel clips", 18.0}, {"Concrete roof tiles", 2.6}, {"Ridge and hip tiles", 6.0},
+    {"Synthetic underlayment", 130.0}, {"Drip edge", 11.0}, {"Ridge and hip cap shingles", 3.2},
+};
+
+} // namespace
+
+double typicalUnitPrice(const MaterialLine &l)
+{
+    const QString &item = l.item;
+    if (const double lumber = lumberPrice(item); lumber > 0)
+        return lumber;
+
+    // Doors and windows, by style and size.
+    if (l.category == QLatin1String("Doors and windows")) {
+        const double w = widthInches(item), h = heightInches(item);
+        if (item.contains(QLatin1String(" window, "))) {
+            const double sqft = std::max(4.0, w * h / 144.0);
+            double rate = 35.0;
+            if (item.startsWith(QLatin1String("Fixed")))
+                rate = 30.0;
+            else if (item.startsWith(QLatin1String("Double hung")))
+                rate = 40.0;
+            else if (item.startsWith(QLatin1String("Casement")))
+                rate = 52.0;
+            return std::max(220.0, sqft * rate);
+        }
+        if (item.startsWith(QLatin1String("Hinged")))
+            return w >= 36 ? 480.0 : 170.0;  // 36" is usually the entry door
+        if (item.startsWith(QLatin1String("Double")))
+            return 1100.0;
+        if (item.startsWith(QLatin1String("Sliding patio")))
+            return 1400.0;
+        if (item.startsWith(QLatin1String("Pocket")))
+            return 320.0;
+        if (item.startsWith(QLatin1String("Bifold")))
+            return w >= 48 ? 190.0 : 140.0;
+        if (item.startsWith(QLatin1String("Overhead garage")))
+            return w >= 144 ? 1900.0 : 1150.0;
+        return 0.0;
+    }
+
+    // Cabinets by the inch of width.
+    if (l.category == QLatin1String("Cabinets and fixtures")) {
+        struct PerInch {
+            const char *name;
+            double perInch;
+        };
+        static const PerInch cabinets[] = {
+            {"Base cabinet,", 9.0}, {"Sink base,", 8.0}, {"Wall cabinet,", 6.5}, {"Pantry cabinet,", 14.0},
+            {"Island,", 11.0}, {"Double vanity,", 13.0}, {"Vanity,", 12.0},
+        };
+        for (const PerInch &c : cabinets)
+            if (item.startsWith(QLatin1String(c.name)))
+                return c.perInch * widthInches(item);
+    }
+
+    for (const Price &p : kPriceBook)
+        if (item.startsWith(QLatin1String(p.startsWith)))
+            return p.price;
+    return 0.0;
+}
+
+double laborFactor(const QString &category)
+{
+    static const std::pair<const char *, double> factors[] = {
+        {"Framing", 1.1}, {"Sheathing and insulation", 0.8}, {"Flooring", 0.9}, {"Trim", 2.0},
+        {"Drywall and paint", 2.2}, {"Doors and windows", 0.35}, {"Cabinets and fixtures", 0.3},
+        {"Decks and porches", 1.0}, {"Electrical", 3.0}, {"Stairs", 1.2}, {"Siding and trim", 1.1}, {"Roofing", 0.9},
+    };
+    for (const auto &[name, f] : factors)
+        if (category == QLatin1String(name))
+            return f;
+    return 0.8;
+}
+
+double CostEstimate::perSquareFoot() const
+{
+    const double sqft = floorArea / (304.8 * 304.8);
+    return sqft > 1 ? total / sqft : 0.0;
+}
+
+CostEstimate estimateCost(const Project &p, const std::vector<MaterialLine> &lines)
+{
+    CostEstimate e;
+    const CostSettings &s = p.costs;
+    for (const MaterialLine &l : lines) {
+        CostLine c;
+        c.line = l;
+        if (auto it = s.prices.find(l.item); it != s.prices.end()) {
+            c.unitPrice = it->second;
+            c.custom = true;
+        } else {
+            c.unitPrice = typicalUnitPrice(l) * s.regionFactor;
+        }
+        if (c.unitPrice <= 0 && !c.custom && !l.item.startsWith(QLatin1String("Sealed concrete")))
+            ++e.unpriced;
+        c.material = c.unitPrice * l.quantity;
+        c.labor = s.includeLabor ? c.material * laborFactor(l.category) : 0.0;
+        e.material += c.material;
+        e.labor += c.labor;
+        auto cat = std::find_if(e.categories.begin(), e.categories.end(), [&](const CostCategory &x) { return x.name == l.category; });
+        if (cat == e.categories.end()) {
+            e.categories.push_back({l.category});
+            cat = e.categories.end() - 1;
+        }
+        cat->material += c.material;
+        cat->labor += c.labor;
+        e.lines.push_back(std::move(c));
+    }
+    // Work the plan does not draw yet, priced installed per square foot or per fixture.
+    const QString allowCat = QStringLiteral("Allowances (installed)");
+    const double houseSqft = p.totalRoomArea() / (304.8 * 304.8);
+    double heatedSqft = 0.0;  // garages and porches are not heated
+    for (const Room &r : p.rooms()) {
+        const QString n = r.name.toLower();
+        if (!n.contains(QLatin1String("garage")) && !n.contains(QLatin1String("porch")) && !n.contains(QLatin1String("shop")))
+            heatedSqft += area(r.boundary) / (304.8 * 304.8);
+    }
+    const double groundSqft = p.levels().empty() ? 0.0 : p.roomAreaOnLevel(p.levels().front().id) / (304.8 * 304.8);
+    int plumbing = 0;
+    for (const Fixture &f : p.fixtures()) {
+        switch (f.kind) {
+        case FixtureKind::DoubleVanity: plumbing += 2; break;
+        case FixtureKind::Toilet: case FixtureKind::Vanity: case FixtureKind::Bathtub: case FixtureKind::Shower:
+        case FixtureKind::SinkBase: case FixtureKind::Dishwasher: case FixtureKind::Washer: case FixtureKind::WaterHeater:
+            ++plumbing;
+            break;
+        default: break;
+        }
+    }
+    const struct {
+        const char *item;
+        double quantity;
+        const char *unit;
+        double price;
+        const char *note;
+    } allowances[] = {
+        {"Foundation and slab", groundSqft, "sq ft", 14.0, "Footings, stem wall or slab under the first floor"},
+        {"Plumbing rough-in and supply", double(plumbing), "fixtures", 1150.0, "Drain, waste, vent and water lines per fixture"},
+        {"Heating and cooling", heatedSqft, "sq ft", 9.0, "Furnace or heat pump, ducts and registers"},
+        {"Electrical wiring and panel", houseSqft, "sq ft", 6.0, "Panel, circuits and wire; devices are listed above"},
+        {"Permits and plan review", houseSqft, "sq ft", 2.0, "Varies a lot by town"},
+    };
+    for (const auto &a : allowances) {
+        if (a.quantity <= 0)
+            continue;
+        CostLine c;
+        c.line = {allowCat, QString::fromLatin1(a.item), std::round(a.quantity), QString::fromLatin1(a.unit), QString::fromLatin1(a.note)};
+        if (auto it = s.prices.find(c.line.item); it != s.prices.end()) {
+            c.unitPrice = it->second;
+            c.custom = true;
+        } else {
+            c.unitPrice = a.price * s.regionFactor;
+        }
+        c.material = c.unitPrice * c.line.quantity;  // installed: labour is in the price
+        e.allowances += c.material;
+        if (e.categories.empty() || e.categories.back().name != allowCat)
+            e.categories.push_back({allowCat});
+        e.categories.back().material += c.material;
+        e.lines.push_back(std::move(c));
+    }
+
+    e.tax = e.material * s.salesTax / 100.0;
+    e.overheadProfit = (e.material + e.labor + e.allowances) * s.overheadProfit / 100.0;
+    const double subtotal = e.material + e.labor + e.allowances + e.tax + e.overheadProfit;
+    e.contingency = subtotal * s.contingency / 100.0;
+    e.total = subtotal + e.contingency;
+    e.floorArea = p.totalRoomArea();
+    return e;
+}
+
+CostEstimate estimateCost(const Project &project)
+{
+    return estimateCost(project, materialsList(project));
+}
+
+QString formatMoney(double dollars, bool cents)
+{
+    const QLocale us(QLocale::English, QLocale::UnitedStates);
+    if (cents)
+        return QStringLiteral("$") + us.toString(dollars, 'f', 2);
+    return QStringLiteral("$") + us.toString(std::round(dollars), 'f', 0);
+}
+
+QString costCsv(const CostEstimate &e)
+{
+    auto field = [](QString s) {
+        if (s.contains(QLatin1Char(',')) || s.contains(QLatin1Char('"')) || s.contains(QLatin1Char('\n')))
+            s = QLatin1Char('"') + s.replace(QLatin1String("\""), QLatin1String("\"\"")) + QLatin1Char('"');
+        return s;
+    };
+    auto money = [](double v) { return QString::number(v, 'f', 2); };
+    QString out = QStringLiteral("Category,Item,Quantity,Unit,Unit price,Material,Labor\n");
+    for (const CostLine &c : e.lines)
+        out += QStringList{field(c.line.category), field(c.line.item), formatQuantity(c.line.quantity).remove(QLatin1Char(',')),
+                           field(c.line.unit), money(c.unitPrice), money(c.material), money(c.labor)}
+                   .join(QLatin1Char(',')) +
+               QLatin1Char('\n');
+    out += QLatin1Char('\n');
+    const std::pair<const char *, double> totals[] = {
+        {"Materials", e.material}, {"Labor", e.labor}, {"Allowances", e.allowances}, {"Sales tax", e.tax},
+        {"Overhead and profit", e.overheadProfit}, {"Contingency", e.contingency}, {"Total", e.total},
+    };
+    for (const auto &[name, v] : totals)
+        out += QStringLiteral(",%1,,,,%2,\n").arg(QLatin1String(name), money(v));
+    return out;
+}
+
+} // namespace hewn

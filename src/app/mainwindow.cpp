@@ -104,11 +104,11 @@ void MainWindow::createActions()
     file->addSeparator();
     QAction *pdf = file->addAction(tr("&Export plan as PDF…"), this, &MainWindow::exportPdf);
     pdf->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_P));
-    QAction *materials = file->addAction(tr("&Materials list…"), this, [this] {
-        MaterialsDialog dialog(m_doc->project(), displayName(), this);
+    QAction *materials = file->addAction(tr("&Materials and costs…"), this, [this] {
+        MaterialsDialog dialog(m_doc, displayName(), this);
         dialog.exec();
     });
-    materials->setToolTip(tr("Lumber, sheets, drywall, flooring, paint and roofing for this plan"));
+    materials->setToolTip(tr("Materials list and cost estimate for this plan"));
     QAction *planSet = file->addAction(tr("Export plan &set…"), this, &MainWindow::exportPlanSet);
     planSet->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_P));
     planSet->setToolTip(tr("One PDF with every floor plan, the elevations and the materials list"));
@@ -220,7 +220,7 @@ void MainWindow::createActions()
     toolMenu->addSeparator();
     toolMenu->addAction(roofAction);
     toolMenu->addAction(finishAction);
-    materials->setIconText(tr("Materials"));
+    materials->setIconText(tr("Costs"));
     bar->addAction(materials);
 
     QAction *snapAction = bar->addAction(tr("Snap"));

@@ -1,4 +1,5 @@
 #include "annotations.h"
+#include "costs.h"
 #include "decks.h"
 #include "editing.h"
 #include "finishes.h"
@@ -543,6 +544,52 @@ private slots:
         for (const Opening &o : garage.openings())
             overhead |= o.doorStyle == DoorStyle::Garage && std::abs(o.width - units::feet(16)) < 1;
         QVERIFY(overhead);
+    }
+
+    void costEstimates()
+    {
+        // Lumber is priced by size and length; studs by the wall height they are cut for.
+        QCOMPARE(typicalUnitPrice({QStringLiteral("Framing"), QStringLiteral("2x6 x 16' plates, outside walls"), 1, QStringLiteral("pcs")}),
+                 0.95 * 16);
+        const double stud8 = typicalUnitPrice({QStringLiteral("Framing"), QStringLiteral("2x4 studs, 92 5/8\" precut (8' walls)"), 1, QStringLiteral("pcs")});
+        QVERIFY(stud8 > 3 && stud8 < 6);
+        QVERIFY(typicalUnitPrice({QStringLiteral("Decks and porches"), QStringLiteral("2x8 x 12' joists, treated"), 1, QStringLiteral("pcs")}) >
+                typicalUnitPrice({QStringLiteral("Framing"), QStringLiteral("2x8 x 12' joists"), 1, QStringLiteral("pcs")}));
+        QCOMPARE(typicalUnitPrice({QStringLiteral("Cabinets and fixtures"), QStringLiteral("Base cabinet, 24\" wide"), 1, QStringLiteral("pcs")}), 9.0 * 24);
+        QVERIFY(typicalUnitPrice({QStringLiteral("Doors and windows"), QStringLiteral("Sliding window, 48\" x 48\""), 1, QStringLiteral("pcs")}) >
+                typicalUnitPrice({QStringLiteral("Doors and windows"), QStringLiteral("Sliding window, 24\" x 48\""), 1, QStringLiteral("pcs")}));
+
+        Project p = buildTemplate(StarterTemplate::Ranch);
+        CostEstimate e = estimateCost(p);
+        QCOMPARE(e.unpriced, 0);  // every item in a starter plan has a typical price
+        QVERIFY(e.labor > 0 && e.allowances > 0);
+        QVERIFY(std::abs(e.total - (e.material + e.labor + e.allowances + e.tax + e.overheadProfit + e.contingency)) < 0.01);
+        QVERIFY2(e.perSquareFoot() > 90 && e.perSquareFoot() < 250, qPrintable(formatMoney(e.perSquareFoot())));
+        double sum = 0;
+        for (const CostCategory &c : e.categories)
+            sum += c.material + c.labor;
+        QVERIFY(std::abs(sum - (e.material + e.labor + e.allowances)) < 0.01);
+
+        // A region scales typical prices; a typed price wins and is saved with the plan.
+        p.costs.regionFactor = 1.3;
+        const CostEstimate dear = estimateCost(p);
+        QVERIFY(std::abs(dear.material - e.material * 1.3) < 1);
+        const QString shingles = QStringLiteral("Architectural shingles, bundles");
+        p.costs.prices[shingles] = 0;
+        p.costs.includeLabor = false;
+        p.costs.salesTax = 8.25;
+        const CostEstimate own = estimateCost(p);
+        QCOMPARE(own.labor, 0.0);
+        QVERIFY(std::abs(own.tax - own.material * 0.0825) < 0.01);
+        for (const CostLine &c : own.lines)
+            if (c.line.item == shingles)
+                QVERIFY(c.custom && c.material == 0);
+        Project loaded;
+        QVERIFY(fromJson(toJson(p), loaded));
+        QVERIFY(loaded.costs == p.costs);
+        QVERIFY(costCsv(own).contains(QStringLiteral("Total")));
+        QCOMPARE(formatMoney(1234.5), QStringLiteral("$1,235"));
+        QCOMPARE(formatMoney(12.5, true), QStringLiteral("$12.50"));
     }
 
     static void addLoop(Project &p, const Polygon &pts)

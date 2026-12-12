@@ -6,6 +6,7 @@
 
 #include <QString>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <vector>
 
@@ -204,6 +205,19 @@ struct RoofSettings {
     double overhang = units::inches(12);
 };
 
+// How a cost estimate is priced: a region's cost factor, markups, and any
+// unit prices typed in for this job (by material item name). See costs.h.
+struct CostSettings {
+    QString region = QStringLiteral("US average");
+    double regionFactor = 1.0;
+    bool includeLabor = true;
+    double overheadProfit = 15.0;  // percent of materials and labour
+    double contingency = 10.0;     // percent, for surprises
+    double salesTax = 0.0;         // percent of materials
+    std::map<QString, double> prices;
+    bool operator==(const CostSettings &) const = default;
+};
+
 class Project {
 public:
     Project();
@@ -212,6 +226,7 @@ public:
     units::System unitSystem = units::System::Imperial;
     RoofSettings roof;
     ExteriorFinish exterior;
+    CostSettings costs;
 
     const std::vector<Layer> &layers() const { return m_layers; }
     const std::vector<Wall> &walls() const { return m_walls; }

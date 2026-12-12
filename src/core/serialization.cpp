@@ -143,6 +143,18 @@ QJsonObject toJson(const Project &p)
                                  {"roofing", roofingKey(p.exterior.roofing)},
                                  {"roofColor", QStringLiteral("#%1").arg(p.exterior.roofColor, 6, 16, QLatin1Char('0'))},
                                  {"trimColor", QStringLiteral("#%1").arg(p.exterior.trimColor, 6, 16, QLatin1Char('0'))}}},
+        {"costs", [&] {
+             QJsonObject prices;
+             for (const auto &[item, price] : p.costs.prices)
+                 prices.insert(item, price);
+             return QJsonObject{{"region", p.costs.region},
+                                {"regionFactor", p.costs.regionFactor},
+                                {"includeLabor", p.costs.includeLabor},
+                                {"overheadProfit", p.costs.overheadProfit},
+                                {"contingency", p.costs.contingency},
+                                {"salesTax", p.costs.salesTax},
+                                {"prices", prices}};
+         }()},
         {"roof", QJsonObject{{"enabled", p.roof.enabled},
                              {"style", p.roof.style == RoofStyle::Gable ? "gable" : "hip"},
                              {"pitch", p.roof.pitch},
@@ -298,6 +310,22 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         d.layer = idFrom(o["layer"]);
         if (d.boundary.size() >= 3)
             decks.push_back(d);
+    }
+
+    project.costs = CostSettings{};
+    const QJsonObject costs = json.value("costs").toObject();
+    if (!costs.isEmpty()) {
+        CostSettings &c = project.costs;
+        c.region = costs.value("region").toString(c.region);
+        c.regionFactor = std::clamp(costs.value("regionFactor").toDouble(1.0), 0.3, 3.0);
+        c.includeLabor = costs.value("includeLabor").toBool(true);
+        c.overheadProfit = std::clamp(costs.value("overheadProfit").toDouble(c.overheadProfit), 0.0, 100.0);
+        c.contingency = std::clamp(costs.value("contingency").toDouble(c.contingency), 0.0, 100.0);
+        c.salesTax = std::clamp(costs.value("salesTax").toDouble(c.salesTax), 0.0, 30.0);
+        const QJsonObject prices = costs.value("prices").toObject();
+        for (auto it = prices.begin(); it != prices.end(); ++it)
+            if (it.value().toDouble(-1) >= 0)
+                c.prices[it.key()] = it.value().toDouble();
     }
 
     const QJsonObject ext = json.value("exterior").toObject();
