@@ -445,7 +445,7 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
                         Vec3 c{part[k + 1].x, part[k + 1].y, z};
                         if (cross(b - a, c - a).z < 0)
                             std::swap(b, c);
-                        mesh.triangles.push_back({{a, b, c}, {0, 0, 1}, Surface::Floor, floorFinishColor(r.floor)});
+                        mesh.triangles.push_back({{a, b, c}, {0, 0, 1}, Surface::Floor, floorFinishColor(r.floor), int(r.floor)});
                     }
             }
         }

@@ -25,6 +25,7 @@ struct Triangle {
     Vec3 normal;
     Surface surface = Surface::Wall;
     unsigned color = 0;  // a chosen finish colour (0xRRGGBB), or 0 for the surface's own
+    int finish = -1;     // Floor triangles: the room's FloorFinish, for its texture
 };
 
 struct Mesh {

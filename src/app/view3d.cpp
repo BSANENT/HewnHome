@@ -3,6 +3,7 @@
 
 #include "document.h"
 #include "walk.h"
+#include "finishes.h"
 
 #include <QKeyEvent>
 #include <QOpenGLFramebufferObject>
@@ -24,7 +25,50 @@ struct Vertex {
     float px, py, pz;
     float nx, ny, nz;
     float r, g, b;
+    float tk, tc, tb, ts;  // texture: kind, course and board spacing (metres), staggered
 };
+
+// Textures drawn in the shader from world position, so they need no images.
+enum TexKind { TexNone = 0, TexGrooves, TexBrick, TexStucco, TexPlanks, TexTile, TexCarpet, TexShingles, TexSeams, TexOsb, TexConcrete, TexGrass };
+
+struct TexParams {
+    float kind = 0, courses = 0, boards = 0, staggered = 0;
+};
+
+TexParams texFor(const Triangle &t, const ExteriorFinish &ext)
+{
+    auto pattern = [](TexKind k, const FinishPattern &f) {
+        return TexParams{float(k), float(f.courses) * 0.001f, float(f.boards) * 0.001f, f.staggered ? 1.f : 0.f};
+    };
+    switch (t.surface) {
+    case Surface::Siding:
+        switch (ext.siding) {
+        case SidingKind::Stucco: return {TexStucco, 0, 0, 0};
+        case SidingKind::Brick: return pattern(TexBrick, sidingPattern(ext.siding));
+        case SidingKind::CedarShingle: return pattern(TexShingles, sidingPattern(ext.siding));
+        default: return pattern(TexGrooves, sidingPattern(ext.siding));
+        }
+    case Surface::Roof:
+        if (ext.roofing == RoofingKind::StandingSeamMetal)
+            return pattern(TexSeams, roofingPattern(ext.roofing));
+        return pattern(TexShingles, roofingPattern(ext.roofing));
+    case Surface::Floor:
+        switch (FloorFinish(t.finish)) {
+        case FloorFinish::VinylPlank:
+        case FloorFinish::Laminate: return {TexPlanks, 0.18f, 1.22f, 1};
+        case FloorFinish::Hardwood: return {TexPlanks, 0.083f, 0.9f, 1};
+        case FloorFinish::Carpet: return {TexCarpet, 0, 0, 0};
+        case FloorFinish::Tile: return {TexTile, 0.305f, 0.305f, 0};
+        case FloorFinish::Concrete: return {TexConcrete, 0, 0, 0};
+        }
+        return {};
+    case Surface::Deck: return {TexPlanks, 0.14f, 3.66f, 1};
+    case Surface::Concrete: return {TexConcrete, 0, 0, 0};
+    case Surface::Sheathing: return {TexOsb, 1.22f, 2.44f, 0};
+    case Surface::Lumber: return {TexPlanks, 0, 0, 0};
+    default: return {};
+    }
+}
 
 QVector3D rgbVec(unsigned rgb)
 {
@@ -62,13 +106,16 @@ const char *kVertexShader = R"(#version 410 core
 layout(location = 0) in vec3 position;
 layout(location = 1) in vec3 normal;
 layout(location = 2) in vec3 colour;
+layout(location = 3) in vec4 tex;
 uniform mat4 mvp;
 uniform mat4 lightMvp;
 out vec3 vNormal;
 out vec3 vColour;
 out vec3 vWorld;
 out vec4 vLight;
+out vec4 vTex;
 void main() {
+    vTex = tex;
     vNormal = normal;
     vColour = colour;
     vWorld = position;
@@ -82,6 +129,7 @@ in vec3 vNormal;
 in vec3 vColour;
 in vec3 vWorld;
 in vec4 vLight;
+in vec4 vTex;
 uniform vec3 lightDir;
 uniform vec3 eye;
 uniform vec3 skyColour;
@@ -99,6 +147,82 @@ float sunlit() {
             s += texture(shadowMap, vec3(p.xy + vec2(x, y) * texel, p.z - 0.0008));
     return s / 9.0;
 }
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float noise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+}
+// 1 on a line of width w (metres) every `spacing`, softened by the pixel size.
+float lines(float x, float spacing, float w) {
+    float d = abs(fract(x / spacing + 0.5) - 0.5) * spacing;
+    float px = max(fwidth(x), 1e-5);
+    float fade = clamp(1.0 - px / (spacing * 0.35), 0.0, 1.0);  // far away: no moire
+    return (1.0 - smoothstep(w * 0.5, w * 0.5 + px, d)) * fade;
+}
+// Surface coordinates: u along the wall or eave, v up the wall or slope; floors use plan x, y.
+vec2 surfaceUV(vec3 n, vec3 p) {
+    if (abs(n.z) > 0.97)
+        return p.xy;
+    vec3 along = normalize(vec3(-n.y, n.x, 0.0));
+    vec3 up = normalize(cross(n, along));
+    if (up.z < 0.0) up = -up;
+    return vec2(dot(p, along), dot(p, up));
+}
+vec3 textured(vec3 c, vec3 n, vec3 p) {
+    int kind = int(vTex.x + 0.5);
+    if (kind == 0) return c;
+    vec2 uv = surfaceUV(n, p);
+    float courses = vTex.y, boards = vTex.z;
+    bool stagger = vTex.w > 0.5;
+    if (kind == 1) {  // lap siding, board and batten, flatwork joints
+        float k = 1.0;
+        if (courses > 0.0) {
+            k -= 0.35 * lines(uv.y, courses, 0.012);
+            k -= 0.10 * (1.0 - fract(uv.y / courses)) * clamp(1.0 - fwidth(uv.y) / courses * 3.0, 0.0, 1.0);
+        }
+        if (boards > 0.0) k -= 0.30 * lines(uv.x, boards, 0.05);
+        return c * k;
+    }
+    if (kind == 2 || kind == 7) {  // brick, shingles: staggered courses with a little variation per piece
+        float row = floor(uv.y / courses);
+        float x = uv.x / boards + (stagger ? 0.5 * mod(row, 2.0) : 0.0) + (kind == 7 ? hash(vec2(row, 3.0)) : 0.0);
+        float piece = hash(vec2(floor(x), row));
+        float joint = kind == 2 ? 0.010 : 0.006;
+        float k = 1.0 - 0.45 * lines(uv.y, courses, joint) - 0.35 * lines(x * boards, boards, joint);
+        float vary = kind == 2 ? 0.16 : 0.12;
+        return c * k * (1.0 - vary * 0.5 + vary * piece);
+    }
+    if (kind == 3) return c * (0.94 + 0.08 * noise(uv * 40.0) + 0.04 * noise(uv * 3.0));
+    if (kind == 4) {  // boards: planks with staggered ends and grain
+        if (courses <= 0.0) return c * (0.95 + 0.07 * noise(vec2(uv.x * 40.0, uv.y * 3.0)));
+        float row = floor(uv.y / courses);
+        float x = uv.x / boards + hash(vec2(row, 7.0));
+        float piece = hash(vec2(floor(x), row));
+        float grain = noise(vec2(uv.x * 6.0, uv.y * 90.0));
+        float k = 1.0 - 0.40 * lines(uv.y, courses, 0.004) - 0.40 * lines(x * boards, boards, 0.004);
+        return c * k * (0.88 + 0.18 * piece) * (0.95 + 0.08 * grain);
+    }
+    if (kind == 5) {  // tile with grout
+        float g = max(lines(uv.x, courses, 0.006), lines(uv.y, boards, 0.006));
+        float piece = hash(floor(uv / vec2(courses, boards)));
+        return mix(c * (0.96 + 0.06 * piece), vec3(0.80, 0.78, 0.74), g * 0.8);
+    }
+    if (kind == 6) return c * (0.92 + 0.12 * noise(uv * 220.0));
+    if (kind == 8) {  // standing seam: a bright rib and a shadow beside it
+        float rib = lines(uv.x, boards, 0.025);
+        float shade = lines(uv.x + 0.02, boards, 0.02);
+        return c * (1.0 + 0.30 * rib - 0.20 * shade);
+    }
+    if (kind == 9) {  // OSB flakes and sheet joints
+        float flakes = noise(uv * 60.0) * 0.6 + noise(uv * 23.0 + 5.0) * 0.4;
+        float k = 1.0 - 0.35 * max(lines(uv.x, boards, 0.004), lines(uv.y, courses, 0.004));
+        return c * k * (0.86 + 0.24 * flakes);
+    }
+    if (kind == 10) return c * (0.95 + 0.06 * noise(uv * 25.0) + 0.04 * noise(uv * 2.0));
+    if (kind == 11) return c * (0.90 + 0.10 * noise(uv * 2.0) + 0.06 * noise(uv * 30.0));
+    return c;
+}
 void main() {
     vec3 n = normalize(vNormal);
     // Thin walls are single faces: light whichever side faces the camera.
@@ -109,7 +233,7 @@ void main() {
     if (shadowOn > 0.5 && sun > 0.0)
         sun *= sunlit();
     vec3 ambient = mix(vec3(0.40, 0.38, 0.35), vec3(0.62, 0.70, 0.80), 0.5 + 0.5 * n.z);
-    vec3 c = vColour * (ambient * 0.78 + vec3(1.0, 0.95, 0.86) * sun * 0.82);
+    vec3 c = textured(vColour, normalize(vNormal), vWorld) * (ambient * 0.78 + vec3(1.0, 0.95, 0.86) * sun * 0.82);
     float fog = clamp((length(eye - vWorld) - 80.0) / 500.0, 0.0, 0.5);
     fragColour = vec4(mix(c, skyColour, fog), 1.0);
 }
@@ -234,9 +358,11 @@ void View3D::upload()
     verts.reserve(m_mesh.triangles.size() * 3 + 6);
     for (const Triangle &t : m_mesh.triangles) {
         const QVector3D c = t.color ? rgbVec(t.color) : colourFor(t.surface, m_doc->project().exterior);
+        const TexParams tx = texFor(t, m_doc->project().exterior);
         for (const Vec3 &p : t.p)
             verts.push_back({float(p.x) * kMm, float(p.y) * kMm, float(p.z) * kMm, float(t.normal.x),
-                             float(t.normal.y), float(t.normal.z), c.x(), c.y(), c.z()});
+                             float(t.normal.y), float(t.normal.z), c.x(), c.y(), c.z(), tx.kind, tx.courses,
+                             tx.boards, tx.staggered});
     }
     // A ground plane around the house.
     m_groundFirst = int(verts.size());
@@ -248,7 +374,7 @@ void View3D::upload()
     const QVector3D g(0.80f, 0.85f, 0.76f);
     const float gz = float(m_mesh.groundZ) * kMm - 0.002f;
     for (auto [x, y] : {std::pair{x0, y0}, {x1, y0}, {x1, y1}, {x0, y0}, {x1, y1}, {x0, y1}})
-        verts.push_back({x, y, gz, 0, 0, 1, g.x(), g.y(), g.z()});
+        verts.push_back({x, y, gz, 0, 0, 1, g.x(), g.y(), g.z(), float(TexGrass), 0, 0, 0});
     m_groundCount = 6;
     m_vertexCount = int(verts.size());
 
@@ -259,9 +385,11 @@ void View3D::upload()
     m_program->enableAttributeArray(0);
     m_program->enableAttributeArray(1);
     m_program->enableAttributeArray(2);
+    m_program->enableAttributeArray(3);
     m_program->setAttributeBuffer(0, GL_FLOAT, offsetof(Vertex, px), 3, sizeof(Vertex));
     m_program->setAttributeBuffer(1, GL_FLOAT, offsetof(Vertex, nx), 3, sizeof(Vertex));
     m_program->setAttributeBuffer(2, GL_FLOAT, offsetof(Vertex, r), 3, sizeof(Vertex));
+    m_program->setAttributeBuffer(3, GL_FLOAT, offsetof(Vertex, tk), 4, sizeof(Vertex));
     m_vao.release();
 }
 
