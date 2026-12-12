@@ -296,7 +296,7 @@ void View3D::rebuild()
     // Show the floor being drawn and everything below it, so you can see into it.
     // Walking, every floor and the roof are there, so floors above are ceilings.
     const Project &p = m_doc->project();
-    m_mesh = buildMesh(p, m_walking && !p.levels().empty() ? p.levels().back().id : p.activeLevel(), m_options);
+    m_mesh = buildMesh(p, (m_walking || m_allLevels) && !p.levels().empty() ? p.levels().back().id : p.activeLevel(), m_options);
     if (m_fitPending && !m_mesh.empty()) {
         fitCamera();
         m_fitPending = false;
@@ -536,6 +536,52 @@ QImage View3D::renderImage(double scale)
     QImage image = fbo.toImage();
     doneCurrent();
     return image;
+}
+
+std::vector<QImage> View3D::presentationImages(QSize size)
+{
+    // Save the camera and view, show the whole finished house, then put everything back.
+    const QVector3D target = m_target;
+    const float yaw = m_yaw, pitch = m_pitch, distance = m_distance;
+    const bool walking = m_walking;
+    const hewn::MeshOptions options = m_options;
+    const bool ground = m_showGround;
+    m_walking = false;
+    m_allLevels = true;
+    m_options = MeshOptions{};
+    m_showGround = true;
+    m_dirty = true;
+    std::vector<QImage> out;
+    makeCurrent();
+    QOpenGLFramebufferObjectFormat format;
+    format.setAttachment(QOpenGLFramebufferObject::Depth);
+    format.setSamples(4);
+    QOpenGLFramebufferObject fbo(size, format);
+    if (m_dirty) {
+        rebuild();
+        upload();
+        m_dirty = false;
+    }
+    fitCamera();
+    m_distance *= 0.72f;
+    m_pitch = 16.0f;
+    drawScene(fbo.handle(), size.width(), size.height());
+    out.push_back(fbo.toImage());
+    m_yaw += 180.0f;  // the back corner
+    drawScene(fbo.handle(), size.width(), size.height());
+    out.push_back(fbo.toImage());
+    doneCurrent();
+    m_target = target;
+    m_yaw = yaw;
+    m_pitch = pitch;
+    m_distance = distance;
+    m_walking = walking;
+    m_allLevels = false;
+    m_options = options;
+    m_showGround = ground;
+    m_dirty = true;
+    update();
+    return out;
 }
 
 // ----------------------------------------------------------------- walking

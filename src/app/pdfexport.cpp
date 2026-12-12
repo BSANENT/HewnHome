@@ -13,12 +13,18 @@
 #include <QPageSize>
 #include <QPainter>
 #include <QPdfWriter>
+#include <QImage>
+#include <algorithm>
 #include "elevation.h"
 #include "materialsdialog.h"
 #include "materials.h"
 #include "schedule.h"
 #include "foundation.h"
 #include "mep.h"
+#include "planset.h"
+#include "roof.h"
+#include "finishes.h"
+#include "geometry.h"
 #include <tuple>
 #include <optional>
 #include <QTextDocument>
@@ -41,8 +47,78 @@ QRectF modelBounds(PlanScene *scene)
 
 } // namespace
 
+namespace {
+// While a plan set prints: its settings (paper, title block) and a plan sheet's chosen scale.
+const hewn::PlanSetSettings *g_planSet = nullptr;
+int g_forcedScale = -1;
+
+void paintRichTitleBlock(QPainter &painter, const QRectF &printable, const QStringList &captions, const QStringList &values)
+{
+    const hewn::PlanSetSettings &ps = *g_planSet;
+    const QRectF block(printable.left(), printable.bottom() - kTitleBlockHeight, printable.width(), kTitleBlockHeight);
+    const QString sheetField = values.value(1);
+    const int split = sheetField.indexOf(QStringLiteral("  "));
+    const QString number = split > 0 ? sheetField.left(split) : sheetField;
+    const QString sheetTitle = split > 0 ? sheetField.mid(split + 2) : QString();
+    const QString date = ps.date.trimmed().isEmpty() ? QDate::currentDate().toString(QStringLiteral("MMM d, yyyy")) : ps.date.trimmed();
+    const double widths[] = {0.22, 0.30, 0.22, 0.15, 0.11};
+    painter.save();
+    painter.setPen(QPen(Qt::black, 1.2));
+    painter.setBrush(Qt::NoBrush);
+    painter.drawRect(block);
+    double x = block.left();
+    std::vector<QRectF> cells;
+    for (double w : widths) {
+        cells.emplace_back(x, block.top(), block.width() * w, block.height());
+        x += block.width() * w;
+        if (x < block.right() - 1)
+            painter.drawLine(QPointF(x, block.top()), QPointF(x, block.bottom()));
+    }
+    auto text = [&](const QRectF &cell, double top, double size, bool bold, const QString &t, Qt::Alignment align = Qt::AlignLeft) {
+        QFont f = painter.font();
+        f.setPointSizeF(size);
+        f.setBold(bold);
+        painter.setFont(f);
+        painter.drawText(QRectF(cell.left() + 8, cell.top() + top, cell.width() - 16, size * 1.5), align | Qt::AlignVCenter,
+                         painter.fontMetrics().elidedText(t, Qt::ElideRight, int(cell.width() - 16)));
+    };
+    // Who drew it.
+    text(cells[0], 5, 6.5, false, QObject::tr("DRAWN BY"));
+    text(cells[0], 15, 11, true, ps.company.isEmpty() ? QObject::tr("HewnHome") : ps.company);
+    text(cells[0], 33, 8, false, ps.designer);
+    text(cells[0], 46, 8, false, ps.contact);
+    // The job.
+    text(cells[1], 5, 6.5, false, QObject::tr("PROJECT"));
+    text(cells[1], 15, 11, true, ps.projectName.isEmpty() ? values.value(0) : ps.projectName);
+    text(cells[1], 33, 8, false, ps.address);
+    text(cells[1], 46, 8, false, ps.client.isEmpty() ? QString() : QObject::tr("For %1").arg(ps.client));
+    // This sheet.
+    text(cells[2], 5, 6.5, false, QObject::tr("SHEET"));
+    text(cells[2], 17, 11, true, sheetTitle);
+    text(cells[2], 40, 6.5, false, captions.value(2).toUpper());
+    text(cells[2], 50, 8, false, values.value(2));
+    // Date and revision.
+    text(cells[3], 5, 6.5, false, QObject::tr("DATE"));
+    text(cells[3], 15, 9, true, date);
+    text(cells[3], 36, 6.5, false, QObject::tr("REVISION"));
+    text(cells[3], 46, 9, true, ps.revision.isEmpty() ? QObject::tr("Issued") : ps.revision);
+    // The sheet number, big, where it is found when flipping through a set.
+    text(cells[4], 5, 6.5, false, QObject::tr("SHEET NO."));
+    QFont big = painter.font();
+    big.setPointSizeF(number.size() > 5 ? 13 : 22);
+    big.setBold(true);
+    painter.setFont(big);
+    painter.drawText(cells[4].adjusted(4, 14, -4, -4), Qt::AlignCenter, number);
+    painter.restore();
+}
+} // namespace
+
 double paintTitleBlock(QPainter &painter, const QRectF &printable, const QStringList &captions, const QStringList &values)
 {
+    if (g_planSet) {
+        paintRichTitleBlock(painter, printable, captions, values);
+        return kTitleBlockHeight;
+    }
     const QRectF block(printable.left(), printable.bottom() - kTitleBlockHeight, printable.width(), kTitleBlockHeight);
     painter.save();
     painter.setPen(QPen(Qt::black, 1.0));
@@ -90,6 +166,16 @@ std::vector<DrawingScale> drawingScales(hewn::units::System system)
 
 QPageSize sheetSize(hewn::units::System system)
 {
+    if (g_planSet) {
+        switch (g_planSet->paper) {
+        case hewn::PaperSize::Tabloid: return QPageSize(QPageSize::Tabloid);
+        case hewn::PaperSize::ArchC: return QPageSize(QPageSize::ArchC);
+        case hewn::PaperSize::ArchD: return QPageSize(QPageSize::ArchD);
+        case hewn::PaperSize::Letter: return QPageSize(QPageSize::Letter);
+        case hewn::PaperSize::A3: return QPageSize(QPageSize::A3);
+        case hewn::PaperSize::A1: return QPageSize(QPageSize::A1);
+        }
+    }
     return QPageSize(system == hewn::units::System::Metric ? QPageSize::A3 : QPageSize::Tabloid);
 }
 
@@ -114,6 +200,8 @@ bool paintPlanSheet(QPainter &painter, const QRectF &printable, PlanScene *scene
             chosen = &s;
             break;
         }
+    if (g_forcedScale >= 0 && g_forcedScale < int(scales.size()))
+        chosen = &scales[size_t(g_forcedScale)];  // the plan set asked for this scale; the drawing may run to the edges
     const double ptPerMm = chosen->ptPerMm;
     QRectF target(QPointF(0, 0), source.size() * ptPerMm);
     target.moveCenter(drawingArea.center());
@@ -223,13 +311,190 @@ bool exportPlanPdf(PlanScene *scene, const hewn::Project &project, const QString
     return true;
 }
 
-bool exportPlanSet(PlanScene *scene, hewn::Project &project, const QString &title, const QString &path, QString *error)
+namespace {
+
+// An HTML document across as many sheets as it needs, each with the title block.
+void paintHtmlPages(QPainter &painter, QPdfWriter &pdf, const QRectF &printable, const QString &html, const QString &title,
+                    const QString &sheet, const QString &name)
+{
+    QTextDocument doc;
+    doc.setDocumentMargin(0);
+    doc.setDefaultStyleSheet(QStringLiteral("body, div, table, td, th, li, p, h2, h3, b { color: #000000; }"));
+    doc.setHtml(html);
+    const QSizeF pageSize(printable.width(), printable.height() - kTitleBlockHeight - 18);
+    doc.setPageSize(pageSize);
+    const int pages = doc.pageCount();
+    for (int i = 0; i < pages; ++i) {
+        if (i > 0)
+            pdf.newPage();
+        painter.save();
+        painter.translate(printable.left(), printable.top() - i * pageSize.height());
+        doc.drawContents(&painter, QRectF(0, i * pageSize.height(), pageSize.width(), pageSize.height()));
+        painter.restore();
+        paintTitleBlock(painter, printable, {QObject::tr("Project"), QObject::tr("Sheet"), QObject::tr("Page"), QObject::tr("Date")},
+                        {title, QStringLiteral("%1  %2").arg(sheet, name), QObject::tr("%1 of %2").arg(i + 1).arg(pages),
+                         QDate::currentDate().toString(Qt::ISODate)});
+    }
+}
+
+QString esc(const QString &s) { return s.toHtmlEscaped(); }
+
+// The cover: the job, a picture, the sheet index, project data and general notes.
+void paintCoverSheet(QPainter &painter, const QRectF &printable, const hewn::Project &p, const QString &title,
+                     const std::vector<hewn::NumberedSheet> &index, const QImage &picture)
+{
+    const hewn::PlanSetSettings &ps = p.planSet;
+    const QRectF area = printable.adjusted(0, 0, 0, -kTitleBlockHeight - 14);
+    const double left = area.width() * 0.36;
+    painter.save();
+    // Job name across the top.
+    QFont f = painter.font();
+    f.setPointSizeF(std::clamp(area.height() / 22, 18.0, 40.0));
+    f.setBold(true);
+    painter.setFont(f);
+    painter.setPen(Qt::black);
+    const double titleH = f.pointSizeF() * 1.6;
+    painter.drawText(QRectF(area.left(), area.top(), area.width(), titleH), Qt::AlignLeft | Qt::AlignVCenter,
+                     (ps.projectName.isEmpty() ? title : ps.projectName).toUpper());
+    f.setPointSizeF(f.pointSizeF() * 0.45);
+    f.setBold(false);
+    painter.setFont(f);
+    QStringList sub;
+    if (!ps.address.isEmpty())
+        sub << ps.address;
+    if (!ps.client.isEmpty())
+        sub << QObject::tr("for %1").arg(ps.client);
+    painter.drawText(QRectF(area.left(), area.top() + titleH, area.width(), f.pointSizeF() * 1.6), Qt::AlignLeft | Qt::AlignVCenter,
+                     sub.join(QStringLiteral("  ·  ")));
+    const double top = area.top() + titleH + f.pointSizeF() * 2.2;
+    painter.setPen(QPen(Qt::black, 1.5));
+    painter.drawLine(QPointF(area.left(), top - 6), QPointF(area.right(), top - 6));
+
+    // Left column: sheet index, project data. Right: picture and notes.
+    QString html = QStringLiteral("<div style='font-family: sans-serif; font-size: 9pt'><h3>SHEET INDEX</h3>"
+                                  "<table cellspacing='0' cellpadding='3' width='100%'>");
+    for (const hewn::NumberedSheet &n : index)
+        html += QStringLiteral("<tr><td width='28%'><b>%1</b></td><td>%2</td></tr>").arg(esc(n.number), esc(n.name));
+    html += QStringLiteral("</table><h3>PROJECT DATA</h3><table cellspacing='0' cellpadding='3' width='100%'>");
+    auto row = [&](const QString &k, const QString &v) {
+        if (!v.isEmpty())
+            html += QStringLiteral("<tr><td width='50%'>%1</td><td><b>%2</b></td></tr>").arg(esc(k), esc(v));
+    };
+    double living = 0, garage = 0;
+    for (const hewn::Room &r : p.rooms()) {
+        const auto t = hewn::roomTypeOf(r);
+        if (t == hewn::RoomType::Garage)
+            garage += r.area();
+        else if (t != hewn::RoomType::Porch)
+            living += r.area();
+    }
+    for (const hewn::Level &l : p.levels())
+        if (p.roomAreaOnLevel(l.id) > 0)
+            row(QObject::tr("%1 area").arg(l.name), hewn::units::formatArea(p.roomAreaOnLevel(l.id), p.unitSystem));
+    row(QObject::tr("Living area"), hewn::units::formatArea(living, p.unitSystem));
+    if (garage > 0)
+        row(QObject::tr("Garage"), hewn::units::formatArea(garage, p.unitSystem));
+    row(QObject::tr("Bedrooms"), [&] {
+        int n = 0;
+        for (const hewn::Room &r : p.rooms())
+            n += hewn::roomTypeOf(r) == hewn::RoomType::Bedroom;
+        return n ? QString::number(n) : QString();
+    }());
+    row(QObject::tr("Foundation"), hewn::foundationKindName(p.foundation.kind));
+    if (p.roof.enabled)
+        row(QObject::tr("Roof"), QObject::tr("%1, %2 in 12, %3").arg(hewn::roofStyleName(p.roof.style)).arg(p.roof.pitch)
+                                     .arg(p.roof.framing == hewn::RoofFraming::Trusses ? QObject::tr("trusses") : QObject::tr("rafters")));
+    if (p.site.placed) {
+        const double lot = p.site.lotWidth * p.site.lotDepth;
+        row(QObject::tr("Lot area"), hewn::units::formatArea(lot, p.unitSystem));
+        const hewn::SitePlan plan = hewn::sitePlan(p);
+        if (lot > 0 && plan.footprint.size() >= 3)
+            row(QObject::tr("Lot coverage"), QStringLiteral("%1%").arg(std::abs(hewn::area(plan.footprint)) / lot * 100, 0, 'f', 1));
+    }
+    html += QStringLiteral("</table></div>");
+    QTextDocument doc;
+    doc.setDocumentMargin(0);
+    doc.setDefaultStyleSheet(QStringLiteral("body, div, table, td, th, li, p, h2, h3, b { color: #000000; }"));
+    doc.setHtml(html);
+    doc.setTextWidth(left - 20);
+    painter.save();
+    painter.translate(area.left(), top);
+    doc.drawContents(&painter, QRectF(0, 0, left - 20, area.bottom() - top));
+    painter.restore();
+    painter.setPen(QPen(Qt::black, 0.8));
+    painter.drawLine(QPointF(area.left() + left - 8, top), QPointF(area.left() + left - 8, area.bottom()));
+
+    const QRectF right(area.left() + left + 8, top, area.width() - left - 8, area.bottom() - top);
+    double notesTop = right.top();
+    if (!picture.isNull()) {
+        QRectF pic(right.left(), right.top(), right.width(), right.height() * 0.58);
+        const QSizeF fitted = QSizeF(picture.size()).scaled(pic.size(), Qt::KeepAspectRatio);
+        pic = QRectF(pic.left() + (pic.width() - fitted.width()) / 2, pic.top(), fitted.width(), fitted.height());
+        painter.drawImage(pic, picture);
+        notesTop = pic.bottom() + 12;
+    }
+    QString notes = QStringLiteral("<div style='font-family: sans-serif; font-size: 8.5pt'><h3>GENERAL NOTES</h3><ol>");
+    for (const QString &n : hewn::generalNotes(p))
+        notes += QStringLiteral("<li>%1</li>").arg(esc(n));
+    notes += QStringLiteral("</ol></div>");
+    QTextDocument notesDoc;
+    notesDoc.setDocumentMargin(0);
+    notesDoc.setDefaultStyleSheet(QStringLiteral("body, div, table, td, th, li, p, h2, h3, b { color: #000000; }"));
+    notesDoc.setHtml(notes);
+    notesDoc.setTextWidth(right.width());
+    painter.translate(right.left(), notesTop);
+    notesDoc.drawContents(&painter, QRectF(0, 0, right.width(), right.bottom() - notesTop));
+    painter.restore();
+    paintTitleBlock(painter, printable, {QObject::tr("Project"), QObject::tr("Sheet"), QObject::tr("Scale"), QObject::tr("Date")},
+                    {title, QStringLiteral("%1  %2").arg(index.empty() ? QStringLiteral("G-0") : index.front().number, QObject::tr("Cover sheet")),
+                     QObject::tr("None"), QString()});
+}
+
+void paintPicturesSheet(QPainter &painter, const QRectF &printable, const std::vector<QImage> &pictures, const QString &title,
+                        const QString &number, const QString &name)
+{
+    const QRectF area = printable.adjusted(0, 0, 0, -kTitleBlockHeight - 14);
+    const int n = int(pictures.size());
+    const double w = (area.width() - 16.0 * (n - 1)) / std::max(1, n);
+    for (int i = 0; i < n; ++i) {
+        const QRectF cell(area.left() + i * (w + 16), area.top(), w, area.height());
+        const QSizeF fitted = QSizeF(pictures[size_t(i)].size()).scaled(cell.size(), Qt::KeepAspectRatio);
+        painter.drawImage(QRectF(cell.center().x() - fitted.width() / 2, cell.center().y() - fitted.height() / 2, fitted.width(),
+                                 fitted.height()),
+                          pictures[size_t(i)]);
+    }
+    paintTitleBlock(painter, printable, {QObject::tr("Project"), QObject::tr("Sheet"), QObject::tr("Scale"), QObject::tr("Date")},
+                    {title, QStringLiteral("%1  %2").arg(number, name), QObject::tr("Not to scale"), QString()});
+}
+
+} // namespace
+
+bool exportPlanSet(PlanScene *scene, hewn::Project &project, const QString &title, const QString &path, QString *error,
+                   const std::vector<QImage> &pictures)
 {
     if (project.walls().empty()) {
         if (error)
             *error = QObject::tr("There is nothing to export yet. Draw some walls or rooms first.");
         return false;
     }
+    std::vector<hewn::NumberedSheet> sheets = hewn::numberedSheets(project);
+    if (pictures.empty())
+        sheets.erase(std::remove_if(sheets.begin(), sheets.end(),
+                                    [](const hewn::NumberedSheet &n) { return n.sheet.kind == hewn::SheetKind::Picture3D; }),
+                     sheets.end());
+    if (sheets.empty()) {
+        if (error)
+            *error = QObject::tr("Every sheet is turned off. Turn some on in the plan set's sheet list.");
+        return false;
+    }
+    g_planSet = &project.planSet;
+    struct Reset {
+        ~Reset()
+        {
+            g_planSet = nullptr;
+            g_forcedScale = -1;
+        }
+    } reset;
     QPdfWriter pdf(path);
     QPainter painter;
     if (!beginSheetPdf(pdf, painter, title, path, error, project.unitSystem))
@@ -239,97 +504,48 @@ bool exportPlanSet(PlanScene *scene, hewn::Project &project, const QString &titl
     const hewn::Id active = project.activeLevel();
     const PlanMode mode = scene->mode();
     bool first = true;
-    // The site plan leads the set once the real lot has been entered.
-    if (project.site.placed && !hewn::sitePlan(project).empty()) {
-        scene->setMode(PlanMode::Site);
+    auto plan = [&](PlanMode m, hewn::Id level, const hewn::NumberedSheet &n) {
+        scene->setMode(m);
+        if (level)
+            project.setActiveLevel(level);
         scene->rebuild(project);
-        paintPlanSheet(painter, printable, scene, project, title, QStringLiteral("A-0"), QObject::tr("Site plan"));
-        first = false;
-    }
-    scene->setMode(PlanMode::Floor);
-    int sheet = 1;
-    for (const hewn::Level &l : std::vector<hewn::Level>(project.levels())) {
-        project.setActiveLevel(l.id);
-        scene->rebuild(project);
-        if (modelBounds(scene).isEmpty())
-            continue;
+        g_forcedScale = n.sheet.scale;
+        paintPlanSheet(painter, printable, scene, project, title, n.number, n.name);
+        g_forcedScale = -1;
+    };
+    for (const hewn::NumberedSheet &n : sheets) {
         if (!first)
             pdf.newPage();
         first = false;
-        paintPlanSheet(painter, printable, scene, project, title, QStringLiteral("A-%1").arg(sheet++));
-    }
-    if (!first)
-        pdf.newPage();
-    paintElevationsSheet(painter, printable, project, title, QStringLiteral("A-%1").arg(sheet++));
-    if (!hewn::buildingSection(project, hewn::defaultSectionCut(project)).empty()) {
-        pdf.newPage();
-        paintSectionsSheet(painter, printable, project, title, QStringLiteral("A-%1").arg(sheet++));
-    }
-    // Kitchen, bath and laundry walls, six to a sheet.
-    {
-        const auto interiors = hewn::interiorElevations(project);
-        for (size_t i = 0; i < interiors.size(); i += kInteriorPerSheet) {
-            pdf.newPage();
-            const std::vector<hewn::InteriorElevation> part(interiors.begin() + i,
-                                                             interiors.begin() + std::min(interiors.size(), i + kInteriorPerSheet));
-            paintInteriorSheet(painter, printable, project, part, int(i) + 1, title, QStringLiteral("A-%1").arg(sheet++));
+        switch (n.sheet.kind) {
+        case hewn::SheetKind::Cover: paintCoverSheet(painter, printable, project, title, sheets, pictures.empty() ? QImage() : pictures.front()); break;
+        case hewn::SheetKind::Site: plan(PlanMode::Site, 0, n); break;
+        case hewn::SheetKind::Floor: plan(PlanMode::Floor, n.sheet.level, n); break;
+        case hewn::SheetKind::Foundation: plan(PlanMode::Foundation, 0, n); break;
+        case hewn::SheetKind::Framing: plan(PlanMode::Framing, n.sheet.level, n); break;
+        case hewn::SheetKind::Plumbing: plan(PlanMode::Plumbing, n.sheet.level, n); break;
+        case hewn::SheetKind::Hvac: plan(PlanMode::Hvac, n.sheet.level, n); break;
+        case hewn::SheetKind::Elevations: paintElevationsSheet(painter, printable, project, title, n.number); break;
+        case hewn::SheetKind::Sections: paintSectionsSheet(painter, printable, project, title, n.number); break;
+        case hewn::SheetKind::Interiors: {
+            const auto interiors = hewn::interiorElevations(project);
+            const QString prefix = n.number.left(2);
+            const int start = n.number.mid(2).section(QLatin1Char(' '), 0, 0).toInt();
+            for (size_t i = 0; i < interiors.size(); i += kInteriorPerSheet) {
+                if (i > 0)
+                    pdf.newPage();
+                const std::vector<hewn::InteriorElevation> part(interiors.begin() + i,
+                                                                 interiors.begin() + std::min(interiors.size(), i + kInteriorPerSheet));
+                paintInteriorSheet(painter, printable, project, part, int(i) + 1, title,
+                                   prefix + QString::number(start + int(i / kInteriorPerSheet)));
+            }
+            break;
         }
-    }
-    // Door and window schedules.
-    if (!hewn::doorSchedule(project).empty() || !hewn::windowSchedule(project).empty()) {
-        pdf.newPage();
-        QTextDocument doc;
-        doc.setDocumentMargin(0);
-        doc.setHtml(hewn::schedulesHtml(project, title));
-        const QSizeF pageSize(printable.width(), printable.height() - kTitleBlockHeight - 18);
-        doc.setPageSize(pageSize);
-        const QString sheetNo = QStringLiteral("A-%1").arg(sheet++);
-        const int pages = doc.pageCount();
-        for (int i = 0; i < pages; ++i) {
-            if (i > 0)
-                pdf.newPage();
-            painter.save();
-            painter.translate(printable.left(), printable.top() - i * pageSize.height());
-            doc.drawContents(&painter, QRectF(0, i * pageSize.height(), pageSize.width(), pageSize.height()));
-            painter.restore();
-            paintTitleBlock(painter, printable, {QObject::tr("Project"), QObject::tr("Sheet"), QObject::tr("Page"), QObject::tr("Date")},
-                            {title, QStringLiteral("%1  %2").arg(sheetNo, QObject::tr("Door and window schedules")),
-                             QObject::tr("%1 of %2").arg(i + 1).arg(pages), QDate::currentDate().toString(Qt::ISODate)});
-        }
-    }
-    // The foundation plan, on its own structural sheet.
-    if (!hewn::foundationPlan(project).empty()) {
-        scene->setMode(PlanMode::Foundation);
-        scene->rebuild(project);
-        pdf.newPage();
-        paintPlanSheet(painter, printable, scene, project, title, QStringLiteral("S-1"), QObject::tr("Foundation plan"));
-        scene->setMode(PlanMode::Floor);
-    }
-    // A framing plan for every floor.
-    int structural = hewn::foundationPlan(project).empty() ? 1 : 2;
-    scene->setMode(PlanMode::Framing);
-    for (const hewn::Level &l : std::vector<hewn::Level>(project.levels())) {
-        project.setActiveLevel(l.id);
-        scene->rebuild(project);
-        if (modelBounds(scene).isEmpty())
-            continue;
-        pdf.newPage();
-        paintPlanSheet(painter, printable, scene, project, title, QStringLiteral("S-%1").arg(structural++),
-                       QObject::tr("%1 framing").arg(l.name));
-    }
-    // Plumbing (P) and heating and cooling (M) sheets for every floor that has any.
-    for (const auto &[sheetMode, prefix, name] : {std::tuple{PlanMode::Plumbing, QStringLiteral("P"), QObject::tr("%1 plumbing")},
-                                             std::tuple{PlanMode::Hvac, QStringLiteral("M"), QObject::tr("%1 heating and cooling")}}) {
-        int n = 1;
-        scene->setMode(sheetMode);
-        for (const hewn::Level &l : std::vector<hewn::Level>(project.levels())) {
-            const bool any = sheetMode == PlanMode::Plumbing ? !hewn::plumbingPlan(project, l.id).empty() : !hewn::hvacPlan(project, l.id).empty();
-            if (!any)
-                continue;
-            project.setActiveLevel(l.id);
-            scene->rebuild(project);
-            pdf.newPage();
-            paintPlanSheet(painter, printable, scene, project, title, QStringLiteral("%1-%2").arg(prefix).arg(n++), name.arg(l.name));
+        case hewn::SheetKind::Schedules:
+            paintHtmlPages(painter, pdf, printable, hewn::schedulesHtml(project, title), title, n.number, n.name);
+            break;
+        case hewn::SheetKind::Picture3D: paintPicturesSheet(painter, printable, pictures, title, n.number, n.name); break;
+        case hewn::SheetKind::Materials: paintMaterialsPages(painter, pdf, printable, project, title, n.number); break;
         }
     }
     scene->setMode(PlanMode::Floor);
@@ -337,10 +553,6 @@ bool exportPlanSet(PlanScene *scene, hewn::Project &project, const QString &titl
     scene->setMode(mode);
     light.reset();
     scene->rebuild(project);
-
-
-    pdf.newPage();
-    paintMaterialsPages(painter, pdf, printable, project, title, QStringLiteral("A-%1").arg(sheet));
     painter.end();
     return true;
 }

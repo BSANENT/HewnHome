@@ -1,4 +1,5 @@
 #include "serialization.h"
+#include "planset.h"
 
 #include "finishes.h"
 
@@ -290,6 +291,34 @@ QJsonObject toJson(const Project &p)
                                            {"baseHeight", c.baseHeight}});
              }
              return planes;
+         }()},
+        {"planSet", [&] {
+             const PlanSetSettings &ps = p.planSet;
+             QJsonObject o{{"paper", paperKey(ps.paper)}};
+             const std::pair<const char *, const QString *> fields[] = {
+                 {"company", &ps.company}, {"designer", &ps.designer}, {"contact", &ps.contact},
+                 {"projectName", &ps.projectName}, {"client", &ps.client}, {"address", &ps.address},
+                 {"revision", &ps.revision}, {"date", &ps.date}, {"generalNotes", &ps.generalNotes}};
+             for (const auto &[key, value] : fields)
+                 if (!value->isEmpty())
+                     o.insert(QLatin1String(key), *value);
+             if (!ps.sheets.empty()) {
+                 QJsonArray sheets;
+                 for (const PlanSheet &sh : ps.sheets) {
+                     QJsonObject so{{"kind", sheetKindKey(sh.kind)}};
+                     if (sh.level)
+                         so.insert("level", idStr(sh.level));
+                     if (!sh.include)
+                         so.insert("include", false);
+                     if (sh.scale >= 0)
+                         so.insert("scale", sh.scale);
+                     if (!sh.title.isEmpty())
+                         so.insert("title", sh.title);
+                     sheets.append(so);
+                 }
+                 o.insert("sheets", sheets);
+             }
+             return o;
          }()},
     };
 }
@@ -593,6 +622,27 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         if (c.outline.size() >= 3 && project.level(c.level)) {
             c.baseEdge = std::clamp(c.baseEdge, 0, int(c.outline.size()) - 1);
             project.roofPlanes.push_back(c);
+        }
+    }
+    project.planSet = PlanSetSettings{};
+    if (const QJsonObject o = json.value("planSet").toObject(); !o.isEmpty()) {
+        PlanSetSettings &ps = project.planSet;
+        ps.paper = paperFromKey(o.value("paper").toString());
+        const std::pair<const char *, QString *> fields[] = {
+            {"company", &ps.company}, {"designer", &ps.designer}, {"contact", &ps.contact},
+            {"projectName", &ps.projectName}, {"client", &ps.client}, {"address", &ps.address},
+            {"revision", &ps.revision}, {"date", &ps.date}, {"generalNotes", &ps.generalNotes}};
+        for (const auto &[key, value] : fields)
+            *value = o.value(QLatin1String(key)).toString();
+        for (const QJsonValue &v : o.value("sheets").toArray()) {
+            const QJsonObject so = v.toObject();
+            PlanSheet sh;
+            sh.kind = sheetKindFromKey(so.value("kind").toString());
+            sh.level = so.contains("level") ? idFrom(so["level"]) : 0;
+            sh.include = so.value("include").toBool(true);
+            sh.scale = so.value("scale").toInt(-1);
+            sh.title = so.value("title").toString();
+            ps.sheets.push_back(sh);
         }
     }
     return true;

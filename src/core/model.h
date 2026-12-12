@@ -299,6 +299,28 @@ struct SiteSettings {
     bool operator==(const SiteSettings &) const = default;
 };
 
+// The plan set: paper, title block and which sheets go in it, in order.
+enum class PaperSize { Tabloid, ArchC, ArchD, Letter, A3, A1 };
+enum class SheetKind { Cover, Site, Floor, Elevations, Sections, Interiors, Schedules, Foundation, Framing, Plumbing, Hvac, Picture3D, Materials };
+constexpr SheetKind kLastSheetKind = SheetKind::Materials;
+struct PlanSheet {
+    SheetKind kind = SheetKind::Floor;
+    Id level = 0;       // floor, framing, plumbing and heating sheets: which floor
+    bool include = true;
+    int scale = -1;     // plan sheets: an index into the standard scales, or -1 for the largest that fits
+    QString title;      // empty: the usual name
+    bool operator==(const PlanSheet &) const = default;
+};
+struct PlanSetSettings {
+    PaperSize paper = PaperSize::Tabloid;
+    QString company, designer, contact;   // who drew it: name, phone or licence
+    QString projectName, client, address; // the job
+    QString revision, date;               // date empty: the day it is printed
+    QString generalNotes;                 // empty: the standard notes
+    std::vector<PlanSheet> sheets;        // empty: the usual set for this house
+    bool operator==(const PlanSetSettings &) const = default;
+};
+
 // How a cost estimate is priced: a region's cost factor, markups, and any
 // unit prices typed in for this job (by material item name). See costs.h.
 struct CostSettings {
@@ -347,6 +369,7 @@ public:
     RemodelSettings remodel;
     std::vector<TraceImage> traces;
     std::vector<CustomRoofPlane> roofPlanes;  // at most one per floor
+    PlanSetSettings planSet;
 
     const std::vector<Layer> &layers() const { return m_layers; }
     const std::vector<Wall> &walls() const { return m_walls; }

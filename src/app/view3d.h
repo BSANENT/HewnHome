@@ -72,6 +72,9 @@ public:
     void setColorTool(ColorTool tool);
     ColorTool colorTool() const { return m_colorTool; }
 
+    // The whole finished house from the front corner and the back corner, for the plan set.
+    std::vector<QImage> presentationImages(QSize size);
+
     // The current view at `scale` times the widget's size, for saving.
     QImage renderImage(double scale);
 
@@ -114,6 +117,7 @@ private:
     hewn::Mesh m_mesh;
     bool m_dirty = true;
     bool m_fitPending = true;
+    bool m_allLevels = false;
     int m_vertexCount = 0;
     int m_groundFirst = 0, m_groundCount = 0;
 

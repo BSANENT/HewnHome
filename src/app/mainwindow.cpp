@@ -2,6 +2,8 @@
 #include "decks.h"
 #include "catalog.h"
 #include "schedule.h"
+#include "planset.h"
+#include "plansetdialog.h"
 #include "finishesdialog.h"
 
 #include "autosave.h"
@@ -164,9 +166,9 @@ void MainWindow::createActions()
         dialog.exec();
     });
     materials->setToolTip(tr("Materials list and cost estimate for this plan"));
-    QAction *planSet = file->addAction(tr("Export plan &set…"), this, &MainWindow::exportPlanSet);
+    QAction *planSet = file->addAction(tr("Plan &set…"), this, &MainWindow::exportPlanSet);
     planSet->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_P));
-    planSet->setToolTip(tr("One PDF with every floor plan, the elevations and the materials list"));
+    planSet->setToolTip(tr("Set up the title block, paper and sheets, then export the plan set as one PDF"));
     file->addAction(tr("Export for &CAD (DXF)…"), this, [this] {
         QSettings settings;
         const QString dir = settings.value("exportDir", QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)).toString();
@@ -1745,6 +1747,18 @@ void MainWindow::createStepBar()
 
 void MainWindow::exportPlanSet()
 {
+    PlanSetDialog dialog(m_doc->project(), this);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    const PlanSetSettings next = dialog.settings();
+    if (!(next == m_doc->project().planSet)) {
+        Project before = m_doc->project();
+        m_doc->project().planSet = next;
+        m_doc->notifyChanged();
+        m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Change plan set"), std::move(before), m_doc->project()));
+    }
+    if (!dialog.exportRequested())
+        return;
     QString path = QFileDialog::getSaveFileName(
         this, tr("Export plan set"),
         QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + QLatin1Char('/') + displayName() +
@@ -1754,14 +1768,28 @@ void MainWindow::exportPlanSet()
         return;
     if (!path.endsWith(QLatin1String(".pdf"), Qt::CaseInsensitive))
         path += QStringLiteral(".pdf");
+    // Pictures of the house for the cover and the 3D sheet; the 3D view must be on screen to draw them.
+    std::vector<QImage> pictures;
+    const bool hidden = !m_view3dPane->isVisible();
+    if (hidden) {
+        m_view3dPane->show();
+        QApplication::processEvents();
+    }
+    pictures = m_view3d->presentationImages(QSize(1800, 1100));
+    if (hidden)
+        m_view3dPane->hide();
+    QApplication::setOverrideCursor(Qt::WaitCursor);
     QString error;
-    if (!::exportPlanSet(m_scene, m_doc->project(), displayName(), path, &error)) {
+    const bool ok = ::exportPlanSet(m_scene, m_doc->project(), displayName(), path, &error, pictures);
+    QApplication::restoreOverrideCursor();
+    if (!ok) {
         QMessageBox::warning(this, tr("Could not export plan set"), error);
         return;
     }
     m_planSetSaved = true;
     refresh();
-    statusBar()->showMessage(tr("Saved %1").arg(QFileInfo(path).fileName()), 4000);
+    statusBar()->showMessage(tr("Saved %1 (%n sheet(s))", nullptr, int(numberedSheets(m_doc->project()).size()))
+                                 .arg(QFileInfo(path).fileName()), 6000);
 }
 
 QString MainWindow::displayName() const

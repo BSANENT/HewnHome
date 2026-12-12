@@ -1,6 +1,7 @@
 #include <QJsonDocument>
 #include "catalog.h"
 #include "schedule.h"
+#include "planset.h"
 #include "templates.h"
 #include "annotations.h"
 #include "costs.h"
@@ -1557,6 +1558,30 @@ private slots:
         // Named rooms start on their usual floor: garages on concrete.
         Project g;
         QVERIFY(g.makeRoom({{0, 0}, {6000, 0}, {6000, 6000}, {0, 6000}}, QStringLiteral("Garage")).floor == FloorFinish::Concrete);
+    }
+
+    void planSetSheets()
+    {
+        Project p = buildTemplate(StarterTemplate::Ranch);
+        const auto sheets = numberedSheets(p);
+        QVERIFY(sheets.size() >= 6);
+        QCOMPARE(sheets.front().number, QStringLiteral("G-0"));
+        QVERIFY(std::any_of(sheets.begin(), sheets.end(), [](const NumberedSheet &n) { return n.number == QLatin1String("S-1"); }));
+        QVERIFY(std::none_of(sheets.begin(), sheets.end(), [](const NumberedSheet &n) { return n.sheet.kind == SheetKind::Picture3D; }));
+        // Turn a sheet off, rename one, pick a scale; it all saves.
+        p.planSet.sheets = defaultPlanSheets(p);
+        p.planSet.sheets[1].include = false;
+        p.planSet.sheets[2].title = QStringLiteral("Main floor plan");
+        p.planSet.sheets[2].scale = 1;
+        p.planSet.paper = PaperSize::ArchD;
+        p.planSet.company = QStringLiteral("Acme Builders");
+        QCOMPARE(numberedSheets(p).size(), sheets.size() - 1);
+        Project loaded;
+        QVERIFY(fromJson(toJson(p), loaded));
+        QVERIFY(loaded.planSet == p.planSet);
+        QCOMPARE(generalNotes(loaded), standardGeneralNotes());
+        loaded.planSet.generalNotes = QStringLiteral("One\n\nTwo");
+        QCOMPARE(generalNotes(loaded).size(), qsizetype(2));
     }
 
     void outdoorFlatwork()

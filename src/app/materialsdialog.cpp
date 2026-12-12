@@ -389,6 +389,7 @@ void paintMaterialsPages(QPainter &painter, QPdfWriter &pdf, const QRectF &print
 {
     QTextDocument doc;
     doc.setDocumentMargin(0);
+    doc.setDefaultStyleSheet(QStringLiteral("body, div, table, td, th, li, p, h2, h3, b { color: #000000; }"));
     doc.setHtml(MaterialsDialog::html(materialsList(project), title));
     // Two columns would be nicer on 11x17; one wide column keeps it simple to read.
     const QSizeF pageSize(printable.width(), printable.height() - kTitleBlockHeight - 18);

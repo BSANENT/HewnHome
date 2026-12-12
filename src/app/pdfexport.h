@@ -1,4 +1,5 @@
 #pragma once
+#include <QImage>
 #include <QPageSize>
 #include <QString>
 #include <QStringList>
@@ -40,4 +41,7 @@ constexpr double kTitleBlockHeight = 72;
 // A full plan set in one PDF: a plan sheet for every floor, the elevations
 // and the materials list. Changes the active floor while it works and puts
 // it back afterwards.
-bool exportPlanSet(PlanScene *scene, hewn::Project &project, const QString &title, const QString &path, QString *error);
+// The sheets come from the project's plan set settings (paper, title block,
+// which sheets and at what scale); `pictures` are 3D views for the cover and the 3D sheet.
+bool exportPlanSet(PlanScene *scene, hewn::Project &project, const QString &title, const QString &path, QString *error,
+                   const std::vector<QImage> &pictures = {});
