@@ -1,6 +1,7 @@
 qt_add_executable(HewnHome
   main.cpp
   document.h document.cpp
+  autosave.h autosave.cpp
   commands.h commands.cpp
   planscene.h planscene.cpp
   planview.h planview.cpp

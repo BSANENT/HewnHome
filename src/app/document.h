@@ -16,7 +16,10 @@ public:
 
     QString filePath() const { return m_path; }
     void setFilePath(const QString &path) { m_path = path; }
-    bool isModified() const { return !m_undo.isClean(); }
+    bool isModified() const { return m_recovered || !m_undo.isClean(); }
+
+    // Loads a recovered autosave. The plan counts as unsaved until saved.
+    bool recover(const QString &autosavePath, const QString &originalPath, QString *error);
 
     void newProject();
     bool load(const QString &path, QString *error);
@@ -32,4 +35,5 @@ private:
     hewn::Project m_project;
     QUndoStack m_undo;
     QString m_path;
+    bool m_recovered = false;
 };

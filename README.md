@@ -18,6 +18,7 @@ Status: early scaffold (phase 1a). Mac first, Windows later from the same code.
 - Layers panel (Walls, Doors and windows, Rooms, Dimensions) to show or hide.
 - Undo and redo for every change.
 - Save and open `.hewn` files (readable JSON).
+- **Autosave and recovery:** unsaved work is copied a few seconds after each change (and every minute). If HewnHome quits unexpectedly, the next start offers to recover the plan.
 - Export to PDF on 11x17 paper at the largest standard scale that fits (1/4" = 1'-0" for most houses), with a title block.
 - Scroll to zoom, middle-drag or hold Space to pan, Cmd+0 to fit.
 

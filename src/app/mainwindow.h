@@ -1,6 +1,7 @@
 #pragma once
 #include <QMainWindow>
 
+class Autosave;
 class Document;
 class PlanScene;
 class PlanView;
@@ -13,6 +14,8 @@ class MainWindow : public QMainWindow {
 public:
     explicit MainWindow(QWidget *parent = nullptr);
     bool openFile(const QString &path);
+    // Offers to recover plans left unsaved by a crash. Call once the window is showing.
+    void offerRecovery();
 
 protected:
     void closeEvent(QCloseEvent *event) override;
@@ -31,6 +34,7 @@ private:
     QString displayName() const;
 
     Document *m_doc;
+    Autosave *m_autosave;
     PlanScene *m_scene;
     PlanView *m_view;
     QListWidget *m_layers = nullptr;

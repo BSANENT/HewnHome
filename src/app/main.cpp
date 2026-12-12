@@ -1,6 +1,7 @@
 #include "mainwindow.h"
 
 #include <QApplication>
+#include <QTimer>
 
 int main(int argc, char *argv[])
 {
@@ -13,5 +14,7 @@ int main(int argc, char *argv[])
     window.show();
     if (argc > 1)
         window.openFile(QString::fromLocal8Bit(argv[1]));
+    else
+        QTimer::singleShot(0, &window, &MainWindow::offerRecovery);
     return app.exec();
 }

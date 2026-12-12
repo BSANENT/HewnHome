@@ -1,5 +1,6 @@
 #include "mainwindow.h"
 
+#include "autosave.h"
 #include "document.h"
 #include "pdfexport.h"
 #include "planscene.h"
@@ -17,7 +18,9 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QMenuBar>
+#include <QLocale>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QToolBar>
@@ -28,6 +31,7 @@ using namespace hewn;
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 {
     m_doc = new Document(this);
+    m_autosave = new Autosave(m_doc, this);
     m_scene = new PlanScene(this);
     m_view = new PlanView(m_doc, m_scene, this);
     setCentralWidget(m_view);
@@ -276,6 +280,40 @@ void MainWindow::exportPdf()
         QMessageBox::warning(this, tr("Could not export PDF"), error);
     else
         statusBar()->showMessage(tr("Saved %1").arg(QFileInfo(path).fileName()), 4000);
+}
+
+void MainWindow::offerRecovery()
+{
+    for (const RecoverableAutosave &entry : Autosave::findRecoverable()) {
+        const QString name = entry.originalPath.isEmpty() ? tr("your new plan")
+                                                          : QStringLiteral("“%1”").arg(QFileInfo(entry.originalPath).completeBaseName());
+        QMessageBox box(QMessageBox::Question, tr("Recover your work?"),
+                        tr("HewnHome closed before you saved %1. A copy from %2 was kept.")
+                            .arg(name, QLocale().toString(entry.savedAt, QLocale::ShortFormat)),
+                        QMessageBox::NoButton, this);
+        QPushButton *recover = box.addButton(tr("Recover"), QMessageBox::AcceptRole);
+        QPushButton *discard = box.addButton(tr("Discard"), QMessageBox::DestructiveRole);
+        box.addButton(tr("Not now"), QMessageBox::RejectRole);
+        box.setDefaultButton(recover);
+        box.exec();
+        if (box.clickedButton() == recover) {
+            QString error;
+            if (!m_doc->recover(entry.autosavePath, entry.originalPath, &error)) {
+                QMessageBox::warning(this, tr("Could not recover plan"), error);
+                return;
+            }
+            m_autosave->writeNow();  // keep a copy under this session before removing the old one
+            Autosave::discard(entry);
+            m_view->zoomToFit();
+            statusBar()->showMessage(tr("Recovered. Save the plan to keep it."), 8000);
+            return;  // one plan per window; any others are offered next time
+        }
+        if (box.clickedButton() == discard) {
+            Autosave::discard(entry);
+            continue;
+        }
+        return;  // Not now: keep them all for next time
+    }
 }
 
 void MainWindow::closeEvent(QCloseEvent *event)
