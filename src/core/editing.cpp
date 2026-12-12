@@ -149,4 +149,138 @@ void clampOpenings(Project &project)
     }
 }
 
+std::vector<std::pair<Vec2, Vec2>> uncoveredStretches(const Project &project, Vec2 a, Vec2 b)
+{
+    constexpr double tol = 1.0;  // mm
+    const double len = distance(a, b);
+    if (len < tol)
+        return {};
+    const Vec2 dir = (b - a) * (1.0 / len);
+    const Vec2 n = dir.perpendicular();
+    std::vector<std::pair<double, double>> covered;
+    for (const Wall &w : project.walls()) {
+        if (!project.onActiveLevel(w))
+            continue;
+        if (std::abs(dot(w.start - a, n)) > tol || std::abs(dot(w.end - a, n)) > tol)
+            continue;  // not on this line
+        double t0 = dot(w.start - a, dir), t1 = dot(w.end - a, dir);
+        if (t0 > t1)
+            std::swap(t0, t1);
+        t0 = std::max(t0, 0.0);
+        t1 = std::min(t1, len);
+        if (t1 - t0 > tol)
+            covered.push_back({t0, t1});
+    }
+    std::sort(covered.begin(), covered.end());
+    std::vector<std::pair<Vec2, Vec2>> gaps;
+    double at = 0;
+    for (const auto &[t0, t1] : covered) {
+        if (t0 - at > tol)
+            gaps.push_back({a + dir * at, a + dir * t0});
+        at = std::max(at, t1);
+    }
+    if (len - at > tol)
+        gaps.push_back({a + dir * at, b});
+    return gaps;
+}
+
+namespace {
+
+// Where p sits on the polygon's outline: the edge index and p moved onto it.
+std::optional<std::pair<size_t, Vec2>> onOutline(const Polygon &poly, Vec2 p, double tol)
+{
+    std::optional<std::pair<size_t, Vec2>> best;
+    double bestDist = tol;
+    for (size_t i = 0; i < poly.size(); ++i) {
+        const Vec2 q = closestPointOnSegment(p, poly[i], poly[(i + 1) % poly.size()]);
+        const double d = distance(p, q);
+        if (d <= bestDist + 1e-9) {
+            // A point at a corner belongs to the edge that starts there.
+            if (best && std::abs(d - bestDist) < 1e-6 && distance(q, poly[i]) > kSame)
+                continue;
+            bestDist = d;
+            best = {i, q};
+        }
+    }
+    return best;
+}
+
+bool onBoundary(const Polygon &poly, Vec2 p)
+{
+    for (size_t i = 0; i < poly.size(); ++i)
+        if (distance(p, closestPointOnSegment(p, poly[i], poly[(i + 1) % poly.size()])) < kSame)
+            return true;
+    return false;
+}
+
+void pushPoint(Polygon &poly, Vec2 p)
+{
+    if (poly.empty() || distance(poly.back(), p) > kSame)
+        poly.push_back(p);
+}
+
+// The outline from `from` (on edge i) forward to `to` (on edge j).
+Polygon walk(const Polygon &poly, size_t i, Vec2 from, size_t j, Vec2 to)
+{
+    Polygon out;
+    pushPoint(out, from);
+    size_t k = (i + 1) % poly.size();
+    for (size_t n = 0; n < poly.size() && k != (j + 1) % poly.size(); ++n, k = (k + 1) % poly.size())
+        pushPoint(out, poly[k]);
+    pushPoint(out, to);
+    if (out.size() > 1 && distance(out.front(), out.back()) < kSame)
+        out.pop_back();
+    return out;
+}
+
+} // namespace
+
+int splitRoomsAlong(Project &project, Vec2 a, Vec2 b, double tolerance)
+{
+    constexpr double kMinArea = 0.25 * 304.8 * 304.8;  // a quarter square foot
+    int splits = 0;
+    const std::vector<Room> rooms = project.rooms();
+    for (const Room &room : rooms) {
+        if (room.level != project.activeLevel() || room.boundary.size() < 3)
+            continue;
+        const Polygon &poly = room.boundary;
+        const auto sa = onOutline(poly, a, tolerance);
+        const auto sb = onOutline(poly, b, tolerance);
+        if (!sa || !sb || distance(sa->second, sb->second) < kSame)
+            continue;
+        // The cut has to run through the inside the whole way.
+        bool inside = true;
+        for (int s = 1; s < 20 && inside; ++s) {
+            const Vec2 m = sa->second + (sb->second - sa->second) * (s / 20.0);
+            inside = containsPoint(poly, m) && !onBoundary(poly, m);
+        }
+        if (!inside)
+            continue;
+        Polygon one = walk(poly, sa->first, sa->second, sb->first, sb->second);
+        Polygon two = walk(poly, sb->first, sb->second, sa->first, sa->second);
+        if (one.size() < 3 || two.size() < 3 || area(one) < kMinArea || area(two) < kMinArea)
+            continue;
+        if (area(one) < area(two))
+            std::swap(one, two);
+        Room kept = room;
+        kept.boundary = one;
+        project.replaceRoom(kept);
+        Room added = project.makeRoom(two);
+        added.layer = room.layer;
+        added.level = room.level;
+        // A name no other room has.
+        for (int n = int(project.rooms().size()) + 1;; ++n) {
+            const QString name = QStringLiteral("Room %1").arg(n);
+            if (std::none_of(project.rooms().begin(), project.rooms().end(),
+                             [&](const Room &r) { return r.name == name; })) {
+                added.name = name;
+                break;
+            }
+        }
+        project.addRoom(added);
+        ++splits;
+    }
+    return splits;
+}
+
 } // namespace hewn

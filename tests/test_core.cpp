@@ -633,6 +633,44 @@ private slots:
         QVERIFY(std::any_of(list.begin(), list.end(), [](const MaterialLine &l) { return l.item == "Base cabinet, 24\" wide"; }));
     }
 
+    void newRoomsOnlyFillGapsInWalls()
+    {
+        Project p;
+        const double f = units::feet(1);
+        p.addWall(p.makeWall({0, 0}, {20 * f, 0}));
+        p.addWall(p.makeWall({20 * f, 0}, {34 * f, 0}));
+        QVERIFY(uncoveredStretches(p, {0, 0}, {34 * f, 0}).empty());  // covered by two walls together
+        const auto gaps = uncoveredStretches(p, {-6 * f, 0}, {40 * f, 0});
+        QCOMPARE(gaps.size(), size_t(2));
+        QVERIFY(distance(gaps[0].first, {-6 * f, 0}) < 0.01 && distance(gaps[0].second, {0, 0}) < 0.01);
+        QVERIFY(distance(gaps[1].first, {34 * f, 0}) < 0.01 && distance(gaps[1].second, {40 * f, 0}) < 0.01);
+        QCOMPARE(uncoveredStretches(p, {0, f}, {10 * f, f}).size(), size_t(1));  // a parallel line is not covered
+    }
+
+    void wallAcrossRoomSplitsIt()
+    {
+        Project p;
+        const double f = units::feet(1);
+        // An L: 34 x 14 with a 12 x 4 notch out of one corner.
+        p.addRoom(p.makeRoom({{0, 0}, {34 * f, 0}, {34 * f, 14 * f}, {12 * f, 14 * f}, {12 * f, 10 * f}, {0, 10 * f}}, "Upstairs"));
+        QCOMPARE(splitRoomsAlong(p, {24 * f, 0}, {24 * f, 14 * f}), 1);
+        QCOMPARE(p.rooms().size(), size_t(2));
+        QCOMPARE(p.rooms()[0].name, QString("Upstairs"));
+        QVERIFY(std::abs(p.rooms()[0].area() - (24 * 14 - 12 * 4) * f * f) < 1);
+        QVERIFY(std::abs(p.rooms()[1].area() - 10 * 14 * f * f) < 1);
+        // From a wall to the notch corner, within half a wall's thickness.
+        QCOMPARE(splitRoomsAlong(p, {12 * f, 30}, {12 * f, 10 * f}, 60), 1);
+        QCOMPARE(p.rooms().size(), size_t(3));
+        double total = 0;
+        for (const Room &r : p.rooms())
+            total += r.area();
+        QVERIFY(std::abs(total - (34 * 14 - 12 * 4) * f * f) < 1);
+        // A wall that stops short, or runs along an edge, splits nothing.
+        QCOMPARE(splitRoomsAlong(p, {5 * f, 0}, {5 * f, 5 * f}), 0);
+        QCOMPARE(splitRoomsAlong(p, {0, 0}, {6 * f, 0}), 0);
+        QCOMPARE(p.rooms().size(), size_t(3));
+    }
+
     void rejectsForeignFiles()
     {
         Project p;

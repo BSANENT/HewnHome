@@ -381,7 +381,20 @@ void PlanView::commitPoint(const Vec2 &point)
         if (!m_anchor) {
             m_anchor = point;
         } else if (distance(*m_anchor, point) > 1.0) {
-            m_doc->undoStack()->push(new AddWallCommand(m_doc, proj.makeWall(*m_anchor, point, wallKind())));
+        {
+            const Wall wall = proj.makeWall(*m_anchor, point, wallKind());
+            // A wall drawn clean across a room splits it into two rooms.
+            Project trial = proj;
+            if (splitRoomsAlong(trial, wall.start, wall.end, wall.thickness / 2 + 1.0) > 0) {
+                Project before = proj;
+                proj.addWall(wall);
+                splitRoomsAlong(proj, wall.start, wall.end, wall.thickness / 2 + 1.0);
+                m_doc->notifyChanged();
+                m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Draw wall and split room"), std::move(before), proj));
+            } else {
+                m_doc->undoStack()->push(new AddWallCommand(m_doc, wall));
+            }
+        }
             // Chain: the next wall starts where this one ended.
             m_anchor = point;
         }

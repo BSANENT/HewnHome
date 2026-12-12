@@ -1,5 +1,6 @@
 #include "commands.h"
 
+#include "editing.h"
 #include "fixtures.h"
 
 #include "document.h"
@@ -172,19 +173,6 @@ void SnapshotCommand::redo()
 
 void SnapshotCommand::undo() { apply(m_before); }
 
-namespace {
-// True when an existing wall on this floor already runs the whole way from a to b,
-// for example when a room is drawn inside a house whose outside walls exist.
-bool wallExistsAlong(const Project &p, Vec2 a, Vec2 b)
-{
-    constexpr double eps = 1.0;  // 1 mm
-    return std::any_of(p.walls().begin(), p.walls().end(), [&](const Wall &w) {
-        return p.onActiveLevel(w) && distance(closestPointOnSegment(a, w.start, w.end), a) < eps &&
-               distance(closestPointOnSegment(b, w.start, w.end), b) < eps;
-    });
-}
-} // namespace
-
 QUndoCommand *makeRoomWithWallsCommand(Document *doc, const Polygon &boundary, bool buildWalls)
 {
     Project &p = doc->project();
@@ -194,8 +182,10 @@ QUndoCommand *makeRoomWithWallsCommand(Document *doc, const Polygon &boundary, b
         for (size_t i = 0; i < boundary.size(); ++i) {
             const Vec2 a = boundary[i];
             const Vec2 b = boundary[(i + 1) % boundary.size()];
-            if (distance(a, b) > 1.0 && !wallExistsAlong(p, a, b))
-                new AddWallCommand(doc, p.makeWall(a, b), macro);
+            // Only the parts of this edge that no wall covers yet, so rooms
+            // drawn against each other share one wall.
+            for (const auto &[s, e] : uncoveredStretches(p, a, b))
+                new AddWallCommand(doc, p.makeWall(s, e), macro);
         }
     }
     return macro;

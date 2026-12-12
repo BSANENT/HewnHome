@@ -66,6 +66,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     m_hint = new QLabel(this);
     m_cursorInfo = new QLabel(this);
     m_totals = new QLabel(this);
+    m_cursorInfo->setContentsMargins(0, 0, 12, 0);
+    m_totals->setContentsMargins(12, 0, 4, 0);
     statusBar()->addWidget(m_hint, 1);
     statusBar()->addPermanentWidget(m_cursorInfo);
     statusBar()->addPermanentWidget(m_totals);

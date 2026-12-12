@@ -48,4 +48,14 @@ double slideOffset(const Wall &wall, const Opening &opening, Vec2 p);
 // Keeps openings inside their walls after the walls change length.
 void clampOpenings(Project &project);
 
+// The stretches of the line a-b on the active floor that no wall runs along
+// yet. Used so a new room only builds the walls that are missing.
+std::vector<std::pair<Vec2, Vec2>> uncoveredStretches(const Project &project, Vec2 a, Vec2 b);
+
+// Splits each room on the active floor that the line a-b cuts clean across
+// (both ends on its outline, running through its inside) into two rooms. The
+// bigger part keeps the room's name. Points within `tolerance` of the outline
+// count as on it. Returns how many rooms were split.
+int splitRoomsAlong(Project &project, Vec2 a, Vec2 b, double tolerance = 1.0);
+
 } // namespace hewn
