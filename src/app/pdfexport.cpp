@@ -12,6 +12,8 @@
 #include "materialsdialog.h"
 #include "materials.h"
 #include "foundation.h"
+#include "mep.h"
+#include <tuple>
 #include <QTextDocument>
 #include <QAbstractTextDocumentLayout>
 #include <vector>
@@ -204,6 +206,9 @@ bool exportPlanSet(PlanScene *scene, hewn::Project &project, const QString &titl
         first = false;
         paintPlanSheet(painter, printable, scene, project, title, QStringLiteral("A-%1").arg(sheet++));
     }
+    if (!first)
+        pdf.newPage();
+    paintElevationsSheet(painter, printable, project, title, QStringLiteral("A-%1").arg(sheet++));
     // The foundation plan, on its own structural sheet.
     if (!hewn::foundationPlan(project).empty()) {
         scene->setMode(PlanMode::Foundation);
@@ -224,14 +229,26 @@ bool exportPlanSet(PlanScene *scene, hewn::Project &project, const QString &titl
         paintPlanSheet(painter, printable, scene, project, title, QStringLiteral("S-%1").arg(structural++),
                        QObject::tr("%1 framing").arg(l.name));
     }
+    // Plumbing (P) and heating and cooling (M) sheets for every floor that has any.
+    for (const auto &[sheetMode, prefix, name] : {std::tuple{PlanMode::Plumbing, QStringLiteral("P"), QObject::tr("%1 plumbing")},
+                                             std::tuple{PlanMode::Hvac, QStringLiteral("M"), QObject::tr("%1 heating and cooling")}}) {
+        int n = 1;
+        scene->setMode(sheetMode);
+        for (const hewn::Level &l : std::vector<hewn::Level>(project.levels())) {
+            const bool any = sheetMode == PlanMode::Plumbing ? !hewn::plumbingPlan(project, l.id).empty() : !hewn::hvacPlan(project, l.id).empty();
+            if (!any)
+                continue;
+            project.setActiveLevel(l.id);
+            scene->rebuild(project);
+            pdf.newPage();
+            paintPlanSheet(painter, printable, scene, project, title, QStringLiteral("%1-%2").arg(prefix).arg(n++), name.arg(l.name));
+        }
+    }
     scene->setMode(PlanMode::Floor);
     project.setActiveLevel(active);
     scene->setMode(mode);
     scene->rebuild(project);
 
-    if (!first)
-        pdf.newPage();
-    paintElevationsSheet(painter, printable, project, title, QStringLiteral("A-%1").arg(sheet++));
 
     pdf.newPage();
     paintMaterialsPages(painter, pdf, printable, project, title, QStringLiteral("A-%1").arg(sheet));

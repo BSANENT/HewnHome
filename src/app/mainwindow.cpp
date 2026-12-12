@@ -504,6 +504,8 @@ void MainWindow::createFloorControls()
     m_planMode->addItem(tr("Floor plan"), int(PlanMode::Floor));
     m_planMode->addItem(tr("Foundation plan"), int(PlanMode::Foundation));
     m_planMode->addItem(tr("Framing plan"), int(PlanMode::Framing));
+    m_planMode->addItem(tr("Plumbing plan"), int(PlanMode::Plumbing));
+    m_planMode->addItem(tr("Heating and cooling plan"), int(PlanMode::Hvac));
     m_planMode->setToolTip(tr("Draw on the floor plan, or see the drawings worked out from it"));
     bar->addWidget(m_planMode);
     connect(m_planMode, &QComboBox::activated, this,

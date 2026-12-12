@@ -8,6 +8,7 @@
 #include "roof.h"
 #include "foundation.h"
 #include "framing.h"
+#include "mep.h"
 #include "stairs.h"
 
 #include <QFont>
@@ -155,6 +156,10 @@ void PlanScene::rebuild(const Project &project)
     }
     if (m_mode == PlanMode::Framing) {
         addFraming(project);
+        return;
+    }
+    if (m_mode == PlanMode::Plumbing || m_mode == PlanMode::Hvac) {
+        addMep(project, m_mode == PlanMode::Plumbing);
         return;
     }
     addFloorBelow(project);
@@ -1100,6 +1105,165 @@ void PlanScene::addFraming(const Project &p)
         notes << QStringLiteral("•  ") + n;
     notes << QObject::tr("•  Black: studs and king studs.  Brown: jack studs under headers.  Dashed: headers");
     pathItem(modelText(notes, at + QPointF(0, line * 1.8), line), Qt::NoPen, theme().ink, 8);
+}
+
+void PlanScene::addMep(const Project &p, bool plumbing)
+{
+    const Id level = p.activeLevel();
+    auto pathItem = [&](const QPainterPath &path, const QPen &pen, const QBrush &brush, double z) {
+        auto *item = new QGraphicsPathItem(path);
+        item->setPen(pen);
+        item->setBrush(brush);
+        item->setZValue(z);
+        item->setAcceptedMouseButtons(Qt::NoButton);
+        track(item);
+        return item;
+    };
+    auto cosmetic = [](QColor c, double w, Qt::PenStyle s = Qt::SolidLine) {
+        QPen pen(c, w, s);
+        pen.setCosmetic(true);
+        return pen;
+    };
+    // The floor plan underneath, faint: walls, fixtures and room names.
+    QPainterPath walls, fixtures;
+    double minX = 1e18, minY = 1e18;
+    for (const Wall &w : p.walls())
+        if (w.level == level) {
+            QPolygonF q = toScene(w.outline());
+            q << q.first();
+            walls.addPolygon(q);
+            for (Vec2 v : w.outline()) {
+                minX = std::min(minX, v.x);
+                minY = std::min(minY, v.y);
+            }
+        }
+    if (walls.isEmpty())
+        return;
+    for (const Fixture &f : p.fixtures())
+        if (f.level == level && !isElectrical(f.kind))
+            fixtures.addPath(fixtureSymbol(f));
+    pathItem(walls, cosmetic(theme().faintInk, 0.8), QColor(0, 0, 0, 18), 1);
+    pathItem(fixtures, cosmetic(theme().faintInk, 0.7), Qt::NoBrush, 1);
+    QPainterPath names;
+    for (const Room &r : p.rooms())
+        if (r.level == level) {
+            QPainterPath t = modelText({r.name}, QPointF(0, 0), units::inches(10));
+            t.translate(::toScene(centroid(r.boundary)) - t.boundingRect().center() + QPointF(0, -units::inches(24)));
+            names.addPath(t);
+        }
+    pathItem(names, Qt::NoPen, theme().faintInk, 2);
+
+    const MepPlan plan = plumbing ? plumbingPlan(p, level) : hvacPlan(p, level);
+    const QColor drain(0x5a, 0x4a, 0x3a), cold(0x2f, 0x6f, 0xb5), hot(0xc0, 0x39, 0x2b), duct(0x6b, 0x6f, 0x76), accent(0x8a, 0x5a, 0x2b);
+    QPainterPath labels;
+    auto label = [&](const QString &text, Vec2 at, double size = units::inches(9)) {
+        QPainterPath t = modelText({text}, QPointF(0, 0), size);
+        t.translate(::toScene(at) - QPointF(t.boundingRect().left(), t.boundingRect().center().y()));
+        labels.addPath(t);
+    };
+    for (const Run &r : plan.runs) {
+        QPainterPath path;
+        path.moveTo(::toScene(r.points.front()));
+        for (size_t i = 1; i < r.points.size(); ++i)
+            path.lineTo(::toScene(r.points[i]));
+        switch (r.kind) {
+        case RunKind::Drain: pathItem(path, cosmetic(drain, r.size.startsWith(QLatin1Char('3')) || r.size.startsWith(QLatin1Char('4')) ? 3.0 : 2.0), Qt::NoBrush, 5); break;
+        case RunKind::Vent: pathItem(path, cosmetic(drain, 1.2, Qt::DashLine), Qt::NoBrush, 5); break;
+        case RunKind::Cold: pathItem(path, cosmetic(cold, 1.3, Qt::DashLine), Qt::NoBrush, 4); break;
+        case RunKind::Hot: pathItem(path, cosmetic(hot, 1.3, Qt::DashDotLine), Qt::NoBrush, 4); break;
+        case RunKind::Trunk: {
+            QPainterPathStroker stroker;
+            stroker.setWidth(units::inches(16));
+            stroker.setCapStyle(Qt::FlatCap);
+            pathItem(stroker.createStroke(path), cosmetic(duct, 1.4), QColor(0x6b, 0x6f, 0x76, 60), 4);
+            break;
+        }
+        case RunKind::Branch: pathItem(path, cosmetic(duct, 1.6), Qt::NoBrush, 4); break;
+        }
+        // Size labels on the long runs.
+        if ((r.kind == RunKind::Drain || r.kind == RunKind::Trunk) && r.length() > units::feet(8)) {
+            const Vec2 mid = (r.points.front() + r.points.back()) * 0.5;
+            label(r.kind == RunKind::Trunk ? QObject::tr("%1 trunk").arg(r.size) : QObject::tr("%1 drain").arg(r.size),
+                  mid + Vec2{units::inches(6), units::inches(14)});
+        }
+    }
+    QPainterPath symbols, filled;
+    for (const Mark &m : plan.marks) {
+        const QPointF s = ::toScene(m.at);
+        switch (m.kind) {
+        case MarkKind::Stack:
+            symbols.addEllipse(s, units::inches(5), units::inches(5));
+            filled.addEllipse(s, units::inches(2.5), units::inches(2.5));
+            label(m.text, m.at + Vec2{units::inches(8), 0});
+            break;
+        case MarkKind::Cleanout:
+            symbols.addRect(QRectF(s.x() - units::inches(4), s.y() - units::inches(4), units::inches(8), units::inches(8)));
+            label(m.text, m.at + Vec2{units::inches(8), -units::inches(10)});
+            break;
+        case MarkKind::WaterHeater:
+            symbols.addEllipse(s, units::inches(13), units::inches(13));
+            break;
+        case MarkKind::Equipment: {
+            const double w = units::inches(30);
+            symbols.addRect(QRectF(s.x() - w / 2, s.y() - w / 2, w, w));
+            symbols.moveTo(s.x() - w / 2, s.y() - w / 2);
+            symbols.lineTo(s.x() + w / 2, s.y() + w / 2);
+            label(QObject::tr("AH"), m.at + Vec2{-units::inches(8), units::inches(20)}, units::inches(10));
+            break;
+        }
+        case MarkKind::Supply: {
+            const double w = units::inches(m.text.endsWith(QLatin1String("12")) ? 12 : 10), d = units::inches(4);
+            filled.addRect(QRectF(s.x() - w / 2, s.y() - d / 2, w, d));
+            label(m.text, m.at + Vec2{w / 2 + units::inches(3), 0}, units::inches(7));
+            break;
+        }
+        case MarkKind::Return: {
+            const double w = m.text.startsWith(QLatin1String("Jump")) ? units::inches(10) : units::inches(25);
+            const QRectF r(s.x() - w / 2, s.y() - w * 0.4, w, w * 0.8);
+            symbols.addRect(r);
+            symbols.moveTo(r.topLeft());
+            symbols.lineTo(r.bottomRight());
+            symbols.moveTo(r.topRight());
+            symbols.lineTo(r.bottomLeft());
+            label(m.text, m.at + Vec2{w / 2 + units::inches(4), 0}, units::inches(7));
+            break;
+        }
+        case MarkKind::Exhaust:
+            symbols.addEllipse(s, units::inches(6), units::inches(6));
+            label(QObject::tr("EF"), m.at + Vec2{units::inches(8), 0}, units::inches(7));
+            break;
+        case MarkKind::Riser:
+            symbols.addEllipse(s, units::inches(6), units::inches(6));
+            symbols.addEllipse(s, units::inches(3), units::inches(3));
+            label(m.text, m.at + Vec2{units::inches(9), 0});
+            break;
+        }
+    }
+    const QColor ink = plumbing ? drain : duct;
+    pathItem(symbols, cosmetic(ink, 1.3), Qt::white, 6);
+    pathItem(filled, Qt::NoPen, ink, 7);
+    pathItem(labels, Qt::NoPen, theme().ink, 8);
+
+    const Level *lvl = p.level(level);
+    const QPointF at = ::toScene({minX, minY - units::feet(5)});
+    const double line = units::inches(12);
+    pathItem(modelText({(plumbing ? QObject::tr("PLUMBING PLAN: %1") : QObject::tr("HEATING AND COOLING PLAN: %1"))
+                            .arg(lvl ? lvl->name.toUpper() : QString())},
+                       at, line * 1.4, true),
+             Qt::NoPen, theme().ink, 8);
+    QStringList notes;
+    if (plan.empty())
+        notes << (plumbing ? QObject::tr("•  No plumbing fixtures on this floor yet: add them with the Cabinets tool")
+                           : QObject::tr("•  Draw rooms on this floor and the ducts lay out from them"));
+    for (const Mark &m : plan.marks)
+        if (m.kind == MarkKind::Equipment)
+            notes << QStringLiteral("•  AH: ") + m.text;
+    for (const QString &n : plan.notes)
+        notes << QStringLiteral("•  ") + n;
+    notes << (plumbing ? QObject::tr("•  Brown: drains and waste.  Blue dashed: cold water.  Red dash-dot: hot water.  Circles: stacks and vents")
+                       : QObject::tr("•  Grey band: trunk duct.  Lines: branch ducts to supplies (filled).  Crossed boxes: returns"));
+    pathItem(modelText(notes, at + QPointF(0, line * 1.8), line), Qt::NoPen, theme().ink, 8);
+    Q_UNUSED(accent);
 }
 
 QPainterPath PlanScene::noteText(const Annotation &note)

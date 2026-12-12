@@ -5,6 +5,7 @@
 #include "fixtures.h"
 #include "roof.h"
 #include "foundation.h"
+#include "mep.h"
 #include "stairs.h"
 
 #include <QLocale>
@@ -342,6 +343,8 @@ std::vector<MaterialLine> materialsList(const Project &p)
         add(elecCat, QStringLiteral("Fan-rated ceiling box"), fanBoxes, QStringLiteral("pcs"));
     if (wallBoxes)
         add(elecCat, QStringLiteral("Cover plate"), wallBoxes, QStringLiteral("pcs"));
+
+    addMepMaterials(p, out);
 
     // ---- Stairs
     const QString stairCat = QStringLiteral("Stairs");

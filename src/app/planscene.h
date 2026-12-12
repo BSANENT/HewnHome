@@ -30,7 +30,7 @@ private:
 };
 
 // What the plan shows: the floor plan you draw on, or a drawing worked out from it.
-enum class PlanMode { Floor, Foundation, Framing };
+enum class PlanMode { Floor, Foundation, Framing, Plumbing, Hvac };
 
 class PlanScene : public QGraphicsScene {
     Q_OBJECT
@@ -64,6 +64,7 @@ public:
 private:
     void addFoundation(const hewn::Project &p);
     void addFraming(const hewn::Project &p);
+    void addMep(const hewn::Project &p, bool plumbing);
     void addWalls(const hewn::Project &p);
     void addOpenings(const hewn::Project &p);
     void addFloorBelow(const hewn::Project &p);

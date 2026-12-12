@@ -5,6 +5,7 @@
 #include "finishes.h"
 #include "foundation.h"
 #include "framing.h"
+#include "mep.h"
 #include "fixtures.h"
 #include "geometry.h"
 #include "materials.h"
@@ -674,6 +675,70 @@ private slots:
         QVERIFY(over.text.contains(QStringLiteral("trusses")));
         QCOMPARE(over.direction.y, 1.0);
         QVERIFY(!framingNotes(p, p.activeLevel()).isEmpty());
+    }
+
+    void plumbingAndHvacPlans()
+    {
+        QCOMPARE(drainageUnits(FixtureKind::Toilet), 3);
+        QVERIFY(!needsHotWater(FixtureKind::Toilet));
+        QVERIFY(needsColdWater(FixtureKind::Refrigerator));
+        QVERIFY(!needsColdWater(FixtureKind::Dishwasher) && needsHotWater(FixtureKind::Dishwasher));
+
+        const Project ranch = buildTemplate(StarterTemplate::Ranch);
+        const Id ground = ranch.levels().front().id;
+        const MepPlan plumb = plumbingPlan(ranch, ground);
+        int drains = 0, hot = 0, cold = 0, vents = 0;
+        bool sewer = false;
+        for (const Run &r : plumb.runs) {
+            drains += r.kind == RunKind::Drain;
+            hot += r.kind == RunKind::Hot;
+            cold += r.kind == RunKind::Cold;
+        }
+        for (const Mark &m : plumb.marks) {
+            vents += m.kind == MarkKind::Stack && m.text == QStringLiteral("VTR");
+            sewer |= m.kind == MarkKind::Cleanout && m.text.contains(QStringLiteral("sewer"));
+        }
+        QVERIFY(sewer);
+        QCOMPARE(vents, 4);  // kitchen, bath, primary bath, laundry
+        int drained = 0, hotFixtures = 0, coldFixtures = 0;
+        for (const Fixture &f : ranch.fixtures()) {
+            drained += drainageUnits(f.kind) > 0;
+            hotFixtures += needsHotWater(f.kind);
+            coldFixtures += needsColdWater(f.kind) && f.kind != FixtureKind::WaterHeater;
+        }
+        QCOMPARE(drains, drained + 1);  // a branch each, plus the building drain
+        QCOMPARE(hot, hotFixtures);
+        QCOMPARE(cold, coldFixtures);
+
+        const MepPlan air = hvacPlan(ranch, ground);
+        int supplies = 0, returns = 0, equipment = 0;
+        for (const Mark &m : air.marks) {
+            supplies += m.kind == MarkKind::Supply;
+            returns += m.kind == MarkKind::Return;
+            equipment += m.kind == MarkKind::Equipment;
+        }
+        QCOMPARE(equipment, 1);
+        QVERIFY(supplies >= 10);
+        QVERIFY(returns >= 3);  // the central return plus a jump duct in each bedroom
+        const HvacSizing size = hvacSizing(ranch);
+        QCOMPARE(size.coolingTons, 3.0);  // 1,568 sq ft at 550 a ton, to the half ton
+
+        // Two floors: the upstairs stack lands on the ground floor's drain.
+        const Project two = buildTemplate(StarterTemplate::TwoStory);
+        bool fromAbove = false;
+        for (const Mark &m : plumbingPlan(two, two.levels().front().id).marks)
+            fromAbove |= m.text.contains(QStringLiteral("from above"));
+        QVERIFY(fromAbove);
+
+        bool pex = false, heatPump = false, allowance = false;
+        for (const CostLine &c : estimateCost(ranch).lines) {
+            pex |= c.line.item.startsWith(QStringLiteral("PEX pipe")) && c.unitPrice > 0;
+            heatPump |= c.line.item.startsWith(QStringLiteral("Heat pump system, 3 ton")) && c.unitPrice > 6000;
+            allowance |= c.line.item == QStringLiteral("Plumbing rough-in and supply") || c.line.item == QStringLiteral("Heating and cooling");
+        }
+        QVERIFY(pex);
+        QVERIFY(heatPump);
+        QVERIFY(!allowance);
     }
 
     static void addLoop(Project &p, const Polygon &pts)

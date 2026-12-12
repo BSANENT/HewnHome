@@ -1,6 +1,7 @@
 #include "costs.h"
 
 #include "foundation.h"
+#include "mep.h"
 
 #include <QLocale>
 #include <QRegularExpression>
@@ -99,6 +100,14 @@ const Price kPriceBook[] = {
     {"Ready-mix concrete", 165.0}, {"#4 rebar", 14.0}, {"Welded wire mesh", 12.0}, {"10 mil vapor barrier", 0.12},
     {"6 mil vapor barrier", 0.08}, {"Gravel base", 45.0}, {"Foundation vents", 25.0}, {"8x8x16 concrete blocks", 2.5},
     {"Anchor bolts", 3.0}, {"Sill seal", 15.0}, {"3/4\" T&G subfloor", 38.0}, {"Subfloor adhesive", 7.0},
+    // Plumbing and HVAC
+    {"PVC DWV pipe, 4\"", 38.0}, {"PVC DWV pipe, 3\"", 28.0}, {"PVC DWV pipe, 2\"", 16.0}, {"PVC DWV pipe, 1 1/2\"", 12.0},
+    {"PVC vent pipe", 16.0}, {"PEX pipe, red (hot), 3/4\"", 0.95}, {"PEX pipe, blue (cold), 3/4\"", 0.95},
+    {"PEX pipe, red (hot), 1/2\"", 0.55}, {"PEX pipe, blue (cold), 1/2\"", 0.55}, {"Vent pipe roof flashing", 18.0},
+    {"Cleanout fittings", 15.0}, {"DWV fittings and cement", 45.0}, {"PEX fittings", 40.0}, {"Fixture shutoff valves", 12.0},
+    {"Heat pump system", 0.0}, {"Trunk duct", 14.0}, {"Insulated flex duct, 6\"", 60.0}, {"Insulated flex duct, 7\"", 70.0},
+    {"Floor or ceiling register", 22.0}, {"Return grille", 45.0}, {"Jump duct return kits", 60.0},
+    {"Bath exhaust fan duct kit", 30.0}, {"Programmable thermostat", 120.0}, {"Duct mastic", 25.0},
     // Sheets, wraps and insulation
     {"7/16\" OSB", 16.0}, {"1/2\" drywall", 15.0}, {"1/2\" cement board", 13.0}, {"House wrap", 180.0},
     {"R-21 wall insulation", 0.95}, {"R-49 attic insulation", 1.40},
@@ -184,6 +193,12 @@ double typicalUnitPrice(const MaterialLine &l)
                 return c.perInch * widthInches(item);
     }
 
+    // Heat pumps by size: about $2,300 a ton for the equipment.
+    if (item.startsWith(QLatin1String("Heat pump system, "))) {
+        static const QRegularExpression tons(QStringLiteral("(\\d+(?:\\.\\d+)?) ton"));
+        const auto m = tons.match(item);
+        return m.hasMatch() ? 2300.0 * m.captured(1).toDouble() : 0.0;
+    }
     for (const Price &p : kPriceBook)
         if (item.startsWith(QLatin1String(p.startsWith)))
             return p.price;
@@ -193,7 +208,7 @@ double typicalUnitPrice(const MaterialLine &l)
 double laborFactor(const QString &category)
 {
     static const std::pair<const char *, double> factors[] = {
-        {"Foundation", 1.4}, {"Framing", 1.1}, {"Sheathing and insulation", 0.8}, {"Flooring", 0.9}, {"Trim", 2.0},
+        {"Foundation", 1.4}, {"Plumbing", 3.5}, {"Heating and cooling", 1.0}, {"Framing", 1.1}, {"Sheathing and insulation", 0.8}, {"Flooring", 0.9}, {"Trim", 2.0},
         {"Drywall and paint", 2.2}, {"Doors and windows", 0.35}, {"Cabinets and fixtures", 0.3},
         {"Decks and porches", 1.0}, {"Electrical", 3.0}, {"Stairs", 1.2}, {"Siding and trim", 1.1}, {"Roofing", 0.9},
     };
@@ -247,6 +262,11 @@ CostEstimate estimateCost(const Project &p, const std::vector<MaterialLine> &lin
             heatedSqft += area(r.boundary) / (304.8 * 304.8);
     }
     const double groundSqft = p.levels().empty() ? 0.0 : p.roomAreaOnLevel(p.levels().front().id) / (304.8 * 304.8);
+    bool hasPlumbingPlan = false, hasHvacPlan = false;
+    for (const CostLine &c : e.lines) {
+        hasPlumbingPlan |= c.line.category == QLatin1String("Plumbing");
+        hasHvacPlan |= c.line.category == QLatin1String("Heating and cooling");
+    }
     int plumbing = 0;
     for (const Fixture &f : p.fixtures()) {
         switch (f.kind) {
@@ -267,8 +287,8 @@ CostEstimate estimateCost(const Project &p, const std::vector<MaterialLine> &lin
     } allowances[] = {
         {"Foundation and slab", foundationPlan(p).empty() ? groundSqft : 0.0, "sq ft", 14.0,
          "Footings, stem wall or slab under the first floor"},
-        {"Plumbing rough-in and supply", double(plumbing), "fixtures", 1150.0, "Drain, waste, vent and water lines per fixture"},
-        {"Heating and cooling", heatedSqft, "sq ft", 9.0, "Furnace or heat pump, ducts and registers"},
+        {"Plumbing rough-in and supply", hasPlumbingPlan ? 0.0 : double(plumbing), "fixtures", 1150.0, "Drain, waste, vent and water lines per fixture"},
+        {"Heating and cooling", hasHvacPlan ? 0.0 : heatedSqft, "sq ft", 9.0, "Furnace or heat pump, ducts and registers"},
         {"Electrical wiring and panel", houseSqft, "sq ft", 6.0, "Panel, circuits and wire; devices are listed above"},
         {"Permits and plan review", houseSqft, "sq ft", 2.0, "Varies a lot by town"},
     };
