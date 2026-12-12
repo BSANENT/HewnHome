@@ -1,6 +1,7 @@
 #include "mainwindow.h"
 
 #include "autosave.h"
+#include "commands.h"
 #include "document.h"
 #include "pdfexport.h"
 #include "planscene.h"
@@ -12,7 +13,11 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QCloseEvent>
+#include <QComboBox>
 #include <QDockWidget>
+#include <QInputDialog>
+#include <QLineEdit>
+#include <QSignalBlocker>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QKeySequence>
@@ -61,6 +66,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 
     createActions();
     createLayersPanel();
+    createFloorControls();
     refresh();
     m_view->setTool(Tool::Wall);
     resize(1280, 820);
@@ -198,6 +204,77 @@ void MainWindow::createLayersPanel()
     });
 }
 
+void MainWindow::floorEdit(const QString &undoText, const std::function<void(Project &)> &change)
+{
+    Project before = m_doc->project();
+    change(m_doc->project());
+    m_doc->notifyChanged();
+    m_doc->undoStack()->push(new SnapshotCommand(m_doc, undoText, std::move(before), m_doc->project()));
+    m_view->zoomToFit();
+}
+
+void MainWindow::createFloorControls()
+{
+    QToolBar *bar = addToolBar(tr("Floors"));
+    bar->setMovable(false);
+    bar->addWidget(new QLabel(tr(" Floor: "), bar));
+    m_floors = new QComboBox(bar);
+    m_floors->setMinimumContentsLength(12);
+    m_floors->setToolTip(tr("The floor you are drawing on. The floor below shows as faint outlines."));
+    bar->addWidget(m_floors);
+    connect(m_floors, &QComboBox::activated, this, [this](int index) {
+        m_doc->project().setActiveLevel(m_floors->itemData(index).toULongLong());
+        m_doc->notifyChanged();  // switching floors is not an edit, so it is not in undo history
+    });
+
+    QMenu *menu = menuBar()->addMenu(tr("F&loors"));
+    QAction *above = menu->addAction(tr("Add floor above, with the same outside walls"), this, [this] {
+        floorEdit(tr("Add floor"), [](Project &p) {
+            const Id from = p.levels().back().id;
+            const Id id = p.addLevelAbove();
+            // Copy the top floor's outside walls so the new floor starts with the house's shape.
+            std::vector<Wall> copies;
+            for (const Wall &w : p.walls())
+                if (w.level == from && w.kind == WallKind::Exterior)
+                    copies.push_back(w);
+            for (Wall w : copies) {
+                w.id = p.nextId();
+                w.level = id;
+                w.height = p.defaults.wallHeight;
+                p.addWall(w);
+            }
+            p.setActiveLevel(id);
+        });
+    });
+    above->setToolTip(tr("Starts the new floor with the outside walls of the top floor"));
+    menu->addAction(tr("Add empty floor above"), this, [this] {
+        floorEdit(tr("Add floor"), [](Project &p) { p.setActiveLevel(p.addLevelAbove()); });
+    });
+    menu->addAction(tr("Add basement"), this, [this] {
+        floorEdit(tr("Add basement"), [](Project &p) { p.setActiveLevel(p.addLevelBelow()); });
+    });
+    menu->addSeparator();
+    menu->addAction(tr("Rename this floor…"), this, [this] {
+        const Level *l = m_doc->project().level(m_doc->project().activeLevel());
+        bool ok = false;
+        const QString name = QInputDialog::getText(this, tr("Rename floor"), tr("Name"), QLineEdit::Normal, l->name, &ok);
+        if (ok && !name.trimmed().isEmpty() && name != l->name)
+            floorEdit(tr("Rename floor"), [&](Project &p) { p.renameLevel(p.activeLevel(), name); });
+    });
+    menu->addAction(tr("Delete this floor"), this, [this] {
+        const Project &p = m_doc->project();
+        if (p.levels().size() <= 1) {
+            QMessageBox::information(this, tr("Delete floor"), tr("A house needs at least one floor."));
+            return;
+        }
+        const Level *l = p.level(p.activeLevel());
+        if (QMessageBox::question(this, tr("Delete floor"),
+                                  tr("Delete “%1” and everything on it? You can undo this.").arg(l->name)) != QMessageBox::Yes)
+            return;
+        floorEdit(tr("Delete floor"), [](Project &q) { q.removeLevel(q.activeLevel()); });
+    });
+}
+
 void MainWindow::refresh()
 {
     const Project &p = m_doc->project();
@@ -213,8 +290,20 @@ void MainWindow::refresh()
     }
     m_updatingLayers = false;
 
-    m_totals->setText(tr("%n room(s), %1", nullptr, int(p.rooms().size()))
-                          .arg(units::formatArea(p.totalRoomArea(), p.unitSystem)));
+    if (p.levels().size() > 1)
+        m_totals->setText(tr("This floor %1, whole house %2")
+                              .arg(units::formatArea(p.roomAreaOnLevel(p.activeLevel()), p.unitSystem),
+                                   units::formatArea(p.totalRoomArea(), p.unitSystem)));
+    else
+        m_totals->setText(tr("%n room(s), %1", nullptr, int(p.rooms().size()))
+                              .arg(units::formatArea(p.totalRoomArea(), p.unitSystem)));
+
+    // Floors list, top floor first like a building directory.
+    const QSignalBlocker block(m_floors);
+    m_floors->clear();
+    for (auto it = p.levels().rbegin(); it != p.levels().rend(); ++it)
+        m_floors->addItem(it->name, QVariant::fromValue<qulonglong>(it->id));
+    m_floors->setCurrentIndex(m_floors->findData(QVariant::fromValue<qulonglong>(p.activeLevel())));
     updateTitle();
 }
 

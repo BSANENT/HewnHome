@@ -109,7 +109,8 @@ void View3D::resizeGL(int, int) {}
 
 void View3D::rebuild()
 {
-    m_mesh = buildMesh(m_doc->project());
+    // Show the floor being drawn and everything below it, so you can see into it.
+    m_mesh = buildMesh(m_doc->project(), m_doc->project().activeLevel());
     if (m_fitPending && !m_mesh.empty()) {
         fitCamera();
         m_fitPending = false;

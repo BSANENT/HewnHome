@@ -49,6 +49,7 @@ public:
 private:
     void addWalls(const hewn::Project &p);
     void addOpenings(const hewn::Project &p);
+    void addFloorBelow(const hewn::Project &p);
     void addRooms(const hewn::Project &p);
     void addDimensions(const hewn::Project &p);
     void track(QGraphicsItem *item, hewn::Id id = 0);

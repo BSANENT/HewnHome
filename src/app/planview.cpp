@@ -231,6 +231,8 @@ void PlanView::placeOpening(const Vec2 &p)
     const Wall *best = nullptr;
     double bestDist = tolerance;
     for (const Wall &w : proj.walls()) {
+        if (!proj.onActiveLevel(w))
+            continue;
         const double d = distance(p, closestPointOnSegment(p, w.start, w.end));
         if (d <= bestDist) {
             bestDist = d;
@@ -259,7 +261,7 @@ void PlanView::placeOpening(const Vec2 &p)
         const Vec2 n = dir.perpendicular() * (best->thickness / 2 + units::inches(12));
         auto inRoom = [&proj](Vec2 pt) {
             return std::any_of(proj.rooms().begin(), proj.rooms().end(),
-                               [pt](const Room &r) { return containsPoint(r.boundary, pt); });
+                               [&](const Room &r) { return proj.onActiveLevel(r) && containsPoint(r.boundary, pt); });
         };
         o.swingFlipped = !inRoom(c + n) && inRoom(c - n);
     }

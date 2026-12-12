@@ -32,7 +32,8 @@ struct Mesh {
     bool empty() const { return triangles.empty(); }
 };
 
-Mesh buildMesh(const Project &project);
+// `upToLevel`: when set, storeys above it are left out (to look inside a lower floor).
+Mesh buildMesh(const Project &project, Id upToLevel = 0);
 
 // Ear-clipping triangulation of a simple polygon (either winding).
 // Returns index triples into `poly`.

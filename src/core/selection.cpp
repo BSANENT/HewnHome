@@ -26,7 +26,7 @@ Selection gather(const Project &project, const std::vector<Id> &ids)
     for (const Wall &w : project.walls()) {
         bool take = chosen.count(w.id) > 0;
         for (const Room &r : sel.rooms)
-            take = take || (onBoundary(r, w.start) && onBoundary(r, w.end));
+            take = take || (w.level == r.level && onBoundary(r, w.start) && onBoundary(r, w.end));
         if (take) {
             sel.walls.push_back(w);
             wallIds.insert(w.id);

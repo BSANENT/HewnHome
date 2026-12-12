@@ -8,6 +8,7 @@
 #include "units.h"
 
 #include <QTemporaryDir>
+#include <QJsonArray>
 #include <QTest>
 
 using namespace hewn;
@@ -336,6 +337,58 @@ private slots:
         // Left piece, below sill, above head, right piece, glass = 5 boxes.
         QCOMPARE(m.triangles.size(), size_t(60));
         QCOMPARE(m.max.z, w.height);
+    }
+
+    void floorsStackAndSaveAndLoad()
+    {
+        Project p;
+        QCOMPARE(p.levels().size(), size_t(1));
+        const Id first = p.activeLevel();
+        p.addWall(p.makeWall({0, 0}, {units::feet(10), 0}));
+        const Id second = p.addLevelAbove();
+        const Id basement = p.addLevelBelow();
+        QCOMPARE(p.levels().front().id, basement);  // sorted bottom to top
+        QCOMPARE(p.levels().back().id, second);
+        QCOMPARE(p.levels().back().name, QStringLiteral("Second floor"));
+        QVERIFY(p.level(second)->elevation > units::feet(9));
+        QVERIFY(p.level(basement)->elevation < 0);
+        QCOMPARE(p.levelBelow(second)->id, first);
+
+        p.setActiveLevel(second);
+        const Wall upper = p.makeWall({0, 0}, {units::feet(10), 0});
+        QCOMPARE(upper.level, second);
+        p.addWall(upper);
+        // Moving a corner upstairs leaves the same corner downstairs alone.
+        moveCorner(p, {0, 0}, {units::feet(-1), 0});
+        QCOMPARE(p.walls().front().start, (Vec2{0, 0}));
+        QCOMPARE(p.wall(upper.id)->start, (Vec2{units::feet(-1), 0}));
+        // Each floor's walls stand on its own elevation in 3D.
+        QVERIFY(buildMesh(p).max.z > units::feet(18));
+        QVERIFY(buildMesh(p, first).max.z < units::feet(10));
+
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("two-storey.hewn"));
+        QVERIFY(saveProject(p, path));
+        Project loaded;
+        QVERIFY(loadProject(path, loaded));
+        QCOMPARE(loaded.levels().size(), size_t(3));
+        QCOMPARE(loaded.activeLevel(), second);
+        QCOMPARE(loaded.wall(upper.id)->level, second);
+
+        QVERIFY(loaded.removeLevel(second));
+        QCOMPARE(loaded.walls().size(), size_t(1));
+    }
+
+    void filesWithoutFloorsLoadOnTheFirstFloor()
+    {
+        QJsonObject wall{{"id", "7"}, {"start", QJsonArray{0, 0}}, {"end", QJsonArray{3000, 0}}, {"thickness", 150},
+                         {"height", 2700}, {"kind", "exterior"}, {"layer", "1"}};
+        const QJsonObject old{{"format", "hewnhome"}, {"version", 1}, {"walls", QJsonArray{wall}}};
+        Project p;
+        QVERIFY(fromJson(old, p));
+        QCOMPARE(p.levels().size(), size_t(1));
+        QCOMPARE(p.walls().front().level, p.activeLevel());
+        QVERIFY(p.activeLevel() != 7);  // the new level id does not collide with loaded ids
     }
 
     void rejectsForeignFiles()

@@ -69,7 +69,117 @@ Polygon Wall::outline() const
     return {start + n, end + n, end - n, start - n};
 }
 
-Project::Project() { createDefaultLayers(); }
+Project::Project()
+{
+    createDefaultLayers();
+    createDefaultLevel();
+}
+
+void Project::createDefaultLevel()
+{
+    m_levels = {Level{nextId(), QStringLiteral("First floor"), 0.0, defaults.wallHeight + defaults.floorStructure}};
+    m_activeLevel = m_levels.front().id;
+}
+
+namespace {
+QString ordinalFloorName(int n)
+{
+    static const char *words[] = {"First", "Second", "Third", "Fourth", "Fifth", "Sixth"};
+    return n >= 1 && n <= 6 ? QStringLiteral("%1 floor").arg(QString::fromLatin1(words[n - 1]))
+                            : QStringLiteral("Floor %1").arg(n);
+}
+} // namespace
+
+void Project::renumberLevels()
+{
+    std::sort(m_levels.begin(), m_levels.end(), [](const Level &a, const Level &b) { return a.elevation < b.elevation; });
+}
+
+void Project::setActiveLevel(Id id)
+{
+    if (level(id))
+        m_activeLevel = id;
+}
+
+const Level *Project::level(Id id) const
+{
+    auto it = findById(m_levels, id);
+    return it == m_levels.end() ? nullptr : &*it;
+}
+
+const Level *Project::levelBelow(Id id) const
+{
+    for (size_t i = 1; i < m_levels.size(); ++i)
+        if (m_levels[i].id == id)
+            return &m_levels[i - 1];
+    return nullptr;
+}
+
+bool Project::onActiveLevel(const Opening &o) const
+{
+    const Wall *w = wall(o.wallId);
+    return w && w->level == m_activeLevel;
+}
+
+Id Project::addLevelAbove()
+{
+    const Level &top = m_levels.back();
+    int aboveGround = 0;
+    for (const Level &l : m_levels)
+        aboveGround += l.elevation >= 0 ? 1 : 0;
+    Level l{nextId(), ordinalFloorName(aboveGround + 1), top.elevation + top.height,
+            defaults.wallHeight + defaults.floorStructure};
+    m_levels.push_back(l);
+    renumberLevels();
+    return l.id;
+}
+
+Id Project::addLevelBelow()
+{
+    const Level &bottom = m_levels.front();
+    const double height = units::feet(8) + defaults.floorStructure;  // basements usually have 8' walls
+    const bool first = bottom.elevation >= 0;
+    Level l{nextId(), first ? QStringLiteral("Basement") : QStringLiteral("Lower basement"), bottom.elevation - height,
+            height};
+    m_levels.push_back(l);
+    renumberLevels();
+    return l.id;
+}
+
+bool Project::removeLevel(Id id)
+{
+    if (m_levels.size() <= 1 || !level(id))
+        return false;
+    std::vector<Id> walls;
+    for (const Wall &w : m_walls)
+        if (w.level == id)
+            walls.push_back(w.id);
+    for (Id w : walls)
+        removeWall(w);
+    std::erase_if(m_rooms, [id](const Room &r) { return r.level == id; });
+    std::erase_if(m_levels, [id](const Level &l) { return l.id == id; });
+    if (m_activeLevel == id)
+        m_activeLevel = m_levels.front().id;
+    return true;
+}
+
+bool Project::renameLevel(Id id, const QString &name)
+{
+    auto it = findById(m_levels, id);
+    if (it == m_levels.end() || name.trimmed().isEmpty())
+        return false;
+    it->name = name.trimmed();
+    return true;
+}
+
+double Project::roomAreaOnLevel(Id levelId) const
+{
+    double sum = 0.0;
+    for (const Room &r : m_rooms)
+        if (r.level == levelId)
+            sum += r.area();
+    return sum;
+}
 
 void Project::createDefaultLayers()
 {
@@ -88,6 +198,7 @@ Wall Project::makeWall(Vec2 start, Vec2 end, WallKind kind)
     w.thickness = kind == WallKind::Exterior ? defaults.exteriorWallThickness : defaults.interiorWallThickness;
     w.height = defaults.wallHeight;
     w.layer = wallLayer();
+    w.level = m_activeLevel;
     return w;
 }
 
@@ -98,6 +209,7 @@ Room Project::makeRoom(const Polygon &boundary, const QString &name)
     r.boundary = boundary;
     r.name = name.isEmpty() ? QStringLiteral("Room %1").arg(m_rooms.size() + 1) : name;
     r.layer = roomLayer();
+    r.level = m_activeLevel;
     return r;
 }
 
@@ -243,10 +355,11 @@ void Project::clear()
     m_nextId = 1;
     defaults = Defaults{};
     createDefaultLayers();
+    createDefaultLevel();
 }
 
 void Project::setContents(std::vector<Layer> layers, std::vector<Wall> walls, std::vector<Opening> openings,
-                          std::vector<Room> rooms, Id nextId)
+                          std::vector<Room> rooms, Id nextId, std::vector<Level> levels, Id activeLevel)
 {
     m_layers = std::move(layers);
     m_walls = std::move(walls);
@@ -255,6 +368,18 @@ void Project::setContents(std::vector<Layer> layers, std::vector<Wall> walls, st
     m_nextId = nextId;
     if (m_layers.size() < 4)
         createDefaultLayers();
+    m_levels = std::move(levels);
+    if (m_levels.empty()) {
+        // Files from before storeys existed: everything is on the first floor.
+        createDefaultLevel();
+        for (Wall &w : m_walls)
+            w.level = m_activeLevel;
+        for (Room &r : m_rooms)
+            r.level = m_activeLevel;
+    } else {
+        renumberLevels();
+        m_activeLevel = level(activeLevel) ? activeLevel : m_levels.front().id;
+    }
 }
 
 } // namespace hewn

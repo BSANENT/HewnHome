@@ -12,7 +12,7 @@ constexpr double kSame = 1.0;  // 1 mm: points this close are the same corner
 Hit hitTest(const Project &project, Vec2 p, double tolerance)
 {
     for (const Wall &w : project.walls()) {
-        if (!project.isLayerVisible(w.layer))
+        if (!project.isLayerVisible(w.layer) || !project.onActiveLevel(w))
             continue;
         for (Vec2 e : {w.start, w.end})
             if (distance(p, e) <= tolerance + w.thickness / 2)
@@ -20,7 +20,7 @@ Hit hitTest(const Project &project, Vec2 p, double tolerance)
     }
     for (const Opening &o : project.openings()) {
         const Wall *w = project.wall(o.wallId);
-        if (!w || !project.isLayerVisible(o.layer))
+        if (!w || !project.isLayerVisible(o.layer) || !project.onActiveLevel(*w))
             continue;
         const Vec2 dir = (w->end - w->start).normalized();
         const double along = dot(p - w->start, dir);
@@ -29,7 +29,7 @@ Hit hitTest(const Project &project, Vec2 p, double tolerance)
             return {HitKind::Opening, o.id, {}};
     }
     for (const Wall &w : project.walls()) {
-        if (!project.isLayerVisible(w.layer))
+        if (!project.isLayerVisible(w.layer) || !project.onActiveLevel(w))
             continue;
         if (distance(p, closestPointOnSegment(p, w.start, w.end)) <= w.thickness / 2 + tolerance)
             return {HitKind::Wall, w.id, {}};
@@ -41,6 +41,8 @@ std::vector<WallEnd> wallEndsAt(const Project &project, Vec2 p, double tolerance
 {
     std::vector<WallEnd> ends;
     for (const Wall &w : project.walls()) {
+        if (!project.onActiveLevel(w))
+            continue;  // corners on other floors stay put
         if (distance(w.start, p) <= tolerance)
             ends.push_back({w.id, true});
         if (distance(w.end, p) <= tolerance)
@@ -57,6 +59,8 @@ void moveCorner(Project &project, Vec2 from, Vec2 to)
         project.replaceWall(w);
     }
     for (Room r : project.rooms()) {
+        if (!project.onActiveLevel(r))
+            continue;
         bool changed = false;
         for (Vec2 &v : r.boundary)
             if (distance(v, from) <= kSame) {

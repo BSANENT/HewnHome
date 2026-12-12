@@ -41,7 +41,8 @@ QJsonObject toJson(const Project &p)
                                  {"thickness", w.thickness},
                                  {"height", w.height},
                                  {"kind", w.kind == WallKind::Exterior ? "exterior" : "interior"},
-                                 {"layer", idStr(w.layer)}});
+                                 {"layer", idStr(w.layer)},
+                                 {"level", idStr(w.level)}});
 
     QJsonArray openings;
     for (const Opening &o : p.openings())
@@ -63,8 +64,13 @@ QJsonObject toJson(const Project &p)
         QJsonArray boundary;
         for (Vec2 pt : r.boundary)
             boundary.append(pointToJson(pt));
-        rooms.append(QJsonObject{{"id", idStr(r.id)}, {"name", r.name}, {"boundary", boundary}, {"layer", idStr(r.layer)}});
+        rooms.append(QJsonObject{{"id", idStr(r.id)}, {"name", r.name}, {"boundary", boundary}, {"layer", idStr(r.layer)},
+                                 {"level", idStr(r.level)}});
     }
+
+    QJsonArray levels;
+    for (const Level &l : p.levels())
+        levels.append(QJsonObject{{"id", idStr(l.id)}, {"name", l.name}, {"elevation", l.elevation}, {"height", l.height}});
 
     // nextId is recomputed on load from the max id, so it is not stored.
     return QJsonObject{
@@ -75,6 +81,8 @@ QJsonObject toJson(const Project &p)
         {"walls", walls},
         {"openings", openings},
         {"rooms", rooms},
+        {"levels", levels},
+        {"activeLevel", idStr(p.activeLevel())},
     };
 }
 
@@ -113,6 +121,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         w.height = o["height"].toDouble();
         w.kind = o["kind"].toString() == QLatin1String("interior") ? WallKind::Interior : WallKind::Exterior;
         w.layer = idFrom(o["layer"]);
+        w.level = idFrom(o["level"]);
         walls.push_back(w);
     }
 
@@ -145,12 +154,20 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         for (const QJsonValue &pt : o["boundary"].toArray())
             r.boundary.push_back(pointFromJson(pt));
         r.layer = idFrom(o["layer"]);
+        r.level = idFrom(o["level"]);
         rooms.push_back(r);
     }
 
     project.unitSystem = json.value("units").toString() == QLatin1String("metric") ? units::System::Metric
                                                                                    : units::System::Imperial;
-    project.setContents(std::move(layers), std::move(walls), std::move(openings), std::move(rooms), maxId + 1);
+    std::vector<Level> levels;
+    for (const QJsonValue &v : json.value("levels").toArray()) {
+        const QJsonObject o = v.toObject();
+        levels.push_back(Level{track(idFrom(o["id"])), o["name"].toString(), o["elevation"].toDouble(), o["height"].toDouble()});
+    }
+
+    project.setContents(std::move(layers), std::move(walls), std::move(openings), std::move(rooms), maxId + 1,
+                        std::move(levels), idFrom(json.value("activeLevel")));
     return true;
 }
 

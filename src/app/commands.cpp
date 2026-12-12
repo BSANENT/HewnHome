@@ -125,12 +125,14 @@ void SnapshotCommand::redo()
 void SnapshotCommand::undo() { apply(m_before); }
 
 namespace {
+// True when an existing wall on this floor already runs the whole way from a to b,
+// for example when a room is drawn inside a house whose outside walls exist.
 bool wallExistsAlong(const Project &p, Vec2 a, Vec2 b)
 {
     constexpr double eps = 1.0;  // 1 mm
     return std::any_of(p.walls().begin(), p.walls().end(), [&](const Wall &w) {
-        return (distance(w.start, a) < eps && distance(w.end, b) < eps) ||
-               (distance(w.start, b) < eps && distance(w.end, a) < eps);
+        return p.onActiveLevel(w) && distance(closestPointOnSegment(a, w.start, w.end), a) < eps &&
+               distance(closestPointOnSegment(b, w.start, w.end), b) < eps;
     });
 }
 } // namespace

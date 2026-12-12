@@ -1,5 +1,8 @@
 #pragma once
+#include "model.h"
+
 #include <QMainWindow>
+#include <functional>
 
 class Autosave;
 class Document;
@@ -10,6 +13,7 @@ class QSplitter;
 class QLabel;
 class QListWidget;
 class QActionGroup;
+class QComboBox;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -25,6 +29,8 @@ protected:
 private:
     void createActions();
     void createLayersPanel();
+    void createFloorControls();
+    void floorEdit(const QString &undoText, const std::function<void(hewn::Project &)> &change);
     void refresh();
     void updateTitle();
     bool confirmDiscard();
@@ -45,5 +51,6 @@ private:
     QLabel *m_hint = nullptr;
     QLabel *m_cursorInfo = nullptr;
     QLabel *m_totals = nullptr;
+    QComboBox *m_floors = nullptr;
     bool m_updatingLayers = false;
 };

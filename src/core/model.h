@@ -20,6 +20,14 @@ struct Layer {
     bool locked = false;
 };
 
+// A storey of the house. Walls, rooms, doors and windows each belong to one.
+struct Level {
+    Id id = 0;
+    QString name;
+    double elevation = 0.0;  // finished floor height above the first floor
+    double height = 0.0;     // floor to floor: wall height plus the floor structure above
+};
+
 // Smart defaults a first-time user never has to touch.
 struct Defaults {
     double exteriorWallThickness = units::inches(6.5);  // 2x6 framing + sheathing + drywall
@@ -31,6 +39,7 @@ struct Defaults {
     double windowHeight = units::inches(48);
     double windowSill = units::inches(36);
     double gridSpacing = units::inches(6);
+    double floorStructure = units::inches(12);  // joists and subfloor between storeys
 };
 
 enum class WallKind { Exterior, Interior };
@@ -43,6 +52,7 @@ struct Wall {
     double height = 0.0;
     WallKind kind = WallKind::Exterior;
     Id layer = 0;
+    Id level = 0;
 
     double length() const { return distance(start, end); }
     // The four corners of the wall's footprint (centre-line +/- half thickness).
@@ -82,6 +92,7 @@ struct Room {
     QString name;
     Polygon boundary;
     Id layer = 0;
+    Id level = 0;
 
     double area() const { return hewn::area(boundary); }
 };
@@ -97,6 +108,24 @@ public:
     const std::vector<Wall> &walls() const { return m_walls; }
     const std::vector<Opening> &openings() const { return m_openings; }
     const std::vector<Room> &rooms() const { return m_rooms; }
+    const std::vector<Level> &levels() const { return m_levels; }  // sorted bottom to top
+
+    // The floor being drawn on. New walls and rooms go here, and the plan shows it.
+    Id activeLevel() const { return m_activeLevel; }
+    void setActiveLevel(Id id);
+    const Level *level(Id id) const;
+    const Level *levelBelow(Id id) const;
+    bool onActiveLevel(const Wall &w) const { return w.level == m_activeLevel; }
+    bool onActiveLevel(const Room &r) const { return r.level == m_activeLevel; }
+    bool onActiveLevel(const Opening &o) const;
+
+    // Adds a storey directly above the top one, or below the bottom one
+    // (a basement). Returns its id. The caller decides whether to make it active.
+    Id addLevelAbove();
+    Id addLevelBelow();
+    // Removes a storey and everything on it. The last storey cannot be removed.
+    bool removeLevel(Id id);
+    bool renameLevel(Id id, const QString &name);
 
     Id nextId() { return m_nextId++; }
 
@@ -134,20 +163,25 @@ public:
     std::vector<Opening> openingsOnWall(Id wallId) const;
 
     double totalRoomArea() const;
+    double roomAreaOnLevel(Id level) const;
 
     void clear();
 
     // Restores state when loading a file.
     void setContents(std::vector<Layer> layers, std::vector<Wall> walls, std::vector<Opening> openings,
-                     std::vector<Room> rooms, Id nextId);
+                     std::vector<Room> rooms, Id nextId, std::vector<Level> levels = {}, Id activeLevel = 0);
 
 private:
     void createDefaultLayers();
+    void createDefaultLevel();
+    void renumberLevels();
 
     std::vector<Layer> m_layers;
     std::vector<Wall> m_walls;
     std::vector<Opening> m_openings;
     std::vector<Room> m_rooms;
+    std::vector<Level> m_levels;
+    Id m_activeLevel = 0;
     Id m_nextId = 1;
 };
 

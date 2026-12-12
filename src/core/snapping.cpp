@@ -26,14 +26,19 @@ Vec2 snapAngle(Vec2 anchor, Vec2 p, double stepDegrees)
 
 SnapResult snapPoint(const Project &project, Vec2 raw, const SnapSettings &s, const Vec2 *anchor)
 {
-    auto ignored = [&s](const Wall &w) {
-        return std::find(s.ignoreWalls.begin(), s.ignoreWalls.end(), w.id) != s.ignoreWalls.end();
+    // Snap to walls on this floor, and to wall ends on the floor below so
+    // upper walls can be stacked on lower ones.
+    const Level *below = project.levelBelow(project.activeLevel());
+    auto ignored = [&](const Wall &w) {
+        return !project.onActiveLevel(w) ||
+               std::find(s.ignoreWalls.begin(), s.ignoreWalls.end(), w.id) != s.ignoreWalls.end();
     };
+    auto usableEnd = [&](const Wall &w) { return !ignored(w) || (below && w.level == below->id); };
     if (s.endpoints) {
         double best = s.tolerance;
         std::optional<Vec2> hit;
         for (const Wall &w : project.walls()) {
-            if (ignored(w))
+            if (!usableEnd(w))
                 continue;
             for (Vec2 e : {w.start, w.end}) {
                 const double d = distance(raw, e);

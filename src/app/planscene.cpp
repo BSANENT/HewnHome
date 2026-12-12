@@ -35,7 +35,7 @@ Polygon jointedOutline(const Wall &w, const Project &p)
 {
     auto joined = [&](Vec2 pt) {
         return std::any_of(p.walls().begin(), p.walls().end(), [&](const Wall &o) {
-            return o.id != w.id && (distance(o.start, pt) < 1.0 || distance(o.end, pt) < 1.0);
+            return o.id != w.id && o.level == w.level && (distance(o.start, pt) < 1.0 || distance(o.end, pt) < 1.0);
         });
     };
     const Vec2 dir = (w.end - w.start).normalized();
@@ -142,6 +142,7 @@ void PlanScene::rebuild(const Project &project)
     }
     m_modelItems.clear();
 
+    addFloorBelow(project);
     addRooms(project);
     addWalls(project);
     addOpenings(project);
@@ -153,11 +154,38 @@ void PlanScene::rebuild(const Project &project)
             item->setSelected(true);
 }
 
+void PlanScene::addFloorBelow(const Project &p)
+{
+    // The floor below shows as faint outlines, so the upper floor can be lined up with it.
+    const Level *below = p.levelBelow(p.activeLevel());
+    if (!below)
+        return;
+    QPen pen(QColor(150, 150, 150), 1.0, Qt::DashLine);
+    pen.setCosmetic(true);
+    QPainterPath path;
+    for (const Wall &w : p.walls())
+        if (w.level == below->id) {
+            QPolygonF poly = toScene(w.outline());
+            poly << poly.first();
+            path.addPolygon(poly);
+        }
+    if (path.isEmpty())
+        return;
+    auto *item = new QGraphicsPathItem(path);
+    item->setPen(pen);
+    item->setBrush(QColor(0, 0, 0, 12));
+    item->setZValue(-1);
+    item->setAcceptedMouseButtons(Qt::NoButton);
+    track(item);
+}
+
 void PlanScene::addRooms(const Project &p)
 {
     if (!p.isLayerVisible(p.roomLayer()))
         return;
     for (const Room &r : p.rooms()) {
+        if (!p.onActiveLevel(r))
+            continue;
         auto *poly = new SelectablePolygon(toScene(r.boundary), kRoomFill, kRoomSelected);
         poly->setZValue(0);
         track(poly, r.id);
@@ -178,6 +206,8 @@ void PlanScene::addWalls(const Project &p)
     // joined walls read as one continuous wall.
     QPainterPath merged;
     for (const Wall &w : p.walls()) {
+        if (!p.onActiveLevel(w))
+            continue;
         const QPolygonF poly = toScene(jointedOutline(w, p));
         auto *item = new SelectablePolygon(poly, kWallFill, kWallSelected);
         item->setZValue(10);
@@ -316,7 +346,7 @@ void PlanScene::addOpenings(const Project &p)
 
     for (const Opening &o : p.openings()) {
         const Wall *w = p.wall(o.wallId);
-        if (!w)
+        if (!w || !p.onActiveLevel(*w))
             continue;
         const Vec2 dir = (w->end - w->start).normalized();
         const Vec2 n = dir.perpendicular();
@@ -390,13 +420,17 @@ void PlanScene::addDimensions(const Project &p)
         return;
     // Put each wall's dimension on the side away from the middle of the house.
     Vec2 middle;
+    int count = 0;
     for (const Wall &w : p.walls())
-        middle = middle + (w.start + w.end) * 0.5;
-    if (!p.walls().empty())
-        middle = middle * (1.0 / p.walls().size());
+        if (p.onActiveLevel(w)) {
+            middle = middle + (w.start + w.end) * 0.5;
+            ++count;
+        }
+    if (count)
+        middle = middle * (1.0 / count);
 
     for (const Wall &w : p.walls()) {
-        if (w.length() < 1.0)
+        if (w.length() < 1.0 || !p.onActiveLevel(w))
             continue;
         const Vec2 mid = (w.start + w.end) * 0.5;
         const Vec2 n = (w.end - w.start).normalized().perpendicular();
@@ -406,7 +440,7 @@ void PlanScene::addDimensions(const Project &p)
         const Vec2 probe2 = mid - n * (w.thickness / 2 + units::inches(12));
         auto inRoom = [&p](Vec2 pt) {
             return std::any_of(p.rooms().begin(), p.rooms().end(),
-                               [pt](const Room &r) { return containsPoint(r.boundary, pt); });
+                               [&](const Room &r) { return p.onActiveLevel(r) && containsPoint(r.boundary, pt); });
         };
         const bool roomOnPlus = inRoom(probe), roomOnMinus = inRoom(probe2);
         if (roomOnPlus && roomOnMinus)

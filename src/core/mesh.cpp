@@ -49,7 +49,7 @@ void addWallBox(Mesh &m, Vec2 origin, Vec2 dir, double half, double along0, doub
 bool joinedAt(const Project &p, const Wall &w, Vec2 pt)
 {
     return std::any_of(p.walls().begin(), p.walls().end(), [&](const Wall &o) {
-        return o.id != w.id && (distance(o.start, pt) < 1.0 || distance(o.end, pt) < 1.0);
+        return o.id != w.id && o.level == w.level && (distance(o.start, pt) < 1.0 || distance(o.end, pt) < 1.0);
     });
 }
 
@@ -105,16 +105,33 @@ std::vector<std::array<int, 3>> triangulate(const Polygon &poly)
     return out;
 }
 
-Mesh buildMesh(const Project &p)
+Mesh buildMesh(const Project &p, Id upToLevel)
 {
+    const Level *cap = upToLevel ? p.level(upToLevel) : nullptr;
+    auto shown = [&](Id levelId) {
+        const Level *l = p.level(levelId);
+        return !cap || !l || l->elevation <= cap->elevation;
+    };
     Mesh mesh;
     if (p.isLayerVisible(p.wallLayer())) {
         for (const Wall &w : p.walls()) {
             const double len = w.length();
-            if (len < 1.0)
+            if (len < 1.0 || !shown(w.level))
                 continue;
             const Vec2 dir = (w.end - w.start).normalized();
             const double half = w.thickness / 2;
+            const Level *lvl = p.level(w.level);
+            const double base = lvl ? lvl->elevation : 0.0;
+            // An outside wall under a shown storey runs up through the floor structure
+            // (the rim joist), so the house has no gap between floors.
+            double height = w.height;
+            if (lvl && w.kind == WallKind::Exterior) {
+                const auto above = std::find_if(p.levels().begin(), p.levels().end(),
+                                                [&](const Level &l) { return l.elevation > lvl->elevation; });
+                if (above != p.levels().end() && shown(above->id))
+                    height = std::max(height, above->elevation - lvl->elevation);
+            }
+            const size_t first = mesh.triangles.size();
             // Extend joined ends so corners close, as in the plan.
             const double ext0 = joinedAt(p, w, w.start) ? half : 0.0;
             const double ext1 = joinedAt(p, w, w.end) ? half : 0.0;
@@ -128,20 +145,26 @@ Mesh buildMesh(const Project &p)
                 const double b = std::min(o.offset + o.width / 2, len);
                 if (b <= a)
                     continue;
-                addWallBox(mesh, w.start, dir, half, cursor, a, 0, w.height);           // solid up to the opening
-                addWallBox(mesh, w.start, dir, half, a, b, 0, o.sill);                  // below a window
-                addWallBox(mesh, w.start, dir, half, a, b, o.sill + o.height, w.height);  // above the head
+                addWallBox(mesh, w.start, dir, half, cursor, a, 0, height);           // solid up to the opening
+                addWallBox(mesh, w.start, dir, half, a, b, 0, o.sill);                // below a window
+                addWallBox(mesh, w.start, dir, half, a, b, o.sill + o.height, height);  // above the head
                 if (o.kind == OpeningKind::Window)
                     addWallBox(mesh, w.start, dir, 6.0, a, b, o.sill, o.sill + o.height, Surface::Glass);
                 cursor = b;
             }
-            addWallBox(mesh, w.start, dir, half, cursor, len + ext1, 0, w.height);
+            addWallBox(mesh, w.start, dir, half, cursor, len + ext1, 0, height);
+            for (size_t i = first; i < mesh.triangles.size(); ++i)
+                for (Vec3 &v : mesh.triangles[i].p)
+                    v.z += base;
         }
     }
 
     if (p.isLayerVisible(p.roomLayer())) {
         for (const Room &r : p.rooms()) {
-            constexpr double z = 2.0;  // just above the ground so floors never flicker against wall bottoms
+            if (!shown(r.level))
+                continue;
+            const Level *lvl = p.level(r.level);
+            const double z = (lvl ? lvl->elevation : 0.0) + 2.0;  // just above the slab so floors never flicker
             for (const auto &t : triangulate(r.boundary)) {
                 Vec3 a{r.boundary[t[0]].x, r.boundary[t[0]].y, z};
                 Vec3 b{r.boundary[t[1]].x, r.boundary[t[1]].y, z};

@@ -21,6 +21,7 @@ Status: early scaffold (phase 1a). Mac first, Windows later from the same code.
 - Save and open `.hewn` files (readable JSON).
 - **Autosave and recovery:** unsaved work is copied a few seconds after each change (and every minute). If HewnHome quits unexpectedly, the next start offers to recover the plan.
 - Export to PDF on 11x17 paper at the largest standard scale that fits (1/4" = 1'-0" for most houses), with a title block.
+- **Floors:** add a floor above (optionally starting with the outside walls of the floor below), an empty floor or a basement from the Floors menu, and switch floors in the toolbar. The floor below shows as faint outlines and its wall ends are snap points, so upper walls stack cleanly. The 3D view shows the current floor and everything below it.
 - **3D view (Cmd+3):** shows the house beside the plan and updates as you draw: walls with door and window openings, window glass and room floors. Drag to turn, right-drag to move, scroll to zoom, double-click to reset.
 - Scroll to zoom, middle-drag or hold Space to pan, Cmd+0 to fit.
 
