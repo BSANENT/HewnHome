@@ -10,6 +10,7 @@
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QRegularExpression>
 #include <QScrollBar>
 #include <QWheelEvent>
 #include <cmath>
@@ -59,8 +60,8 @@ QString PlanView::hintForTool() const
 {
     switch (m_tool) {
     case Tool::Select:
-        return tr("Drag a corner to reshape, drag a wall to move it, drag a door or window to slide it. "
-                  "Drag empty space to select an area; Delete removes. Scroll to zoom, hold Space to pan.");
+        return tr("Drag a corner to reshape, a wall to move it, a door or window to slide it. Drag empty space to "
+                  "select an area; arrows move the selection, Delete removes. Scroll to zoom, hold Space to pan.");
     case Tool::Wall:
     case Tool::InsideWall:
         return m_anchor ? tr("Click to end this wall, or type a length like 12' 6\" and press Return. Esc or double-click to stop.")
@@ -446,6 +447,120 @@ void PlanView::endDrag()
     m_doc->undoStack()->push(new SnapshotCommand(m_doc, text, std::move(d.before), m_doc->project()));
 }
 
+void PlanView::selectIds(const std::vector<Id> &ids)
+{
+    m_scene->clearSelection();
+    for (QGraphicsItem *item : m_scene->items())
+        if (const auto id = item->data(kIdRole).toULongLong(); id && std::find(ids.begin(), ids.end(), id) != ids.end())
+            item->setSelected(true);
+}
+
+void PlanView::applyEdit(const QString &undoText, const std::function<void(Project &)> &change)
+{
+    Project before = m_doc->project();
+    change(m_doc->project());
+    m_doc->notifyChanged();
+    m_doc->undoStack()->push(new SnapshotCommand(m_doc, undoText, std::move(before), m_doc->project()));
+}
+
+// ----------------------------------------------------------------- selection edits
+
+void PlanView::copySelection()
+{
+    const Selection sel = gather(m_doc->project(), m_scene->selectedIds());
+    if (sel.empty()) {
+        emit hintChanged(tr("Select rooms or walls to copy. A room brings its walls, doors and windows."));
+        return;
+    }
+    m_clipboard = sel;
+    m_pasteCount = 0;
+    emit hintChanged(tr("Copied. Paste puts the copy beside the original."));
+}
+
+void PlanView::paste()
+{
+    if (m_clipboard.empty())
+        return;
+    // Each paste lands one step further to the right, with a 3' gap.
+    const Bounds b = bounds(m_clipboard);
+    ++m_pasteCount;
+    const Vec2 shift{(b.width() + units::feet(3)) * m_pasteCount, 0};
+    std::vector<Id> added;
+    applyEdit(tr("Paste"), [&](Project &p) {
+        added = insertCopy(p, m_clipboard, translateBy(shift));
+        // Copies get their own names: "Room 3" stays in the numbering, "Bedroom" becomes "Bedroom 2".
+        static const QRegularExpression numbered(QStringLiteral(R"(^Room \d+$)"));
+        for (Id id : added) {
+            const Room *r = p.room(id);
+            if (!r)
+                continue;
+            Room renamed = *r;
+            if (numbered.match(r->name).hasMatch()) {
+                renamed.name = QStringLiteral("Room %1").arg(p.rooms().size());
+            } else {
+                int n = 2;
+                auto taken = [&p](const QString &name) {
+                    return std::any_of(p.rooms().begin(), p.rooms().end(), [&](const Room &x) { return x.name == name; });
+                };
+                while (taken(QStringLiteral("%1 %2").arg(r->name).arg(n)))
+                    ++n;
+                renamed.name = QStringLiteral("%1 %2").arg(r->name).arg(n);
+            }
+            p.replaceRoom(renamed);
+        }
+    });
+    selectIds(added);
+}
+
+void PlanView::duplicateSelection()
+{
+    const Selection sel = gather(m_doc->project(), m_scene->selectedIds());
+    if (sel.empty())
+        return;
+    m_clipboard = sel;
+    m_pasteCount = 0;
+    paste();
+}
+
+void PlanView::mirrorSelection(bool leftRight)
+{
+    const Selection sel = gather(m_doc->project(), m_scene->selectedIds());
+    if (sel.empty()) {
+        emit hintChanged(tr("Select what to mirror first. Select all (Cmd+A) flips the whole plan."));
+        return;
+    }
+    const Vec2 c = bounds(sel).center();
+    const auto ids = m_scene->selectedIds();
+    applyEdit(leftRight ? tr("Mirror left to right") : tr("Mirror top to bottom"), [&](Project &p) {
+        transformInPlace(p, sel, leftRight ? mirrorLeftRight(c.x) : mirrorTopBottom(c.y), true);
+    });
+    selectIds(ids);
+}
+
+void PlanView::rotateSelection(bool clockwise)
+{
+    const Selection sel = gather(m_doc->project(), m_scene->selectedIds());
+    if (sel.empty()) {
+        emit hintChanged(tr("Select what to rotate first. Select all (Cmd+A) turns the whole plan."));
+        return;
+    }
+    const Vec2 c = snapToGrid(bounds(sel).center(), m_doc->project().defaults.gridSpacing);
+    const auto ids = m_scene->selectedIds();
+    applyEdit(clockwise ? tr("Rotate clockwise") : tr("Rotate counterclockwise"),
+              [&](Project &p) { transformInPlace(p, sel, rotateQuarter(c, clockwise)); });
+    selectIds(ids);
+}
+
+void PlanView::nudgeSelection(Vec2 delta)
+{
+    const Selection sel = gather(m_doc->project(), m_scene->selectedIds());
+    if (sel.empty())
+        return;
+    const auto ids = m_scene->selectedIds();
+    applyEdit(tr("Move"), [&](Project &p) { transformInPlace(p, sel, translateBy(delta)); });
+    selectIds(ids);
+}
+
 void PlanView::updateHoverCursor(QPointF viewPos)
 {
     const Hit hit = hitTest(m_doc->project(), toModel(mapToScene(viewPos.toPoint())), kSnapPixels / transform().m11());
@@ -716,6 +831,21 @@ void PlanView::keyPressEvent(QKeyEvent *event)
     case Qt::Key_Delete:
     case Qt::Key_Backspace:
         deleteSelection();
+        return;
+    case Qt::Key_Left:
+    case Qt::Key_Right:
+    case Qt::Key_Up:
+    case Qt::Key_Down:
+        if (m_tool == Tool::Select && !m_scene->selectedIds().empty()) {
+            // Arrow keys move the selection one grid step; Shift moves a foot.
+            const double step = (event->modifiers() & Qt::ShiftModifier) ? units::feet(1)
+                                                                            : m_doc->project().defaults.gridSpacing;
+            const int k = event->key();
+            nudgeSelection({k == Qt::Key_Left ? -step : k == Qt::Key_Right ? step : 0.0,
+                            k == Qt::Key_Down ? -step : k == Qt::Key_Up ? step : 0.0});
+            return;
+        }
+        QGraphicsView::keyPressEvent(event);
         return;
     case Qt::Key_Space:
         if (!event->isAutoRepeat()) {

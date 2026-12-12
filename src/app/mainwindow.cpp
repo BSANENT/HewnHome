@@ -85,6 +85,15 @@ void MainWindow::createActions()
             if (item->flags() & QGraphicsItem::ItemIsSelectable)
                 item->setSelected(true);
     });
+    edit->addSeparator();
+    edit->addAction(tr("&Copy"), QKeySequence::Copy, m_view, &PlanView::copySelection);
+    edit->addAction(tr("&Paste"), QKeySequence::Paste, m_view, &PlanView::paste);
+    edit->addAction(tr("D&uplicate"), QKeySequence(Qt::CTRL | Qt::Key_D), m_view, &PlanView::duplicateSelection);
+    edit->addSeparator();
+    edit->addAction(tr("Mirror left to right"), this, [this] { m_view->mirrorSelection(true); });
+    edit->addAction(tr("Mirror top to bottom"), this, [this] { m_view->mirrorSelection(false); });
+    edit->addAction(tr("Rotate 90° clockwise"), QKeySequence(Qt::CTRL | Qt::Key_R), this, [this] { m_view->rotateSelection(true); });
+    edit->addAction(tr("Rotate 90° counterclockwise"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_R), this, [this] { m_view->rotateSelection(false); });
 
     // ---- Tools (one active at a time)
     auto *tools = new QActionGroup(this);

@@ -1,0 +1,135 @@
+#include "selection.h"
+
+#include <algorithm>
+#include <limits>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace hewn {
+
+namespace {
+bool onBoundary(const Room &r, Vec2 p)
+{
+    return std::any_of(r.boundary.begin(), r.boundary.end(), [p](Vec2 v) { return distance(v, p) < 1.0; });
+}
+} // namespace
+
+Selection gather(const Project &project, const std::vector<Id> &ids)
+{
+    const std::unordered_set<Id> chosen(ids.begin(), ids.end());
+    Selection sel;
+    for (const Room &r : project.rooms())
+        if (chosen.count(r.id))
+            sel.rooms.push_back(r);
+
+    std::unordered_set<Id> wallIds;
+    for (const Wall &w : project.walls()) {
+        bool take = chosen.count(w.id) > 0;
+        for (const Room &r : sel.rooms)
+            take = take || (onBoundary(r, w.start) && onBoundary(r, w.end));
+        if (take) {
+            sel.walls.push_back(w);
+            wallIds.insert(w.id);
+        }
+    }
+    for (const Opening &o : project.openings())
+        if (wallIds.count(o.wallId))
+            sel.openings.push_back(o);
+    return sel;
+}
+
+Bounds bounds(const Selection &sel)
+{
+    const double inf = std::numeric_limits<double>::infinity();
+    Bounds b{{inf, inf}, {-inf, -inf}};
+    auto add = [&b](Vec2 p) {
+        b.min = {std::min(b.min.x, p.x), std::min(b.min.y, p.y)};
+        b.max = {std::max(b.max.x, p.x), std::max(b.max.y, p.y)};
+    };
+    for (const Wall &w : sel.walls) {
+        add(w.start);
+        add(w.end);
+    }
+    for (const Room &r : sel.rooms)
+        for (Vec2 v : r.boundary)
+            add(v);
+    if (sel.empty())
+        return {};
+    return b;
+}
+
+void transformInPlace(Project &project, const Selection &sel, const PointMap &map, bool mirrors)
+{
+    for (Wall w : sel.walls) {
+        w.start = map(w.start);
+        w.end = map(w.end);
+        project.replaceWall(w);
+    }
+    for (Room r : sel.rooms) {
+        for (Vec2 &v : r.boundary)
+            v = map(v);
+        project.replaceRoom(r);
+    }
+    if (mirrors) {
+        // A reflection turns a wall's left side into its right side.
+        for (Opening o : sel.openings) {
+            o.swingFlipped = !o.swingFlipped;
+            project.replaceOpening(o);
+        }
+    }
+}
+
+std::vector<Id> insertCopy(Project &project, const Selection &sel, const PointMap &map)
+{
+    std::vector<Id> added;
+    std::unordered_map<Id, Id> newWallId;
+    for (Wall w : sel.walls) {
+        const Id fresh = project.nextId();
+        newWallId[w.id] = fresh;
+        w.id = fresh;
+        w.start = map(w.start);
+        w.end = map(w.end);
+        project.addWall(w);
+        added.push_back(fresh);
+    }
+    for (Opening o : sel.openings) {
+        o.id = project.nextId();
+        o.wallId = newWallId.at(o.wallId);
+        project.addOpening(o);
+        added.push_back(o.id);
+    }
+    for (Room r : sel.rooms) {
+        r.id = project.nextId();
+        for (Vec2 &v : r.boundary)
+            v = map(v);
+        project.addRoom(r);
+        added.push_back(r.id);
+    }
+    return added;
+}
+
+PointMap translateBy(Vec2 delta)
+{
+    return [delta](Vec2 p) { return p + delta; };
+}
+
+PointMap mirrorLeftRight(double cx)
+{
+    return [cx](Vec2 p) { return Vec2{2 * cx - p.x, p.y}; };
+}
+
+PointMap mirrorTopBottom(double cy)
+{
+    return [cy](Vec2 p) { return Vec2{p.x, 2 * cy - p.y}; };
+}
+
+PointMap rotateQuarter(Vec2 c, bool clockwise)
+{
+    // Model space is y-up, so clockwise is (x, y) -> (y, -x).
+    return [c, clockwise](Vec2 p) {
+        const Vec2 d = p - c;
+        return clockwise ? c + Vec2{d.y, -d.x} : c + Vec2{-d.y, d.x};
+    };
+}
+
+} // namespace hewn

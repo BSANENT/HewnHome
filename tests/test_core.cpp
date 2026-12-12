@@ -1,5 +1,6 @@
 #include "editing.h"
 #include "geometry.h"
+#include "selection.h"
 #include "model.h"
 #include "serialization.h"
 #include "snapping.h"
@@ -252,6 +253,58 @@ private slots:
         QCOMPARE(hitTest(p, {units::feet(5), 20}, 50).id, o.id);
         QCOMPARE(hitTest(p, {units::feet(8), 20}, 50).kind, HitKind::Wall);
         QCOMPARE(hitTest(p, {units::feet(5), units::feet(5)}, 50).kind, HitKind::None);
+    }
+
+    void roomSelectionBringsItsWallsAndOpenings()
+    {
+        Project p;
+        const Polygon box{{0, 0}, {units::feet(10), 0}, {units::feet(10), units::feet(8)}, {0, units::feet(8)}};
+        Id firstWall = 0;
+        for (size_t i = 0; i < 4; ++i) {
+            const Wall w = p.makeWall(box[i], box[(i + 1) % 4]);
+            if (!firstWall)
+                firstWall = w.id;
+            p.addWall(w);
+        }
+        p.addWall(p.makeWall({units::feet(30), 0}, {units::feet(40), 0}));  // unrelated
+        p.addOpening(p.makeOpening(firstWall, OpeningKind::Door, units::feet(5)));
+        const Room room = p.makeRoom(box);
+        p.addRoom(room);
+
+        const Selection sel = gather(p, {room.id});
+        QCOMPARE(sel.walls.size(), size_t(4));
+        QCOMPARE(sel.openings.size(), size_t(1));
+
+        const auto added = insertCopy(p, sel, translateBy({units::feet(15), 0}));
+        QCOMPARE(added.size(), size_t(6));
+        QCOMPARE(p.walls().size(), size_t(9));
+        QCOMPARE(p.rooms().size(), size_t(2));
+        // The copied door hangs on a copied wall, not the original.
+        QVERIFY(p.openings().back().wallId != firstWall);
+        QVERIFY(p.wall(p.openings().back().wallId) != nullptr);
+    }
+
+    void mirrorAndRotateKeepShape()
+    {
+        Project p;
+        const Polygon l{{0, 0}, {units::feet(20), 0}, {units::feet(20), units::feet(10)}, {units::feet(10), units::feet(10)},
+                        {units::feet(10), units::feet(20)}, {0, units::feet(20)}};
+        const Room room = p.makeRoom(l);
+        p.addRoom(room);
+        const double before = p.totalRoomArea();
+        const Selection sel = gather(p, {room.id});
+        const Bounds b = bounds(sel);
+        QCOMPARE(b.width(), units::feet(20));
+
+        transformInPlace(p, sel, mirrorLeftRight(b.center().x), true);
+        QCOMPARE(p.rooms().front().boundary.at(1), (Vec2{0, 0}));
+        QVERIFY(qAbs(p.totalRoomArea() - before) < 1e-6);
+
+        const Polygon start = p.rooms().front().boundary;
+        for (int i = 0; i < 4; ++i)
+            transformInPlace(p, gather(p, {room.id}), rotateQuarter(b.center(), true));
+        for (size_t i = 0; i < start.size(); ++i)
+            QVERIFY(distance(p.rooms().front().boundary[i], start[i]) < 1e-6);
     }
 
     void rejectsForeignFiles()

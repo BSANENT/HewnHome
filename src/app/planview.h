@@ -1,9 +1,11 @@
 #pragma once
 #include "model.h"
 #include "editing.h"
+#include "selection.h"
 #include "snapping.h"
 
 #include <QGraphicsView>
+#include <functional>
 #include <optional>
 
 class Document;
@@ -34,6 +36,14 @@ public:
     void zoomToFit();
     void zoomBy(double factor);
     void deleteSelection();
+
+    // Whole-selection edits (Edit menu).
+    void copySelection();
+    void paste();
+    void duplicateSelection();
+    void mirrorSelection(bool leftRight);
+    void rotateSelection(bool clockwise);
+    void nudgeSelection(hewn::Vec2 delta);
 
 signals:
     void hintChanged(const QString &text);
@@ -80,6 +90,8 @@ private:
     void updateDrag(QMouseEvent *event);
     void endDrag();
     void selectOnly(hewn::Id id);
+    void selectIds(const std::vector<hewn::Id> &ids);
+    void applyEdit(const QString &undoText, const std::function<void(hewn::Project &)> &change);
     void updateHoverCursor(QPointF viewPos);
     QString hintForTool() const;
 
@@ -108,6 +120,9 @@ private:
         bool active = false;
     };
     std::optional<Drag> m_drag;
+
+    hewn::Selection m_clipboard;
+    int m_pasteCount = 0;
 
     // Panning with the middle button or space + drag.
     bool m_panning = false;

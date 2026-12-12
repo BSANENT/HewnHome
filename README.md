@@ -14,6 +14,7 @@ Status: early scaffold (phase 1a). Mac first, Windows later from the same code.
 - **Door (D) and Window (N):** click any wall.
 - **Select (V):** drag a corner to reshape walls and rooms together, drag a wall to push it in or out (joined walls stretch to follow), drag a door or window to slide it along its wall. Drag empty space to select an area; Delete removes. Deleting a wall removes its doors and windows.
 - Automatic wall dimensions in feet and inches, merged wall outlines at corners.
+- **Copy, paste, duplicate (Cmd+C, Cmd+V, Cmd+D), mirror (Edit menu) and rotate 90° (Cmd+R, Shift+Cmd+R):** a selected room brings its walls, doors and windows. Select all and mirror to flip a whole plan. Arrow keys move the selection 6" (Shift: 1').
 - **Details panel:** select one wall, room, door or window to change it in plain terms. Walls have type, length, thickness and height; a square-cornered room stays square when you change a wall's length. Rooms have a name, area and perimeter. Doors and windows have a style (hinged, double, sliding patio, pocket or bifold doors; fixed, sliding, casement or double-hung windows), flip swing and flip hinge buttons, width, height, sill and distance from the corner.
 - Layers panel (Walls, Doors and windows, Rooms, Dimensions) to show or hide.
 - Undo and redo for every change.
