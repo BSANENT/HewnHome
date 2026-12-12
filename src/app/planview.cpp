@@ -75,8 +75,9 @@ QString PlanView::hintForTool() const
                   "select an area; arrows move the selection, Delete removes. Scroll to zoom, hold Space to pan.");
     case Tool::Wall:
     case Tool::InsideWall:
-        return m_anchor ? tr("Click to end this wall, or type a length like 12' 6\" and press Return. Esc or double-click to stop.")
-                        : tr("Click where the wall starts.");
+        return (m_tool == Tool::Wall ? wallTypes().at(size_t(m_wallType)).name + QStringLiteral(": ") : QString()) +
+               (m_anchor ? tr("Click to end this wall, or type a length like 12' 6\" and press Return. Esc or double-click to stop.")
+                        : tr("Click where the wall starts."));
     case Tool::Room:
         return m_anchor ? tr("Click the opposite corner, or type a size like 12 x 14 and press Return.")
                         : tr("Click one corner of the room.");
@@ -113,9 +114,9 @@ QString PlanView::hintForTool() const
         return m_anchor ? tr("Click where that point should go.")
                         : tr("Click a point on the sketch, like a corner, then click where it should go.");
     case Tool::Door:
-        return tr("Click on a wall to place a door.");
+        return tr("%1 door: point at a wall to see where it goes, then click. Pick another style above.").arg(doorStyleName(m_doorStyle));
     case Tool::Window:
-        return tr("Click on a wall to place a window.");
+        return tr("%1 window: point at a wall to see where it goes, then click. Pick another style above.").arg(windowStyleName(m_windowStyle));
     }
     return {};
 }
@@ -131,7 +132,10 @@ bool PlanView::drawsLines() const
     return isWallTool() || m_tool == Tool::CustomRoom || m_tool == Tool::Stairs || (m_tool == Tool::Dimension && !m_dimEnd);
 }
 
-WallKind PlanView::wallKind() const { return m_tool == Tool::InsideWall ? WallKind::Interior : WallKind::Exterior; }
+WallKind PlanView::wallKind() const
+{
+    return m_tool == Tool::InsideWall ? WallKind::Interior : wallTypes().at(size_t(m_wallType)).kind;
+}
 
 const Vec2 *PlanView::angleAnchor() const
 {
@@ -367,14 +371,49 @@ void PlanView::showFixturePreview(const Vec2 &cursor)
     emit cursorInfo(tr("%1, %2 wide").arg(fixtureSpec(f.kind).name, units::formatLength(f.width, m_doc->project().unitSystem)));
 }
 
-void PlanView::placeOpening(const Vec2 &p)
+const std::vector<PlanView::WallType> &PlanView::wallTypes()
+{
+    static const std::vector<WallType> types{
+        {tr("Outside wall"), WallKind::Exterior, 0.0, 0.0},
+        {tr("Outside wall, 2x4"), WallKind::Exterior, units::inches(4.5), 0.0},
+        {tr("Inside wall"), WallKind::Interior, 0.0, 0.0},
+        {tr("Plumbing wall, 2x6"), WallKind::Interior, units::inches(6.5), 0.0},
+        {tr("Half wall, 42\""), WallKind::Interior, 0.0, units::inches(42)},
+    };
+    return types;
+}
+
+void PlanView::setWallType(int index)
+{
+    m_wallType = std::clamp(index, 0, int(wallTypes().size()) - 1);
+    if (m_tool != Tool::Wall)
+        setTool(Tool::Wall);
+    else
+        emit hintChanged(hintForTool());
+}
+
+void PlanView::setDoorStyle(DoorStyle s)
+{
+    m_doorStyle = s;
+    if (m_tool != Tool::Door)
+        setTool(Tool::Door);
+}
+
+void PlanView::setWindowStyle(WindowStyle s)
+{
+    m_windowStyle = s;
+    if (m_tool != Tool::Window)
+        setTool(Tool::Window);
+}
+
+std::optional<Opening> PlanView::openingAt(const Vec2 &p, QString *problem)
 {
     Project &proj = m_doc->project();
     const double tolerance = kSnapPixels / transform().m11() + proj.defaults.exteriorWallThickness;
     const Wall *best = nullptr;
     double bestDist = tolerance;
     for (const Wall &w : proj.walls()) {
-        if (!proj.onActiveLevel(w))
+        if (!proj.onActiveLevel(w) || w.phase == Phase::Demolish)
             continue;
         const double d = distance(p, closestPointOnSegment(p, w.start, w.end));
         if (d <= bestDist) {
@@ -383,15 +422,26 @@ void PlanView::placeOpening(const Vec2 &p)
         }
     }
     if (!best) {
-        emit hintChanged(tr("Doors and windows go in a wall. Click on a wall."));
-        return;
+        if (problem)
+            *problem = tr("Doors and windows go in a wall. Click on a wall.");
+        return std::nullopt;
     }
     const OpeningKind kind = m_tool == Tool::Door ? OpeningKind::Door : OpeningKind::Window;
     Opening o = proj.makeOpening(best->id, kind, 0);
+    if (kind == OpeningKind::Door) {
+        o.doorStyle = m_doorStyle;
+        o.width = typicalWidth(m_doorStyle);
+        if (m_doorStyle == DoorStyle::Garage)
+            o.height = std::max(o.height, units::feet(7));
+    } else {
+        o.windowStyle = m_windowStyle;
+        o.width = typicalWidth(m_windowStyle);
+    }
     const double len = best->length();
     if (o.width > len) {
-        emit hintChanged(tr("This wall is too short for a %1 opening.").arg(units::formatLength(o.width, proj.unitSystem)));
-        return;
+        if (problem)
+            *problem = tr("This wall is too short for a %1 opening.").arg(units::formatLength(o.width, proj.unitSystem));
+        return std::nullopt;
     }
     const Vec2 dir = (best->end - best->start).normalized();
     double offset = dot(p - best->start, dir);
@@ -399,7 +449,7 @@ void PlanView::placeOpening(const Vec2 &p)
     offset = std::round(offset / units::kMmPerInch) * units::kMmPerInch;
     o.offset = std::clamp(offset, o.width / 2, len - o.width / 2);
     if (kind == OpeningKind::Door) {
-        // Smart default: outside doors swing into the house.
+        // Smart default: doors swing into the room (outside doors into the house).
         const Vec2 c = best->start + dir * o.offset;
         const Vec2 n = dir.perpendicular() * (best->thickness / 2 + units::inches(12));
         auto inRoom = [&proj](Vec2 pt) {
@@ -408,7 +458,55 @@ void PlanView::placeOpening(const Vec2 &p)
         };
         o.swingFlipped = !inRoom(c + n) && inRoom(c - n);
     }
-    m_doc->undoStack()->push(new AddOpeningCommand(m_doc, o));
+    return o;
+}
+
+void PlanView::showOpeningPreview(const Vec2 &p)
+{
+    clearPreview();
+    const std::optional<Opening> o = openingAt(p);
+    if (!o) {
+        emit cursorInfo({});
+        return;
+    }
+    const Wall *w = m_doc->project().wall(o->wallId);
+    const Vec2 dir = (w->end - w->start).normalized();
+    const Vec2 n = dir.perpendicular();
+    const Vec2 c = w->start + dir * o->offset;
+    const double t = w->thickness / 2 + 2.0;
+    QPainterPath path;
+    QPolygonF gap;
+    for (Vec2 v : {c - dir * (o->width / 2) + n * t, c + dir * (o->width / 2) + n * t, c + dir * (o->width / 2) - n * t,
+                   c - dir * (o->width / 2) - n * t})
+        gap << toScene(v);
+    gap << gap.first();
+    path.addPolygon(gap);
+    path.addPath(PlanScene::openingSymbol(*w, *o));
+    QPen pen(theme().selection, 2.0);
+    pen.setCosmetic(true);
+    m_preview = m_scene->addPath(path, pen, QColor(theme().selection.red(), theme().selection.green(), theme().selection.blue(), 70));
+    m_preview->setZValue(50);
+    m_preview->setData(kKindRole, QStringLiteral("preview"));
+    const auto system = m_doc->project().unitSystem;
+    // Distances from the opening's edges to the wall ends help place it.
+    const double left = o->offset - o->width / 2, right = w->length() - o->offset - o->width / 2;
+    emit cursorInfo(tr("%1 %2, %3 wide · %4 and %5 to the wall ends")
+                        .arg(o->kind == OpeningKind::Door ? doorStyleName(o->doorStyle) : windowStyleName(o->windowStyle),
+                             o->kind == OpeningKind::Door ? tr("door") : tr("window"),
+                             units::formatLength(o->width, system), units::formatLength(left, system),
+                             units::formatLength(right, system)));
+}
+
+void PlanView::placeOpening(const Vec2 &p)
+{
+    QString problem;
+    const std::optional<Opening> o = openingAt(p, &problem);
+    if (!o) {
+        emit hintChanged(problem);
+        return;
+    }
+    clearPreview();
+    m_doc->undoStack()->push(new AddOpeningCommand(m_doc, *o));
 }
 
 // ----------------------------------------------------------------- input
@@ -416,6 +514,7 @@ void PlanView::placeOpening(const Vec2 &p)
 void PlanView::mousePressEvent(QMouseEvent *event)
 {
     if (event->button() == Qt::MiddleButton || (event->button() == Qt::LeftButton && m_spaceDown)) {
+        m_spacePanned = m_spaceDown;
         m_panning = true;
         m_panLast = event->pos();
         viewport()->setCursor(Qt::ClosedHandCursor);
@@ -514,7 +613,14 @@ void PlanView::commitPoint(const Vec2 &point)
             m_anchor = point;
         } else if (distance(*m_anchor, point) > 1.0) {
         {
-            const Wall wall = proj.makeWall(*m_anchor, point, wallKind());
+            Wall wall = proj.makeWall(*m_anchor, point, wallKind());
+            if (m_tool == Tool::Wall) {
+                const WallType &type = wallTypes().at(size_t(m_wallType));
+                if (type.thickness > 0)
+                    wall.thickness = type.thickness;
+                if (type.height > 0)
+                    wall.height = type.height;
+            }
             // A wall drawn clean across a room splits it into two rooms.
             Project trial = proj;
             if (splitRoomsAlong(trial, wall.start, wall.end, wall.thickness / 2 + 1.0) > 0) {
@@ -1030,6 +1136,8 @@ void PlanView::mouseMoveEvent(QMouseEvent *event)
     }
     if (m_tool == Tool::Fixture)
         showFixturePreview(toModel(mapToScene(event->pos())));
+    if (m_tool == Tool::Door || m_tool == Tool::Window)
+        showOpeningPreview(toModel(mapToScene(event->pos())));
     if (m_tool == Tool::Preset)
         showPresetPreview(snap(event->position(), nullptr).point);
     QGraphicsView::mouseMoveEvent(event);
@@ -1186,6 +1294,7 @@ void PlanView::keyPressEvent(QKeyEvent *event)
     case Qt::Key_Space:
         if (!event->isAutoRepeat()) {
             m_spaceDown = true;
+            m_spacePanned = false;
             viewport()->setCursor(Qt::OpenHandCursor);
         }
         return;
@@ -1198,6 +1307,10 @@ void PlanView::keyReleaseEvent(QKeyEvent *event)
 {
     if (event->key() == Qt::Key_Space && !event->isAutoRepeat()) {
         m_spaceDown = false;
+        if (!m_spacePanned && !m_panning && m_tool != Tool::Select) {
+            setTool(Tool::Select);  // a tap of Space: back to Select
+            return;
+        }
         viewport()->setCursor(m_tool == Tool::Select ? Qt::ArrowCursor : Qt::CrossCursor);
         return;
     }

@@ -292,7 +292,7 @@ void PlanScene::addFloorBelow(const Project &p)
         return;
     auto *item = new QGraphicsPathItem(path);
     item->setPen(pen);
-    item->setBrush(QColor(0, 0, 0, 12));
+    item->setBrush(theme().shade);
     item->setZValue(-1);
     item->setAcceptedMouseButtons(Qt::NoButton);
     track(item);
@@ -302,7 +302,7 @@ void PlanScene::addDecks(const Project &p)
 {
     QPen outline(theme().ink, 1.5);
     outline.setCosmetic(true);
-    QPen boards(theme().gridMajor.darker(112), 0.8);
+    QPen boards(theme().darkPlan ? theme().gridMajor.lighter(135) : theme().gridMajor.darker(112), 0.8);
     boards.setCosmetic(true);
     QPen rail(theme().ink, 1.0);
     rail.setCosmetic(true);
@@ -469,7 +469,7 @@ void PlanScene::addWalls(const Project &p)
     // Remodels: new walls are solid, existing walls a light grey, and walls
     // coming out are dashed outlines with no fill, as on a demolition plan.
     QPainterPath merged[2];  // new, existing
-    QPen dashed(Qt::black, 1.2, Qt::DashLine);
+    QPen dashed(theme().ink, 1.2, Qt::DashLine);
     dashed.setCosmetic(true);
     for (const Wall &w : p.walls()) {
         if (!p.onActiveLevel(w))
@@ -507,7 +507,7 @@ void PlanScene::addWalls(const Project &p)
             continue;
         m_cadLayer = i ? QStringLiteral("A-WALL-EXST") : QStringLiteral("A-WALL");
         auto *outline = new QGraphicsPathItem(merged[i].simplified());
-        QPen pen(Qt::black, i ? 1.0 : 1.5);
+        QPen pen(theme().ink, i ? 1.0 : 1.5);
         pen.setCosmetic(true);
         outline->setPen(pen);
         outline->setBrush(Qt::NoBrush);
@@ -662,7 +662,7 @@ void PlanScene::addStairs(const Project &p)
 {
     if (!p.isLayerVisible(p.stairLayer()))
         return;
-    QPen pen(Qt::black, 1.0);
+    QPen pen(theme().ink, 1.0);
     pen.setCosmetic(true);
     QPen dashed(theme().dimension, 1.0, Qt::DashLine);
     dashed.setCosmetic(true);
@@ -1050,7 +1050,7 @@ void PlanScene::addFoundation(const Project &p)
     thin.setCosmetic(true);
     QPen hidden(theme().ink, 0.9, Qt::DashLine);
     hidden.setCosmetic(true);
-    const QColor concrete(0xd9, 0xd4, 0xcc);
+    const QColor concrete = theme().darkPlan ? QColor(0x5c, 0x56, 0x4f) : QColor(0xd9, 0xd4, 0xcc);
 
     // The walls above, faint, to line things up with.
     QPainterPath above;
@@ -1202,7 +1202,7 @@ void PlanScene::addSite(const Project &p)
     QPen property(theme().ink, 2.2);
     property.setCosmetic(true);
     property.setDashPattern({14, 3, 3, 3, 3, 3});
-    const QColor concrete(0xdd, 0xd8, 0xcf);
+    const QColor concrete = theme().darkPlan ? QColor(0x4e, 0x49, 0x43) : QColor(0xdd, 0xd8, 0xcf);
     const double text = units::inches(20);
     const Vec2 c = s.lotCorner;
     const Vec2 far = c + Vec2{s.lotWidth, s.lotDepth};
@@ -1216,7 +1216,7 @@ void PlanScene::addSite(const Project &p)
     pathItem(modelText({streetName}, ::toScene({c.x + s.lotWidth / 2 - streetName.size() * text * 0.32, c.y - units::feet(16)}), text * 1.3, true),
              Qt::NoPen, theme().ink, 8);
 
-    pathItem(shape(plan.lot), property, QColor(0xee, 0xf0, 0xe4), 0);
+    pathItem(shape(plan.lot), property, theme().siteFill, 0);
     if (!plan.buildable.empty()) {
         pathItem(shape(plan.buildable), dashed, Qt::NoBrush, 1);
         const Vec2 b = plan.buildable.front();
@@ -1235,7 +1235,7 @@ void PlanScene::addSite(const Project &p)
         pathItem(shape(plan.eaves), dashed, Qt::NoBrush, 5);
     for (const Polygon &u : plan.upper)
         pathItem(shape(u), dashed, Qt::NoBrush, 5);
-    pathItem(shape(plan.footprint), ink, QBrush(QColor(0xcf, 0xc9, 0xbf)), 4);
+    pathItem(shape(plan.footprint), ink, QBrush(theme().footprintFill), 4);
     {
         const Vec2 m = centroid(plan.footprint);
         const QString area = units::formatArea(plan.houseArea, p.unitSystem);
@@ -1309,7 +1309,7 @@ void PlanScene::addSite(const Project &p)
         wrap(QObject::tr("Lot size and setbacks are placeholders until set in Floors > Site and lot…"), notes);
     pathItem(modelText(notes, at + QPointF(0, line * 1.8), line), Qt::NoPen, theme().ink, 8);
     if (!problems.isEmpty())
-        pathItem(modelText(problems, at + QPointF(0, line * (2.3 + notes.size())), line), Qt::NoPen, QColor(0xa3, 0x2a, 0x1e), 8);
+        pathItem(modelText(problems, at + QPointF(0, line * (2.3 + notes.size())), line), Qt::NoPen, (theme().darkPlan ? QColor(0xf0, 0x7a, 0x6a) : QColor(0xa3, 0x2a, 0x1e)), 8);
 }
 
 void PlanScene::addFraming(const Project &p)
@@ -1386,9 +1386,9 @@ void PlanScene::addFraming(const Project &p)
     }
     if (faces.isEmpty())
         return;
-    pathItem(faces, faint, QColor(0, 0, 0, 10), 1);
+    pathItem(faces, faint, theme().shade, 1);
     pathItem(studs, Qt::NoPen, theme().ink, 3);
-    pathItem(trimmers, Qt::NoPen, QColor(0x8a, 0x5a, 0x2b), 3);
+    pathItem(trimmers, Qt::NoPen, theme().roofLines, 3);
     pathItem(headers, header, Qt::NoBrush, 4);
     pathItem(labels, Qt::NoPen, theme().ink, 5);
 
@@ -1408,7 +1408,7 @@ void PlanScene::addFraming(const Project &p)
             arrow.lineTo(::toScene(tip));
             arrow.lineTo(::toScene(tip + back * head - across * (head / 2)));
         }
-        QPen arrowPen(QColor(0x8a, 0x5a, 0x2b), 1.4);
+        QPen arrowPen(theme().roofLines, 1.4);
         arrowPen.setCosmetic(true);
         pathItem(arrow, arrowPen, Qt::NoBrush, 6);
     }
@@ -1479,7 +1479,7 @@ void PlanScene::addMep(const Project &p, bool plumbing)
     for (const Fixture &f : p.fixtures())
         if (f.level == level && !isElectrical(f.kind))
             fixtures.addPath(fixtureSymbol(f));
-    pathItem(walls, cosmetic(theme().faintInk, 0.8), QColor(0, 0, 0, 18), 1);
+    pathItem(walls, cosmetic(theme().faintInk, 0.8), theme().shade, 1);
     pathItem(fixtures, cosmetic(theme().faintInk, 0.7), Qt::NoBrush, 1);
     QPainterPath names;
     for (const Room &r : p.rooms())
@@ -1491,7 +1491,12 @@ void PlanScene::addMep(const Project &p, bool plumbing)
     pathItem(names, Qt::NoPen, theme().faintInk, 2);
 
     const MepPlan plan = plumbing ? plumbingPlan(p, level) : hvacPlan(p, level);
-    const QColor drain(0x5a, 0x4a, 0x3a), cold(0x2f, 0x6f, 0xb5), hot(0xc0, 0x39, 0x2b), duct(0x6b, 0x6f, 0x76), accent(0x8a, 0x5a, 0x2b);
+    const bool dark = theme().darkPlan;
+    const QColor drain = dark ? QColor(0xc9, 0xb2, 0x96) : QColor(0x5a, 0x4a, 0x3a);
+    const QColor cold = dark ? QColor(0x6c, 0xa8, 0xe8) : QColor(0x2f, 0x6f, 0xb5);
+    const QColor hot = dark ? QColor(0xe8, 0x6a, 0x5a) : QColor(0xc0, 0x39, 0x2b);
+    const QColor duct = dark ? QColor(0xa4, 0xa9, 0xb0) : QColor(0x6b, 0x6f, 0x76);
+    const QColor accent = theme().roofLines;
     QPainterPath labels;
     auto label = [&](const QString &text, Vec2 at, double size = units::inches(9)) {
         QPainterPath t = modelText({text}, QPointF(0, 0), size);
@@ -1577,7 +1582,7 @@ void PlanScene::addMep(const Project &p, bool plumbing)
         }
     }
     const QColor ink = plumbing ? drain : duct;
-    pathItem(symbols, cosmetic(ink, 1.3), Qt::white, 6);
+    pathItem(symbols, cosmetic(ink, 1.3), theme().paper, 6);
     pathItem(filled, Qt::NoPen, ink, 7);
     pathItem(labels, Qt::NoPen, theme().ink, 8);
 
@@ -1735,10 +1740,14 @@ void PlanScene::addRoof(const Project &p)
     track(ridgeItem);
 
     // Slope note at the eave line's lowest edge, outside the walls, like a roof plan.
-    Vec2 low = roof.eaves.front();
-    for (Vec2 v : roof.eaves)
-        if (v.y < low.y || (v.y == low.y && v.x < low.x))
-            low = v;
+    // A quarter of the way across, so the centred label stays inside the drawing (and clear of the middle dimension).
+    double minX = roof.eaves.front().x, maxX = minX, minY = roof.eaves.front().y;
+    for (Vec2 v : roof.eaves) {
+        minX = std::min(minX, v.x);
+        maxX = std::max(maxX, v.x);
+        minY = std::min(minY, v.y);
+    }
+    const Vec2 low{minX + 0.25 * (maxX - minX), minY};
     auto *label = new LabelItem({QObject::tr("%1 roof, %2 in 12").arg(roofStyleName(p.roof.style)).arg(p.roof.pitch)});
     label->setPos(::toScene(low + Vec2{0, -units::inches(30)}));
     label->setZValue(25);
@@ -1749,7 +1758,7 @@ void PlanScene::addOpenings(const Project &p)
 {
     if (!p.isLayerVisible(p.openingLayer()))
         return;
-    QPen pen(Qt::black, 1.0);
+    QPen pen(theme().ink, 1.0);
     pen.setCosmetic(true);
 
     for (const Opening &o : p.openings()) {
@@ -1766,7 +1775,7 @@ void PlanScene::addOpenings(const Project &p)
 
         // Clear the wall where the opening is.
         Polygon gap{a + n * t, b + n * t, b - n * t, a - n * t};
-        auto *gapItem = new SelectablePolygon(toScene(gap), Qt::white, theme().selectionFill);
+        auto *gapItem = new SelectablePolygon(toScene(gap), theme().paper, theme().selectionFill);
         gapItem->setPen(pen);
         gapItem->setZValue(12);
         gapItem->setToolTip(QObject::tr("%1 %2, %3 wide")
@@ -1777,7 +1786,7 @@ void PlanScene::addOpenings(const Project &p)
 
         const bool removing = o.phase == Phase::Demolish || w->phase == Phase::Demolish;
         if (removing) {
-            QPen dash(Qt::black, 1.0, Qt::DashLine);
+            QPen dash(theme().ink, 1.0, Qt::DashLine);
             dash.setCosmetic(true);
             gapItem->setPen(dash);
             if (w->phase == Phase::Demolish)
@@ -1789,7 +1798,7 @@ void PlanScene::addOpenings(const Project &p)
         const QPainterPath symbol = openingSymbol(*w, o);
         auto *sym = new QGraphicsPathItem(symbol);
         if (removing) {
-            QPen dash(Qt::black, 1.0, Qt::DashLine);
+            QPen dash(theme().ink, 1.0, Qt::DashLine);
             dash.setCosmetic(true);
             sym->setPen(dash);
         } else {

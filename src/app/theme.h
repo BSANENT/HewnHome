@@ -1,7 +1,7 @@
 #pragma once
 // Every color HewnHome draws with, in one place. They come from the Hewn
-// color codes (the Hewnpay app, v1.67), so HewnHome matches the family. The window chrome follows the dark Hewn look; the
-// plan itself stays on light "paper" so it reads like a printed drawing.
+// color codes (the Hewnpay app, v1.67), so HewnHome matches the family. The window chrome follows the dark Hewn look.
+// The plan can be dark (easier on the eyes) or light paper; printing and PDFs always use the light paper colours.
 #include <QColor>
 
 class QApplication;
@@ -15,11 +15,28 @@ struct Theme {
     QColor wallFill, existingWallFill, roomFill, fixtureFill, stairFill, deckFill;
     QColor selection, selectionFill;  // selected items and tool previews
     QColor dimension, roofLines;
+    QColor shade;                 // a faint tint for things drawn under the plan (floor below, framing faces)
+    QColor siteFill, footprintFill;
+    bool darkPlan = false;
     // 3D view
     QColor sky;
 };
 
 const Theme &theme();
+
+// The plan canvas colours. setDarkPlan changes them for the whole app; callers
+// rebuild the plan afterwards. PrintColors switches to light paper while it lives.
+void setDarkPlan(bool dark);
+class PrintColors {
+public:
+    PrintColors();
+    ~PrintColors();
+    PrintColors(const PrintColors &) = delete;
+    PrintColors &operator=(const PrintColors &) = delete;
+
+private:
+    bool m_wasDark;
+};
 
 // Sets the Fusion style, palette and style sheet for the whole app.
 void applyTheme(QApplication &app);

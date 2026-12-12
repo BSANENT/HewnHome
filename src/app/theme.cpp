@@ -24,7 +24,36 @@ Theme makeTheme()
     t.accentHover = QColor("#f1d4ac");
     t.accentText = QColor("#1d1610");
 
-    // The plan is a light "paper" page, like Hewn's printed look.
+    t.sky = QColor(219, 232, 245);
+    return t;
+}
+
+void setPlanColours(Theme &t, bool dark)
+{
+    t.darkPlan = dark;
+    if (dark) {
+        // Warm charcoal paper with light walls, in the Hewn dark family.
+        t.paper = QColor("#211d19");
+        t.gridMinor = QColor("#2a2520");
+        t.gridMajor = QColor("#352e28");
+        t.ink = QColor("#ece4d8");
+        t.faintInk = QColor("#7a7066");
+        t.wallFill = QColor("#d8cdbf");
+        t.existingWallFill = QColor("#7d7368");
+        t.roomFill = QColor("#26221d");
+        t.fixtureFill = QColor("#2e2823");
+        t.stairFill = QColor("#29241f");
+        t.deckFill = QColor("#302922");
+        t.selection = QColor("#f2a54a");  // a stronger gold, so a selected light wall stands out
+        t.selectionFill = QColor(0xf2, 0xa5, 0x4a, 70);
+        t.dimension = QColor("#b9ad9e");
+        t.roofLines = QColor("#d39a62");
+        t.shade = QColor(255, 255, 255, 14);
+        t.siteFill = QColor("#262a22");
+        t.footprintFill = QColor("#5b544c");
+        return;
+    }
+    // The plan as a light "paper" page, like Hewn's printed look.
     t.paper = QColor("#ffffff");
     t.gridMinor = QColor("#f1ede7");
     t.gridMajor = QColor("#e7e2db");
@@ -41,7 +70,18 @@ Theme makeTheme()
     t.selectionFill = QColor(0x8a, 0x5a, 0x2b, 50);
     t.dimension = QColor("#57534e");
     t.roofLines = QColor("#8a5a2b");
-    t.sky = QColor(219, 232, 245);
+    t.shade = QColor(0, 0, 0, 12);
+    t.siteFill = QColor(0xee, 0xf0, 0xe4);
+    t.footprintFill = QColor(0xcf, 0xc9, 0xbf);
+}
+
+Theme &mutableTheme()
+{
+    static Theme t = [] {
+        Theme m = makeTheme();
+        setPlanColours(m, false);
+        return m;
+    }();
     return t;
 }
 
@@ -49,8 +89,24 @@ Theme makeTheme()
 
 const Theme &theme()
 {
-    static const Theme t = makeTheme();
-    return t;
+    return mutableTheme();
+}
+
+void setDarkPlan(bool dark)
+{
+    setPlanColours(mutableTheme(), dark);
+}
+
+PrintColors::PrintColors() : m_wasDark(theme().darkPlan)
+{
+    if (m_wasDark)
+        setDarkPlan(false);
+}
+
+PrintColors::~PrintColors()
+{
+    if (m_wasDark)
+        setDarkPlan(true);
 }
 
 void applyTheme(QApplication &app)

@@ -1,4 +1,6 @@
 #pragma once
+#include <map>
+#include "planview.h"
 #include "model.h"
 
 #include <QMainWindow>
@@ -15,6 +17,7 @@ class QListWidget;
 class QDockWidget;
 class QActionGroup;
 class QComboBox;
+class QToolBar;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -40,6 +43,8 @@ private:
     void editSite();
     void createSketchMenu();
     void createRemodelMenu();
+    void updateOptionsBar(Tool tool);
+    void setDarkPlanColours(bool dark);
     void markSelection(hewn::Phase phase);
     void importSketch();
     void setPlanMode(PlanMode mode);
@@ -63,6 +68,10 @@ private:
     QSplitter *m_split;
     QListWidget *m_layers = nullptr;
     QDockWidget *m_fixtureDock = nullptr;
+    QToolBar *m_toolsBar = nullptr;
+    QToolBar *m_optionsBar = nullptr;
+    QAction *m_snapAction = nullptr;
+    std::map<Tool, QList<QAction *>> m_options;  // each tool's versions, for the options bar
     QDockWidget *m_presetDock = nullptr;
     QListWidget *m_presetList = nullptr;
     QAction *m_metric = nullptr;

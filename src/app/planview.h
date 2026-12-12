@@ -33,6 +33,23 @@ public:
     void setFurnishPresets(bool on) { m_furnish = on; }
     hewn::FixtureKind fixtureKind() const { return m_fixtureKind; }
 
+    // Wall types for the one Wall tool, like a CAD wall-type picker.
+    struct WallType {
+        QString name;
+        hewn::WallKind kind;
+        double thickness;  // 0: the project's default for the kind
+        double height;     // 0: full height
+    };
+    static const std::vector<WallType> &wallTypes();
+    int wallType() const { return m_wallType; }
+    void setWallType(int index);
+
+    // Styles for the Door and Window tools.
+    hewn::DoorStyle doorStyle() const { return m_doorStyle; }
+    hewn::WindowStyle windowStyle() const { return m_windowStyle; }
+    void setDoorStyle(hewn::DoorStyle s);
+    void setWindowStyle(hewn::WindowStyle s);
+
     bool buildWallsForRooms() const { return m_buildWalls; }
     void setBuildWallsForRooms(bool on) { m_buildWalls = on; }
 
@@ -86,6 +103,9 @@ private:
     bool isRectTool() const { return m_tool == Tool::Room || m_tool == Tool::Deck; }
     hewn::WallKind wallKind() const;
     bool drawsLines() const;  // tools that lock to angles and take typed lengths
+    // The opening the Door or Window tool would place at p, and its wall (null when no wall is near).
+    std::optional<hewn::Opening> openingAt(const hewn::Vec2 &p, QString *problem = nullptr);
+    void showOpeningPreview(const hewn::Vec2 &p);
     void placeOpening(const hewn::Vec2 &p);
     hewn::Fixture fixtureAt(const hewn::Vec2 &cursor) const;  // where the fixture tool would put it
     void showFixturePreview(const hewn::Vec2 &cursor);
@@ -116,6 +136,9 @@ private:
     Tool m_tool = Tool::Select;
     hewn::FixtureKind m_fixtureKind = hewn::FixtureKind::BaseCabinet;
     bool m_buildWalls = true;
+    int m_wallType = 0;
+    hewn::DoorStyle m_doorStyle = hewn::DoorStyle::Hinged;
+    hewn::WindowStyle m_windowStyle = hewn::WindowStyle::Sliding;
     int m_preset = 0;
     bool m_presetTurned = false;
     bool m_furnish = true;
@@ -148,5 +171,6 @@ private:
     // Panning with the middle button or space + drag.
     bool m_panning = false;
     bool m_spaceDown = false;
+    bool m_spacePanned = false;  // a tap of Space goes back to Select; a hold pans
     QPoint m_panLast;
 };

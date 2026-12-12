@@ -19,6 +19,7 @@
 #include "foundation.h"
 #include "mep.h"
 #include <tuple>
+#include <optional>
 #include <QTextDocument>
 #include <QAbstractTextDocumentLayout>
 #include <vector>
@@ -210,7 +211,13 @@ bool exportPlanPdf(PlanScene *scene, const hewn::Project &project, const QString
     QPainter painter;
     if (!beginSheetPdf(pdf, painter, title, path, error, project.unitSystem))
         return false;
-    paintPlanSheet(painter, printableOf(pdf), scene, project, title, QStringLiteral("A-1"));
+    {
+        // Paper colours for printing, whatever the screen uses.
+        PrintColors light;
+        scene->rebuild(project);
+        paintPlanSheet(painter, printableOf(pdf), scene, project, title, QStringLiteral("A-1"));
+    }
+    scene->rebuild(project);
     painter.end();
     return true;
 }
@@ -227,6 +234,7 @@ bool exportPlanSet(PlanScene *scene, hewn::Project &project, const QString &titl
     if (!beginSheetPdf(pdf, painter, title, path, error, project.unitSystem))
         return false;
     const QRectF printable = printableOf(pdf);
+    std::optional<PrintColors> light(std::in_place);  // paper colours while the sheets are drawn
     const hewn::Id active = project.activeLevel();
     const PlanMode mode = scene->mode();
     bool first = true;
@@ -304,6 +312,7 @@ bool exportPlanSet(PlanScene *scene, hewn::Project &project, const QString &titl
     scene->setMode(PlanMode::Floor);
     project.setActiveLevel(active);
     scene->setMode(mode);
+    light.reset();
     scene->rebuild(project);
 
 

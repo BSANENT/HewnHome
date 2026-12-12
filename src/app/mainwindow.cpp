@@ -23,6 +23,7 @@
 #include "stepbar.h"
 #include "propertiespanel.h"
 #include "view3d.h"
+#include "theme.h"
 
 #include <QAction>
 #include <QActionGroup>
@@ -61,6 +62,7 @@ using namespace hewn;
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 {
+    setDarkPlan(QSettings().value(QStringLiteral("darkPlan"), true).toBool());
     m_doc = new Document(this);
     m_autosave = new Autosave(m_doc, this);
     m_scene = new PlanScene(this);
@@ -165,77 +167,188 @@ void MainWindow::createActions()
     edit->addAction(tr("Rotate 90° clockwise"), QKeySequence(Qt::CTRL | Qt::Key_R), this, [this] { m_view->rotateSelection(true); });
     edit->addAction(tr("Rotate 90° counterclockwise"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_R), this, [this] { m_view->rotateSelection(false); });
 
-    // ---- Tools (one active at a time)
+    // ---- Tools: one button per kind of thing, with its versions on the bar below.
     auto *tools = new QActionGroup(this);
-    QToolBar *bar = addToolBar(tr("Tools"));
+    QToolBar *bar = m_toolsBar = addToolBar(tr("Tools"));
     bar->setMovable(false);
     bar->setToolButtonStyle(Qt::ToolButtonTextOnly);
     QMenu *toolMenu = menuBar()->addMenu(tr("&Draw"));
+    toolMenu->setToolTipsVisible(true);
 
-    struct ToolDef {
-        Tool tool;
-        QString label;
-        QString tip;
-        Qt::Key key;
-    };
-    const ToolDef defs[] = {
-        {Tool::Select, tr("Select"), tr("Pick and delete things (V)"), Qt::Key_V},
-        {Tool::Room, tr("Room"), tr("Draw a rectangular room by two corners; walls are built for you (R)"), Qt::Key_R},
-        {Tool::CustomRoom, tr("Custom room"), tr("Draw a room of any shape, corner by corner (P)"), Qt::Key_P},
-        {Tool::Wall, tr("Outside wall"), tr("Draw outside walls one click at a time (W)"), Qt::Key_W},
-        {Tool::InsideWall, tr("Inside wall"), tr("Draw thinner 2x4 inside walls between rooms (I)"), Qt::Key_I},
-        {Tool::Stairs, tr("Stairs"), tr("Click the bottom step, then the way up; risers fit the floor height (S)"), Qt::Key_S},
-        {Tool::Door, tr("Door"), tr("Click a wall to add a door (D)"), Qt::Key_D},
-        {Tool::Window, tr("Window"), tr("Click a wall to add a window (N)"), Qt::Key_N},
-        {Tool::Deck, tr("Deck"), tr("Draw a deck or porch by two corners; railings go on the open sides (K)"), Qt::Key_K},
-        {Tool::Dimension, tr("Dimension"), tr("Measure between any two points and show it on the plan (M)"), Qt::Key_M},
-        {Tool::Note, tr("Note"), tr("Write a note on the plan, like \"New 200 A panel\" (T)"), Qt::Key_T},
-    };
-    for (const ToolDef &d : defs) {
-        QAction *a = tools->addAction(d.label);
+    // A main tool: checked while any of `owns` is the active tool.
+    auto mainTool = [&](const QString &label, const QString &tip, std::function<void()> pick, std::vector<Tool> owns) {
+        QAction *a = tools->addAction(label);
         a->setCheckable(true);
-        a->setToolTip(d.tip);
-        a->setShortcut(QKeySequence(d.key));
-        a->setChecked(d.tool == Tool::Wall);
-        const Tool t = d.tool;
-        connect(a, &QAction::triggered, this, [this, t] { m_view->setTool(t); });
-        connect(m_view, &PlanView::toolChanged, a, [a, t](Tool now) { a->setChecked(now == t); });
+        a->setToolTip(tip);
+        connect(a, &QAction::triggered, this, pick);
+        connect(m_view, &PlanView::toolChanged, a, [a, owns](Tool now) {
+            a->setChecked(std::find(owns.begin(), owns.end(), now) != owns.end());
+        });
         bar->addAction(a);
-        toolMenu->addAction(a);
-    }
-    QAction *fixtures = tools->addAction(tr("Cabinets"));
-    fixtures->setCheckable(true);
-    fixtures->setShortcut(QKeySequence(Qt::Key_F));
-    fixtures->setToolTip(tr("Kitchen cabinets, appliances, bathroom and laundry fixtures, outlets, switches and lights (F)"));
-    connect(fixtures, &QAction::triggered, this, [this] {
-        m_fixtureDock->show();
-        m_view->setFixtureKind(m_view->fixtureKind());
-    });
-    connect(m_view, &PlanView::toolChanged, fixtures, [fixtures](Tool now) { fixtures->setChecked(now == Tool::Fixture); });
-    bar->addAction(fixtures);
-    toolMenu->addAction(fixtures);
-    QAction *presets = tools->addAction(tr("Presets"));
-    presets->setCheckable(true);
-    presets->setShortcut(QKeySequence(Qt::Key_G));
-    presets->setToolTip(tr("Ready-made rooms with their fixtures and furniture: bedrooms, baths, kitchen, living, laundry (G)"));
-    connect(presets, &QAction::triggered, this, [this] {
-        m_presetDock->show();
-        const int row = m_presetList->currentRow();
-        if (row < 0 || !(m_presetList->item(row)->flags() & Qt::ItemIsEnabled))
-            m_presetList->setCurrentRow(1);
-        m_view->setRoomPreset(m_presetList->currentItem()->data(Qt::UserRole).toInt());
-    });
-    connect(m_view, &PlanView::toolChanged, presets, [presets](Tool now) { presets->setChecked(now == Tool::Preset); });
-    bar->addAction(presets);
-    toolMenu->addAction(presets);
+        return a;
+    };
+    // A version of a tool, for the options bar and the Draw menu.
+    auto option = [this](QActionGroup *group, const QString &label, const QString &tip, QKeySequence key,
+                         std::function<void()> pick) {
+        QAction *a = group->addAction(label);
+        a->setCheckable(true);
+        a->setToolTip(tip);
+        if (!key.isEmpty()) {
+            a->setShortcut(key);
+            a->setShortcutContext(Qt::WindowShortcut);
+            addAction(a);  // keeps the shortcut working when the action is not on a bar
+        }
+        connect(a, &QAction::triggered, this, pick);
+        return a;
+    };
 
-    bar->addSeparator();
-    QAction *buildWalls = bar->addAction(tr("Auto walls"));
+    // Select
+    QAction *selectTool = mainTool(tr("Select"), tr("Pick, move and change things (V, or tap Space)"),
+                                   [this] { m_view->setTool(Tool::Select); }, {Tool::Select});
+    selectTool->setShortcut(QKeySequence(Qt::Key_V));
+    toolMenu->addAction(selectTool);
+    toolMenu->addSeparator();
+
+    // Walls: one tool, several wall types.
+    auto *wallTypes = new QActionGroup(this);
+    QMenu *wallMenu = toolMenu->addMenu(tr("Wall"));
+    for (int i = 0; i < int(PlanView::wallTypes().size()); ++i) {
+        const auto &type = PlanView::wallTypes()[size_t(i)];
+        const QKeySequence key = i == 0 ? QKeySequence(Qt::Key_W) : i == 2 ? QKeySequence(Qt::Key_I) : QKeySequence();
+        QAction *a = option(wallTypes, type.name,
+                            type.kind == WallKind::Exterior ? tr("Outside wall with sheathing and siding") : tr("Inside wall, drywall both sides"),
+                            key, [this, i] { m_view->setWallType(i); });
+        a->setChecked(i == 0);
+        wallMenu->addAction(a);
+    }
+    m_options[Tool::Wall] = wallTypes->actions();
+    mainTool(tr("Wall"), tr("Draw walls; pick the wall type on the bar below (W outside, I inside)"),
+             [this] { m_view->setWallType(m_view->wallType()); }, {Tool::Wall, Tool::InsideWall});
+
+    // Rooms: rectangle, any shape, or a ready-made room.
+    auto *roomKinds = new QActionGroup(this);
+    QMenu *roomMenu = toolMenu->addMenu(tr("Room"));
+    QAction *rectRoom = option(roomKinds, tr("Rectangle"), tr("Click two corners, or type a size like 12 x 14 (R)"),
+                               QKeySequence(Qt::Key_R), [this] { m_view->setTool(Tool::Room); });
+    QAction *anyRoom = option(roomKinds, tr("Any shape"), tr("Click each corner of a room of any shape (P)"),
+                              QKeySequence(Qt::Key_P), [this] { m_view->setTool(Tool::CustomRoom); });
+    QAction *presets = option(roomKinds, tr("Ready-made room"),
+                              tr("Bedrooms, baths, kitchen, living and more, with fixtures and furniture (G)"), QKeySequence(Qt::Key_G), [this] {
+                                  m_presetDock->show();
+                                  const int row = m_presetList->currentRow();
+                                  if (row < 0 || !(m_presetList->item(row)->flags() & Qt::ItemIsEnabled))
+                                      m_presetList->setCurrentRow(1);
+                                  m_view->setRoomPreset(m_presetList->currentItem()->data(Qt::UserRole).toInt());
+                              });
+    rectRoom->setChecked(true);
+    QAction *buildWalls = new QAction(tr("Build walls around rooms"), this);
     buildWalls->setCheckable(true);
     buildWalls->setChecked(m_view->buildWallsForRooms());
     buildWalls->setToolTip(tr("When on, drawing a room also builds the walls around it"));
     connect(buildWalls, &QAction::toggled, m_view, &PlanView::setBuildWallsForRooms);
+    for (QAction *a : {rectRoom, anyRoom, presets})
+        roomMenu->addAction(a);
+    roomMenu->addSeparator();
+    roomMenu->addAction(buildWalls);
+    m_options[Tool::Room] = {rectRoom, anyRoom, presets, nullptr, buildWalls};
+    m_options[Tool::CustomRoom] = m_options[Tool::Room];
+    m_options[Tool::Preset] = m_options[Tool::Room];
+    connect(m_view, &PlanView::toolChanged, this, [rectRoom, anyRoom, presets](Tool now) {
+        if (now == Tool::Room) rectRoom->setChecked(true);
+        if (now == Tool::CustomRoom) anyRoom->setChecked(true);
+        if (now == Tool::Preset) presets->setChecked(true);
+    });
+    mainTool(tr("Room"), tr("Draw rooms; walls go up around them (R). Other shapes and ready-made rooms are on the bar below."),
+             [this, roomKinds] {
+                 if (QAction *a = roomKinds->checkedAction()) a->trigger();
+                 else m_view->setTool(Tool::Room);
+             },
+             {Tool::Room, Tool::CustomRoom, Tool::Preset});
 
+    // Doors and windows: each tool with its styles.
+    auto *doorStyles = new QActionGroup(this);
+    QMenu *doorMenu = toolMenu->addMenu(tr("Door"));
+    for (int i = 0; i <= int(kLastDoorStyle); ++i) {
+        const DoorStyle st = DoorStyle(i);
+        QAction *a = option(doorStyles, doorStyleName(st),
+                            tr("%1 door, %2 wide").arg(doorStyleName(st), units::formatLength(typicalWidth(st), units::System::Imperial)),
+                            i == 0 ? QKeySequence(Qt::Key_D) : QKeySequence(), [this, st] { m_view->setDoorStyle(st); });
+        a->setChecked(i == 0);
+        doorMenu->addAction(a);
+    }
+    m_options[Tool::Door] = doorStyles->actions();
+    mainTool(tr("Door"), tr("Put doors in walls; pick the style on the bar below (D)"),
+             [this] { m_view->setDoorStyle(m_view->doorStyle()); }, {Tool::Door});
+
+    auto *windowStyles = new QActionGroup(this);
+    QMenu *windowMenu = toolMenu->addMenu(tr("Window"));
+    for (int i = 0; i <= int(WindowStyle::DoubleHung); ++i) {
+        const WindowStyle st = WindowStyle(i);
+        QAction *a = option(windowStyles, windowStyleName(st),
+                            tr("%1 window, %2 wide").arg(windowStyleName(st), units::formatLength(typicalWidth(st), units::System::Imperial)),
+                            i == 0 ? QKeySequence(Qt::Key_N) : QKeySequence(), [this, st] { m_view->setWindowStyle(st); });
+        a->setChecked(st == m_view->windowStyle());
+        windowMenu->addAction(a);
+    }
+    m_options[Tool::Window] = windowStyles->actions();
+    // N picks the window tool with the current style, not the first style.
+    windowStyles->actions().front()->setShortcut({});
+    QAction *windowTool = mainTool(tr("Window"), tr("Put windows in walls; pick the style on the bar below (N)"),
+                                   [this] { m_view->setWindowStyle(m_view->windowStyle()); }, {Tool::Window});
+    windowTool->setShortcut(QKeySequence(Qt::Key_N));
+    doorStyles->actions().front()->setShortcut({});
+    QAction *doorTool = tools->actions().at(tools->actions().size() - 2);
+    doorTool->setShortcut(QKeySequence(Qt::Key_D));
+    for (QAction *a : wallTypes->actions())
+        a->setShortcut({});
+    QAction *wallTool = tools->actions().at(1);
+    wallTool->setShortcut(QKeySequence(Qt::Key_W));
+    QAction *insideKey = new QAction(this);
+    insideKey->setShortcut(QKeySequence(Qt::Key_I));
+    connect(insideKey, &QAction::triggered, this, [this] { m_view->setWallType(2); });
+    addAction(insideKey);
+    connect(m_view, &PlanView::toolChanged, this, [this, wallTypes, doorStyles, windowStyles](Tool) {
+        wallTypes->actions().at(m_view->wallType())->setChecked(true);
+        doorStyles->actions().at(int(m_view->doorStyle()))->setChecked(true);
+        windowStyles->actions().at(int(m_view->windowStyle()))->setChecked(true);
+    });
+
+    QAction *stairs = mainTool(tr("Stairs"), tr("Click the bottom step, then the way up; risers fit the floor height (S)"),
+                               [this] { m_view->setTool(Tool::Stairs); }, {Tool::Stairs});
+    stairs->setShortcut(QKeySequence(Qt::Key_S));
+    QAction *fixtures = mainTool(tr("Cabinets"), tr("Kitchen cabinets, appliances, bath and laundry fixtures, outlets, switches and lights (F)"),
+                                 [this] {
+                                     m_fixtureDock->show();
+                                     m_view->setFixtureKind(m_view->fixtureKind());
+                                 },
+                                 {Tool::Fixture});
+    fixtures->setShortcut(QKeySequence(Qt::Key_F));
+    QAction *deck = mainTool(tr("Deck"), tr("Draw a deck or porch by two corners; railings go on the open sides (K)"),
+                             [this] { m_view->setTool(Tool::Deck); }, {Tool::Deck});
+    deck->setShortcut(QKeySequence(Qt::Key_K));
+
+    // Notes and dimensions share one Annotate tool.
+    auto *annotateKinds = new QActionGroup(this);
+    QAction *dimension = option(annotateKinds, tr("Dimension"), tr("Measure between any two points and show it on the plan (M)"),
+                                QKeySequence(Qt::Key_M), [this] { m_view->setTool(Tool::Dimension); });
+    QAction *note = option(annotateKinds, tr("Note"), tr("Write a note on the plan, like \"New 200 A panel\" (T)"),
+                           QKeySequence(Qt::Key_T), [this] { m_view->setTool(Tool::Note); });
+    dimension->setChecked(true);
+    m_options[Tool::Dimension] = {dimension, note};
+    m_options[Tool::Note] = m_options[Tool::Dimension];
+    connect(m_view, &PlanView::toolChanged, this, [dimension, note](Tool now) {
+        if (now == Tool::Dimension) dimension->setChecked(true);
+        if (now == Tool::Note) note->setChecked(true);
+    });
+    mainTool(tr("Annotate"), tr("Dimensions (M) and notes (T)"),
+             [this, annotateKinds] { annotateKinds->checkedAction()->trigger(); }, {Tool::Dimension, Tool::Note});
+    toolMenu->addAction(stairs);
+    toolMenu->addAction(fixtures);
+    toolMenu->addAction(deck);
+    toolMenu->addAction(dimension);
+    toolMenu->addAction(note);
+
+    bar->addSeparator();
     QAction *show3d = bar->addAction(tr("3D"));
     show3d->setCheckable(true);
     show3d->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_3));
@@ -261,11 +374,21 @@ void MainWindow::createActions()
     materials->setIconText(tr("Costs"));
     bar->addAction(materials);
 
-    QAction *snapAction = bar->addAction(tr("Snap"));
-    snapAction->setCheckable(true);
-    snapAction->setChecked(true);
-    snapAction->setToolTip(tr("Snap to the grid, wall ends and 15° angles"));
-    connect(snapAction, &QAction::toggled, m_view, &PlanView::setSnappingEnabled);
+    // The options bar: the active tool's versions, and Snap.
+    addToolBarBreak();
+    m_optionsBar = addToolBar(tr("Tool options"));
+    m_optionsBar->setMovable(false);
+    m_optionsBar->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    m_optionsBar->setObjectName(QStringLiteral("optionsBar"));
+    m_snapAction = new QAction(tr("Snap"), this);
+    m_snapAction->setCheckable(true);
+    m_snapAction->setChecked(true);
+    m_snapAction->setToolTip(tr("Snap to the grid, wall ends and 15° angles"));
+    connect(m_snapAction, &QAction::toggled, m_view, &PlanView::setSnappingEnabled);
+    toolMenu->addSeparator();
+    toolMenu->addAction(m_snapAction);
+    toolMenu->addAction(buildWalls);
+    connect(m_view, &PlanView::toolChanged, this, &MainWindow::updateOptionsBar);
 
     // ---- View
     QMenu *view = menuBar()->addMenu(tr("&View"));
@@ -278,6 +401,12 @@ void MainWindow::createActions()
     m_metric->setCheckable(true);
     m_metric->setToolTip(tr("Show and type lengths in metres and millimetres, with metric drawing scales"));
     connect(m_metric, &QAction::triggered, this, [this](bool on) { setMetric(on, true); });
+    QAction *dark = view->addAction(tr("&Dark plan"));
+    dark->setCheckable(true);
+    dark->setChecked(theme().darkPlan);
+    dark->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_D));
+    dark->setToolTip(tr("Draw on a dark background, easier on the eyes. Printing and PDFs stay on white paper."));
+    connect(dark, &QAction::toggled, this, &MainWindow::setDarkPlanColours);
     QAction *elevations = view->addAction(tr("&Elevations…"), this, [this] {
         ElevationsDialog dialog(m_doc->project(), displayName(), this);
         dialog.exec();
@@ -720,10 +849,67 @@ void MainWindow::editRoof()
         statusBar()->showMessage(tr("This house has angled walls, so the roof follows its outer outline."), 8000);
 }
 
+void MainWindow::setDarkPlanColours(bool dark)
+{
+    QSettings().setValue(QStringLiteral("darkPlan"), dark);
+    setDarkPlan(dark);
+    m_scene->rebuild(m_doc->project());
+    m_view->viewport()->update();
+}
+
+void MainWindow::updateOptionsBar(Tool tool)
+{
+    QToolBar *bar = m_optionsBar;
+    bar->clear();
+    static const std::map<Tool, const char *> names = {
+        {Tool::Select, QT_TR_NOOP("Select")},    {Tool::Wall, QT_TR_NOOP("Wall type")},
+        {Tool::InsideWall, QT_TR_NOOP("Wall type")}, {Tool::Room, QT_TR_NOOP("Room")},
+        {Tool::CustomRoom, QT_TR_NOOP("Room")},  {Tool::Preset, QT_TR_NOOP("Room")},
+        {Tool::Door, QT_TR_NOOP("Door style")},  {Tool::Window, QT_TR_NOOP("Window style")},
+        {Tool::Stairs, QT_TR_NOOP("Stairs")},    {Tool::Fixture, QT_TR_NOOP("Cabinets and fixtures")},
+        {Tool::Deck, QT_TR_NOOP("Deck")},        {Tool::Dimension, QT_TR_NOOP("Annotate")},
+        {Tool::Note, QT_TR_NOOP("Annotate")},
+    };
+    auto label = [bar](const QString &text, bool strong) {
+        auto *l = new QLabel(text, bar);
+        l->setContentsMargins(8, 0, 10, 0);
+        if (!strong)
+            l->setStyleSheet(QStringLiteral("color: %1;").arg(theme().mutedText.name()));
+        else
+            l->setStyleSheet(QStringLiteral("font-weight: 600;"));
+        bar->addWidget(l);
+    };
+    if (auto it = names.find(tool); it != names.end())
+        label(tr(it->second), true);
+    const Tool key = tool == Tool::InsideWall ? Tool::Wall : tool;
+    if (auto it = m_options.find(key); it != m_options.end()) {
+        for (QAction *a : it->second) {
+            if (a)
+                bar->addAction(a);
+            else
+                bar->addSeparator();
+        }
+    } else {
+        switch (tool) {
+        case Tool::Select: label(tr("Click or drag to pick things. Tap Space from any tool to come back here."), false); break;
+        case Tool::Stairs: label(tr("Straight or L-shaped, width and direction are in Details once it's placed."), false); break;
+        case Tool::Fixture: label(tr("Pick an item in the Cabinets and fixtures panel, then click to place it."), false); break;
+        case Tool::Deck: label(tr("Height and railing are in Details once it's placed."), false); break;
+        default: break;
+        }
+    }
+    auto *spacer = new QWidget(bar);
+    spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    bar->addWidget(spacer);
+    bar->addAction(m_snapAction);
+}
+
 void MainWindow::createFloorControls()
 {
-    QToolBar *bar = addToolBar(tr("Floors"));
-    bar->setMovable(false);
+    QToolBar *bar = m_toolsBar;
+    auto *spacer = new QWidget(bar);
+    spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    bar->addWidget(spacer);
     bar->addWidget(new QLabel(tr(" Floor: "), bar));
     m_floors = new QComboBox(bar);
     m_floors->setMinimumContentsLength(12);
