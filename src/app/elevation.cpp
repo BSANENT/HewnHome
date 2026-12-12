@@ -81,6 +81,7 @@ QColor fillFor(Surface s, double light, const ExteriorFinish &ext)
     case Surface::Furniture: base = QColor(200, 185, 165); break;
     case Surface::Fabric: base = QColor(205, 208, 210); break;
     case Surface::Concrete: base = QColor(214, 212, 207); break;
+    case Surface::Sheathing: base = QColor(222, 206, 176); break;
     case Surface::Cabinet:
     case Surface::Counter:
     case Surface::Appliance:

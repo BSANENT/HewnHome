@@ -18,7 +18,7 @@ struct Vec3 {
 Vec3 cross(Vec3 a, Vec3 b);
 Vec3 normalize(Vec3 v);
 
-enum class Surface { Wall, Floor, Glass, Stair, Roof, Fascia, Cabinet, Counter, Appliance, Porcelain, Deck, Railing, Siding, Trim, Furniture, Fabric, Concrete, Lumber };
+enum class Surface { Wall, Floor, Glass, Stair, Roof, Fascia, Cabinet, Counter, Appliance, Porcelain, Deck, Railing, Siding, Trim, Furniture, Fabric, Concrete, Lumber, Sheathing };
 
 struct Triangle {
     std::array<Vec3, 3> p;
@@ -34,8 +34,17 @@ struct Mesh {
     bool empty() const { return triangles.empty(); }
 };
 
+// What the 3D view shows: the finished house, or its framing (studs, plates,
+// headers, joists, rafters or trusses), with parts that can be left off.
+struct MeshOptions {
+    bool framing = false;
+    bool roof = true;
+    bool siding = true;     // off: the sheathing shows
+    bool furniture = true;  // cabinets, fixtures and furniture
+};
+
 // `upToLevel`: when set, storeys above it are left out (to look inside a lower floor).
-Mesh buildMesh(const Project &project, Id upToLevel = 0);
+Mesh buildMesh(const Project &project, Id upToLevel = 0, const MeshOptions &options = {});
 
 // A box centred on the plan line a-b, `halfWidth` either side, from z0 to z1.
 void addBeam(Mesh &m, Vec2 a, Vec2 b, double halfWidth, double z0, double z1, Surface s);

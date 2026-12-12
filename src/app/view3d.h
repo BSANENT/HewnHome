@@ -48,6 +48,9 @@ public:
     void setSunHour(double hour);
     // Hide the ground to see the foundation below grade.
     void setShowGround(bool on);
+    // Finished or framing view, and which parts to leave off.
+    void setMeshOptions(const hewn::MeshOptions &options);
+    const hewn::MeshOptions &meshOptions() const { return m_options; }
     bool showGround() const { return m_showGround; }
     double sunHour() const { return m_sunHour; }
 
@@ -100,6 +103,7 @@ private:
     GLuint m_shadowFbo = 0, m_shadowTex = 0;
     bool m_shadows = true;
     bool m_showGround = true;
+    hewn::MeshOptions m_options;
 
     // Orbit camera around m_target, in metres.
     QVector3D m_target;

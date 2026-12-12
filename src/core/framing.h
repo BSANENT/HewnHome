@@ -16,7 +16,23 @@ struct HeaderSpec {
     Id opening = 0;
     double from = 0.0, to = 0.0;  // along the wall from its start, including the bearing on the jacks
     QString size;                 // "(2) 2x10", "1 3/4\" x 11 7/8\" LVL, 2 ply" or "2x4 flat"
+    double depth = 0.0;           // height of the header
 };
+
+// Headers to choose from for a door or window: built-up lumber, engineered
+// lumber (LVL, PSL, glulam) or steel. `name` is what the plan and Details show.
+struct HeaderOption {
+    const char *name;
+    const char *stock;    // dimensional lumber ("2x10"), or empty for an engineered or steel beam
+    int plies;            // pieces side by side
+    double depthIn;       // depth in inches
+    double widthIn;       // thickness through the wall, in inches
+    const char *material; // the materials list item for engineered and steel, priced by the foot
+};
+const std::vector<HeaderOption> &headerOptions();
+const HeaderOption *headerOption(const QString &name);
+// The header an opening gets: its own choice, or the span table's for its rough opening.
+QString headerFor(const Project &project, const Opening &opening);
 
 struct WallFraming {
     Id wall = 0;

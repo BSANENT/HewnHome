@@ -24,6 +24,45 @@ QString headerSize(double roughWidth, bool exterior)
     return QStringLiteral("1 3/4\" x 11 7/8\" LVL, 2 ply");
 }
 
+const std::vector<HeaderOption> &headerOptions()
+{
+    static const std::vector<HeaderOption> options = {
+        {"2x4 flat", "2x4", 1, 1.5, 3.5, ""},
+        {"(2) 2x6", "2x6", 2, 5.5, 3.0, ""},
+        {"(2) 2x8", "2x8", 2, 7.25, 3.0, ""},
+        {"(2) 2x10", "2x10", 2, 9.25, 3.0, ""},
+        {"(2) 2x12", "2x12", 2, 11.25, 3.0, ""},
+        {"(3) 2x10", "2x10", 3, 9.25, 4.5, ""},
+        {"(3) 2x12", "2x12", 3, 11.25, 4.5, ""},
+        {"1 3/4\" x 9 1/4\" LVL, 2 ply", "", 2, 9.25, 3.5, "LVL, 1 3/4\" x 9 1/4\""},
+        {"1 3/4\" x 11 7/8\" LVL, 2 ply", "", 2, 11.875, 3.5, "LVL, 1 3/4\" x 11 7/8\""},
+        {"1 3/4\" x 14\" LVL, 2 ply", "", 2, 14.0, 3.5, "LVL, 1 3/4\" x 14\""},
+        {"1 3/4\" x 11 7/8\" LVL, 3 ply", "", 3, 11.875, 5.25, "LVL, 1 3/4\" x 11 7/8\""},
+        {"3 1/2\" x 11 7/8\" PSL", "", 1, 11.875, 3.5, "PSL beam, 3 1/2\" x 11 7/8\""},
+        {"5 1/8\" x 12\" glulam", "", 1, 12.0, 5.125, "Glulam beam, 5 1/8\" x 12\""},
+        {"5 1/2\" x 13 1/2\" glulam", "", 1, 13.5, 5.5, "Glulam beam, 5 1/2\" x 13 1/2\""},
+        {"W8x18 steel beam", "", 1, 8.14, 5.25, "Steel beam, W8x18"},
+        {"W10x22 steel beam", "", 1, 10.17, 5.75, "Steel beam, W10x22"},
+    };
+    return options;
+}
+
+const HeaderOption *headerOption(const QString &name)
+{
+    for (const HeaderOption &o : headerOptions())
+        if (name == QLatin1String(o.name))
+            return &o;
+    return nullptr;
+}
+
+QString headerFor(const Project &p, const Opening &o)
+{
+    if (!o.header.isEmpty() && headerOption(o.header))
+        return o.header;
+    const Wall *w = p.wall(o.wallId);
+    return headerSize(o.width + units::inches(1), !w || w->kind == WallKind::Exterior);
+}
+
 WallFraming wallFraming(const Project &p, const Wall &w)
 {
     WallFraming f;
@@ -70,7 +109,11 @@ WallFraming wallFraming(const Project &p, const Wall &w)
         f.jacks.push_back(to + t / 2);
         f.kings.push_back(from - 1.5 * t);
         f.kings.push_back(to + 1.5 * t);
-        f.headers.push_back({h.id, from - t, to + t, headerSize(to - from, ext)});
+        QString size = headerSize(to - from, ext);
+        if (const Opening *o = p.opening(h.id); o && !o->header.isEmpty() && headerOption(o->header))
+            size = o->header;
+        const HeaderOption *opt = headerOption(size);
+        f.headers.push_back({h.id, from - t, to + t, size, opt ? units::inches(opt->depthIn) : units::inches(9.25)});
     }
     for (double &c : f.jacks)
         c = std::clamp(c, t / 2, len - t / 2);

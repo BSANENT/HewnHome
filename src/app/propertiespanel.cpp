@@ -1,4 +1,5 @@
 #include "propertiespanel.h"
+#include "framing.h"
 #include "finishes.h"
 #include "foundation.h"
 
@@ -669,4 +670,26 @@ void PropertiesPanel::showOpening(const Opening &opening)
                     p.replaceOpening(o);
                 },
                 0.0);
+
+    // Header: from the span table, or the user's choice of lumber, engineered lumber or steel.
+    auto *header = new QComboBox(m_form);
+    Opening autoCopy = opening;
+    autoCopy.header.clear();
+    header->addItem(tr("Automatic: %1").arg(headerFor(m_doc->project(), autoCopy)), QString());
+    for (const HeaderOption &o : headerOptions())
+        header->addItem(QString::fromLatin1(o.name), QString::fromLatin1(o.name));
+    header->setCurrentIndex(std::max(0, header->findData(opening.header)));
+    header->setToolTip(tr("The beam over the opening. Automatic sizes it from a simple span table for one storey and a roof; "
+                          "pick a bigger one, an LVL, glulam or steel beam when your engineer calls for it."));
+    m_layout->addRow(tr("Header"), header);
+    connect(header, &QComboBox::activated, this, [this, id, header](int index) {
+        const QString choice = header->itemData(index).toString();
+        if (choice == m_doc->project().opening(id)->header)
+            return;
+        edit(tr("Change header"), [&](Project &p) {
+            Opening o = *p.opening(id);
+            o.header = choice;
+            p.replaceOpening(o);
+        });
+    });
 }

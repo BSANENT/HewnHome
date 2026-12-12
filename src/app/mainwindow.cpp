@@ -472,6 +472,39 @@ void MainWindow::createActions()
     // ---- 3D: walkthrough, sun and pictures
     view->addSeparator();
     view->addAction(show3d);
+    // 3D view modes: the finished house or its framing, and parts to leave off.
+    QMenu *view3dMenu = view->addMenu(tr("3D shows"));
+    auto *modes = new QActionGroup(this);
+    QAction *finished = view3dMenu->addAction(tr("Finished house"));
+    QAction *framingView = view3dMenu->addAction(tr("Framing"));
+    for (QAction *a : {finished, framingView}) {
+        a->setCheckable(true);
+        modes->addAction(a);
+    }
+    finished->setChecked(true);
+    finished->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_1));
+    framingView->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_2));
+    framingView->setToolTip(tr("Studs, plates, headers, floor joists, rafters or trusses, on the foundation"));
+    view3dMenu->addSeparator();
+    QAction *showRoof = view3dMenu->addAction(tr("Roof"));
+    QAction *showSiding = view3dMenu->addAction(tr("Siding and trim (off: sheathing)"));
+    QAction *showFurniture = view3dMenu->addAction(tr("Cabinets, fixtures and furniture"));
+    for (QAction *a : {showRoof, showSiding, showFurniture}) {
+        a->setCheckable(true);
+        a->setChecked(true);
+    }
+    auto apply3d = [this, show3d, framingView, showRoof, showSiding, showFurniture] {
+        MeshOptions o;
+        o.framing = framingView->isChecked();
+        o.roof = showRoof->isChecked();
+        o.siding = showSiding->isChecked();
+        o.furniture = showFurniture->isChecked();
+        if (!show3d->isChecked())
+            show3d->setChecked(true);
+        m_view3d->setMeshOptions(o);
+    };
+    for (QAction *a : {finished, framingView, showRoof, showSiding, showFurniture})
+        connect(a, &QAction::triggered, this, apply3d);
     QAction *ground = view->addAction(tr("Show &ground in 3D"));
     ground->setCheckable(true);
     ground->setChecked(true);

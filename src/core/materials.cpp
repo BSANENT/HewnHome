@@ -102,7 +102,7 @@ std::vector<MaterialLine> materialsList(const Project &p)
     // ---- Walls
     std::map<QString, double> studs;  // label -> count
     double plateLf[2] = {0, 0};       // exterior, interior (feet)
-    double headerExt = 0, headerInt = 0;  // feet
+    std::map<QString, double> headerLf;  // header choice -> lin ft, with bearing on the jacks
     double extArea = 0, extOpenings = 0;  // one face of the outside walls, mm²
     double drywallWalls = 0;
     double extInsulated = 0;
@@ -119,7 +119,7 @@ std::vector<MaterialLine> materialsList(const Project &p)
             // Only new doors and windows cut into it: jacks and a header each.
             for (const Opening &o : p.openingsOnWall(w.id))
                 if (isNew(o.phase)) {
-                    (ext ? headerExt : headerInt) += 2 * ft(o.width + units::inches(3));
+                    headerLf[headerFor(p, o)] += ft(o.width + units::inches(4));
                     studs[studLabel(w.thickness >= units::inches(6) ? QStringLiteral("2x6") : QStringLiteral("2x4"), w.height)] += 4;
                 }
             continue;
@@ -131,7 +131,7 @@ std::vector<MaterialLine> materialsList(const Project &p)
         for (const Opening &o : openings) {
             holes += o.width * o.height;
             count += 2;  // jack studs; the king studs replace studs at 16"
-            (ext ? headerExt : headerInt) += 2 * ft(o.width + units::inches(3));
+            headerLf[headerFor(p, o)] += ft(o.width + units::inches(4));
         }
         studs[studLabel(size, w.height)] += count;
         plateLf[ext ? 0 : 1] += 3 * ft(len);  // one bottom plate, two top plates
@@ -153,10 +153,24 @@ std::vector<MaterialLine> materialsList(const Project &p)
         QStringLiteral("%1 lin ft: one bottom plate and a double top plate").arg(formatQuantity(std::round(plateLf[0]))));
     add(framing, QStringLiteral("2x4 x 16' plates, inside walls"), up(plateLf[1] * kWaste / 16), QStringLiteral("pcs"),
         QStringLiteral("%1 lin ft: one bottom plate and a double top plate").arg(formatQuantity(std::round(plateLf[1]))));
-    add(framing, QStringLiteral("2x10 x 12' header stock, outside walls"), up(headerExt * kWaste / 12), QStringLiteral("pcs"),
-        QStringLiteral("Doubled over each door and window"));
-    add(framing, QStringLiteral("2x4 x 12' header stock, inside walls"), up(headerInt * kWaste / 12), QStringLiteral("pcs"),
-        QStringLiteral("Doubled over each inside door"));
+    // Headers: built-up lumber by stock size, engineered and steel beams by the foot.
+    std::map<QString, std::pair<double, QStringList>> headerStock;  // stock -> lin ft of pieces, which headers
+    for (const auto &[name, lf] : headerLf) {
+        const HeaderOption *o = headerOption(name);
+        if (!o)
+            continue;
+        if (*o->stock) {
+            auto &[pieces, uses] = headerStock[QString::fromLatin1(o->stock)];
+            pieces += lf * o->plies;
+            uses << name;
+        } else {
+            add(framing, QString::fromLatin1(o->material), up(lf * o->plies * 1.05), QStringLiteral("lin ft"),
+                QStringLiteral("Headers: %1, %2 lin ft").arg(name, formatQuantity(std::round(lf * 10) / 10)));
+        }
+    }
+    for (const auto &[stock, entry] : headerStock)
+        add(framing, QStringLiteral("%1 x 12' header stock").arg(stock), up(entry.first * kWaste / 12), QStringLiteral("pcs"),
+            QStringLiteral("Headers: %1").arg(entry.second.join(QStringLiteral(", "))));
 
     const QString shell = QStringLiteral("Sheathing and insulation");
     const double sheathing = sqft(extArea - extOpenings);

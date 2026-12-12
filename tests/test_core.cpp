@@ -1407,6 +1407,60 @@ private slots:
         QCOMPARE(roomStepDown(loaded, *back), units::inches(6));
     }
 
+    void headerChoicesAndFramingView()
+    {
+        Project p;
+        const double f = units::feet(1);
+        addLoop(p, {{0, 0}, {40 * f, 0}, {40 * f, 30 * f}, {0, 30 * f}});
+        p.roof.enabled = true;
+        const Wall front = p.walls().front();
+        Opening win = p.makeOpening(front.id, OpeningKind::Window, 10 * f);
+        p.addOpening(win);
+        Opening door = p.makeOpening(front.id, OpeningKind::Door, 25 * f);
+        door.header = QStringLiteral("1 3/4\" x 11 7/8\" LVL, 2 ply");
+        p.addOpening(door);
+        // Automatic headers come from the span table; a chosen one wins.
+        QVERIFY(headerOption(headerFor(p, p.openings().at(0))) != nullptr);
+        QCOMPARE(headerFor(p, p.openings().at(1)), door.header);
+        const WallFraming wf = wallFraming(p, p.walls().front());
+        bool found = false;
+        for (const HeaderSpec &h : wf.headers)
+            if (h.opening == door.id) {
+                found = true;
+                QCOMPARE(h.size, door.header);
+                QVERIFY(std::abs(h.depth - units::inches(11.875)) < 1);
+            }
+        QVERIFY(found);
+        // The LVL is listed by the foot.
+        bool lvl = false;
+        for (const MaterialLine &l : materialsList(p))
+            if (l.item.startsWith(QStringLiteral("LVL, 1 3/4\" x 11 7/8\"")))
+                lvl = l.quantity > 0;
+        QVERIFY(lvl);
+        Project loaded;
+        QVERIFY(fromJson(toJson(p), loaded));
+        QCOMPARE(loaded.openings().at(1).header, door.header);
+        QVERIFY(loaded.openings().at(0).header.isEmpty());
+        // Framing view: lumber, no siding or finished walls.
+        MeshOptions o;
+        o.framing = true;
+        const Mesh fm = buildMesh(p, 0, o);
+        auto count = [](const Mesh &m, Surface s) {
+            return std::count_if(m.triangles.begin(), m.triangles.end(), [s](const Triangle &t) { return t.surface == s; });
+        };
+        QVERIFY(count(fm, Surface::Lumber) > 1000);
+        QCOMPARE(count(fm, Surface::Siding), 0L);
+        // Siding off shows sheathing; roof off drops the roof.
+        o = MeshOptions();
+        o.siding = false;
+        o.roof = false;
+        const Mesh sm = buildMesh(p, 0, o);
+        QCOMPARE(count(sm, Surface::Siding), 0L);
+        QVERIFY(count(sm, Surface::Sheathing) > 0);
+        QCOMPARE(count(sm, Surface::Roof), 0L);
+        QVERIFY(count(buildMesh(p), Surface::Roof) > 0);
+    }
+
     void outdoorFlatwork()
     {
         Project p;

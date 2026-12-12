@@ -2,6 +2,7 @@
 
 #include "decks.h"
 #include "finishes.h"
+#include "framing.h"
 #include "foundation.h"
 #include "roof.h"
 #include "stairs.h"
@@ -51,6 +52,140 @@ void addWallBox(Mesh &m, Vec2 origin, Vec2 dir, double half, double along0, doub
     addQuad(m, L0b, L1b, R1b, R0b, s);  // bottom
     addQuad(m, L0b, R0b, R0t, L0t, s);  // start end
     addQuad(m, R1b, L1b, L1t, R1t, s);  // far end
+}
+
+// A box from a to b (any slope), `halfWidth` either side across, hanging `depth` below the line.
+void addSlopedBeam(Mesh &m, Vec3 a, Vec3 b, double halfWidth, double depth, Surface s)
+{
+    const Vec2 plan{b.x - a.x, b.y - a.y};
+    if (plan.length() < 1.0 && std::abs(b.z - a.z) < 1.0)
+        return;
+    const Vec2 side = plan.length() > 1e-6 ? plan.normalized().perpendicular() * halfWidth : Vec2{halfWidth, 0};
+    auto at = [&](Vec3 p, double sx, double dz) { return Vec3{p.x + side.x * sx, p.y + side.y * sx, p.z + dz}; };
+    const Vec3 aL = at(a, 1, 0), aR = at(a, -1, 0), bL = at(b, 1, 0), bR = at(b, -1, 0);
+    const Vec3 aLd = at(a, 1, -depth), aRd = at(a, -1, -depth), bLd = at(b, 1, -depth), bRd = at(b, -1, -depth);
+    addQuad(m, aR, bR, bL, aL, s);      // top
+    addQuad(m, aLd, bLd, bRd, aRd, s);  // bottom
+    addQuad(m, aRd, bRd, bR, aR, s);    // side
+    addQuad(m, bLd, aLd, aL, bL, s);    // side
+    addQuad(m, aLd, aRd, aR, aL, s);    // end
+    addQuad(m, bRd, bLd, bL, bR, s);    // end
+}
+
+// Studs, plates, headers, jacks, kings, cripples and rough sills for one wall,
+// from z = 0 (its bottom) to `height`.
+void addWallFraming(const Project &p, const Wall &w, const std::vector<Opening> &openings, double height, Mesh &mesh)
+{
+    const WallFraming f = wallFraming(p, w);
+    const Vec2 dir = (w.end - w.start).normalized();
+    const double half = f.studDepth / 2, t = kStudThickness, len = w.length();
+    const Surface L = Surface::Lumber;
+    auto stud = [&](double c, double z0, double z1) { addWallBox(mesh, w.start, dir, half, c - t / 2, c + t / 2, z0, z1, L); };
+    addWallBox(mesh, w.start, dir, half, 0, len, 0, t, L);                    // bottom plate
+    addWallBox(mesh, w.start, dir, half, 0, len, height - 2 * t, height, L);  // double top plate
+    for (double c : f.studs)
+        stud(c, t, height - 2 * t);
+    for (double c : f.kings)
+        stud(c, t, height - 2 * t);
+    for (const HeaderSpec &hd : f.headers) {
+        const auto o = std::find_if(openings.begin(), openings.end(), [&](const Opening &x) { return x.id == hd.opening; });
+        if (o == openings.end())
+            continue;
+        const double head = std::min(o->sill + o->height + units::inches(0.5), height - 2 * t - 10);
+        const double top = std::min(head + hd.depth, height - 2 * t);
+        addWallBox(mesh, w.start, dir, half, hd.from, hd.to, head, top, L);  // header
+        stud(hd.from + t / 2, t, head);                                      // jacks
+        stud(hd.to - t / 2, t, head);
+        // Cripples above the header and below a window, on the 16" layout.
+        const double in0 = hd.from + t, in1 = hd.to - t;
+        const double sill = o->sill - units::inches(0.5);
+        if (o->kind == OpeningKind::Window && sill > 2 * t)
+            addWallBox(mesh, w.start, dir, half, in0, in1, sill - t, sill, L);  // rough sill
+        for (double c = std::ceil(in0 / kStudSpacing) * kStudSpacing; c < in1 - t / 2; c += kStudSpacing) {
+            if (top < height - 2 * t - 1)
+                stud(c, top, height - 2 * t);
+            if (o->kind == OpeningKind::Window && sill > 2 * t)
+                stud(c, t, sill - t);
+        }
+    }
+}
+
+// Rafters or trusses down each roof face, ridge and hip boards, and studs in the gable walls.
+void addRoofFramingToMesh(const Project &p, const RoofModel &roof, Mesh &mesh)
+{
+    if (!roof.valid())
+        return;
+    const bool rafters = p.roof.framing == RoofFraming::Rafters;
+    const double t = kStudThickness;
+    const Surface L = Surface::Lumber;
+    const double sheathing = units::inches(0.5);
+    auto topAt = [&](Vec2 v) {
+        double z = 0;
+        return roofHeightAt(roof, v, z) ? z - sheathing : roof.wallTop;
+    };
+    double maxRun = 0;
+    const std::vector<RoofMember> members = roofMembers(roof, p.roof.framing);
+    for (const RoofMember &mb : members)
+        maxRun = std::max(maxRun, distance(mb.a, mb.b));
+    const QString size = rafterSize(maxRun - roof.overhang);
+    const double depth = rafters ? units::inches(size == QLatin1String("2x6") ? 5.5 : size == QLatin1String("2x8") ? 7.25 : size == QLatin1String("2x10") ? 9.25 : 11.25)
+                                 : units::inches(3.5);
+    for (const RoofMember &mb : members) {
+        const Vec2 d = (mb.b - mb.a).normalized();
+        const Vec2 a = mb.a + d * 1.0, b = mb.b - d * 1.0;
+        addSlopedBeam(mesh, {a.x, a.y, topAt(a)}, {b.x, b.y, topAt(b)}, t / 2, depth, L);
+        if (!rafters) {
+            // Bottom chord at the wall top from the wall line to the high end, and a post at the high end.
+            const Vec2 start = mb.b + (mb.a - mb.b).normalized() * std::min(roof.overhang, distance(mb.a, mb.b));
+            const double chord = roof.wallTop;
+            addSlopedBeam(mesh, {start.x, start.y, chord + units::inches(3.5)}, {a.x, a.y, chord + units::inches(3.5)}, t / 2,
+                          units::inches(3.5), L);
+            const double rise = topAt(a) - depth - (chord + units::inches(3.5));
+            if (rise > units::inches(6))
+                addBeam(mesh, a - d * (t / 2), a + d * (t / 2), t / 2, chord + units::inches(3.5), topAt(a) - depth, L);
+        }
+    }
+    if (rafters) {
+        // Ridge, hip and valley boards, a size deeper than the rafters.
+        for (const auto &[a, b] : roof.lines)
+            addSlopedBeam(mesh, {a.x, a.y, topAt(a) + units::inches(1)}, {b.x, b.y, topAt(b) + units::inches(1)}, t / 2,
+                          depth + units::inches(2), L);
+    }
+    // Gable walls: studs at 16" up to the roof (a framed wall, or a gable-end truss's verticals).
+    for (const RoofModel::GableWall &g : roof.gableWalls) {
+        const Wall *w = p.wall(g.wall);
+        if (!w)
+            continue;
+        const Vec2 dir = (w->end - w->start).normalized();
+        const double len = w->length();
+        const double half = (w->thickness >= units::inches(6) ? units::inches(5.5) : units::inches(3.5)) / 2;
+        addWallBox(mesh, w->start, dir, half, 0, len, roof.wallTop, roof.wallTop + t, L);  // bottom plate
+        for (double c = t / 2; c < len; c += kStudSpacing) {
+            const Vec2 at = w->start + dir * c;
+            const double top = topAt(at) - depth;
+            if (top > roof.wallTop + t + 10)
+                addWallBox(mesh, w->start, dir, half, c - t / 2, c + t / 2, roof.wallTop + t, top, L);
+        }
+    }
+}
+
+// Floor joists under an upper storey, the way the framing plan shows them.
+void addFloorJoists(const Project &p, Id below, const Level &level, Mesh &mesh)
+{
+    const Polygon outline = exteriorOutline(p, level.id);
+    if (outline.size() < 3)
+        return;
+    const OverheadFraming over = overheadFraming(p, below);
+    const bool joistsAlongY = std::abs(over.direction.y) > 0.5;
+    const double top = level.elevation - units::inches(0.75), bottom = top - units::inches(9.25);
+    double lo = 1e18, hi = -1e18;
+    for (Vec2 v : outline) {
+        lo = std::min(lo, joistsAlongY ? v.x : v.y);
+        hi = std::max(hi, joistsAlongY ? v.x : v.y);
+    }
+    for (double c = lo + units::inches(16); c < hi - 20; c += units::inches(16))
+        for (const Segment &s : polygonChords(outline, c, !joistsAlongY))
+            addBeam(mesh, s.a, s.b, kStudThickness / 2, bottom, top, Surface::Lumber);
 }
 
 bool joinedAt(const Project &p, const Wall &w, Vec2 pt)
@@ -112,10 +247,10 @@ std::vector<std::array<int, 3>> triangulate(const Polygon &poly)
     return out;
 }
 
-Mesh buildMesh(const Project &p, Id upToLevel)
+Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
 {
     if (p.hasDemolition())
-        return buildMesh(asBuilt(p), upToLevel);
+        return buildMesh(asBuilt(p), upToLevel, options);
     const Level *cap = upToLevel ? p.level(upToLevel) : nullptr;
     auto shown = [&](Id levelId) {
         const Level *l = p.level(levelId);
@@ -176,6 +311,13 @@ Mesh buildMesh(const Project &p, Id upToLevel)
                 if (o.kind == OpeningKind::Window || houseBeyond)
                     o.sill += drop;
 
+            if (options.framing) {
+                addWallFraming(p, w, openings, height, mesh);
+                for (size_t i = first; i < mesh.triangles.size(); ++i)
+                    for (Vec3 &v : mesh.triangles[i].p)
+                        v.z += base;
+                continue;
+            }
             double cursor = -ext0;
             for (const Opening &o : openings) {
                 const double a = std::max(o.offset - o.width / 2, cursor);
@@ -277,7 +419,7 @@ Mesh buildMesh(const Project &p, Id upToLevel)
         }
     }
 
-    if (p.isLayerVisible(p.roomLayer())) {
+    if (p.isLayerVisible(p.roomLayer()) && !options.framing) {
         for (const Room &r : p.rooms()) {
             if (!shown(r.level))
                 continue;
@@ -327,7 +469,7 @@ Mesh buildMesh(const Project &p, Id upToLevel)
         }
     }
 
-    {
+    if (options.furniture && !options.framing) {
         for (const Fixture &f : p.fixtures()) {
             if (!shown(f.level) || isElectrical(f.kind) || !p.isLayerVisible(f.layer))
                 continue;
@@ -422,11 +564,23 @@ Mesh buildMesh(const Project &p, Id upToLevel)
         if (shown(d.level) && p.isLayerVisible(d.layer))
             addDeckToMesh(p, d, mesh);
 
-    if (p.isLayerVisible(p.roofLayer()) && (p.roof.enabled || !p.roofPlanes.empty())) {
+    if (p.isLayerVisible(p.roofLayer()) && (p.roof.enabled || !p.roofPlanes.empty()) && options.roof) {
         const Id top = roofLevel(p);
-        if (top && shown(top))
-            addRoofToMesh(buildRoof(p), mesh);
+        if (top && shown(top)) {
+            if (options.framing)
+                addRoofFramingToMesh(p, buildRoof(p), mesh);
+            else
+                addRoofToMesh(buildRoof(p), mesh);
+        }
     }
+    if (options.framing)
+        for (size_t i = 1; i < p.levels().size(); ++i)
+            if (shown(p.levels()[i].id))
+                addFloorJoists(p, p.levels()[i - 1].id, p.levels()[i], mesh);
+    if (!options.siding)
+        for (Triangle &t : mesh.triangles)
+            if (t.surface == Surface::Siding || t.surface == Surface::Trim)
+                t.surface = Surface::Sheathing;
 
     if (!mesh.triangles.empty()) {
         const double inf = std::numeric_limits<double>::infinity();

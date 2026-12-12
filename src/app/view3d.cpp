@@ -53,6 +53,7 @@ QVector3D colourFor(Surface s, const ExteriorFinish &ext)
     case Surface::Fabric: return {0.62f, 0.64f, 0.66f};
     case Surface::Concrete: return {0.72f, 0.71f, 0.68f};
     case Surface::Lumber: return {0.83f, 0.70f, 0.50f};
+    case Surface::Sheathing: return {0.76f, 0.66f, 0.48f};
     }
     return {1, 1, 1};
 }
@@ -192,7 +193,7 @@ void View3D::rebuild()
     // Show the floor being drawn and everything below it, so you can see into it.
     // Walking, every floor and the roof are there, so floors above are ceilings.
     const Project &p = m_doc->project();
-    m_mesh = buildMesh(p, m_walking && !p.levels().empty() ? p.levels().back().id : p.activeLevel());
+    m_mesh = buildMesh(p, m_walking && !p.levels().empty() ? p.levels().back().id : p.activeLevel(), m_options);
     if (m_fitPending && !m_mesh.empty()) {
         fitCamera();
         m_fitPending = false;
@@ -395,6 +396,13 @@ void View3D::drawScene(GLuint target, int w, int h)
     m_vao.bind();
     glDrawArrays(GL_TRIANGLES, 0, m_showGround ? m_vertexCount : m_groundFirst);
     m_vao.release();
+}
+
+void View3D::setMeshOptions(const MeshOptions &options)
+{
+    m_options = options;
+    m_dirty = true;
+    update();
 }
 
 void View3D::setShowGround(bool on)

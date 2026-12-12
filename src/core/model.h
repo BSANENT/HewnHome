@@ -98,6 +98,7 @@ struct Opening {
     WindowStyle windowStyle = WindowStyle::Sliding;
     bool swingFlipped = false;  // hinged doors: swing to the other side of the wall
     bool hingeAtEnd = false;    // hinged doors: hinge on the other jamb
+    QString header;             // header over the opening (see headerOptions); empty: sized from the span table
 };
 
 enum class FloorFinish { VinylPlank, Hardwood, Laminate, Carpet, Tile, Concrete };

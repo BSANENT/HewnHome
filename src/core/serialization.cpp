@@ -98,8 +98,8 @@ QJsonObject toJson(const Project &p)
                                  {"level", idStr(w.level)}}, w.phase));
 
     QJsonArray openings;
-    for (const Opening &o : p.openings())
-        openings.append(withPhase(QJsonObject{{"id", idStr(o.id)},
+    for (const Opening &o : p.openings()) {
+        QJsonObject op{{"id", idStr(o.id)},
                                     {"wall", idStr(o.wallId)},
                                     {"kind", o.kind == OpeningKind::Door ? "door" : "window"},
                                     {"offset", o.offset},
@@ -110,7 +110,11 @@ QJsonObject toJson(const Project &p)
                                     {"doorStyle", int(o.doorStyle)},
                                     {"windowStyle", int(o.windowStyle)},
                                     {"swingFlipped", o.swingFlipped},
-                                    {"hingeAtEnd", o.hingeAtEnd}}, o.phase));
+                                    {"hingeAtEnd", o.hingeAtEnd}};
+        if (!o.header.isEmpty())
+            op.insert("header", o.header);
+        openings.append(withPhase(op, o.phase));
+    }
 
     QJsonArray rooms;
     for (const Room &r : p.rooms()) {
@@ -333,6 +337,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         op.windowStyle = WindowStyle(std::clamp(o["windowStyle"].toInt(int(WindowStyle::Sliding)), 0, int(WindowStyle::DoubleHung)));
         op.swingFlipped = o["swingFlipped"].toBool(false);
         op.hingeAtEnd = o["hingeAtEnd"].toBool(false);
+        op.header = o["header"].toString();
         openings.push_back(op);
     }
 
