@@ -114,12 +114,24 @@ struct Stair {
     Id layer = 0;
 };
 
+enum class RoofStyle { Hip, Gable };
+
+// The automatic roof. It is built from the outside walls of the top floor,
+// so it follows the plan as walls change. Pitch is rise in inches per 12" run.
+struct RoofSettings {
+    bool enabled = false;
+    RoofStyle style = RoofStyle::Hip;
+    double pitch = 6.0;
+    double overhang = units::inches(12);
+};
+
 class Project {
 public:
     Project();
 
     Defaults defaults;
     units::System unitSystem = units::System::Imperial;
+    RoofSettings roof;
 
     const std::vector<Layer> &layers() const { return m_layers; }
     const std::vector<Wall> &walls() const { return m_walls; }
@@ -158,6 +170,7 @@ public:
     Id roomLayer() const { return m_layers.at(2).id; }
     Id dimensionLayer() const { return m_layers.at(3).id; }
     Id stairLayer() const { return m_layers.at(4).id; }
+    Id roofLayer() const { return m_layers.at(5).id; }
 
     // Factories that apply the defaults. They do not add the object.
     Wall makeWall(Vec2 start, Vec2 end, WallKind kind = WallKind::Exterior);

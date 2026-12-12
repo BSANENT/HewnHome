@@ -1,5 +1,6 @@
 #include "mesh.h"
 
+#include "roof.h"
 #include "stairs.h"
 
 #include <algorithm>
@@ -194,6 +195,12 @@ Mesh buildMesh(const Project &p, Id upToLevel)
                            Surface::Stair);
             }
         }
+    }
+
+    if (p.isLayerVisible(p.roofLayer()) && p.roof.enabled) {
+        const Id top = roofLevel(p);
+        if (top && shown(top))
+            addRoofToMesh(buildRoof(p), mesh);
     }
 
     if (!mesh.triangles.empty()) {

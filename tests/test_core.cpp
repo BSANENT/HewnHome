@@ -5,6 +5,7 @@
 #include "model.h"
 #include "serialization.h"
 #include "snapping.h"
+#include "roof.h"
 #include "stairs.h"
 #include "units.h"
 
@@ -138,7 +139,7 @@ private slots:
         const Wall in = p.makeWall({0, 0}, {1000, 0}, WallKind::Interior);
         QVERIFY(ext.thickness > in.thickness);
         QCOMPARE(units::formatLength(ext.height), QStringLiteral("9' 0\""));
-        QCOMPARE(p.layers().size(), size_t(5));
+        QCOMPARE(p.layers().size(), size_t(6));
     }
 
     void saveAndLoadRoundTrip()
@@ -422,6 +423,124 @@ private slots:
         QCOMPARE(loaded.stairs().size(), size_t(1));
         QCOMPARE(loaded.stairs().front().shape, StairShape::LTurnRight);
         QCOMPARE(hitTest(loaded, {0, units::feet(2)}, 10).kind, HitKind::Stair);
+    }
+
+    static void addLoop(Project &p, const Polygon &pts)
+    {
+        for (size_t i = 0; i < pts.size(); ++i)
+            p.addWall(p.makeWall(pts[i], pts[(i + 1) % pts.size()]));
+    }
+    static double faceArea(const RoofModel &r)
+    {
+        double a = 0;
+        for (const RoofFace &f : r.faces) {
+            Polygon poly;
+            for (const Vec3 &v : f.outline)
+                poly.push_back({v.x, v.y});
+            a += area(poly);
+        }
+        return a;
+    }
+
+    void hipRoofOnRectangle()
+    {
+        Project p;
+        addLoop(p, {{0, 0}, {units::feet(40), 0}, {units::feet(40), units::feet(30)}, {0, units::feet(30)}});
+        QVERIFY(!buildRoof(p).valid());  // off until asked for
+        p.roof.enabled = true;
+        const RoofModel r = buildRoof(p);
+        QVERIFY(r.valid());
+        QVERIFY(!r.simplified);
+        QCOMPARE(r.faces.size(), size_t(4));
+        QCOMPARE(r.lines.size(), size_t(5));  // ridge and four hips
+        QVERIFY(std::abs(faceArea(r) - area(r.eaves)) < 1.0);
+        // 6 in 12 over half of 30' + wall + 2' of overhang, from the eave.
+        const double halfSpan = (units::feet(30) + units::inches(6.5) + 2 * units::inches(12)) / 2;
+        QVERIFY(std::abs(r.ridgeHeight - (r.eaveHeight + halfSpan / 2)) < 1.0);
+        QVERIFY(std::abs(r.wallTop - units::feet(9)) < 0.01);
+        QVERIFY(std::abs(r.eaveHeight - (units::feet(9) - units::inches(6))) < 0.01);
+    }
+
+    void hipRoofOnLShapeCoversItOnce()
+    {
+        Project p;
+        const double f = units::feet(1);
+        addLoop(p, {{0, 0}, {40 * f, 0}, {40 * f, 20 * f}, {20 * f, 20 * f}, {20 * f, 40 * f}, {0, 40 * f}});
+        p.roof.enabled = true;
+        const RoofModel r = buildRoof(p);
+        QVERIFY(r.valid());
+        QVERIFY(std::abs(faceArea(r) - area(r.eaves)) < 10.0);  // no gaps, no overlaps
+        // Two equal wings: one ridge each... meeting in hips and one valley.
+        QVERIFY(r.lines.size() >= 6);
+        QVERIFY(std::abs(r.ridgeHeight - (r.eaveHeight + (20 * f + units::inches(6.5) + 2 * units::inches(12)) / 4)) < 1.0);
+    }
+
+    void gableRoofHasGableWalls()
+    {
+        Project p;
+        const double f = units::feet(1);
+        addLoop(p, {{0, 0}, {40 * f, 0}, {40 * f, 30 * f}, {0, 30 * f}});
+        p.roof.enabled = true;
+        p.roof.style = RoofStyle::Gable;
+        RoofModel r = buildRoof(p);
+        QCOMPARE(r.faces.size(), size_t(2));
+        QCOMPARE(r.gableEnds.size(), size_t(2));
+        QCOMPARE(r.lines.size(), size_t(1));  // the ridge
+        // Gable walls stand on the short walls' centre lines.
+        for (const auto &t : r.gableEnds)
+            QVERIFY(std::abs(std::abs(t[0].x - 20 * f) - 20 * f) < 1.0);
+
+        // An L: the main roof keeps both gables and the wing adds one.
+        Project q;
+        addLoop(q, {{0, 0}, {40 * f, 0}, {40 * f, 24 * f}, {24 * f, 24 * f}, {24 * f, 44 * f}, {0, 44 * f}});
+        q.roof.enabled = true;
+        q.roof.style = RoofStyle::Gable;
+        r = buildRoof(q);
+        QVERIFY(std::abs(faceArea(r) - area(r.eaves)) < 10.0);
+        QCOMPARE(r.gableEnds.size(), size_t(3));
+    }
+
+    void angledWallsGetSimplifiedRoof()
+    {
+        Project p;
+        const double f = units::feet(1);
+        addLoop(p, {{0, 0}, {30 * f, 0}, {40 * f, 10 * f}, {40 * f, 30 * f}, {0, 30 * f}});
+        p.roof.enabled = true;
+        const RoofModel r = buildRoof(p);
+        QVERIFY(r.valid());
+        QVERIFY(std::abs(faceArea(r) - area(r.eaves)) < 10.0);
+        QCOMPARE(r.faces.size(), size_t(5));
+    }
+
+    void roofFollowsTopFloorAndSaves()
+    {
+        Project p;
+        const double f = units::feet(1);
+        const Polygon box{{0, 0}, {30 * f, 0}, {30 * f, 20 * f}, {0, 20 * f}};
+        addLoop(p, box);
+        // A wall ending part way along another (a T) does not confuse the outline.
+        p.addWall(p.makeWall({10 * f, 20 * f}, {10 * f, 28 * f}));
+        p.addWall(p.makeWall({10 * f, 28 * f}, {0, 28 * f}));
+        p.addWall(p.makeWall({0, 28 * f}, {0, 20 * f}));
+        const Polygon outline = exteriorOutline(p, p.activeLevel());
+        QCOMPARE(outline.size(), size_t(6));
+        QVERIFY(std::abs(area(outline) - (600 + 80) * f * f) < 1000);
+
+        const Id upstairs = p.addLevelAbove();
+        p.setActiveLevel(upstairs);
+        addLoop(p, box);
+        QCOMPARE(roofLevel(p), upstairs);
+        p.roof = {true, RoofStyle::Gable, 8, units::inches(18)};
+        const RoofModel r = buildRoof(p);
+        QVERIFY(r.wallTop > units::feet(19));
+
+        Project loaded;
+        QVERIFY(fromJson(toJson(p), loaded));
+        QVERIFY(loaded.roof.enabled);
+        QVERIFY(loaded.roof.style == RoofStyle::Gable);
+        QCOMPARE(loaded.roof.pitch, 8.0);
+        QCOMPARE(loaded.roof.overhang, units::inches(18));
+        QVERIFY(loaded.isLayerVisible(loaded.roofLayer()));
     }
 
     void rejectsForeignFiles()

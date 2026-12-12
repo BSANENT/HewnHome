@@ -6,6 +6,7 @@
 #include "pdfexport.h"
 #include "planscene.h"
 #include "planview.h"
+#include "roof.h"
 #include "propertiespanel.h"
 #include "view3d.h"
 
@@ -13,7 +14,11 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QCloseEvent>
+#include <QCheckBox>
 #include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
 #include <QDockWidget>
 #include <QInputDialog>
 #include <QLineEdit>
@@ -167,6 +172,12 @@ void MainWindow::createActions()
         QTimer::singleShot(0, m_view, &PlanView::zoomToFit);  // the plan just changed width
     });
 
+    QAction *roofAction = bar->addAction(tr("Roof…"));
+    roofAction->setToolTip(tr("Put a roof on the house and choose its style and slope"));
+    connect(roofAction, &QAction::triggered, this, &MainWindow::editRoof);
+    toolMenu->addSeparator();
+    toolMenu->addAction(roofAction);
+
     QAction *snapAction = bar->addAction(tr("Snap"));
     snapAction->setCheckable(true);
     snapAction->setChecked(true);
@@ -212,6 +223,84 @@ void MainWindow::floorEdit(const QString &undoText, const std::function<void(Pro
     m_doc->notifyChanged();
     m_doc->undoStack()->push(new SnapshotCommand(m_doc, undoText, std::move(before), m_doc->project()));
     m_view->zoomToFit();
+}
+
+void MainWindow::editRoof()
+{
+    const Project &p = m_doc->project();
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Roof"));
+    auto *form = new QFormLayout(&dialog);
+
+    auto *on = new QCheckBox(tr("Put a roof on the house"), &dialog);
+    on->setChecked(true);  // opening this dialog almost always means "I want a roof"
+    form->addRow(on);
+
+    auto *style = new QComboBox(&dialog);
+    style->addItem(tr("Hip: slopes down on every side"), int(RoofStyle::Hip));
+    style->addItem(tr("Gable: triangle wall at each end"), int(RoofStyle::Gable));
+    style->setCurrentIndex(p.roof.style == RoofStyle::Gable ? 1 : 0);
+    form->addRow(tr("Style"), style);
+
+    auto *pitch = new QComboBox(&dialog);
+    for (int rise = 3; rise <= 12; ++rise)
+        pitch->addItem(rise == 4 ? tr("%1 in 12 (low)").arg(rise)
+                       : rise == 6 ? tr("%1 in 12 (typical)").arg(rise)
+                       : rise == 12 ? tr("%1 in 12 (steep)").arg(rise)
+                                    : tr("%1 in 12").arg(rise),
+                       rise);
+    pitch->setCurrentIndex(std::clamp(int(std::lround(p.roof.pitch)) - 3, 0, 9));
+    pitch->setToolTip(tr("How many inches the roof rises for every 12 inches it runs"));
+    form->addRow(tr("Slope"), pitch);
+
+    auto *overhang = new QLineEdit(units::formatLength(p.roof.overhang, p.unitSystem), &dialog);
+    overhang->setToolTip(tr("How far the eaves stick out past the walls, such as 12\" or 1' 6\""));
+    form->addRow(tr("Overhang"), overhang);
+
+    const Id top = roofLevel(p);
+    auto *note = new QLabel(&dialog);
+    note->setWordWrap(true);
+    if (!top) {
+        note->setText(tr("Draw the outside walls first. The roof is built on top of them."));
+    } else {
+        const Level *l = p.level(top);
+        note->setText(tr("The roof sits on the outside walls of “%1” and follows them as you change the plan.")
+                          .arg(l ? l->name : QString()));
+    }
+    form->addRow(note);
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        if (!units::parseLength(overhang->text(), p.unitSystem)) {
+            QMessageBox::information(&dialog, tr("Roof"), tr("Type the overhang as a length, such as 12\" or 1' 6\"."));
+            return;
+        }
+        dialog.accept();
+    });
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+
+    RoofSettings next;
+    next.enabled = on->isChecked();
+    next.style = RoofStyle(style->currentData().toInt());
+    next.pitch = pitch->currentData().toInt();
+    next.overhang = std::clamp(*units::parseLength(overhang->text(), p.unitSystem), 0.0, units::feet(4));
+
+    Project before = m_doc->project();
+    m_doc->project().roof = next;
+    m_doc->notifyChanged();
+    m_doc->undoStack()->push(new SnapshotCommand(m_doc, next.enabled ? tr("Change roof") : tr("Remove roof"),
+                                                 std::move(before), m_doc->project()));
+
+    const RoofModel roof = buildRoof(m_doc->project());
+    if (next.enabled && top && !roof.valid())
+        QMessageBox::information(this, tr("Roof"),
+                                 tr("The outside walls don't close up yet, so there's no roof to build. "
+                                    "Join the walls into a loop and the roof will appear."));
+    else if (roof.simplified)
+        statusBar()->showMessage(tr("This house has angled walls, so the roof follows its outer outline."), 8000);
 }
 
 void MainWindow::createFloorControls()

@@ -30,6 +30,7 @@ private:
     void createActions();
     void createLayersPanel();
     void createFloorControls();
+    void editRoof();
     void floorEdit(const QString &undoText, const std::function<void(hewn::Project &)> &change);
     void refresh();
     void updateTitle();

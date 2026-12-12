@@ -94,6 +94,10 @@ QJsonObject toJson(const Project &p)
         {"levels", levels},
         {"stairs", stairs},
         {"activeLevel", idStr(p.activeLevel())},
+        {"roof", QJsonObject{{"enabled", p.roof.enabled},
+                             {"style", p.roof.style == RoofStyle::Gable ? "gable" : "hip"},
+                             {"pitch", p.roof.pitch},
+                             {"overhang", p.roof.overhang}}},
     };
 }
 
@@ -190,6 +194,13 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         s.layer = idFrom(o["layer"]);
         stairs.push_back(s);
     }
+
+    const QJsonObject roof = json.value("roof").toObject();
+    project.roof = RoofSettings{};
+    project.roof.enabled = roof.value("enabled").toBool(false);
+    project.roof.style = roof.value("style").toString() == QLatin1String("gable") ? RoofStyle::Gable : RoofStyle::Hip;
+    project.roof.pitch = std::clamp(roof.value("pitch").toDouble(6.0), 1.0, 24.0);
+    project.roof.overhang = std::clamp(roof.value("overhang").toDouble(units::inches(12)), 0.0, units::feet(4));
 
     project.setContents(std::move(layers), std::move(walls), std::move(openings), std::move(rooms), maxId + 1,
                         std::move(levels), idFrom(json.value("activeLevel")), std::move(stairs));

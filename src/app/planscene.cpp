@@ -1,5 +1,6 @@
 #include "planscene.h"
 
+#include "roof.h"
 #include "stairs.h"
 
 #include <QGraphicsPathItem>
@@ -149,6 +150,7 @@ void PlanScene::rebuild(const Project &project)
     addWalls(project);
     addOpenings(project);
     addStairs(project);
+    addRoof(project);
     addDimensions(project);
 
     const std::unordered_set<Id> keep(previous.begin(), previous.end());
@@ -409,6 +411,51 @@ void PlanScene::addStairs(const Project &p)
             track(label);
         }
     }
+}
+
+void PlanScene::addRoof(const Project &p)
+{
+    // The roof shows over the top floor's plan: dashed eaves, ridges, hips and valleys.
+    if (!p.roof.enabled || !p.isLayerVisible(p.roofLayer()) || roofLevel(p) != p.activeLevel())
+        return;
+    const RoofModel roof = buildRoof(p);
+    if (!roof.valid())
+        return;
+    const QColor colour(120, 90, 60);
+    QPen eaves(colour, 1.0, Qt::DashLine);
+    eaves.setCosmetic(true);
+    QPen lines(colour, 1.0);
+    lines.setCosmetic(true);
+
+    QPainterPath outline;
+    outline.addPolygon(toScene(roof.eaves));
+    outline.closeSubpath();
+    auto *edge = new QGraphicsPathItem(outline);
+    edge->setPen(eaves);
+    edge->setZValue(18);
+    edge->setAcceptedMouseButtons(Qt::NoButton);
+    track(edge);
+
+    QPainterPath ridges;
+    for (const auto &[a, b] : roof.lines) {
+        ridges.moveTo(::toScene(a));
+        ridges.lineTo(::toScene(b));
+    }
+    auto *ridgeItem = new QGraphicsPathItem(ridges);
+    ridgeItem->setPen(lines);
+    ridgeItem->setZValue(18);
+    ridgeItem->setAcceptedMouseButtons(Qt::NoButton);
+    track(ridgeItem);
+
+    // Slope note at the eave line's lowest edge, outside the walls, like a roof plan.
+    Vec2 low = roof.eaves.front();
+    for (Vec2 v : roof.eaves)
+        if (v.y < low.y || (v.y == low.y && v.x < low.x))
+            low = v;
+    auto *label = new LabelItem({QObject::tr("%1 roof, %2 in 12").arg(roofStyleName(p.roof.style)).arg(p.roof.pitch)});
+    label->setPos(::toScene(low + Vec2{0, -units::inches(30)}));
+    label->setZValue(25);
+    track(label);
 }
 
 void PlanScene::addOpenings(const Project &p)

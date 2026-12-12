@@ -8,6 +8,7 @@ add_library(hewn_core STATIC
   selection.h selection.cpp
   mesh.h mesh.cpp
   stairs.h stairs.cpp
+  roof.h roof.cpp
 )
 target_include_directories(hewn_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # The core only uses QtCore (JSON, strings). No widgets, no GUI.

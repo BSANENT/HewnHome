@@ -27,6 +27,8 @@ QVector3D colourFor(Surface s)
     case Surface::Floor: return {0.78f, 0.64f, 0.46f};
     case Surface::Glass: return {0.55f, 0.72f, 0.85f};
     case Surface::Stair: return {0.70f, 0.55f, 0.38f};
+    case Surface::Roof: return {0.45f, 0.38f, 0.34f};
+    case Surface::Fascia: return {0.96f, 0.95f, 0.93f};
     }
     return {1, 1, 1};
 }
