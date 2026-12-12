@@ -1,4 +1,5 @@
 #include "materialsdialog.h"
+#include "theme.h"
 
 #include "pdfexport.h"
 
@@ -54,7 +55,8 @@ MaterialsDialog::MaterialsDialog(const Project &project, const QString &planName
             QFont bold = heading->font();
             bold.setBold(true);
             heading->setFont(bold);
-            heading->setBackground(QColor(238, 233, 224));
+            heading->setBackground(theme().raised);
+            heading->setForeground(theme().accent);
             m_table->setItem(row, 0, heading);
             m_table->setSpan(row, 0, 1, 4);
         }
@@ -131,12 +133,12 @@ QString MaterialsDialog::html(const std::vector<MaterialLine> &lines, const QStr
     for (const MaterialLine &l : lines) {
         if (l.category != category) {
             category = l.category;
-            html += QStringLiteral("<tr style='background:#e9e3d8;'><td colspan='4'><b>%1</b></td></tr>").arg(category.toHtmlEscaped());
+            html += QStringLiteral("<tr style='background:#f1ede7;'><td colspan='4'><b>%1</b></td></tr>").arg(category.toHtmlEscaped());
             shade = false;
         }
         html += QStringLiteral("<tr style='background:%5;'><td>%1</td><td align='right'>%2</td><td>%3</td><td style='color:#555'>%4</td></tr>")
                     .arg(l.item.toHtmlEscaped(), formatQuantity(l.quantity), l.unit.toHtmlEscaped(), l.note.toHtmlEscaped(),
-                         shade ? QStringLiteral("#f6f4f0") : QStringLiteral("white"));
+                         shade ? QStringLiteral("#faf7f3") : QStringLiteral("white"));
         shade = !shade;
     }
     html += QStringLiteral("</table><p style='color:#888; font-size:7pt'>Made with HewnHome</p></body></html>");

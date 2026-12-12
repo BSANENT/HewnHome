@@ -760,7 +760,7 @@ void PlanView::updateEntryLabel()
     const bool ok = typedPoint().has_value();
     const QString what = m_tool == Tool::Room ? tr("Size") : tr("Length");
     m_entry->setText(ok ? QStringLiteral("%1: %2").arg(what, m_typed)
-                        : QStringLiteral("%1: %2  <span style='color:#b00020'>?</span>").arg(what, m_typed.toHtmlEscaped()));
+                        : QStringLiteral("%1: %2  <span style='color:#b91c1c'>?</span>").arg(what, m_typed.toHtmlEscaped()));
     m_entry->setTextFormat(ok ? Qt::PlainText : Qt::RichText);
     m_entry->adjustSize();
     const QPoint at = mapFromScene(toScene(m_cursor)) + QPoint(18, 18);
