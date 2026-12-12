@@ -20,6 +20,7 @@ struct SnapSettings {
     bool endpoints = true;
     bool onWall = true;
     bool angles = true;
+    std::vector<Id> ignoreWalls;  // walls being dragged never snap to themselves
 };
 
 // Priority: wall endpoints, then the nearest point on a wall, then angle lock

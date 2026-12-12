@@ -12,7 +12,7 @@ Status: early scaffold (phase 1a). Mac first, Windows later from the same code.
 - **Typed lengths:** while drawing a wall, type `12' 6"`, `14` (feet) or `3.5m` and press Return; the wall goes toward the mouse. While drawing a room, type a size such as `12 x 14`.
 - **Inside wall tool (I):** the same as the Wall tool but draws thinner 2x4 partition walls (4 1/2" finished) instead of 6 1/2" outside walls.
 - **Door (D) and Window (N):** click any wall.
-- **Select (V):** click or drag a box, Delete to remove. Deleting a wall removes its doors and windows.
+- **Select (V):** drag a corner to reshape walls and rooms together, drag a wall to push it in or out (joined walls stretch to follow), drag a door or window to slide it along its wall. Drag empty space to select an area; Delete removes. Deleting a wall removes its doors and windows.
 - Automatic wall dimensions in feet and inches, merged wall outlines at corners.
 - Layers panel (Walls, Doors and windows, Rooms, Dimensions) to show or hide.
 - Undo and redo for every change.

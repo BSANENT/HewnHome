@@ -1,6 +1,7 @@
 #include "snapping.h"
 
 #include <cmath>
+#include <algorithm>
 #include <numbers>
 
 namespace hewn {
@@ -25,10 +26,15 @@ Vec2 snapAngle(Vec2 anchor, Vec2 p, double stepDegrees)
 
 SnapResult snapPoint(const Project &project, Vec2 raw, const SnapSettings &s, const Vec2 *anchor)
 {
+    auto ignored = [&s](const Wall &w) {
+        return std::find(s.ignoreWalls.begin(), s.ignoreWalls.end(), w.id) != s.ignoreWalls.end();
+    };
     if (s.endpoints) {
         double best = s.tolerance;
         std::optional<Vec2> hit;
         for (const Wall &w : project.walls()) {
+            if (ignored(w))
+                continue;
             for (Vec2 e : {w.start, w.end}) {
                 const double d = distance(raw, e);
                 if (d <= best) {
@@ -45,6 +51,8 @@ SnapResult snapPoint(const Project &project, Vec2 raw, const SnapSettings &s, co
         double best = s.tolerance;
         std::optional<Vec2> hit;
         for (const Wall &w : project.walls()) {
+            if (ignored(w))
+                continue;
             const Vec2 c = closestPointOnSegment(raw, w.start, w.end);
             const double d = distance(raw, c);
             if (d <= best) {

@@ -1,5 +1,6 @@
 #pragma once
 #include "model.h"
+#include "editing.h"
 #include "snapping.h"
 
 #include <QGraphicsView>
@@ -73,6 +74,13 @@ private:
     hewn::Vec2 effectivePoint() const;
     void setTyped(const QString &text);
     void updateEntryLabel();
+
+    // Select tool: drag corners, push walls, slide doors and windows.
+    bool beginDrag(QMouseEvent *event);
+    void updateDrag(QMouseEvent *event);
+    void endDrag();
+    void selectOnly(hewn::Id id);
+    void updateHoverCursor(QPointF viewPos);
     QString hintForTool() const;
 
     Document *m_doc;
@@ -91,6 +99,15 @@ private:
     hewn::Vec2 m_cursor;                 // last snapped mouse position
     QString m_typed;                     // what the user has typed so far
     QLabel *m_entry = nullptr;           // floating box showing m_typed
+
+    struct Drag {
+        hewn::Hit hit;
+        hewn::Vec2 pressModel;
+        QPoint pressPos;
+        hewn::Project before;
+        bool active = false;
+    };
+    std::optional<Drag> m_drag;
 
     // Panning with the middle button or space + drag.
     bool m_panning = false;

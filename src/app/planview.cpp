@@ -59,7 +59,8 @@ QString PlanView::hintForTool() const
 {
     switch (m_tool) {
     case Tool::Select:
-        return tr("Click to select. Drag to select an area. Press Delete to remove. Scroll to zoom, hold Space to pan.");
+        return tr("Drag a corner to reshape, drag a wall to move it, drag a door or window to slide it. "
+                  "Drag empty space to select an area; Delete removes. Scroll to zoom, hold Space to pan.");
     case Tool::Wall:
     case Tool::InsideWall:
         return m_anchor ? tr("Click to end this wall, or type a length like 12' 6\" and press Return. Esc or double-click to stop.")
@@ -268,6 +269,8 @@ void PlanView::mousePressEvent(QMouseEvent *event)
         cancelTool();
         return;
     }
+    if (m_tool == Tool::Select && event->button() == Qt::LeftButton && beginDrag(event))
+        return;
     if (event->button() != Qt::LeftButton || m_tool == Tool::Select) {
         QGraphicsView::mousePressEvent(event);
         return;
@@ -329,6 +332,119 @@ void PlanView::commitPoint(const Vec2 &point)
     }
     emit hintChanged(hintForTool());
     updatePreview(effectivePoint());
+}
+
+// ----------------------------------------------------------------- dragging
+
+void PlanView::selectOnly(Id id)
+{
+    m_scene->clearSelection();
+    for (QGraphicsItem *item : m_scene->items())
+        if (item->data(kIdRole).toULongLong() == id)
+            item->setSelected(true);
+}
+
+bool PlanView::beginDrag(QMouseEvent *event)
+{
+    if (event->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier | Qt::MetaModifier))
+        return false;  // shift-click keeps the usual add-to-selection behaviour
+    const Vec2 p = toModel(mapToScene(event->pos()));
+    const Hit hit = hitTest(m_doc->project(), p, kSnapPixels / transform().m11());
+    if (hit.kind == HitKind::None)
+        return false;
+    if (hit.kind == HitKind::Corner)
+        m_scene->clearSelection();
+    else
+        selectOnly(hit.id);
+    m_drag = Drag{hit, p, event->pos(), m_doc->project(), false};
+    return true;
+}
+
+void PlanView::updateDrag(QMouseEvent *event)
+{
+    Drag &d = *m_drag;
+    if (!d.active) {
+        if ((event->pos() - d.pressPos).manhattanLength() < 4)
+            return;
+        d.active = true;
+        viewport()->setCursor(Qt::ClosedHandCursor);
+    }
+    const Vec2 raw = toModel(mapToScene(event->pos()));
+    const auto system = d.before.unitSystem;
+
+    // Start every frame from the model as it was at the press, so the edit
+    // is always "before + total movement" and never drifts.
+    Project &proj = m_doc->project();
+    proj = d.before;
+
+    switch (d.hit.kind) {
+    case HitKind::Corner: {
+        SnapSettings s;
+        s.gridSpacing = proj.defaults.gridSpacing;
+        s.tolerance = kSnapPixels / transform().m11();
+        for (const WallEnd &e : wallEndsAt(proj, d.hit.point))
+            s.ignoreWalls.push_back(e.wall);
+        const Vec2 target = m_snapOn ? snapPoint(proj, raw, s).point : raw;
+        moveCorner(proj, d.hit.point, target);
+        emit cursorInfo(tr("Moved %1").arg(units::formatLength(distance(d.hit.point, target), system)));
+        break;
+    }
+    case HitKind::Wall: {
+        const Wall *w = proj.wall(d.hit.id);
+        const Vec2 n = (w->end - w->start).normalized().perpendicular();
+        double dist = dot(raw - d.pressModel, n);
+        if (m_snapOn)
+            dist = std::round(dist / proj.defaults.gridSpacing) * proj.defaults.gridSpacing;
+        pushWall(proj, d.hit.id, dist);
+        emit cursorInfo(tr("Moved wall %1").arg(units::formatLength(std::abs(dist), system)));
+        break;
+    }
+    case HitKind::Opening: {
+        Opening o = *proj.opening(d.hit.id);
+        const Wall *w = proj.wall(o.wallId);
+        // Keep the spot you grabbed under the pointer instead of jumping to the centre.
+        const Vec2 dir = (w->end - w->start).normalized();
+        const double grab = o.offset - dot(d.pressModel - w->start, dir);
+        o.offset = slideOffset(*w, o, raw + dir * grab);
+        proj.replaceOpening(o);
+        emit cursorInfo(tr("%1 from the wall's end to its edge")
+                            .arg(units::formatLength(o.offset - o.width / 2, system)));
+        break;
+    }
+    case HitKind::None:
+        break;
+    }
+    clampOpenings(proj);
+    m_doc->notifyChanged();
+}
+
+void PlanView::endDrag()
+{
+    Drag d = std::move(*m_drag);
+    m_drag.reset();
+    viewport()->setCursor(Qt::ArrowCursor);
+    emit cursorInfo({});
+    if (!d.active)
+        return;
+    QString text;
+    switch (d.hit.kind) {
+    case HitKind::Corner: text = tr("Move corner"); break;
+    case HitKind::Wall: text = tr("Move wall"); break;
+    case HitKind::Opening: text = tr("Slide %1").arg(m_doc->project().opening(d.hit.id)->kind == OpeningKind::Door ? tr("door") : tr("window")); break;
+    case HitKind::None: return;
+    }
+    m_doc->undoStack()->push(new SnapshotCommand(m_doc, text, std::move(d.before), m_doc->project()));
+}
+
+void PlanView::updateHoverCursor(QPointF viewPos)
+{
+    const Hit hit = hitTest(m_doc->project(), toModel(mapToScene(viewPos.toPoint())), kSnapPixels / transform().m11());
+    switch (hit.kind) {
+    case HitKind::Corner: viewport()->setCursor(Qt::SizeAllCursor); break;
+    case HitKind::Wall:
+    case HitKind::Opening: viewport()->setCursor(Qt::OpenHandCursor); break;
+    case HitKind::None: viewport()->setCursor(Qt::ArrowCursor); break;
+    }
 }
 
 // ----------------------------------------------------------------- typed lengths
@@ -432,6 +548,13 @@ void PlanView::mouseMoveEvent(QMouseEvent *event)
         return;
     }
 
+    if (m_drag) {
+        updateDrag(event);
+        return;
+    }
+    if (m_tool == Tool::Select && !(event->buttons() & Qt::LeftButton))
+        updateHoverCursor(event->position());
+
     if (isDrawingTool()) {
         const SnapResult s = snap(event->position(), angleAnchor());
         if (!m_snapMarker) {
@@ -458,6 +581,10 @@ void PlanView::mouseMoveEvent(QMouseEvent *event)
 
 void PlanView::mouseReleaseEvent(QMouseEvent *event)
 {
+    if (m_drag && event->button() == Qt::LeftButton) {
+        endDrag();
+        return;
+    }
     if (m_panning) {
         m_panning = false;
         viewport()->setCursor(m_spaceDown ? Qt::OpenHandCursor

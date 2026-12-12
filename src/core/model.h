@@ -108,6 +108,8 @@ public:
     bool removeRoom(Id id);
     bool replaceWall(const Wall &w);
     bool replaceRoom(const Room &r);
+    bool replaceOpening(const Opening &o);
+    const Opening *opening(Id id) const;
     bool setLayerVisible(Id id, bool visible);
 
     const Wall *wall(Id id) const;

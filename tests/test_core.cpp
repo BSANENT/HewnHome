@@ -1,3 +1,4 @@
+#include "editing.h"
 #include "geometry.h"
 #include "model.h"
 #include "serialization.h"
@@ -164,6 +165,63 @@ private slots:
         QVERIFY(!loaded.isLayerVisible(loaded.dimensionLayer()));
         // New ids never collide with loaded ones.
         QVERIFY(loaded.nextId() > loaded.rooms().front().id);
+    }
+
+    void movingCornerMovesWallsAndRoom()
+    {
+        Project p;
+        const Polygon box{{0, 0}, {units::feet(10), 0}, {units::feet(10), units::feet(10)}, {0, units::feet(10)}};
+        for (size_t i = 0; i < 4; ++i)
+            p.addWall(p.makeWall(box[i], box[(i + 1) % 4]));
+        p.addRoom(p.makeRoom(box));
+        moveCorner(p, {units::feet(10), units::feet(10)}, {units::feet(12), units::feet(10)});
+        int moved = 0;
+        for (const Wall &w : p.walls())
+            moved += (w.start == Vec2{units::feet(12), units::feet(10)}) + (w.end == Vec2{units::feet(12), units::feet(10)});
+        QCOMPARE(moved, 2);
+        QCOMPARE(units::formatArea(p.rooms().front().area()), QStringLiteral("110 sq ft"));
+    }
+
+    void pushingWallStretchesNeighbours()
+    {
+        Project p;
+        const Polygon box{{0, 0}, {units::feet(10), 0}, {units::feet(10), units::feet(10)}, {0, units::feet(10)}};
+        std::vector<Id> ids;
+        for (size_t i = 0; i < 4; ++i) {
+            const Wall w = p.makeWall(box[i], box[(i + 1) % 4]);
+            ids.push_back(w.id);
+            p.addWall(w);
+        }
+        p.addRoom(p.makeRoom(box));
+        // The right wall runs bottom to top; its normal points left (into the room). Push it 2' out.
+        pushWall(p, ids[1], -units::feet(2));
+        QCOMPARE(units::formatLength(p.wall(ids[0])->length()), QStringLiteral("12' 0\""));
+        QCOMPARE(units::formatLength(p.wall(ids[2])->length()), QStringLiteral("12' 0\""));
+        QCOMPARE(units::formatArea(p.rooms().front().area()), QStringLiteral("120 sq ft"));
+    }
+
+    void slidingKeepsOpeningInsideWall()
+    {
+        Project p;
+        const Wall w = p.makeWall({0, 0}, {units::feet(10), 0});
+        p.addWall(w);
+        const Opening door = p.makeOpening(w.id, OpeningKind::Door, units::feet(5));
+        QCOMPARE(slideOffset(w, door, {units::feet(4), 300}), units::feet(4));
+        QCOMPARE(slideOffset(w, door, {-units::feet(3), 0}), door.width / 2);
+        QCOMPARE(slideOffset(w, door, {units::feet(30), 0}), units::feet(10) - door.width / 2);
+    }
+
+    void hitTestPrefersCornersThenOpenings()
+    {
+        Project p;
+        const Wall w = p.makeWall({0, 0}, {units::feet(10), 0});
+        p.addWall(w);
+        const Opening o = p.makeOpening(w.id, OpeningKind::Window, units::feet(5));
+        p.addOpening(o);
+        QCOMPARE(hitTest(p, {10, 10}, 50).kind, HitKind::Corner);
+        QCOMPARE(hitTest(p, {units::feet(5), 20}, 50).id, o.id);
+        QCOMPARE(hitTest(p, {units::feet(8), 20}, 50).kind, HitKind::Wall);
+        QCOMPARE(hitTest(p, {units::feet(5), units::feet(5)}, 50).kind, HitKind::None);
     }
 
     void rejectsForeignFiles()

@@ -54,5 +54,21 @@ private:
     std::vector<hewn::Opening> m_openings;  // includes openings hosted by deleted walls
 };
 
+// Records an edit that was already applied live (a drag): redo the first time
+// does nothing, then undo and redo swap the whole model before/after.
+class SnapshotCommand : public QUndoCommand {
+public:
+    SnapshotCommand(Document *doc, const QString &text, hewn::Project before, hewn::Project after);
+    void redo() override;
+    void undo() override;
+
+private:
+    void apply(const hewn::Project &state);
+    Document *m_doc;
+    hewn::Project m_before;
+    hewn::Project m_after;
+    bool m_firstRedo = true;
+};
+
 // Draws a room and, in one undo step, builds walls along any edge that has none.
 QUndoCommand *makeRoomWithWallsCommand(Document *doc, const hewn::Polygon &boundary, bool buildWalls);

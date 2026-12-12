@@ -125,6 +125,21 @@ bool Project::replaceRoom(const Room &r)
     return true;
 }
 
+bool Project::replaceOpening(const Opening &o)
+{
+    auto it = findById(m_openings, o.id);
+    if (it == m_openings.end())
+        return false;
+    *it = o;
+    return true;
+}
+
+const Opening *Project::opening(Id id) const
+{
+    auto it = findById(m_openings, id);
+    return it == m_openings.end() ? nullptr : &*it;
+}
+
 bool Project::setLayerVisible(Id id, bool visible)
 {
     auto it = findById(m_layers, id);

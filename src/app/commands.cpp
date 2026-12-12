@@ -96,6 +96,34 @@ void DeleteCommand::undo()
     m_doc->notifyChanged();
 }
 
+SnapshotCommand::SnapshotCommand(Document *doc, const QString &text, Project before, Project after)
+    : QUndoCommand(text), m_doc(doc), m_before(std::move(before)), m_after(std::move(after))
+{
+}
+
+void SnapshotCommand::apply(const Project &state)
+{
+    // Keep the current layer visibility: hiding a layer is not an edit.
+    std::vector<bool> visible;
+    for (const Layer &l : m_doc->project().layers())
+        visible.push_back(l.visible);
+    m_doc->project() = state;
+    for (size_t i = 0; i < visible.size() && i < state.layers().size(); ++i)
+        m_doc->project().setLayerVisible(state.layers()[i].id, visible[i]);
+    m_doc->notifyChanged();
+}
+
+void SnapshotCommand::redo()
+{
+    if (m_firstRedo) {
+        m_firstRedo = false;
+        return;
+    }
+    apply(m_after);
+}
+
+void SnapshotCommand::undo() { apply(m_before); }
+
 namespace {
 bool wallExistsAlong(const Project &p, Vec2 a, Vec2 b)
 {
