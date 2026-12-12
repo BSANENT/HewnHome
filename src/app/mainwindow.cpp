@@ -57,6 +57,7 @@
 #include <QStatusBar>
 #include <QTimer>
 #include <QToolBar>
+#include <QToolButton>
 #include <QUndoStack>
 
 using namespace hewn;
@@ -72,10 +73,20 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     // Plan and 3D side by side; the 3D side starts hidden.
     m_split = new QSplitter(Qt::Horizontal, this);
     m_split->addWidget(m_view);
-    m_split->addWidget(m_view3d);
+    // The 3D side: a bar of view toggles above the 3D view.
+    m_view3dPane = new QWidget(this);
+    auto *paneLayout = new QVBoxLayout(m_view3dPane);
+    paneLayout->setContentsMargins(0, 0, 0, 0);
+    paneLayout->setSpacing(0);
+    m_view3dBar = new QToolBar(tr("3D view"), m_view3dPane);
+    m_view3dBar->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    m_view3dBar->setObjectName(QStringLiteral("view3dBar"));
+    paneLayout->addWidget(m_view3dBar);
+    paneLayout->addWidget(m_view3d, 1);
+    m_split->addWidget(m_view3dPane);
     m_split->setStretchFactor(0, 1);
     m_split->setStretchFactor(1, 1);
-    m_view3d->hide();
+    m_view3dPane->hide();
     setCentralWidget(m_split);
 
     m_hint = new QLabel(this);
@@ -397,9 +408,9 @@ void MainWindow::createActions()
     QAction *show3d = bar->addAction(tr("3D"));
     show3d->setCheckable(true);
     show3d->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_3));
-    show3d->setToolTip(tr("Show the house in 3D beside the plan (Cmd+3)"));
+    show3d->setToolTip(tr("Show the house in 3D beside the plan"));
     connect(show3d, &QAction::toggled, this, [this](bool on) {
-        m_view3d->setVisible(on);
+        m_view3dPane->setVisible(on);
         if (on) {
             m_split->setSizes({m_split->width() / 2, m_split->width() / 2});
             m_view3d->resetCamera();
@@ -429,6 +440,8 @@ void MainWindow::createActions()
     m_snapAction->setCheckable(true);
     m_snapAction->setChecked(true);
     m_snapAction->setToolTip(tr("Snap to the grid, wall ends and 15° angles"));
+    m_snapAction->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_G));
+    addAction(m_snapAction);
     connect(m_snapAction, &QAction::toggled, m_view, &PlanView::setSnappingEnabled);
     toolMenu->addSeparator();
     toolMenu->addAction(m_snapAction);
@@ -444,9 +457,11 @@ void MainWindow::createActions()
     view->addSeparator();
     m_metric = view->addAction(tr("&Metric units (metres)"));
     m_metric->setCheckable(true);
+    m_metric->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_M));
+    m_metric->setIconText(tr("Metric"));
     m_metric->setToolTip(tr("Show and type lengths in metres and millimetres, with metric drawing scales"));
     connect(m_metric, &QAction::triggered, this, [this](bool on) { setMetric(on, true); });
-    QAction *dark = view->addAction(tr("&Dark plan"));
+    QAction *dark = m_darkAction = view->addAction(tr("&Dark plan"));
     dark->setCheckable(true);
     dark->setChecked(theme().darkPlan);
     dark->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_D));
@@ -482,6 +497,7 @@ void MainWindow::createActions()
         modes->addAction(a);
     }
     finished->setChecked(true);
+    finished->setToolTip(tr("The finished house: walls, siding, roof, floors, cabinets and furniture"));
     finished->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_1));
     framingView->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_2));
     framingView->setToolTip(tr("Studs, plates, headers, floor joists, rafters or trusses, on the foundation"));
@@ -493,6 +509,16 @@ void MainWindow::createActions()
         a->setCheckable(true);
         a->setChecked(true);
     }
+    showRoof->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_R));
+    showRoof->setToolTip(tr("Show the roof, or take it off to look inside"));
+    showSiding->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_S));
+    showSiding->setToolTip(tr("Show siding and trim, or take them off to see the sheathing"));
+    showFurniture->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_F));
+    showFurniture->setToolTip(tr("Show cabinets, fixtures and furniture"));
+    finished->setIconText(tr("Finished"));
+    framingView->setIconText(tr("Framing"));
+    showSiding->setIconText(tr("Siding"));
+    showFurniture->setIconText(tr("Furniture"));
     auto apply3d = [this, show3d, framingView, showRoof, showSiding, showFurniture] {
         MeshOptions o;
         o.framing = framingView->isChecked();
@@ -506,6 +532,7 @@ void MainWindow::createActions()
     for (QAction *a : {finished, framingView, showRoof, showSiding, showFurniture})
         connect(a, &QAction::triggered, this, apply3d);
     QAction *ground = view->addAction(tr("Show &ground in 3D"));
+    ground->setIconText(tr("Ground"));
     ground->setCheckable(true);
     ground->setChecked(true);
     ground->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_G));
@@ -516,6 +543,7 @@ void MainWindow::createActions()
         m_view3d->setShowGround(on);
     });
     QAction *walk = view->addAction(tr("&Walk through"));
+    walk->setIconText(tr("Walk"));
     walk->setCheckable(true);
     walk->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_W));
     walk->setToolTip(tr("Walk around the house at eye height: W A S D or the arrows to move, drag to look, Esc to stop"));
@@ -559,7 +587,7 @@ void MainWindow::createActions()
     }
     sun->setToolTip(tr("Where the sun is, for the shadows in 3D. North is set in Site and lot."));
 
-    view->addAction(tr("Save 3D &picture…"), this, [this, show3d] {
+    QAction *savePicture = view->addAction(tr("Save 3D &picture…"), this, [this, show3d] {
         if (!show3d->isChecked()) {
             show3d->setChecked(true);
             QApplication::processEvents();
@@ -575,7 +603,43 @@ void MainWindow::createActions()
             QMessageBox::warning(this, tr("Save 3D picture"), tr("The picture could not be saved."));
         else
             statusBar()->showMessage(tr("Saved %1").arg(QFileInfo(path).fileName()), 5000);
-    })->setToolTip(tr("Save the 3D view as a large picture, at twice the window's size"));
+    });
+    savePicture->setToolTip(tr("Save the 3D view as a large picture, at twice the window's size"));
+    savePicture->setIconText(tr("Save picture…"));
+
+    // The 3D view's own bar: every 3D toggle, visible and showing whether it is on.
+    QToolBar *bar3d = m_view3dBar;
+    bar3d->addAction(finished);
+    bar3d->addAction(framingView);
+    bar3d->addSeparator();
+    bar3d->addAction(showRoof);
+    bar3d->addAction(showSiding);
+    bar3d->addAction(showFurniture);
+    bar3d->addAction(ground);
+    bar3d->addSeparator();
+    bar3d->addAction(walk);
+    auto *sunButton = new QToolButton(bar3d);
+    sunButton->setText(tr("Sun"));
+    sunButton->setToolTip(sun->toolTip());
+    sunButton->setMenu(sun);
+    sunButton->setPopupMode(QToolButton::InstantPopup);
+    bar3d->addWidget(sunButton);
+    bar3d->addAction(savePicture);
+
+    // Tooltips name the shortcut, so the buttons teach the hotkeys.
+    for (QAction *a : {show3d, m_snapAction, m_metric, m_darkAction, elevations, sections, finished, framingView,
+                       showRoof, showSiding, showFurniture, ground, walk})
+        addShortcutToTip(a);
+}
+
+void MainWindow::addShortcutToTip(QAction *a)
+{
+    if (a->shortcut().isEmpty())
+        return;
+    QString tip = a->toolTip();
+    if (tip.isEmpty())
+        tip = a->text().remove(QLatin1Char('&'));
+    a->setToolTip(tr("%1 (%2)").arg(tip, a->shortcut().toString(QKeySequence::NativeText)));
 }
 
 void MainWindow::createFixturePanel()
@@ -1071,6 +1135,8 @@ void MainWindow::updateOptionsBar(Tool tool)
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     bar->addWidget(spacer);
     bar->addAction(m_snapAction);
+    bar->addAction(m_metric);
+    bar->addAction(m_darkAction);
 }
 
 void MainWindow::createFloorControls()

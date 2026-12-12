@@ -66,6 +66,9 @@ private:
     PlanView *m_view;
     View3D *m_view3d;
     QSplitter *m_split;
+    QWidget *m_view3dPane = nullptr;
+    QToolBar *m_view3dBar = nullptr;
+    QAction *m_darkAction = nullptr;
     QListWidget *m_layers = nullptr;
     QDockWidget *m_fixtureDock = nullptr;
     QToolBar *m_toolsBar = nullptr;
@@ -76,6 +79,7 @@ private:
     QListWidget *m_presetList = nullptr;
     QAction *m_metric = nullptr;
     void setMetric(bool on, bool undoable);
+    void addShortcutToTip(QAction *a);
     class StepBar *m_steps = nullptr;
     QAction *m_addFloorAbove = nullptr;
     bool m_planSetSaved = false;
