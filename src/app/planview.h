@@ -16,7 +16,7 @@ class QGraphicsPathItem;
 class QGraphicsEllipseItem;
 class QLabel;
 
-enum class Tool { Select, Wall, InsideWall, Room, CustomRoom, Door, Window, Stairs, Fixture, Note, Dimension, Deck, Preset, TraceScale, TraceMove };
+enum class Tool { Select, Wall, InsideWall, Room, CustomRoom, Door, Window, Stairs, Fixture, Note, Dimension, Deck, Preset, TraceScale, TraceMove, RoofPlane };
 
 // The 2D plan canvas: grid, zoom and pan, and the drawing tools.
 class PlanView : public QGraphicsView {
@@ -32,6 +32,9 @@ public:
     void setRoomPreset(int index);
     void setFurnishPresets(bool on) { m_furnish = on; }
     hewn::FixtureKind fixtureKind() const { return m_fixtureKind; }
+    // Hand-drawn roof planes: click the corners, the first side is the eave it slopes up from.
+    double roofPlanePitch() const { return m_roofPlanePitch; }
+    void setRoofPlanePitch(double pitch);
 
     // Wall types for the one Wall tool, like a CAD wall-type picker.
     struct WallType {
@@ -101,6 +104,7 @@ private:
     bool isDrawingTool() const;
     bool isWallTool() const { return m_tool == Tool::Wall || m_tool == Tool::InsideWall; }
     bool isRectTool() const { return m_tool == Tool::Room || m_tool == Tool::Deck; }
+    bool isPolygonTool() const { return m_tool == Tool::CustomRoom || m_tool == Tool::RoofPlane; }
     hewn::WallKind wallKind() const;
     bool drawsLines() const;  // tools that lock to angles and take typed lengths
     // The opening the Door or Window tool would place at p, and its wall (null when no wall is near).
@@ -140,6 +144,7 @@ private:
     hewn::DoorStyle m_doorStyle = hewn::DoorStyle::Hinged;
     hewn::WindowStyle m_windowStyle = hewn::WindowStyle::Sliding;
     int m_preset = 0;
+    double m_roofPlanePitch = 4;
     bool m_presetTurned = false;
     bool m_furnish = true;
     bool m_snapOn = true;

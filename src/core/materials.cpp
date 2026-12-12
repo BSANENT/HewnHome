@@ -1,10 +1,13 @@
 #include "materials.h"
+
+#include <set>
 #include "remodel.h"
 
 #include "decks.h"
 #include "finishes.h"
 #include "fixtures.h"
 #include "roof.h"
+#include "framing.h"
 #include "foundation.h"
 #include "site.h"
 #include "mep.h"
@@ -508,6 +511,91 @@ std::vector<MaterialLine> materialsList(const Project &p)
         double eaves = 0;
         for (size_t i = 0; i < roof.eaves.size(); ++i)
             eaves += ft(distance(roof.eaves[i], roof.eaves[(i + 1) % roof.eaves.size()]));
+        // ---- Roof framing: trusses from the truss maker, or rafters cut on site.
+        {
+            const QString rf = QStringLiteral("Roof framing");
+            const std::vector<RoofMember> members = roofMembers(roof, p.roof.framing);
+            const std::vector<RoofLineKind> kinds = roofLineKinds(roof);
+            double ridgeLf = 0, hipLf = 0, valleyLf = 0;
+            for (size_t i = 0; i < kinds.size() && i < roof.lineLengths.size(); ++i)
+                (kinds[i] == RoofLineKind::Ridge ? ridgeLf : kinds[i] == RoofLineKind::Hip ? hipLf : valleyLf) += ft(roof.lineLengths[i]);
+            auto stock = [](double feet) {
+                for (int s : {8, 10, 12, 14, 16, 18, 20})
+                    if (feet <= s)
+                        return s;
+                return 2 * int(std::ceil(feet / 2));
+            };
+            const OverheadFraming over = overheadFraming(p, roof.level);
+            const double spanFt = std::max(1.0, std::round(ft(over.span)));
+            double gableLf = 0, gableArea = 0, gableRise = 0;
+            for (const RoofModel::GableWall &g : roof.gableWalls) {
+                gableLf += ft(g.length);
+                gableArea += sqft(g.area);
+                gableRise = std::max(gableRise, ft(g.rise));
+            }
+            int ties = 0;
+            if (p.roof.framing == RoofFraming::Trusses) {
+                // One truss per line of members across the house.
+                std::set<std::pair<long, long>> lines;
+                for (const RoofMember &m : members) {
+                    Vec2 d = (m.a - m.b).normalized();
+                    if (d.x < -1e-6 || (std::abs(d.x) <= 1e-6 && d.y < 0))
+                        d = d * -1.0;
+                    const Vec2 across = d.perpendicular();
+                    lines.insert({std::lround(std::atan2(d.y, d.x) * 100), std::lround(dot(m.a, across) / 50.0)});
+                }
+                const int trusses = int(lines.size());
+                ties = 2 * trusses;
+                add(rf, QStringLiteral("Roof trusses, %1' span, %2 in 12").arg(spanFt).arg(p.roof.pitch), trusses, QStringLiteral("pcs"),
+                    hipLf > 0 ? QStringLiteral("24\" o.c., including the hip set (girder, step-down and jack trusses); by the truss maker")
+                              : QStringLiteral("24\" o.c.; by the truss maker"));
+                if (!roof.gableWalls.empty())
+                    add(rf, QStringLiteral("Gable-end trusses, %1' span, %2 in 12").arg(spanFt).arg(p.roof.pitch),
+                        double(roof.gableWalls.size()), QStringLiteral("pcs"),
+                        QStringLiteral("Set flush with the outside of the wall below; studs at 16\" for sheathing and siding"));
+                if (valleyLf > 0)
+                    add(rf, QStringLiteral("2x6 x 16' valley framing"), up(valleyLf * 2 * kWaste / 16), QStringLiteral("pcs"),
+                        QStringLiteral("Overframing where wings meet, %1 lin ft of valley").arg(formatQuantity(std::round(valleyLf))));
+                add(rf, QStringLiteral("2x4 x 16' truss bracing"), up(ridgeLf * 3 * kWaste / 16) + 2, QStringLiteral("pcs"),
+                    QStringLiteral("Lateral and diagonal bracing per the truss maker's drawings"));
+            } else {
+                double maxRun = 0;
+                std::map<int, int> byLength;
+                for (const RoofMember &m : members) {
+                    maxRun = std::max(maxRun, distance(m.a, m.b));
+                    ++byLength[stock(ft(m.length) + 0.5)];
+                }
+                const QString size = rafterSize(maxRun - roof.overhang);  // the overhang is past the bearing
+                static const QStringList sizes{QStringLiteral("2x6"), QStringLiteral("2x8"), QStringLiteral("2x10"), QStringLiteral("2x12"), QStringLiteral("2x12")};
+                const QString upSize = sizes[std::min<int>(sizes.size() - 1, sizes.indexOf(size) + 1)];
+                for (const auto &[len, n] : byLength)
+                    add(rf, QStringLiteral("%1 x %2' rafters").arg(size).arg(len), up(n * 1.05), QStringLiteral("pcs"),
+                        QStringLiteral("16\" o.c., %1 in 12, birdsmouth on the top plate").arg(p.roof.pitch));
+                if (ridgeLf > 0)
+                    add(rf, QStringLiteral("%1 x 16' ridge board").arg(upSize), up(ridgeLf * kWaste / 16), QStringLiteral("pcs"),
+                        QStringLiteral("%1 lin ft of ridge, one size deeper than the rafters").arg(formatQuantity(std::round(ridgeLf))));
+                if (hipLf + valleyLf > 0)
+                    add(rf, QStringLiteral("%1 x 16' hip and valley rafters").arg(upSize), up((hipLf + valleyLf) * kWaste / 16), QStringLiteral("pcs"),
+                        QStringLiteral("%1 lin ft of hips and valleys").arg(formatQuantity(std::round(hipLf + valleyLf))));
+                if (ridgeLf > 0)
+                    add(rf, QStringLiteral("2x4 x 12' collar ties"), up(ridgeLf / 4), QStringLiteral("pcs"),
+                        QStringLiteral("Every other rafter pair, upper third of the attic"));
+                add(rf, QStringLiteral("2x6 x %1' ceiling joists").arg(stock(spanFt / 2 + 1)), up(members.size() * kWaste),
+                    QStringLiteral("pcs"), QStringLiteral("16\" o.c. beside each rafter, lapped over a bearing wall"));
+                if (!roof.gableWalls.empty()) {
+                    add(rf, QStringLiteral("2x6 x %1' gable wall studs").arg(stock(gableRise + 0.5)), up(gableLf / (16.0 / 12) * 0.6 * kWaste),
+                        QStringLiteral("pcs"), QStringLiteral("Framed gable walls, %1 sq ft, flush with the wall below").arg(formatQuantity(std::round(gableArea))));
+                    add(rf, QStringLiteral("2x6 x 16' gable wall plates"), up(gableLf * 2.2 * kWaste / 16), QStringLiteral("pcs"),
+                        QStringLiteral("Bottom plate and a raked top plate"));
+                }
+                ties = int(members.size());
+            }
+            if (ties > 0)
+                add(rf, QStringLiteral("Hurricane ties"), ties, QStringLiteral("pcs"), QStringLiteral("One at each bearing point on the outside walls"));
+            if (gableArea > 0)
+                add(QStringLiteral("Sheathing and insulation"), QStringLiteral("7/16\" OSB gable sheathing, 4x8"), up(gableArea * kWaste / kSheet),
+                    QStringLiteral("sheets"), QStringLiteral("%1 sq ft of gable wall").arg(formatQuantity(std::round(gableArea))));
+        }
         add(cat, QStringLiteral("7/16\" OSB roof sheathing, 4x8"), up(roofArea * kWaste / kSheet), QStringLiteral("sheets"),
             QStringLiteral("%1 sq ft of roof at %2 in 12").arg(formatQuantity(std::round(roofArea))).arg(p.roof.pitch));
         const QString sq = formatQuantity(std::round(squares * 10) / 10);

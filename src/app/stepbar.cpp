@@ -99,7 +99,7 @@ void StepBar::refresh(const Project &p, bool planSetSaved)
     m_done[Openings] = door && window;
     m_done[Floors] = p.levels().size() > 1 && !p.stairs().empty();
     m_done[Fixtures] = !p.fixtures().empty();
-    m_done[Roof] = p.roof.enabled;
+    m_done[Roof] = p.roof.enabled || !p.roofPlanes.empty();
     m_done[PlanSet] = planSetSaved;
     update();
 }

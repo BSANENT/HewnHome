@@ -30,6 +30,16 @@ public:
 
     // Frames the whole house from the front-left corner.
     void resetCamera();
+    // Puts the orbit camera at a target (metres, y up), angle and distance.
+    void setOrbit(QVector3D target, float yaw, float pitch, float distance)
+    {
+        m_target = target;
+        m_yaw = yaw;
+        m_pitch = pitch;
+        m_distance = distance;
+        m_fitPending = false;
+        update();
+    }
 
     // Sets the format every 3D view needs (call before QApplication is created).
     static void setDefaultSurfaceFormat();

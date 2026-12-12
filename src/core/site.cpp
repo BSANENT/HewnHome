@@ -118,7 +118,7 @@ SitePlan sitePlan(const Project &p)
         if (ub.lo.x < fb.lo.x - 1 || ub.lo.y < fb.lo.y - 1 || ub.hi.x > fb.hi.x + 1 || ub.hi.y > fb.hi.y + 1)
             plan.upper.push_back(up);
     }
-    if (p.roof.enabled) {
+    if (p.roof.enabled || !p.roofPlanes.empty()) {
         const RoofModel roof = buildRoof(p);
         if (roof.valid())
             plan.eaves = roof.eaves;

@@ -1,6 +1,7 @@
 #include "roof.h"
 
 #include <algorithm>
+#include <tuple>
 #include <cmath>
 #include <numbers>
 
@@ -8,7 +9,21 @@ namespace hewn {
 
 QString roofStyleName(RoofStyle s)
 {
-    return s == RoofStyle::Gable ? QStringLiteral("Gable") : QStringLiteral("Hip");
+    switch (s) {
+    case RoofStyle::Hip: return QStringLiteral("Hip");
+    case RoofStyle::Gable: return QStringLiteral("Gable");
+    case RoofStyle::Shed: return QStringLiteral("Shed");
+    case RoofStyle::Flat: return QStringLiteral("Flat");
+    case RoofStyle::Gambrel: return QStringLiteral("Gambrel");
+    case RoofStyle::Mansard: return QStringLiteral("Mansard");
+    case RoofStyle::DutchHip: return QStringLiteral("Dutch hip");
+    }
+    return QStringLiteral("Hip");
+}
+
+bool roofStyleHasGables(RoofStyle s)
+{
+    return s == RoofStyle::Gable || s == RoofStyle::Gambrel || s == RoofStyle::DutchHip || s == RoofStyle::Shed;
 }
 
 namespace {
@@ -238,7 +253,7 @@ std::vector<Unit> rectUnits(const Polygon &eaves, RoofStyle style, double z0, do
     const auto insidePre = prefixOf(inside);
 
     std::vector<Unit> units;
-    if (style == RoofStyle::Hip) {
+    if (style == RoofStyle::Hip || style == RoofStyle::Mansard || style == RoofStyle::DutchHip) {
         // Every rectangle that cannot grow in any direction.
         for (int i0 = 0; i0 < nx; ++i0)
             for (int i1 = i0 + 1; i1 <= nx; ++i1)
@@ -465,18 +480,83 @@ Polygon exteriorOutline(const Project &p, Id level)
     return loop;
 }
 
+namespace {
+
+// Two-slope profiles (gambrel, mansard): each plane becomes a steep one from its
+// eave and a shallow one above the break, `brk` in from the eave.
+void addBreaks(Unit &u, double z0, double steep, double shallow, double brk)
+{
+    std::vector<RoofPlane> out;
+    for (const RoofPlane &pl : u.planes) {
+        const double g = std::hypot(pl.a, pl.b);
+        if (g < 1e-9) {
+            out.push_back(pl);
+            continue;
+        }
+        const Vec2 in{pl.a / g, pl.b / g};
+        const double k = (pl.c - z0) / g;  // distance from the eave = in.p + k
+        out.push_back({steep * in.x, steep * in.y, z0 + steep * k});
+        out.push_back({shallow * in.x, shallow * in.y, z0 + steep * brk + shallow * (k - brk)});
+    }
+    u.planes = std::move(out);
+}
+
+// Splits a simple polygon into triangles (ear clipping), counter-clockwise.
+std::vector<Polygon> earClip(Polygon poly)
+{
+    std::vector<Polygon> out;
+    if (signedArea(poly) < 0)
+        std::reverse(poly.begin(), poly.end());
+    auto cross = [](Vec2 o, Vec2 a, Vec2 b) { return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x); };
+    int guard = 0;
+    while (poly.size() > 3 && guard++ < 10000) {
+        const size_t n = poly.size();
+        bool cut = false;
+        for (size_t i = 0; i < n; ++i) {
+            const Vec2 a = poly[(i + n - 1) % n], b = poly[i], c = poly[(i + 1) % n];
+            if (cross(a, b, c) <= 1e-6)
+                continue;
+            bool empty = true;
+            for (size_t j = 0; j < n && empty; ++j) {
+                const Vec2 q = poly[j];
+                if (j == i || j == (i + 1) % n || j == (i + n - 1) % n)
+                    continue;
+                empty = !(cross(a, b, q) > 0 && cross(b, c, q) > 0 && cross(c, a, q) > 0);
+            }
+            if (!empty)
+                continue;
+            out.push_back({a, b, c});
+            poly.erase(poly.begin() + long(i));
+            cut = true;
+            break;
+        }
+        if (!cut)
+            break;
+    }
+    if (poly.size() == 3 && std::abs(signedArea(poly)) > 1.0)
+        out.push_back(poly);
+    return out;
+}
+
+} // namespace
+
 RoofModel buildRoof(const Project &p)
 {
     if (p.hasDemolition())
         return buildRoof(asBuilt(p));
     RoofModel m;
-    if (!p.roof.enabled)
+    m.style = p.roof.style;
+    const bool autoRoof = p.roof.enabled;
+    if (!autoRoof && p.roofPlanes.empty())
         return m;
     m.level = roofLevel(p);
+    if (!autoRoof && p.level(p.roofPlanes.front().level))
+        m.level = p.roofPlanes.front().level;
     if (!m.level)
         return m;
-    m.wallOutline = exteriorOutline(p, m.level);
-    if (m.wallOutline.empty())
+    if (autoRoof)
+        m.wallOutline = exteriorOutline(p, m.level);
+    if (autoRoof && m.wallOutline.empty() && p.roofPlanes.empty())
         return m;
 
     double thick = 0, wallHeight = 0;
@@ -487,60 +567,197 @@ RoofModel buildRoof(const Project &p)
             wallHeight = std::max(wallHeight, w.height);
             ++count;
         }
-    thick /= std::max(1, count);
+    thick = count ? thick / count : p.defaults.exteriorWallThickness;
+    if (!count)
+        wallHeight = p.defaults.wallHeight;
     const Level *lvl = p.level(m.level);
-    m.wallTop = (lvl ? lvl->elevation : 0.0) + wallHeight;
-    const double s = std::clamp(p.roof.pitch, 0.5, 24.0) / 12.0;
+    const double floorZ = lvl ? lvl->elevation : 0.0;
+    m.wallTop = floorZ + wallHeight;
+    const RoofStyle style = p.roof.style;
+    const double s = style == RoofStyle::Flat ? 0.0 : std::clamp(p.roof.pitch, 0.5, 24.0) / 12.0;
     const double overhang = std::max(0.0, p.roof.overhang);
-    m.eaveHeight = m.wallTop - s * overhang;
-    m.eaves = offsetOutward(m.wallOutline, thick / 2 + overhang);
+    m.overhang = overhang;
+    constexpr double kFlatRise = 305.0;  // flat roofs: joists and a parapet band above the wall top
+    m.eaveHeight = style == RoofStyle::Flat ? m.wallTop + kFlatRise : m.wallTop - s * overhang;
 
     // Work in a frame lined up with the longest wall.
-    size_t longest = 0;
-    for (size_t i = 0; i < m.eaves.size(); ++i)
-        if (distance(m.eaves[i], m.eaves[(i + 1) % m.eaves.size()]) >
-            distance(m.eaves[longest], m.eaves[(longest + 1) % m.eaves.size()]))
-            longest = i;
-    const Vec2 dir = (m.eaves[(longest + 1) % m.eaves.size()] - m.eaves[longest]).normalized();
-    const double cs = dir.x, sn = dir.y;  // local -> model rotates by +angle
+    double cs = 1, sn = 0;
     Polygon local;
-    for (Vec2 v : m.eaves)
-        local.push_back(rotate(v, cs, -sn));
-
     bool square = true;
-    for (size_t i = 0; i < local.size(); ++i) {
-        const Vec2 d = local[(i + 1) % local.size()] - local[i];
-        if (std::min(std::abs(d.x), std::abs(d.y)) > 0.01 * d.length() + 1.0)
-            square = false;
+    std::vector<Unit> units;
+    std::vector<std::array<Vec3, 3>> dutchGables;  // local frame
+    if (!m.wallOutline.empty()) {
+        m.eaves = offsetOutward(m.wallOutline, thick / 2 + overhang);
+        size_t longest = 0;
+        for (size_t i = 0; i < m.eaves.size(); ++i)
+            if (distance(m.eaves[i], m.eaves[(i + 1) % m.eaves.size()]) >
+                distance(m.eaves[longest], m.eaves[(longest + 1) % m.eaves.size()]))
+                longest = i;
+        const Vec2 dir = (m.eaves[(longest + 1) % m.eaves.size()] - m.eaves[longest]).normalized();
+        cs = dir.x, sn = dir.y;  // local -> model rotates by +angle
+        for (Vec2 v : m.eaves)
+            local.push_back(rotate(v, cs, -sn));
+
+        for (size_t i = 0; i < local.size(); ++i) {
+            const Vec2 d = local[(i + 1) % local.size()] - local[i];
+            if (std::min(std::abs(d.x), std::abs(d.y)) > 0.01 * d.length() + 1.0)
+                square = false;
+        }
+
+        if (square) {
+            std::vector<double> xs, ys;
+            for (Vec2 v : local) {
+                xs.push_back(v.x);
+                ys.push_back(v.y);
+            }
+            xs = cluster(xs);
+            ys = cluster(ys);
+            for (Vec2 &v : local)
+                v = {snapTo(xs, v.x), snapTo(ys, v.y)};
+            units = rectUnits(local, style, m.eaveHeight, std::max(s, 1e-6));
+        } else {
+            m.simplified = true;
+            Unit u;
+            u.poly = convexHull(local);
+            u.edges = edgesOf(u.poly);
+            for (size_t i = 0; i < u.poly.size(); ++i) {
+                const Vec2 a = u.poly[i], b = u.poly[(i + 1) % u.poly.size()];
+                u.planes.push_back(slopeFrom(a, (b - a).normalized().perpendicular(), m.eaveHeight, std::max(s, 1e-6)));
+            }
+            units.push_back(u);
+            // The plan's eave line follows the simplified roof.
+            m.eaves.clear();
+            for (Vec2 v : u.poly)
+                m.eaves.push_back(rotate(v, cs, sn));
+            local = u.poly;
+        }
+
+        // Styles that change the planes of each piece.
+        double minY = 1e18, maxY = -1e18;
+        for (Vec2 v : local) {
+            minY = std::min(minY, v.y);
+            maxY = std::max(maxY, v.y);
+        }
+        // Sheds rise away from the street side (the front, model -y).
+        const bool shedFlip = rotate({0, 1}, cs, sn).y < 0;
+        auto bbox = [](const Polygon &poly) {
+            double x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e18;
+            for (Vec2 v : poly) {
+                x0 = std::min(x0, v.x), y0 = std::min(y0, v.y), x1 = std::max(x1, v.x), y1 = std::max(y1, v.y);
+            }
+            return std::array<double, 4>{x0, y0, x1, y1};
+        };
+        switch (style) {
+        case RoofStyle::Shed:
+            // One slope, rising from the front (the side along the longest wall).
+            for (Unit &u : units)
+                u.planes = {shedFlip ? slopeFrom({0, maxY}, {0, -1}, m.eaveHeight, s) : slopeFrom({0, minY}, {0, 1}, m.eaveHeight, s)};
+            break;
+        case RoofStyle::Flat:
+            for (Unit &u : units)
+                u.planes = {RoofPlane{0, 0, m.eaveHeight}};
+            break;
+        case RoofStyle::Gambrel:
+        case RoofStyle::Mansard: {
+            const double steep = style == RoofStyle::Gambrel ? std::clamp(2.2 * s, 1.0, 2.0) : std::clamp(3.0 * s, 1.5, 3.0);
+            const double shallow = style == RoofStyle::Gambrel ? s : std::max(s * 0.35, 1.0 / 12.0);
+            for (Unit &u : units) {
+                const auto b = bbox(u.poly);
+                addBreaks(u, m.eaveHeight, steep, shallow, 0.25 * std::min(b[2] - b[0], b[3] - b[1]));
+            }
+            break;
+        }
+        case RoofStyle::DutchHip: {
+            if (!square)
+                break;
+            std::vector<Unit> split;
+            for (const Unit &u : units) {
+                if (u.planes.size() != 4) {
+                    split.push_back(u);
+                    continue;
+                }
+                const auto [x0, y0, x1, y1] = bbox(u.poly);
+                const double w = x1 - x0, h = y1 - y0;
+                const bool alongX = w >= h;
+                const double span = alongX ? h : w, len = alongX ? w : h;
+                const double d = std::min(span / 4, len / 2 - 1.0);
+                if (d < 300) {
+                    split.push_back(u);
+                    continue;
+                }
+                auto piece = [&](double a0, double b0, double a1, double b1, bool sidesOnly) {
+                    Unit v;
+                    v.poly = {{a0, b0}, {a1, b0}, {a1, b1}, {a0, b1}};
+                    v.edges = edgesOf(v.poly);
+                    for (const RoofPlane &pl : u.planes)
+                        if (!sidesOnly || (alongX ? std::abs(pl.a) < 1e-12 : std::abs(pl.b) < 1e-12))
+                            v.planes.push_back(pl);
+                    split.push_back(v);
+                };
+                const double zBase = m.eaveHeight + s * d, zTop = m.eaveHeight + s * span / 2;
+                if (alongX) {
+                    piece(x0, y0, x0 + d, y1, false);
+                    piece(x0 + d, y0, x1 - d, y1, true);
+                    piece(x1 - d, y0, x1, y1, false);
+                    for (double x : {x0 + d, x1 - d})
+                        dutchGables.push_back({Vec3{x, y0 + d, zBase}, Vec3{x, y1 - d, zBase}, Vec3{x, (y0 + y1) / 2, zTop}});
+                } else {
+                    piece(x0, y0, x1, y0 + d, false);
+                    piece(x0, y0 + d, x1, y1 - d, true);
+                    piece(x0, y1 - d, x1, y1, false);
+                    for (double y : {y0 + d, y1 - d})
+                        dutchGables.push_back({Vec3{x0 + d, y, zBase}, Vec3{x1 - d, y, zBase}, Vec3{(x0 + x1) / 2, y, zTop}});
+                }
+            }
+            units = std::move(split);
+            break;
+        }
+        default:
+            break;
+        }
     }
 
-    std::vector<Unit> units;
-    if (square) {
-        std::vector<double> xs, ys;
-        for (Vec2 v : local) {
-            xs.push_back(v.x);
-            ys.push_back(v.y);
+    // Hand-drawn planes join in as more pieces: the higher roof shows.
+    std::vector<Polygon> customLocal;
+    for (const CustomRoofPlane &c : p.roofPlanes) {
+        if (c.outline.size() < 3)
+            continue;
+        const Level *cl = p.level(c.level);
+        double top = 0;
+        for (const Wall &w : p.walls())
+            if (w.level == c.level && w.kind == WallKind::Exterior)
+                top = std::max(top, w.height);
+        if (top <= 0)
+            top = p.defaults.wallHeight;
+        const double z0 = (cl ? cl->elevation : 0.0) + (c.baseHeight > 0 ? c.baseHeight : top);
+        Polygon poly;
+        for (Vec2 v : c.outline)
+            poly.push_back(rotate(v, cs, -sn));
+        const bool reversed = signedArea(poly) < 0;
+        const size_t n = poly.size();
+        const size_t e = size_t(std::clamp(c.baseEdge, 0, int(n) - 1));
+        const Vec2 a = poly[e], b = poly[(e + 1) % n];
+        Vec2 inward = (b - a).normalized().perpendicular();  // left of a->b
+        if (reversed)
+            inward = inward * -1.0;
+        const RoofPlane plane = slopeFrom(a, inward, z0, std::max(0.0, c.pitch) / 12.0);
+        for (Polygon tri : earClip(poly)) {
+            Unit u;
+            u.poly = tri;
+            u.edges = edgesOf(u.poly);
+            u.planes = {plane};
+            units.push_back(u);
         }
-        xs = cluster(xs);
-        ys = cluster(ys);
-        for (Vec2 &v : local)
-            v = {snapTo(xs, v.x), snapTo(ys, v.y)};
-        units = rectUnits(local, p.roof.style, m.eaveHeight, s);
-    } else {
-        m.simplified = true;
-        Unit u;
-        u.poly = convexHull(local);
-        u.edges = edgesOf(u.poly);
-        for (size_t i = 0; i < u.poly.size(); ++i) {
-            const Vec2 a = u.poly[i], b = u.poly[(i + 1) % u.poly.size()];
-            u.planes.push_back(slopeFrom(a, (b - a).normalized().perpendicular(), m.eaveHeight, s));
-        }
-        units.push_back(u);
-        // The plan's eave line follows the simplified roof.
-        m.eaves.clear();
-        for (Vec2 v : u.poly)
-            m.eaves.push_back(rotate(v, cs, sn));
+        customLocal.push_back(poly);
+        Polygon model;
+        for (Vec2 v : poly)
+            model.push_back(rotate(v, cs, sn));
+        if (signedArea(model) < 0)
+            std::reverse(model.begin(), model.end());
+        m.customOutlines.push_back(model);
     }
+    if (units.empty())
+        return m;
 
     // Visible pieces of each roof plane, in the local frame.
     struct Piece {
@@ -600,11 +817,19 @@ RoofModel buildRoof(const Project &p)
             }
         return std::pair{best, plane};
     };
+    auto underRoof = [&](Vec2 q) {
+        return std::any_of(units.begin(), units.end(), [&](const Unit &u) { return u.contains(q); });
+    };
     auto onEaves = [&](Vec2 q) {
-        for (size_t i = 0; i < local.size(); ++i)
-            if (distance(closestPointOnSegment(q, local[i], local[(i + 1) % local.size()]), q) < kMerge)
-                return true;
-        return false;
+        auto near = [&](const Polygon &poly) {
+            for (size_t i = 0; i < poly.size(); ++i)
+                if (distance(closestPointOnSegment(q, poly[i], poly[(i + 1) % poly.size()]), q) < kMerge)
+                    return true;
+            return false;
+        };
+        if (near(local))
+            return true;
+        return std::any_of(customLocal.begin(), customLocal.end(), near);
     };
     auto toModel = [&](Vec2 v) { return rotate(v, cs, sn); };
 
@@ -631,7 +856,7 @@ RoofModel buildRoof(const Project &p)
             const int steps = std::clamp(int(distance(a, b) / 50.0), 1, 200);
             auto creased = [&](int k) {
                 const Vec2 mid = a + (b - a) * ((k + 0.5) / steps);
-                if (onEaves(mid) || !containsPoint(local, mid + side))
+                if (onEaves(mid) || !underRoof(mid + side))
                     return false;
                 return !samePlane(topAt(mid + side).second, pc.plane, mid);
             };
@@ -659,35 +884,74 @@ RoofModel buildRoof(const Project &p)
         }
     }
 
-    // Gable walls: the triangle between the wall top and the ridge, in the wall's plane.
-    if (square && p.roof.style == RoofStyle::Gable) {
-        for (const Unit &u : units) {
-            if (u.planes.size() != 2)
-                continue;
-            const bool ridgeX = u.planes[0].a == 0;  // slopes face +-y, so the ridge runs along x
-            const double x0 = u.poly[0].x, y0 = u.poly[0].y, x1 = u.poly[2].x, y1 = u.poly[2].y;
-            const double inset = overhang + thick / 2;  // eave line back to the wall's centre line
-            const double ridgeZ = m.eaveHeight + s * (ridgeX ? (y1 - y0) : (x1 - x0)) / 2;
-            for (int end = 0; end < 2; ++end) {
-                Vec2 a, b, c;
-                if (ridgeX) {
-                    const double x = end ? x1 : x0;
-                    if (u.extended[end])
-                        continue;  // this end runs into another roof
-                    const double xw = end ? x - inset : x + inset;
-                    a = {xw, y0 + inset}, b = {xw, y1 - inset}, c = {xw, (y0 + y1) / 2};
-                } else {
-                    const double y = end ? y1 : y0;
-                    if (u.extended[end])
-                        continue;
-                    const double yw = end ? y - inset : y + inset;
-                    a = {x0 + inset, yw}, b = {x1 - inset, yw}, c = {(x0 + x1) / 2, yw};
-                }
-                const double zWall = m.eaveHeight + s * inset;
-                const Vec2 A = toModel(a), B = toModel(b), C = toModel(c);
-                m.gableEnds.push_back({Vec3{A.x, A.y, zWall}, Vec3{B.x, B.y, zWall}, Vec3{C.x, C.y, ridgeZ}});
-            }
+    // Wall filled in between each outside wall's top and the roof above its
+    // outside face, flush with the wall below: gable ends, a shed's high side,
+    // and walls shorter than their neighbours. Sampled along the wall.
+    const Polygon outline = m.wallOutline;
+    for (const Wall &w : p.walls()) {
+        if (w.level != m.level || w.kind != WallKind::Exterior || w.length() < 1)
+            continue;
+        const Vec2 dir = (w.end - w.start).normalized();
+        Vec2 n = dir.perpendicular();
+        const Vec2 mid = (w.start + w.end) * 0.5;
+        if (outline.size() >= 3 && containsPoint(outline, mid + n * w.thickness))
+            n = n * -1.0;  // n points outside
+        const Vec2 a = w.start + n * (w.thickness / 2), b = w.end + n * (w.thickness / 2);
+        const double base = floorZ + w.height;
+        const int steps = std::clamp(int(w.length() / 100.0), 2, 600);
+        std::vector<Vec2> pts;   // along the face
+        std::vector<double> zs;  // roof height there, or below base
+        for (int k = 0; k <= steps; ++k) {
+            const Vec2 q = a + (b - a) * (double(k) / steps);
+            // Just inside the face, so the roof right above the wall counts.
+            const auto [z, plane] = topAt(rotate(q - n * 1.0, cs, -sn));
+            (void)plane;
+            pts.push_back(q);
+            zs.push_back(z);
         }
+        RoofModel::GableWall gw;
+        gw.wall = w.id;
+        size_t k0 = 0;
+        for (size_t k = 1; k < pts.size(); ++k) {
+            const double z0 = zs[k - 1] - base, z1 = zs[k] - base;
+            const bool keep = k + 1 == pts.size();
+            // Merge straight runs: keep a point only where the roof profile bends.
+            const bool bend = !keep && std::abs((zs[k + 1] - zs[k]) - (zs[k] - zs[k - 1])) > 0.5;
+            if (z0 < 1.0 && z1 < 1.0) {
+                k0 = k;
+                continue;
+            }
+            if (!(bend || keep || zs[k + 1] - base < 1.0))
+                continue;
+            const double za = std::max(0.0, zs[k0] - base), zb = std::max(0.0, zs[k] - base);
+            if (za + zb > 2.0 && zs[k0] > -1e17 && zs[k] > -1e17) {
+                const Vec3 A{pts[k0].x, pts[k0].y, base}, B{pts[k].x, pts[k].y, base};
+                const Vec3 C{pts[k].x, pts[k].y, base + zb}, D{pts[k0].x, pts[k0].y, base + za};
+                if (zb > 0.5)
+                    m.gableEnds.push_back({A, B, C});
+                if (za > 0.5)
+                    m.gableEnds.push_back({A, C, D});
+                const double len = distance(pts[k0], pts[k]);
+                gw.length += len;
+                gw.area += len * (za + zb) / 2;
+                gw.rise = std::max({gw.rise, za, zb});
+            }
+            k0 = k;
+        }
+        if (gw.area > 0 && gw.rise > 150)
+            m.gableWalls.push_back(gw);
+    }
+    // Dutch hip gables, where they are not under another roof.
+    for (const auto &t : dutchGables) {
+        const Vec2 apex{t[2].x, t[2].y};
+        if (topAt(apex + Vec2{0.5, 0.5}).first > t[2].z + 5 && topAt(apex - Vec2{0.5, 0.5}).first > t[2].z + 5)
+            continue;
+        std::array<Vec3, 3> mt;
+        for (int i = 0; i < 3; ++i) {
+            const Vec2 v = toModel({t[size_t(i)].x, t[size_t(i)].y});
+            mt[size_t(i)] = {v.x, v.y, t[size_t(i)].z};
+        }
+        m.gableEnds.push_back(mt);
     }
     return m;
 }
@@ -711,46 +975,233 @@ void addRoofToMesh(const RoofModel &roof, Mesh &mesh)
         for (size_t i = 1; i + 1 < f.outline.size(); ++i)
             mesh.triangles.push_back({{f.outline[0], f.outline[i], f.outline[i + 1]}, n, Surface::Roof});
     }
-    for (const auto &t : roof.gableEnds)
-        mesh.triangles.push_back({t, normalize(cross(t[1] - t[0], t[2] - t[0])), Surface::Wall});
+    // Filled-in wall above the wall tops: sided like the wall below, flush with it.
+    for (const auto &t : roof.gableEnds) {
+        Vec3 n = normalize(cross(t[1] - t[0], t[2] - t[0]));
+        mesh.triangles.push_back({t, n, Surface::Siding});
+        // The back of it, for looking out from inside.
+        mesh.triangles.push_back({{t[0], t[2], t[1]}, n * -1.0, Surface::Wall});
+    }
 
-    // Fascia: a band under the roof edge all the way round, following rakes up to the ridge.
+    // Roof height just inside an edge; near the seams between faces it falls
+    // back to the nearest face, so the fascia never has gaps.
+    std::vector<Polygon> plans;
+    for (const RoofFace &f : roof.faces) {
+        Polygon poly;
+        for (const Vec3 &v : f.outline)
+            poly.push_back({v.x, v.y});
+        plans.push_back(poly);
+    }
     auto heightAt = [&](Vec2 q) {
-        double best = -1e18;
-        for (const RoofFace &f : roof.faces) {
-            Polygon poly;
-            for (const Vec3 &v : f.outline)
-                poly.push_back({v.x, v.y});
+        double best = -1e18, nearest = 1e18;
+        double nearZ = -1e18;
+        for (size_t fi = 0; fi < roof.faces.size(); ++fi) {
+            const Polygon &poly = plans[fi];
             bool in = true;
             for (size_t i = 0; i < poly.size() && in; ++i) {
                 const Vec2 a = poly[i], b = poly[(i + 1) % poly.size()];
                 in = (b.x - a.x) * (q.y - a.y) - (b.y - a.y) * (q.x - a.x) >= -1e-3 * distance(a, b);
             }
-            if (in)
-                best = std::max(best, f.plane.at(q));
+            if (in) {
+                best = std::max(best, roof.faces[fi].plane.at(q));
+                continue;
+            }
+            // Outside: the height at the face's nearest edge point (not the plane carried on, which can spike).
+            for (size_t i = 0; i < poly.size(); ++i) {
+                const Vec2 c = closestPointOnSegment(q, poly[i], poly[(i + 1) % poly.size()]);
+                const double gap = distance(c, q);
+                if (gap < nearest) {
+                    nearest = gap;
+                    nearZ = roof.faces[fi].plane.at(c);
+                }
+            }
         }
+        if (best < -1e17 && nearest < 400)
+            return nearZ;
         return best;
     };
-    const Polygon &e = roof.eaves;
-    for (size_t i = 0; i < e.size(); ++i) {
-        const Vec2 a = e[i], b = e[(i + 1) % e.size()];
-        const Vec2 inward = (b - a).normalized().perpendicular() * 2.0;
-        const int steps = std::clamp(int(distance(a, b) / 150.0), 1, 128);
-        Vec2 p0 = a;
-        double z0 = heightAt(a + inward);
-        for (int k = 1; k <= steps; ++k) {
-            const Vec2 p1 = a + (b - a) * (double(k) / steps);
-            const double z1 = heightAt(p1 + inward);
-            if (z0 > -1e17 && z1 > -1e17) {
-                const Vec3 A{p0.x, p0.y, z0 - kFascia}, B{p1.x, p1.y, z1 - kFascia}, C{p1.x, p1.y, z1}, D{p0.x, p0.y, z0};
-                const Vec3 n = normalize(cross(B - A, D - A));
-                mesh.triangles.push_back({{A, B, C}, n, Surface::Fascia});
-                mesh.triangles.push_back({{A, C, D}, n, Surface::Fascia});
+
+    // Fascia and soffit along an edge loop. Soffits close the underside of the
+    // overhang back to the wall (`inner`, the same loop moved in), level across.
+    auto edgeTrim = [&](const Polygon &e, const Polygon *inner) {
+        if (e.size() < 3)
+            return;
+        const bool ccw = signedArea(e) > 0;
+        for (size_t i = 0; i < e.size(); ++i) {
+            const Vec2 a = e[i], b = e[(i + 1) % e.size()];
+            Vec2 inward = (b - a).normalized().perpendicular() * 2.0;
+            if (!ccw)
+                inward = inward * -1.0;
+            const int steps = std::clamp(int(distance(a, b) / 150.0), 1, 256);
+            Vec2 p0 = a;
+            double z0 = heightAt(a + inward);
+            for (int k = 1; k <= steps; ++k) {
+                const double t1 = double(k) / steps, t0 = double(k - 1) / steps;
+                const Vec2 p1 = a + (b - a) * t1;
+                const double z1 = heightAt(p1 + inward);
+                if (z0 > -1e17 && z1 > -1e17) {
+                    const Vec3 A{p0.x, p0.y, z0 - kFascia}, B{p1.x, p1.y, z1 - kFascia}, C{p1.x, p1.y, z1}, D{p0.x, p0.y, z0};
+                    const Vec3 n = normalize(cross(B - A, D - A));
+                    mesh.triangles.push_back({{A, B, C}, n, Surface::Fascia});
+                    mesh.triangles.push_back({{A, C, D}, n, Surface::Fascia});
+                    if (inner) {
+                        const Vec2 ia = (*inner)[i], ib = (*inner)[(i + 1) % inner->size()];
+                        const Vec2 q0 = ia + (ib - ia) * t0, q1 = ia + (ib - ia) * t1;
+                        const Vec3 E{q1.x, q1.y, z1 - kFascia}, F{q0.x, q0.y, z0 - kFascia};
+                        mesh.triangles.push_back({{A, F, E}, {0, 0, -1}, Surface::Fascia});
+                        mesh.triangles.push_back({{A, E, B}, {0, 0, -1}, Surface::Fascia});
+                    }
+                }
+                p0 = p1;
+                z0 = z1;
             }
-            p0 = p1;
-            z0 = z1;
+        }
+    };
+    if (roof.eaves.size() >= 3) {
+        const Polygon inner = roof.overhang > 10 && !roof.simplified ? offsetOutward(roof.eaves, -roof.overhang) : Polygon{};
+        edgeTrim(roof.eaves, inner.size() == roof.eaves.size() ? &inner : nullptr);
+    }
+    for (const Polygon &c : roof.customOutlines)
+        edgeTrim(c, nullptr);
+}
+
+double roofMemberSpacing(RoofFraming framing)
+{
+    return framing == RoofFraming::Rafters ? 406.4 : 609.6;
+}
+
+QString rafterSize(double run)
+{
+    const double ft = run / 304.8;
+    if (ft <= 12)
+        return QStringLiteral("2x6");
+    if (ft <= 16)
+        return QStringLiteral("2x8");
+    if (ft <= 19)
+        return QStringLiteral("2x10");
+    return QStringLiteral("2x12");
+}
+
+std::vector<RoofMember> roofMembers(const RoofModel &roof, RoofFraming framing)
+{
+    const double spacing = roofMemberSpacing(framing);
+    // Flat roofs: joists across the short way of the eave line.
+    double minX = 1e18, maxX = -1e18, minY = 1e18, maxY = -1e18;
+    for (Vec2 v : roof.eaves) {
+        minX = std::min(minX, v.x);
+        maxX = std::max(maxX, v.x);
+        minY = std::min(minY, v.y);
+        maxY = std::max(maxY, v.y);
+    }
+    const Vec2 flatDir = (maxX - minX) >= (maxY - minY) ? Vec2{0, 1} : Vec2{1, 0};
+    // Each face is clipped on its own; a plane split into several pieces gives
+    // pieces of one member, joined up again below by plane and grid line.
+    struct Run {
+        long pa, pb, pc, line;
+        double t0, t1;
+        Vec2 origin, d;
+        double slope;
+    };
+    std::vector<Run> runs;
+    for (const RoofFace &f : roof.faces) {
+        if (f.outline.size() < 3)
+            continue;
+        Vec2 g{f.plane.a, f.plane.b};  // uphill
+        const double slope = g.length();
+        Vec2 d = slope > 1e-6 ? g * (1.0 / slope) : flatDir;
+        // The grid runs across the members; give it one sign whichever way the face slopes.
+        Vec2 across = d.perpendicular();
+        if (across.x < -1e-9 || (std::abs(across.x) <= 1e-9 && across.y < 0))
+            across = across * -1.0;
+        double lo = 1e18, hi = -1e18;
+        for (const Vec3 &v : f.outline) {
+            const double s = v.x * across.x + v.y * across.y;
+            lo = std::min(lo, s);
+            hi = std::max(hi, s);
+        }
+        for (long k = long(std::ceil((lo + 1.0) / spacing)); k * spacing < hi - 1.0; ++k) {
+            const double s = k * spacing;
+            // Clip the line {p : p.across == s} to the convex face.
+            const Vec2 origin = across * s;
+            double t0 = 1e18, t1 = -1e18;
+            const size_t n = f.outline.size();
+            for (size_t i = 0; i < n; ++i) {
+                const Vec2 p{f.outline[i].x, f.outline[i].y}, q{f.outline[(i + 1) % n].x, f.outline[(i + 1) % n].y};
+                const double sp = dot(p, across) - s, sq = dot(q, across) - s;
+                if ((sp < 0) == (sq < 0) && sp != 0 && sq != 0)
+                    continue;
+                const double denom = sp - sq;
+                const Vec2 hit = std::abs(denom) < 1e-12 ? p : p + (q - p) * (sp / denom);
+                const double t = dot(hit - origin, d);
+                t0 = std::min(t0, t);
+                t1 = std::max(t1, t);
+            }
+            if (t1 - t0 < 1.0)
+                continue;
+            runs.push_back({std::lround(f.plane.a * 1e4), std::lround(f.plane.b * 1e4), std::lround(f.plane.c), k, t0, t1, origin, d, slope});
         }
     }
+    std::sort(runs.begin(), runs.end(), [](const Run &x, const Run &y) {
+        return std::tie(x.pa, x.pb, x.pc, x.line, x.t0) < std::tie(y.pa, y.pb, y.pc, y.line, y.t0);
+    });
+    std::vector<RoofMember> out;
+    auto addMember = [&](const Run &r) {
+        if (r.t1 - r.t0 < 50.0)
+            return;
+        RoofMember m;
+        m.a = r.origin + r.d * r.t1;
+        m.b = r.origin + r.d * r.t0;
+        m.length = (r.t1 - r.t0) * std::sqrt(1 + r.slope * r.slope);
+        out.push_back(m);
+    };
+    for (size_t i = 0; i < runs.size();) {
+        Run cur = runs[i];
+        size_t j = i + 1;
+        while (j < runs.size() && runs[j].pa == cur.pa && runs[j].pb == cur.pb && std::abs(runs[j].pc - cur.pc) <= 1 &&
+               runs[j].line == cur.line && runs[j].t0 <= cur.t1 + 5.0) {
+            cur.t1 = std::max(cur.t1, runs[j].t1);
+            ++j;
+        }
+        addMember(cur);
+        i = j;
+    }
+    return out;
+}
+
+bool roofHeightAt(const RoofModel &roof, Vec2 p, double &z)
+{
+    bool found = false;
+    for (const RoofFace &f : roof.faces) {
+        Polygon poly;
+        for (const Vec3 &v : f.outline)
+            poly.push_back({v.x, v.y});
+        if (containsPoint(poly, p)) {
+            const double h = f.plane.at(p);
+            z = found ? std::max(z, h) : h;
+            found = true;
+        }
+    }
+    return found;
+}
+
+std::vector<RoofLineKind> roofLineKinds(const RoofModel &roof)
+{
+    std::vector<RoofLineKind> out;
+    for (size_t i = 0; i < roof.lines.size(); ++i) {
+        const auto &[a, b] = roof.lines[i];
+        const double plan = distance(a, b);
+        const double sloped = i < roof.lineLengths.size() ? roof.lineLengths[i] : plan;
+        if (plan < 1.0 || sloped - plan < plan * 0.01) {
+            out.push_back(RoofLineKind::Ridge);
+            continue;
+        }
+        // A hip is a high point across the line, a valley a low point.
+        const Vec2 m = (a + b) * 0.5, n = (b - a).normalized().perpendicular();
+        double z0 = 0, z1 = 0, z2 = 0;
+        const bool ok = roofHeightAt(roof, m + n * 150.0, z1) && roofHeightAt(roof, m - n * 150.0, z2) && roofHeightAt(roof, m, z0);
+        out.push_back(ok && z1 + z2 > 2 * z0 + 1.0 ? RoofLineKind::Valley : RoofLineKind::Hip);
+    }
+    return out;
 }
 
 } // namespace hewn

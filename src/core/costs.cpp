@@ -99,7 +99,7 @@ const Price kPriceBook[] = {
     // Foundation
     {"Ready-mix concrete", 165.0}, {"#4 rebar", 14.0}, {"Welded wire mesh", 12.0}, {"10 mil vapor barrier", 0.12},
     {"6 mil vapor barrier", 0.08}, {"Gravel base", 45.0}, {"Foundation vents", 25.0}, {"8x8x16 concrete blocks", 2.5},
-    {"Anchor bolts", 3.0}, {"Expansion joint", 1.2}, {"Sill seal", 15.0}, {"3/4\" T&G subfloor", 38.0}, {"Subfloor adhesive", 7.0},
+    {"Anchor bolts", 3.0}, {"Hurricane ties", 1.6}, {"Expansion joint", 1.2}, {"Sill seal", 15.0}, {"3/4\" T&G subfloor", 38.0}, {"Subfloor adhesive", 7.0},
     // Plumbing and HVAC
     {"PVC DWV pipe, 4\"", 38.0}, {"PVC DWV pipe, 3\"", 28.0}, {"PVC DWV pipe, 2\"", 16.0}, {"PVC DWV pipe, 1 1/2\"", 12.0},
     {"PVC vent pipe", 16.0}, {"PEX pipe, red (hot), 3/4\"", 0.95}, {"PEX pipe, blue (cold), 3/4\"", 0.95},
@@ -197,6 +197,13 @@ double typicalUnitPrice(const MaterialLine &l)
                 return c.perInch * widthInches(item);
     }
 
+    // Trusses by span: about $5.50 a foot of span for commons, more for gable ends.
+    if (item.startsWith(QLatin1String("Roof trusses, ")) || item.startsWith(QLatin1String("Gable-end trusses, "))) {
+        static const QRegularExpression span(QStringLiteral("(\\d+)' span"));
+        const auto m = span.match(item);
+        const double feet = m.hasMatch() ? m.captured(1).toDouble() : 0.0;
+        return (item.startsWith(QLatin1Char('G')) ? 7.5 : 5.5) * feet + 20.0;
+    }
     // Heat pumps by size: about $2,300 a ton for the equipment.
     if (item.startsWith(QLatin1String("Heat pump system, "))) {
         static const QRegularExpression tons(QStringLiteral("(\\d+(?:\\.\\d+)?) ton"));
@@ -214,7 +221,7 @@ double laborFactor(const QString &category)
     static const std::pair<const char *, double> factors[] = {
         {"Demolition", 0.0}, {"Foundation", 1.4}, {"Site work", 1.3}, {"Plumbing", 3.5}, {"Heating and cooling", 1.0}, {"Framing", 1.1}, {"Sheathing and insulation", 0.8}, {"Flooring", 0.9}, {"Trim", 2.0},
         {"Drywall and paint", 2.2}, {"Doors and windows", 0.35}, {"Cabinets and fixtures", 0.3},
-        {"Decks and porches", 1.0}, {"Electrical", 3.0}, {"Stairs", 1.2}, {"Siding and trim", 1.1}, {"Roofing", 0.9},
+        {"Decks and porches", 1.0}, {"Roof framing", 0.9}, {"Electrical", 3.0}, {"Stairs", 1.2}, {"Siding and trim", 1.1}, {"Roofing", 0.9},
     };
     for (const auto &[name, f] : factors)
         if (category == QLatin1String(name))

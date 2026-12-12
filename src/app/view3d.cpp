@@ -559,7 +559,47 @@ void View3D::wheelEvent(QWheelEvent *event)
         update();
         return;
     }
-    m_distance = std::clamp(m_distance * std::pow(0.999f, float(event->angleDelta().y())), 1.0f, 500.0f);
+    // Zoom toward whatever is under the mouse: the house if the pointer is on it, else the ground.
+    const float factor = std::clamp(std::pow(0.999f, float(event->angleDelta().y())), 0.2f, 5.0f);
+    const float next = std::clamp(m_distance * factor, 1.0f, 500.0f);
+    const float f = next / m_distance;
+    const QVector3D eye = eyePosition();
+    const QMatrix4x4 inv = (projectionMatrix(float(std::max(1, width())) / std::max(1, height())) * viewMatrix()).inverted();
+    const QPointF pos = event->position();
+    const float nx = float(2.0 * pos.x() / std::max(1, width()) - 1.0), ny = float(1.0 - 2.0 * pos.y() / std::max(1, height()));
+    const QVector3D far = inv.map(QVector3D(nx, ny, 1.0f));
+    const QVector3D dir = (far - eye).normalized();
+    // Nearest triangle hit (Möller-Trumbore), in metres.
+    float best = 1e9f;
+    for (const Triangle &t : m_mesh.triangles) {
+        const QVector3D v0 = QVector3D(float(t.p[0].x), float(t.p[0].y), float(t.p[0].z)) * kMm;
+        const QVector3D e1 = QVector3D(float(t.p[1].x), float(t.p[1].y), float(t.p[1].z)) * kMm - v0;
+        const QVector3D e2 = QVector3D(float(t.p[2].x), float(t.p[2].y), float(t.p[2].z)) * kMm - v0;
+        const QVector3D h = QVector3D::crossProduct(dir, e2);
+        const float a = QVector3D::dotProduct(e1, h);
+        if (std::abs(a) < 1e-9f)
+            continue;
+        const QVector3D sv = eye - v0;
+        const float u = QVector3D::dotProduct(sv, h) / a;
+        if (u < 0 || u > 1)
+            continue;
+        const QVector3D q = QVector3D::crossProduct(sv, e1);
+        const float v = QVector3D::dotProduct(dir, q) / a;
+        if (v < 0 || u + v > 1)
+            continue;
+        const float d = QVector3D::dotProduct(e2, q) / a;
+        if (d > 0.01f && d < best)
+            best = d;
+    }
+    QVector3D focus = m_target;
+    if (best < 1e8f) {
+        focus = eye + dir * best;
+    } else if (dir.z() < -1e-3f) {
+        focus = eye + dir * (-eye.z() / dir.z());  // the ground
+    }
+    // Scale the camera about the focus point: it stays under the mouse.
+    m_target = focus + (m_target - focus) * f;
+    m_distance = next;
     update();
 }
 

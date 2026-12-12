@@ -391,7 +391,7 @@ Mesh buildMesh(const Project &p, Id upToLevel)
         if (shown(d.level) && p.isLayerVisible(d.layer))
             addDeckToMesh(p, d, mesh);
 
-    if (p.isLayerVisible(p.roofLayer()) && p.roof.enabled) {
+    if (p.isLayerVisible(p.roofLayer()) && (p.roof.enabled || !p.roofPlanes.empty())) {
         const Id top = roofLevel(p);
         if (top && shown(top))
             addRoofToMesh(buildRoof(p), mesh);

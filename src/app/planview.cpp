@@ -2,6 +2,7 @@
 #include "theme.h"
 
 #include "commands.h"
+#include "roof.h"
 #include "document.h"
 #include "fixtures.h"
 #include "planscene.h"
@@ -84,6 +85,12 @@ QString PlanView::hintForTool() const
     case Tool::Deck:
         return m_anchor ? tr("Click the opposite corner, or type a size like 12 x 16 and press Return. The side against the house gets a ledger, the others a railing.")
                         : tr("Click one corner of the deck or porch, usually on the outside face of a wall.");
+    case Tool::RoofPlane:
+        if (m_points.size() >= 3)
+            return tr("%1 in 12 roof plane: click the next corner, or click the first corner or press Return to finish.").arg(m_roofPlanePitch);
+        return m_anchor ? (m_points.size() == 1 ? tr("Click the other end of the eave this plane slopes up from.")
+                                                : tr("Click the next corner, or type a length and press Return."))
+                        : tr("Draw a roof plane: click one end of its eave (the low edge). It joins the automatic roof; the higher roof shows.");
     case Tool::CustomRoom:
         if (m_points.size() >= 3)
             return tr("Click the next corner or type a length. Click the first corner, double-click or press Return to finish.");
@@ -123,13 +130,13 @@ QString PlanView::hintForTool() const
 
 bool PlanView::isDrawingTool() const
 {
-    return isWallTool() || isRectTool() || m_tool == Tool::CustomRoom || m_tool == Tool::Stairs ||
+    return isWallTool() || isRectTool() || isPolygonTool() || m_tool == Tool::Stairs ||
            m_tool == Tool::Dimension;
 }
 
 bool PlanView::drawsLines() const
 {
-    return isWallTool() || m_tool == Tool::CustomRoom || m_tool == Tool::Stairs || (m_tool == Tool::Dimension && !m_dimEnd);
+    return isWallTool() || isPolygonTool() || m_tool == Tool::Stairs || (m_tool == Tool::Dimension && !m_dimEnd);
 }
 
 WallKind PlanView::wallKind() const
@@ -152,7 +159,7 @@ SnapResult PlanView::snap(QPointF viewPos, const Vec2 *anchor) const
     s.gridSpacing = m_doc->project().defaults.gridSpacing;
     s.tolerance = kSnapPixels / transform().m11();
     // A custom room closes when you come back to its first corner.
-    if (m_tool == Tool::CustomRoom && m_points.size() >= 3 && distance(raw, m_points.front()) <= s.tolerance)
+    if (isPolygonTool() && m_points.size() >= 3 && distance(raw, m_points.front()) <= s.tolerance)
         return {m_points.front(), SnapKind::Endpoint};
     return snapPoint(m_doc->project(), raw, s, anchor);
 }
@@ -256,7 +263,7 @@ void PlanView::updatePreview(const Vec2 &p)
                                 .arg(units::formatLength(layout.riser, proj.unitSystem, 8))
                                 .arg(units::formatLength((layout.risers - 1) * layout.tread, proj.unitSystem)));
         }
-    } else if (m_tool == Tool::CustomRoom) {
+    } else if (isPolygonTool()) {
         QPolygonF poly;
         for (Vec2 v : m_points)
             poly << toScene(v);
@@ -294,8 +301,54 @@ void PlanView::finishRoom()
     emit hintChanged(hintForTool());
 }
 
+void PlanView::setRoofPlanePitch(double pitch)
+{
+    m_roofPlanePitch = std::clamp(pitch, 0.0, 24.0);
+    setTool(Tool::RoofPlane);
+}
+
 void PlanView::finishCustomRoom()
 {
+    if (m_tool == Tool::RoofPlane) {
+        if (m_points.size() >= 3 && std::abs(area(m_points)) > 1.0) {
+            Project before = m_doc->project();
+            CustomRoofPlane plane;
+            plane.id = m_doc->project().nextId();
+            plane.level = m_doc->project().activeLevel();
+            plane.outline = m_points;
+            plane.baseEdge = 0;
+            plane.pitch = m_roofPlanePitch;
+            // Over the house the eave sits on the wall top. Off the house, like a porch
+            // or lean-to, the high side tucks in at the wall top, under the main eaves.
+            const Project &proj = m_doc->project();
+            double top = 0;
+            for (const Wall &w : proj.walls())
+                if (w.level == plane.level && w.kind == WallKind::Exterior)
+                    top = std::max(top, w.height);
+            if (top <= 0)
+                top = proj.defaults.wallHeight;
+            Vec2 centre{0, 0};
+            for (Vec2 v : m_points)
+                centre = centre + v;
+            centre = centre * (1.0 / double(m_points.size()));
+            const Polygon house = exteriorOutline(proj, plane.level);
+            if (house.size() >= 3 && !containsPoint(house, centre)) {
+                const Vec2 a = m_points[0], b = m_points[1];
+                const Vec2 n = (b - a).normalized().perpendicular();
+                double run = 0;
+                for (Vec2 v : m_points)
+                    run = std::max(run, std::abs(dot(v - a, n)));
+                plane.baseHeight = std::max(units::feet(7), top - run * m_roofPlanePitch / 12.0);
+            } else {
+                plane.baseHeight = top;
+            }
+            m_doc->project().roofPlanes.push_back(plane);
+            m_doc->notifyChanged();
+            m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Draw roof plane"), std::move(before), m_doc->project()));
+        }
+        cancelTool();
+        return;
+    }
     if (m_points.size() >= 3 && area(m_points) > 1.0)
         m_doc->undoStack()->push(makeRoomWithWallsCommand(m_doc, m_points, m_buildWalls));
     cancelTool();
@@ -662,6 +715,7 @@ void PlanView::commitPoint(const Vec2 &point)
         }
         break;
     case Tool::CustomRoom:
+    case Tool::RoofPlane:
         if (!m_anchor) {
             m_points = {point};
             m_anchor = point;
@@ -1081,7 +1135,7 @@ bool PlanView::event(QEvent *event)
         const bool editKey = key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter ||
                              key->key() == Qt::Key_Backspace || key->key() == Qt::Key_Escape;
         // Backspace removes the last custom-room corner rather than deleting the selection.
-        const bool editing = editKey && acceptsTyping() && (!m_typed.isEmpty() || m_tool == Tool::CustomRoom);
+        const bool editing = editKey && acceptsTyping() && (!m_typed.isEmpty() || isPolygonTool());
         if (isTypingKey(key) || editing) {
             event->accept();
             return true;
@@ -1164,7 +1218,7 @@ void PlanView::mouseDoubleClickEvent(QMouseEvent *event)
         cancelTool();
         return;
     }
-    if (m_tool == Tool::CustomRoom) {
+    if (isPolygonTool()) {
         finishCustomRoom();
         return;
     }
@@ -1244,7 +1298,7 @@ void PlanView::keyPressEvent(QKeyEvent *event)
             break;
         }
     }
-    if (m_tool == Tool::CustomRoom && m_anchor && m_typed.isEmpty()) {
+    if (isPolygonTool() && m_anchor && m_typed.isEmpty()) {
         if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
             finishCustomRoom();
             return;

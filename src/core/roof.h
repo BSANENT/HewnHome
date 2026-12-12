@@ -31,12 +31,24 @@ struct RoofModel {
     Polygon wallOutline;  // centre line of the outside walls, counter-clockwise
     Polygon eaves;        // the eave line (outline plus overhang)
     std::vector<RoofFace> faces;
-    std::vector<std::array<Vec3, 3>> gableEnds;  // wall triangles under gable ends
+    // Wall filled in between the top of an outside wall and the roof above it:
+    // gable ends, the high side of a shed roof, and walls shorter than the others.
+    std::vector<std::array<Vec3, 3>> gableEnds;
+    struct GableWall {
+        Id wall = 0;
+        double length = 0;  // along the wall, where the roof is above its top
+        double area = 0;    // of the filled-in wall face
+        double rise = 0;    // tallest point above the wall top
+    };
+    std::vector<GableWall> gableWalls;
+    std::vector<Polygon> customOutlines;  // hand-drawn planes, for the plan and fascia
     std::vector<std::pair<Vec2, Vec2>> lines;    // ridges, hips and valleys, for the plan
     std::vector<double> lineLengths;  // true (sloped) length of each line
     double eaveHeight = 0;  // height of the eave line
     double wallTop = 0;     // top of the outside walls
     double ridgeHeight = 0; // highest point
+    double overhang = 0;    // from the outside face of the walls to the eave line
+    RoofStyle style = RoofStyle::Hip;
     bool simplified = false;  // angled walls: the roof follows the convex outline
     bool valid() const { return !faces.empty(); }
     double surfaceArea() const;  // area of the roof surface itself, along the slope
@@ -54,6 +66,29 @@ RoofModel buildRoof(const Project &p);
 // Adds the roof surfaces, fascia and gable walls to a 3D mesh.
 void addRoofToMesh(const RoofModel &roof, Mesh &mesh);
 
+// Rafters or trusses in plan: one line per member down each roof face, on a
+// grid shared by the faces either side of a ridge so the members line up.
+// Rafters are 16" apart, trusses 24". `length` is the sloped length.
+struct RoofMember {
+    Vec2 a, b;           // a at the high end
+    double length = 0;
+};
+std::vector<RoofMember> roofMembers(const RoofModel &roof, RoofFraming framing);
+double roofMemberSpacing(RoofFraming framing);
+
+// Height of the roof surface over a plan point; false if no face covers it.
+bool roofHeightAt(const RoofModel &roof, Vec2 p, double &z);
+
+// What each of roof.lines is.
+enum class RoofLineKind { Ridge, Hip, Valley };
+std::vector<RoofLineKind> roofLineKinds(const RoofModel &roof);
+
+// The rafter size for a horizontal run, from a simple span table
+// (2x6 to 12', 2x8 to 16', 2x10 to 19', else 2x12).
+QString rafterSize(double run);
+
 QString roofStyleName(RoofStyle s);
+// Styles with vertical wall at ends or sides (gable trusses or a framed gable wall).
+bool roofStyleHasGables(RoofStyle s);
 
 } // namespace hewn

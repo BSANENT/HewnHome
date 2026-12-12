@@ -1392,9 +1392,53 @@ void PlanScene::addFraming(const Project &p)
     pathItem(headers, header, Qt::NoBrush, 4);
     pathItem(labels, Qt::NoPen, theme().ink, 5);
 
+    // Roof members over the top floor: rafters or trusses down each face, with the
+    // ridges, hips and valleys they frame into and the gable ends doubled up.
+    bool roofShown = false;
+    if (level == roofLevel(p)) {
+        const RoofModel roof = buildRoof(p);
+        if (roof.valid()) {
+            roofShown = true;
+            QPainterPath members, creases, eaves, gables;
+            for (const RoofMember &m : roofMembers(roof, p.roof.framing)) {
+                members.moveTo(::toScene(m.a));
+                members.lineTo(::toScene(m.b));
+            }
+            for (const auto &[a, b] : roof.lines) {
+                creases.moveTo(::toScene(a));
+                creases.lineTo(::toScene(b));
+            }
+            QPolygonF e = toScene(roof.eaves);
+            if (!e.isEmpty()) {
+                e << e.first();
+                eaves.addPolygon(e);
+            }
+            for (const RoofModel::GableWall &g : roof.gableWalls)
+                if (const Wall *w = p.wall(g.wall)) {
+                    const Vec2 n = (w->end - w->start).normalized().perpendicular();
+                    for (double side : {-1.0, 1.0}) {
+                        gables.moveTo(::toScene(w->start + n * (side * w->thickness / 2)));
+                        gables.lineTo(::toScene(w->end + n * (side * w->thickness / 2)));
+                    }
+                }
+            QPen memberPen(theme().roofLines, 0.8);
+            memberPen.setCosmetic(true);
+            QPen creasePen(theme().roofLines, 2.0);
+            creasePen.setCosmetic(true);
+            QPen eavePen(theme().roofLines, 1.0, Qt::DashLine);
+            eavePen.setCosmetic(true);
+            QPen gablePen(theme().roofLines, 2.4);
+            gablePen.setCosmetic(true);
+            pathItem(members, memberPen, Qt::NoBrush, 2);
+            pathItem(creases, creasePen, Qt::NoBrush, 2);
+            pathItem(eaves, eavePen, Qt::NoBrush, 2);
+            pathItem(gables, gablePen, Qt::NoBrush, 4);
+        }
+    }
+
     // What spans over this floor.
     const OverheadFraming over = overheadFraming(p, level);
-    if (over.valid) {
+    if (over.valid && !roofShown) {
         const Vec2 c{(minX + maxX) / 2, (minY + maxY) / 2};
         const Vec2 d = over.direction, across = d.perpendicular();
         const double half = over.span / 2 - units::feet(1.5);
@@ -1435,12 +1479,16 @@ void PlanScene::addFraming(const Project &p)
              Qt::NoPen, theme().ink, 8);
     QStringList notes;
     if (over.valid)
-        notes << QObject::tr("•  Overhead (arrow): %1").arg(over.text);
+        notes << (roofShown ? QObject::tr("•  Overhead: %1") : QObject::tr("•  Overhead (arrow): %1")).arg(over.text);
     if (!floorOpenings(p, level).empty())
         notes << QObject::tr("•  Stair opening framed with doubled headers and trimmers");
     for (const QString &n : framingNotes(p, level))
         notes << QStringLiteral("•  ") + n;
     notes << QObject::tr("•  Black: studs and king studs.  Brown: jack studs under headers.  Dashed: headers");
+    if (roofShown)
+        notes << (p.roof.framing == RoofFraming::Rafters
+                      ? QObject::tr("•  Roof: thin lines are rafters, heavy lines ridge, hip and valley boards, doubled walls framed gable walls, dashed the eaves")
+                      : QObject::tr("•  Roof: thin lines are trusses, heavy lines ridges, hips and valleys, doubled walls gable-end trusses, dashed the eaves"));
     pathItem(modelText(notes, at + QPointF(0, line * 1.8), line), Qt::NoPen, theme().ink, 8);
 }
 
@@ -1708,7 +1756,7 @@ void PlanScene::addFixtures(const Project &p)
 void PlanScene::addRoof(const Project &p)
 {
     // The roof shows over the top floor's plan: dashed eaves, ridges, hips and valleys.
-    if (!p.roof.enabled || !p.isLayerVisible(p.roofLayer()) || roofLevel(p) != p.activeLevel())
+    if ((!p.roof.enabled && p.roofPlanes.empty()) || !p.isLayerVisible(p.roofLayer()) || roofLevel(p) != p.activeLevel())
         return;
     const RoofModel roof = buildRoof(p);
     if (!roof.valid())
@@ -1720,8 +1768,46 @@ void PlanScene::addRoof(const Project &p)
     lines.setCosmetic(true);
 
     QPainterPath outline;
-    outline.addPolygon(toScene(roof.eaves));
-    outline.closeSubpath();
+    if (!roof.eaves.empty()) {
+        outline.addPolygon(toScene(roof.eaves));
+        outline.closeSubpath();
+    }
+    // Hand-drawn planes: their outline, and an arrow pointing down the slope.
+    QPainterPath arrows;
+    for (const CustomRoofPlane &c : p.roofPlanes) {
+        if (c.outline.size() < 3)
+            continue;
+        outline.addPolygon(toScene(c.outline));
+        outline.closeSubpath();
+        const size_t e = size_t(std::clamp(c.baseEdge, 0, int(c.outline.size()) - 1));
+        const Vec2 a = c.outline[e], b = c.outline[(e + 1) % c.outline.size()];
+        Vec2 in = (b - a).normalized().perpendicular();
+        Vec2 centre{0, 0};
+        for (Vec2 v : c.outline)
+            centre = centre + v;
+        centre = centre * (1.0 / double(c.outline.size()));
+        if (dot(centre - a, in) < 0)
+            in = in * -1.0;
+        const double len = units::feet(3), head = units::inches(8);
+        const Vec2 tip = centre - in * (len / 2), tail = centre + in * (len / 2);
+        const Vec2 side = in.perpendicular();
+        arrows.moveTo(::toScene(tail));
+        arrows.lineTo(::toScene(tip));
+        arrows.moveTo(::toScene(tip + in * head + side * (head / 2)));
+        arrows.lineTo(::toScene(tip));
+        arrows.lineTo(::toScene(tip + in * head - side * (head / 2)));
+        auto *pitch = new LabelItem({QObject::tr("%1 in 12").arg(c.pitch)});
+        pitch->setPos(::toScene(centre + side * units::inches(24)));
+        pitch->setZValue(25);
+        track(pitch);
+    }
+    if (!arrows.isEmpty()) {
+        auto *arrowItem = new QGraphicsPathItem(arrows);
+        arrowItem->setPen(lines);
+        arrowItem->setZValue(18);
+        arrowItem->setAcceptedMouseButtons(Qt::NoButton);
+        track(arrowItem);
+    }
     auto *edge = new QGraphicsPathItem(outline);
     edge->setPen(eaves);
     edge->setZValue(18);
@@ -1741,6 +1827,8 @@ void PlanScene::addRoof(const Project &p)
 
     // Slope note at the eave line's lowest edge, outside the walls, like a roof plan.
     // A quarter of the way across, so the centred label stays inside the drawing (and clear of the middle dimension).
+    if (roof.eaves.empty() || !p.roof.enabled)
+        return;
     double minX = roof.eaves.front().x, maxX = minX, minY = roof.eaves.front().y;
     for (Vec2 v : roof.eaves) {
         minX = std::min(minX, v.x);

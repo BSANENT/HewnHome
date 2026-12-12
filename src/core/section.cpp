@@ -267,7 +267,7 @@ SectionDrawing buildingSection(const Project &p, const SectionCut &cut)
     }
 
     // Roof.
-    const RoofModel roof = p.roof.enabled ? buildRoof(p) : RoofModel{};
+    const RoofModel roof = (p.roof.enabled || !p.roofPlanes.empty()) ? buildRoof(p) : RoofModel{};
     const double k = p.roof.pitch / 12.0, slopeK = std::sqrt(1 + k * k);
     const double chord = in(3.5) * slopeK, rt = roofingThickness(p.exterior.roofing) * slopeK, sv = in(0.4375) * slopeK;
     struct Seg { double t0, z0, t1, z1; };
@@ -300,7 +300,8 @@ SectionDrawing buildingSection(const Project &p, const SectionCut &cut)
         const Vec2 at{s.t0 + (s.t1 - s.t0) * 0.6, s.z0 + (s.z1 - s.z0) * 0.6 + rt / 2};
         b.callout(at, roofingName(p.exterior.roofing) + QStringLiteral(" on underlayment and 7/16\" OSB"));
         const Vec2 tr{s.t0 + (s.t1 - s.t0) * 0.75, s.z0 + (s.z1 - s.z0) * 0.75 - sv - chord / 2};
-        b.callout(tr, QStringLiteral("Roof trusses at 24\" o.c."));
+        b.callout(tr, p.roof.framing == RoofFraming::Rafters ? QStringLiteral("Rafters at 16\" o.c.")
+                                                             : QStringLiteral("Roof trusses at 24\" o.c."));
     }
 
     // Top floor ceiling and attic insulation.
@@ -501,7 +502,9 @@ SectionDrawing wallSectionDetail(const Project &p)
     b.callout({xe - in(0.4), (fasciaTop + fasciaBottom) / 2}, QStringLiteral("1x6 fascia with drip edge"), true);
     b.callout({(xe + s0) / 2, soffit}, QStringLiteral("Vented soffit"), true);
     b.callout({W - in(8), zb(W - in(8)) + cd + sv / 2}, QStringLiteral("7/16\" OSB roof sheathing, %1 in 12 pitch").arg(p.roof.pitch));
-    b.callout({W - in(14), zb(W - in(14)) + cd / 2}, QStringLiteral("Roof trusses at 24\" o.c., hurricane tie at each"));
+    b.callout({W - in(14), zb(W - in(14)) + cd / 2}, p.roof.framing == RoofFraming::Rafters
+                  ? QStringLiteral("Rafters at 16\" o.c. on a ridge board, 2x6 ceiling joists, hurricane tie at each")
+                  : QStringLiteral("Roof trusses at 24\" o.c., hurricane tie at each"));
     b.callout({W - in(10), T + in(3.5) + in(7)}, QStringLiteral("R-49 blown attic insulation, baffles at the eaves"));
     b.callout({W - in(18), T - in(0.3)}, QStringLiteral("5/8\" drywall ceiling"));
 

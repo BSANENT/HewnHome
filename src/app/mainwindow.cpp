@@ -327,6 +327,22 @@ void MainWindow::createActions()
                              [this] { m_view->setTool(Tool::Deck); }, {Tool::Deck});
     deck->setShortcut(QKeySequence(Qt::Key_K));
 
+    // Hand-drawn roof planes, by slope.
+    auto *roofPitches = new QActionGroup(this);
+    for (int pitch : {2, 3, 4, 6, 8, 10, 12}) {
+        QAction *a = option(roofPitches, tr("%1 in 12").arg(pitch),
+                            pitch <= 3 ? tr("Low slope, for sheds, porches and lean-tos") : tr("Plane rising %1\" for each foot").arg(pitch),
+                            QKeySequence(), [this, pitch] { m_view->setRoofPlanePitch(pitch); });
+        a->setChecked(pitch == 4);
+        a->setData(pitch);
+    }
+    m_options[Tool::RoofPlane] = roofPitches->actions();
+    QAction *roofPlane = mainTool(tr("Roof plane"),
+                                  tr("Draw a roof plane by its corners: the first side is the eave it slopes up from. "
+                                     "It joins the automatic roof, or makes a roof on its own (O)"),
+                                  [this] { m_view->setRoofPlanePitch(m_view->roofPlanePitch()); }, {Tool::RoofPlane});
+    roofPlane->setShortcut(QKeySequence(Qt::Key_O));
+
     // Notes and dimensions share one Annotate tool.
     auto *annotateKinds = new QActionGroup(this);
     QAction *dimension = option(annotateKinds, tr("Dimension"), tr("Measure between any two points and show it on the plan (M)"),
@@ -345,6 +361,7 @@ void MainWindow::createActions()
     toolMenu->addAction(stairs);
     toolMenu->addAction(fixtures);
     toolMenu->addAction(deck);
+    toolMenu->addAction(roofPlane);
     toolMenu->addAction(dimension);
     toolMenu->addAction(note);
 
@@ -785,18 +802,31 @@ void MainWindow::editRoof()
     auto *style = new QComboBox(&dialog);
     style->addItem(tr("Hip: slopes down on every side"), int(RoofStyle::Hip));
     style->addItem(tr("Gable: triangle wall at each end"), int(RoofStyle::Gable));
-    style->setCurrentIndex(p.roof.style == RoofStyle::Gable ? 1 : 0);
+    style->addItem(tr("Shed: one slope, high at the back"), int(RoofStyle::Shed));
+    style->addItem(tr("Flat: low-slope, with a band around the top"), int(RoofStyle::Flat));
+    style->addItem(tr("Gambrel: barn roof, two slopes each side"), int(RoofStyle::Gambrel));
+    style->addItem(tr("Mansard: steep sides, low slope on top"), int(RoofStyle::Mansard));
+    style->addItem(tr("Dutch hip: hip with a small gable at the top"), int(RoofStyle::DutchHip));
+    style->setCurrentIndex(std::max(0, style->findData(int(p.roof.style))));
     form->addRow(tr("Style"), style);
 
+    auto *framing = new QComboBox(&dialog);
+    framing->addItem(tr("Trusses, 24\" apart (gable-end trusses at the gables)"), int(RoofFraming::Trusses));
+    framing->addItem(tr("Rafters, 16\" apart (framed gable walls)"), int(RoofFraming::Rafters));
+    framing->setCurrentIndex(p.roof.framing == RoofFraming::Rafters ? 1 : 0);
+    framing->setToolTip(tr("Factory trusses, or rafters and a ridge board cut on site"));
+    form->addRow(tr("Framing"), framing);
+
     auto *pitch = new QComboBox(&dialog);
-    for (int rise = 3; rise <= 12; ++rise)
+    for (int rise = 1; rise <= 12; ++rise)
     {
         const QString degrees = QStringLiteral(" (%1°)").arg(std::atan(rise / 12.0) * 180 / std::numbers::pi, 0, 'f', 1);
         pitch->addItem((rise == 4 ? tr("%1 in 12, low") : rise == 6 ? tr("%1 in 12, typical") : rise == 12 ? tr("%1 in 12, steep") : tr("%1 in 12")).arg(rise) + degrees,
                        rise);
     }
-    pitch->setCurrentIndex(std::clamp(int(std::lround(p.roof.pitch)) - 3, 0, 9));
-    pitch->setToolTip(tr("How many inches the roof rises for every 12 inches it runs"));
+    pitch->setCurrentIndex(std::clamp(int(std::lround(p.roof.pitch)) - 1, 0, 11));
+    pitch->setToolTip(tr("How many inches the roof rises for every 12 inches it runs. Sheds usually use 2 to 4; "
+                         "gambrel and mansard use it for the upper slope."));
     form->addRow(tr("Slope"), pitch);
 
     auto *overhang = new QLineEdit(units::formatLength(p.roof.overhang, p.unitSystem), &dialog);
@@ -815,6 +845,13 @@ void MainWindow::editRoof()
     }
     form->addRow(note);
 
+    QCheckBox *clearPlanes = nullptr;
+    if (!p.roofPlanes.empty()) {
+        clearPlanes = new QCheckBox(tr("Remove the %n hand-drawn roof plane(s)", nullptr, int(p.roofPlanes.size())), &dialog);
+        clearPlanes->setToolTip(tr("Planes drawn with the Roof plane tool (O). Undo brings them back."));
+        form->addRow(clearPlanes);
+    }
+
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     form->addRow(buttons);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
@@ -831,11 +868,14 @@ void MainWindow::editRoof()
     RoofSettings next;
     next.enabled = on->isChecked();
     next.style = RoofStyle(style->currentData().toInt());
+    next.framing = RoofFraming(framing->currentData().toInt());
     next.pitch = pitch->currentData().toInt();
     next.overhang = std::clamp(*units::parseLength(overhang->text(), p.unitSystem), 0.0, units::feet(4));
 
     Project before = m_doc->project();
     m_doc->project().roof = next;
+    if (clearPlanes && clearPlanes->isChecked())
+        m_doc->project().roofPlanes.clear();
     m_doc->notifyChanged();
     m_doc->undoStack()->push(new SnapshotCommand(m_doc, next.enabled ? tr("Change roof") : tr("Remove roof"),
                                                  std::move(before), m_doc->project()));
@@ -868,7 +908,7 @@ void MainWindow::updateOptionsBar(Tool tool)
         {Tool::Door, QT_TR_NOOP("Door style")},  {Tool::Window, QT_TR_NOOP("Window style")},
         {Tool::Stairs, QT_TR_NOOP("Stairs")},    {Tool::Fixture, QT_TR_NOOP("Cabinets and fixtures")},
         {Tool::Deck, QT_TR_NOOP("Deck")},        {Tool::Dimension, QT_TR_NOOP("Annotate")},
-        {Tool::Note, QT_TR_NOOP("Annotate")},
+        {Tool::Note, QT_TR_NOOP("Annotate")},    {Tool::RoofPlane, QT_TR_NOOP("Roof plane slope")},
     };
     auto label = [bar](const QString &text, bool strong) {
         auto *l = new QLabel(text, bar);

@@ -109,8 +109,19 @@ OverheadFraming overheadFraming(const Project &p, Id level)
                          .arg(ftSpan <= 26 ? QStringLiteral("2x10") : QStringLiteral("2x12"));
         else
             o.text = QStringLiteral("11 7/8\" I-joist floor @ 16\" o.c., bearing on a centre wall or beam");
-    } else if (p.roof.enabled) {
-        o.text = QStringLiteral("Roof trusses @ 24\" o.c., %1 in 12, by the truss maker").arg(p.roof.pitch);
+    } else if (p.roof.enabled || !p.roofPlanes.empty()) {
+        if (p.roof.framing == RoofFraming::Rafters) {
+            const RoofModel roof = buildRoof(p);
+            double run = 0;
+            for (const RoofMember &m : roofMembers(roof, RoofFraming::Rafters))
+                run = std::max(run, distance(m.a, m.b));
+            o.text = QStringLiteral("%1 rafters @ 16\" o.c., %2 in 12, on a ridge board; 2x6 ceiling joists @ 16\" o.c.; framed gable walls")
+                         .arg(rafterSize(run - roof.overhang))
+                         .arg(p.roof.pitch);
+        } else {
+            o.text = QStringLiteral("Roof trusses @ 24\" o.c., %1 in 12, by the truss maker; gable-end trusses flush at the gables")
+                         .arg(p.roof.pitch);
+        }
     } else {
         o.text = QStringLiteral("2x8 ceiling joists @ 16\" o.c.");
     }

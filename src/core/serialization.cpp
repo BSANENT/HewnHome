@@ -22,6 +22,16 @@ Vec2 pointFromJson(const QJsonValue &v)
 QString idStr(Id id) { return QString::number(id); }
 Id idFrom(const QJsonValue &v) { return v.toString().toULongLong(); }
 
+const char *const kRoofStyleKeys[] = {"hip", "gable", "shed", "flat", "gambrel", "mansard", "dutchhip"};
+QString roofStyleKey(RoofStyle s) { return QString::fromLatin1(kRoofStyleKeys[int(s)]); }
+RoofStyle roofStyleFromKey(const QString &key)
+{
+    for (int i = 0; i <= int(kLastRoofStyle); ++i)
+        if (key == QLatin1String(kRoofStyleKeys[i]))
+            return RoofStyle(i);
+    return RoofStyle::Hip;
+}
+
 // Remodel phase: written only when it is not new, so plain projects are unchanged.
 QJsonObject withPhase(QJsonObject o, Phase ph)
 {
@@ -207,9 +217,25 @@ QJsonObject toJson(const Project &p)
              return traces;
          }()},
         {"roof", QJsonObject{{"enabled", p.roof.enabled},
-                             {"style", p.roof.style == RoofStyle::Gable ? "gable" : "hip"},
+                             {"style", roofStyleKey(p.roof.style)},
                              {"pitch", p.roof.pitch},
-                             {"overhang", p.roof.overhang}}},
+                             {"overhang", p.roof.overhang},
+                             {"framing", p.roof.framing == RoofFraming::Rafters ? "rafters" : "trusses"}}},
+        {"roofPlanes", [&] {
+             QJsonArray planes;
+             for (const CustomRoofPlane &c : p.roofPlanes) {
+                 QJsonArray outline;
+                 for (Vec2 v : c.outline)
+                     outline.append(pointToJson(v));
+                 planes.append(QJsonObject{{"id", idStr(c.id)},
+                                           {"level", idStr(c.level)},
+                                           {"outline", outline},
+                                           {"baseEdge", c.baseEdge},
+                                           {"pitch", c.pitch},
+                                           {"baseHeight", c.baseHeight}});
+             }
+             return planes;
+         }()},
     };
 }
 
@@ -440,7 +466,8 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
     const QJsonObject roof = json.value("roof").toObject();
     project.roof = RoofSettings{};
     project.roof.enabled = roof.value("enabled").toBool(false);
-    project.roof.style = roof.value("style").toString() == QLatin1String("gable") ? RoofStyle::Gable : RoofStyle::Hip;
+    project.roof.style = roofStyleFromKey(roof.value("style").toString());
+    project.roof.framing = roof.value("framing").toString() == QLatin1String("rafters") ? RoofFraming::Rafters : RoofFraming::Trusses;
     project.roof.pitch = std::clamp(roof.value("pitch").toDouble(6.0), 1.0, 24.0);
     project.roof.overhang = std::clamp(roof.value("overhang").toDouble(units::inches(12)), 0.0, units::feet(4));
 
@@ -468,6 +495,22 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         t.visible = o["visible"].toBool(true);
         if (!t.image.isEmpty() && project.level(t.level) && std::none_of(project.traces.begin(), project.traces.end(), [&](const TraceImage &x) { return x.level == t.level; }))
             project.traces.push_back(t);
+    }
+    project.roofPlanes.clear();
+    for (const QJsonValue &v : json.value("roofPlanes").toArray()) {
+        const QJsonObject o = v.toObject();
+        CustomRoofPlane c;
+        c.id = project.nextId();  // fresh ids: nothing refers to a roof plane by id across saves
+        c.level = idFrom(o["level"]);
+        for (const QJsonValue &pt : o["outline"].toArray())
+            c.outline.push_back(pointFromJson(pt));
+        c.baseEdge = o["baseEdge"].toInt(0);
+        c.pitch = std::clamp(o["pitch"].toDouble(6.0), 0.0, 24.0);
+        c.baseHeight = std::max(0.0, o["baseHeight"].toDouble(0.0));
+        if (c.outline.size() >= 3 && project.level(c.level)) {
+            c.baseEdge = std::clamp(c.baseEdge, 0, int(c.outline.size()) - 1);
+            project.roofPlanes.push_back(c);
+        }
     }
     return true;
 }

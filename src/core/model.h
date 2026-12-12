@@ -208,7 +208,24 @@ struct ExteriorFinish {
     unsigned trimColor = 0xf7f4ee;    // white trim, fascia and casings
 };
 
-enum class RoofStyle { Hip, Gable };
+// Hip: slopes on every side. Gable: triangle walls at the ends. Shed: one slope.
+// Flat: low-slope, level with a parapet band. Gambrel: barn, two slopes each side.
+// Mansard: steep sides with a shallow top on every side. Dutch hip: hip with a small gable at the top.
+enum class RoofStyle { Hip, Gable, Shed, Flat, Gambrel, Mansard, DutchHip };
+constexpr RoofStyle kLastRoofStyle = RoofStyle::DutchHip;
+enum class RoofFraming { Trusses, Rafters };
+
+// A roof plane drawn by hand: its outline in plan (at the eave), the edge it
+// slopes up from, and the pitch. It joins the automatic roof: where both are
+// over the same spot, the higher one shows.
+struct CustomRoofPlane {
+    Id id = 0;
+    Id level = 0;          // the storey whose wall tops it sits on
+    Polygon outline;       // counter-clockwise
+    int baseEdge = 0;      // outline[baseEdge] -> outline[baseEdge + 1] is the low (eave) edge
+    double pitch = 6.0;    // rise per 12 run
+    double baseHeight = 0; // eave height above that storey's floor; 0: the wall top
+};
 
 // The automatic roof. It is built from the outside walls of the top floor,
 // so it follows the plan as walls change. Pitch is rise in inches per 12" run.
@@ -217,6 +234,7 @@ struct RoofSettings {
     RoofStyle style = RoofStyle::Hip;
     double pitch = 6.0;
     double overhang = units::inches(12);
+    RoofFraming framing = RoofFraming::Trusses;
 };
 
 enum class FoundationKind { Slab, Crawlspace };
@@ -296,7 +314,8 @@ public:
     FoundationSettings foundation;
     SiteSettings site;
     RemodelSettings remodel;
-    std::vector<TraceImage> traces;  // at most one per floor
+    std::vector<TraceImage> traces;
+    std::vector<CustomRoofPlane> roofPlanes;  // at most one per floor
 
     const std::vector<Layer> &layers() const { return m_layers; }
     const std::vector<Wall> &walls() const { return m_walls; }

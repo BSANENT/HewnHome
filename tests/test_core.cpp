@@ -1176,11 +1176,17 @@ private slots:
         p.roof.style = RoofStyle::Gable;
         RoofModel r = buildRoof(p);
         QCOMPARE(r.faces.size(), size_t(2));
-        QCOMPARE(r.gableEnds.size(), size_t(2));
+        QCOMPARE(r.gableWalls.size(), size_t(2));
         QCOMPARE(r.lines.size(), size_t(1));  // the ridge
-        // Gable walls stand on the short walls' centre lines.
+        // Gable walls are flush with the outside face of the short walls below.
+        const double face = 20 * f + p.walls().front().thickness / 2;
         for (const auto &t : r.gableEnds)
-            QVERIFY(std::abs(std::abs(t[0].x - 20 * f) - 20 * f) < 1.0);
+            for (const Vec3 &v : t)
+                QVERIFY(std::abs(std::abs(v.x - 20 * f) - face) < 1.0);
+        for (const auto &g : r.gableWalls) {
+            QVERIFY2(std::abs(g.length - 30 * f) < 120.0, qPrintable(QString::number(g.length)));
+            QVERIFY(std::abs(g.rise - (r.ridgeHeight - r.wallTop)) < 60.0);
+        }
 
         // An L: the main roof keeps both gables and the wing adds one.
         Project q;
@@ -1189,7 +1195,111 @@ private slots:
         q.roof.style = RoofStyle::Gable;
         r = buildRoof(q);
         QVERIFY(std::abs(faceArea(r) - area(r.eaves)) < 1e-4 * area(r.eaves));
-        QCOMPARE(r.gableEnds.size(), size_t(3));
+        QCOMPARE(r.gableWalls.size(), size_t(3));
+    }
+
+    void everyRoofStyleCoversTheHouse()
+    {
+        const double f = units::feet(1);
+        for (int s = 0; s <= int(kLastRoofStyle); ++s) {
+            Project p;
+            addLoop(p, {{0, 0}, {40 * f, 0}, {40 * f, 24 * f}, {24 * f, 24 * f}, {24 * f, 44 * f}, {0, 44 * f}});
+            p.roof.enabled = true;
+            p.roof.style = RoofStyle(s);
+            const RoofModel r = buildRoof(p);
+            QVERIFY2(r.valid(), qPrintable(roofStyleName(p.roof.style)));
+            QVERIFY2(std::abs(faceArea(r) - area(r.eaves)) < 1e-3 * area(r.eaves), qPrintable(roofStyleName(p.roof.style)));
+            QVERIFY(r.ridgeHeight >= r.eaveHeight);
+        }
+    }
+
+    void roofFramingRaftersOrTrusses()
+    {
+        Project p;
+        const double f = units::feet(1);
+        addLoop(p, {{0, 0}, {40 * f, 0}, {40 * f, 30 * f}, {0, 30 * f}});
+        p.roof.enabled = true;
+        p.roof.style = RoofStyle::Gable;
+        const RoofModel r = buildRoof(p);
+        // Rafters at 16" run both ways from the ridge and line up across it.
+        const auto rafters = roofMembers(r, RoofFraming::Rafters);
+        QVERIFY(rafters.size() > 2 * 30);
+        QVERIFY(rafters.size() % 2 == 0);
+        const auto kinds = roofLineKinds(r);
+        QCOMPARE(kinds.size(), size_t(1));
+        QVERIFY(kinds.front() == RoofLineKind::Ridge);
+        QCOMPARE(rafterSize(15 * f), QStringLiteral("2x8"));
+
+        auto find = [](const std::vector<MaterialLine> &lines, const QString &start) {
+            for (const MaterialLine &l : lines)
+                if (l.item.startsWith(start))
+                    return l.quantity;
+            return 0.0;
+        };
+        p.roof.framing = RoofFraming::Trusses;
+        auto lines = materialsList(p);
+        const double trusses = find(lines, QStringLiteral("Roof trusses, "));
+        QVERIFY2(trusses >= 20 && trusses <= 26, qPrintable(QString::number(trusses)));  // 44' of eave at 24"
+        QCOMPARE(find(lines, QStringLiteral("Gable-end trusses, ")), 2.0);
+        QCOMPARE(find(lines, QStringLiteral("Hurricane ties")), 2 * trusses);
+        QVERIFY(estimateCost(p, lines).total > 0);
+
+        p.roof.framing = RoofFraming::Rafters;
+        lines = materialsList(p);
+        QCOMPARE(find(lines, QStringLiteral("Roof trusses, ")), 0.0);
+        QVERIFY(find(lines, QStringLiteral("2x8 x ")) + find(lines, QStringLiteral("2x10 x ")) > 0);
+        QVERIFY(find(lines, QStringLiteral("2x6 x ")) > 0);  // gable studs and ceiling joists
+        QVERIFY(overheadFraming(p, roofLevel(p)).text.contains(QStringLiteral("rafters")));
+
+        // Hips are told from valleys.
+        Project h;
+        addLoop(h, {{0, 0}, {40 * f, 0}, {40 * f, 24 * f}, {24 * f, 24 * f}, {24 * f, 44 * f}, {0, 44 * f}});
+        h.roof.enabled = true;
+        const RoofModel hr = buildRoof(h);
+        int hips = 0, valleys = 0;
+        for (RoofLineKind k : roofLineKinds(hr))
+            if (k == RoofLineKind::Hip)
+                ++hips;
+            else if (k == RoofLineKind::Valley)
+                ++valleys;
+        QCOMPARE(valleys, 1);
+        QCOMPARE(hips, 5);
+    }
+
+    void customRoofPlanesBuildAndSave()
+    {
+        Project p;
+        const double f = units::feet(1);
+        addLoop(p, {{0, 0}, {20 * f, 0}, {20 * f, 20 * f}, {0, 20 * f}});
+        p.roof.enabled = false;
+        CustomRoofPlane c;
+        c.level = roofLevel(p);
+        c.outline = {{-f, -f}, {21 * f, -f}, {21 * f, 21 * f}, {-f, 21 * f}};
+        c.baseEdge = 0;
+        c.pitch = 4;
+        c.baseHeight = p.defaults.wallHeight;
+        p.roofPlanes.push_back(c);
+        const RoofModel r = buildRoof(p);
+        QVERIFY(r.valid());
+        QCOMPARE(r.customOutlines.size(), size_t(1));
+        // Rises 4 in 12 away from the base edge.
+        double z0 = 0, z1 = 0;
+        QVERIFY(roofHeightAt(r, {10 * f, 0}, z0));
+        QVERIFY(roofHeightAt(r, {10 * f, 12 * f}, z1));
+        QVERIFY(std::abs((z1 - z0) - 4 * units::inches(12)) < 2.0);
+
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("roofplanes.hewn"));
+        p.roof.style = RoofStyle::Gambrel;
+        p.roof.framing = RoofFraming::Rafters;
+        QVERIFY(saveProject(p, path));
+        Project loaded;
+        QVERIFY(loadProject(path, loaded));
+        QCOMPARE(loaded.roofPlanes.size(), size_t(1));
+        QCOMPARE(loaded.roofPlanes.front().pitch, 4.0);
+        QCOMPARE(loaded.roofPlanes.front().outline.size(), size_t(4));
+        QVERIFY(loaded.roof.style == RoofStyle::Gambrel);
+        QVERIFY(loaded.roof.framing == RoofFraming::Rafters);
     }
 
     void angledWallsGetSimplifiedRoof()
