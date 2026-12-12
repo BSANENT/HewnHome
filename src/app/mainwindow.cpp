@@ -3,6 +3,7 @@
 #include "autosave.h"
 #include "commands.h"
 #include "document.h"
+#include "elevationsdialog.h"
 #include "materialsdialog.h"
 #include "pdfexport.h"
 #include "planscene.h"
@@ -211,6 +212,13 @@ void MainWindow::createActions()
     view->addAction(tr("Zoom &out"), QKeySequence::ZoomOut, this, [this] { m_view->zoomBy(0.8); });
     QAction *fit = view->addAction(tr("&Fit plan to window"), this, [this] { m_view->zoomToFit(); });
     fit->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_0));
+    view->addSeparator();
+    QAction *elevations = view->addAction(tr("&Elevations…"), this, [this] {
+        ElevationsDialog dialog(m_doc->project(), displayName(), this);
+        dialog.exec();
+    });
+    elevations->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_E));
+    elevations->setToolTip(tr("Front, back and side views of the house"));
 }
 
 void MainWindow::createFixturePanel()

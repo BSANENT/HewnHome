@@ -1,0 +1,36 @@
+#pragma once
+// Exterior elevations (front, back and sides) drawn from the 3D model.
+// Each view is rendered with hidden surfaces removed and outlined where
+// one surface meets another, like a hand-drafted elevation.
+#include "model.h"
+
+#include <QImage>
+#include <QString>
+
+class QPainter;
+
+enum class Facing { South, North, East, West };
+
+QString facingName(Facing f);  // "Front (south)", "Back (north)", ...
+
+struct Elevation {
+    Facing facing = Facing::South;
+    QImage image;            // transparent where there is no building
+    double hMin = 0, hMax = 0;  // across the view, model mm, left to right
+    double zMin = 0, zMax = 0;  // height, model mm
+    bool empty() const { return image.isNull(); }
+    double width() const { return hMax - hMin; }
+    double height() const { return zMax - zMin; }
+};
+
+// `pxPerMm` sets the image resolution.
+Elevation renderElevation(const hewn::Project &project, Facing facing, double pxPerMm);
+
+// Draws the elevation with its top-left at `origin`, `unitsPerMm` drawing
+// units per model millimetre, plus a ground line and floor-height markers
+// to the right. Returns the width used, including the markers.
+double paintElevation(QPainter &painter, QPointF origin, double unitsPerMm, const Elevation &e,
+                      const hewn::Project &project, double fontPoints);
+
+// All four elevations on one 11x17 sheet at a standard scale.
+bool exportElevationsPdf(const hewn::Project &project, const QString &title, const QString &path, QString *error);

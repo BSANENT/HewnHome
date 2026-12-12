@@ -253,7 +253,9 @@ std::vector<Unit> rectUnits(const Polygon &eaves, RoofStyle style, double z0, do
         return units;
     }
 
-    // Gable: take the biggest free rectangle each time, so the main body comes first.
+    // Gable: take the widest-spanning free rectangle each time (then the biggest),
+    // so the main body comes first and every wing is narrower, with a lower
+    // ridge that runs into the main roof instead of poking above it.
     std::vector<std::vector<int>> owner(nx, std::vector<int>(ny, -1));
     for (int piece = 0; piece < 64; ++piece) {
         std::vector<std::vector<char>> freeCells(nx, std::vector<char>(ny, 0));
@@ -261,15 +263,18 @@ std::vector<Unit> rectUnits(const Polygon &eaves, RoofStyle style, double z0, do
             for (int j = 0; j < ny; ++j)
                 freeCells[i][j] = inside[i][j] && owner[i][j] < 0;
         const auto pre = prefixOf(freeCells);
-        double bestArea = 0;
+        double bestArea = 0, bestSpan = 0;
         int b0 = 0, b1 = 0, c0 = 0, c1 = 0;
         for (int i0 = 0; i0 < nx; ++i0)
             for (int i1 = i0 + 1; i1 <= nx; ++i1)
                 for (int j0 = 0; j0 < ny; ++j0)
                     for (int j1 = j0 + 1; j1 <= ny; ++j1) {
                         const double a = (xs[i1] - xs[i0]) * (ys[j1] - ys[j0]);
-                        if (a > bestArea + 1 && full(pre, i0, j0, i1, j1)) {
+                        const double span = std::min(xs[i1] - xs[i0], ys[j1] - ys[j0]);
+                        const bool better = span > bestSpan + 1 || (std::abs(span - bestSpan) <= 1 && a > bestArea + 1);
+                        if (better && full(pre, i0, j0, i1, j1)) {
                             bestArea = a;
+                            bestSpan = span;
                             b0 = i0, b1 = i1, c0 = j0, c1 = j1;
                         }
                     }
