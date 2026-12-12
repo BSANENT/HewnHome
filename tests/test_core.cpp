@@ -1407,6 +1407,49 @@ private slots:
         QCOMPARE(roomStepDown(loaded, *back), units::inches(6));
     }
 
+    void outdoorFlatwork()
+    {
+        Project p;
+        const double f = units::feet(1);
+        addLoop(p, {{0, 0}, {40 * f, 0}, {40 * f, 30 * f}, {0, 30 * f}});
+        p.foundation.kind = FoundationKind::Crawlspace;
+        p.addDeck(p.makeDeck({{40 * f, 5 * f}, {52 * f, 5 * f}, {52 * f, 20 * f}, {40 * f, 20 * f}}, OutdoorKind::ConcretePatio));
+        p.addDeck(p.makeDeck({{18 * f, -12 * f}, {22 * f, -12 * f}, {22 * f, 0}, {18 * f, 0}}, OutdoorKind::Walkway));
+        p.addDeck(p.makeDeck({{0, 30 * f}, {12 * f, 30 * f}, {12 * f, 40 * f}, {0, 40 * f}}, OutdoorKind::PaverPatio));
+        p.addDeck(p.makeDeck({{-20 * f, -20 * f}, {-2 * f, -20 * f}, {-2 * f, 0}, {-20 * f, 0}}, OutdoorKind::Driveway));
+        QCOMPARE(p.decks()[2].name, QStringLiteral("Paver patio"));
+        QCOMPARE(p.decks()[3].thickness, units::inches(5));
+        double concrete = 0, pavers = 0, decking = 0;
+        for (const MaterialLine &l : materialsList(p)) {
+            if (l.category == QLatin1String("Flatwork") && l.item.startsWith(QStringLiteral("Ready-mix")))
+                concrete = l.quantity;
+            if (l.item.startsWith(QStringLiteral("Concrete pavers")))
+                pavers = l.quantity;
+            if (l.item.contains(QStringLiteral("deck boards")))
+                decking = l.quantity;
+        }
+        // 180 + 48 sq ft at 4" and 360 sq ft at 5" is about 8.4 cu yd, plus 5%.
+        QVERIFY2(concrete >= 8.5 && concrete <= 9.5, qPrintable(QString::number(concrete)));
+        QVERIFY(pavers >= 120 && pavers <= 135);
+        QCOMPARE(decking, 0.0);  // flatwork is not framed like a deck
+        // In 3D the flatwork sits at grade, below the raised floor.
+        const Mesh m = buildMesh(p);
+        const double top = flatworkTop(p);
+        QVERIFY(top < -units::feet(2));
+        QVERIFY(std::any_of(m.triangles.begin(), m.triangles.end(), [&](const Triangle &t) {
+            return t.surface == Surface::Concrete && t.normal.z > 0.9 && std::abs(t.p[0].z - top) < 1 && t.p[0].x > 41 * f;
+        }));
+        // A drawn driveway replaces the site plan's automatic one, and everything saves.
+        p.site.placed = true;
+        QVERIFY(sitePlan(p).driveway.empty());
+        QCOMPARE(sitePlan(p).flatwork.size(), size_t(4));
+        Project loaded;
+        QVERIFY(fromJson(toJson(p), loaded));
+        QCOMPARE(loaded.decks().size(), size_t(4));
+        QVERIFY(loaded.decks()[1].kind == OutdoorKind::Walkway);
+        QCOMPARE(loaded.decks()[3].thickness, units::inches(5));
+    }
+
     void angledWallsGetSimplifiedRoof()
     {
         Project p;

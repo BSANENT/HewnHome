@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "decks.h"
 #include "finishesdialog.h"
 
 #include "autosave.h"
@@ -323,8 +324,35 @@ void MainWindow::createActions()
                                  },
                                  {Tool::Fixture});
     fixtures->setShortcut(QKeySequence(Qt::Key_F));
-    QAction *deck = mainTool(tr("Deck"), tr("Draw a deck or porch by two corners; railings go on the open sides (K)"),
-                             [this] { m_view->setTool(Tool::Deck); }, {Tool::Deck});
+    // Outdoor: decks and porches, patios, sidewalks and driveways.
+    auto *outdoorKinds = new QActionGroup(this);
+    for (int i = 0; i <= int(kLastOutdoorKind); ++i) {
+        const auto k = OutdoorKind(i);
+        static const char *tips[] = {QT_TR_NOOP("Wood deck or porch on posts; railings on the open sides"),
+                                     QT_TR_NOOP("Concrete patio at grade, 4\" on gravel"),
+                                     QT_TR_NOOP("Concrete pavers on sand and gravel"),
+                                     QT_TR_NOOP("Concrete sidewalk or path, 4\" with control joints every 5'"),
+                                     QT_TR_NOOP("Concrete driveway, 5\" with rebar")};
+        QAction *a = option(outdoorKinds, outdoorKindName(k), tr(tips[i]), QKeySequence(),
+                            [this, k] { m_view->setOutdoor(k, m_view->outdoorAnyShape()); });
+        a->setChecked(i == 0);
+    }
+    auto *outdoorShapes = new QActionGroup(this);
+    QAction *outdoorRect = option(outdoorShapes, tr("Rectangle"), tr("Click two corners, or type a size"), QKeySequence(),
+                                  [this] { m_view->setOutdoor(m_view->outdoorKind(), false); });
+    QAction *outdoorAny = option(outdoorShapes, tr("Any shape"), tr("Click each corner, for angled walks and curved patios"), QKeySequence(),
+                                 [this] { m_view->setOutdoor(m_view->outdoorKind(), true); });
+    outdoorRect->setChecked(true);
+    m_options[Tool::Deck] = outdoorKinds->actions();
+    m_options[Tool::Deck] << nullptr << outdoorRect << outdoorAny;
+    m_options[Tool::OutdoorShape] = m_options[Tool::Deck];
+    connect(m_view, &PlanView::toolChanged, this, [this, outdoorKinds, outdoorRect, outdoorAny](Tool) {
+        outdoorKinds->actions().at(int(m_view->outdoorKind()))->setChecked(true);
+        (m_view->outdoorAnyShape() ? outdoorAny : outdoorRect)->setChecked(true);
+    });
+    QAction *deck = mainTool(tr("Outdoor"), tr("Decks and porches, patios, sidewalks and driveways; pick which on the bar below (K)"),
+                             [this] { m_view->setOutdoor(m_view->outdoorKind(), m_view->outdoorAnyShape()); },
+                             {Tool::Deck, Tool::OutdoorShape});
     deck->setShortcut(QKeySequence(Qt::Key_K));
 
     // Hand-drawn roof planes, by slope.
@@ -975,7 +1003,7 @@ void MainWindow::updateOptionsBar(Tool tool)
         {Tool::CustomRoom, QT_TR_NOOP("Room")},  {Tool::Preset, QT_TR_NOOP("Room")},
         {Tool::Door, QT_TR_NOOP("Door style")},  {Tool::Window, QT_TR_NOOP("Window style")},
         {Tool::Stairs, QT_TR_NOOP("Stairs")},    {Tool::Fixture, QT_TR_NOOP("Cabinets and fixtures")},
-        {Tool::Deck, QT_TR_NOOP("Deck")},        {Tool::Dimension, QT_TR_NOOP("Annotate")},
+        {Tool::Deck, QT_TR_NOOP("Outdoor")},     {Tool::OutdoorShape, QT_TR_NOOP("Outdoor")},        {Tool::Dimension, QT_TR_NOOP("Annotate")},
         {Tool::Note, QT_TR_NOOP("Annotate")},    {Tool::RoofPlane, QT_TR_NOOP("Roof plane slope")},
     };
     auto label = [bar](const QString &text, bool strong) {

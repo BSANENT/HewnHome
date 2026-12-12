@@ -180,6 +180,10 @@ struct Fixture {
 // A deck or porch outside the house: a framed platform with a board surface.
 // Its surface sits just below the floor of its storey; `height` is how far
 // that is above the ground, which sizes posts and says whether it needs a railing.
+// What an outdoor area is: a raised wood deck or porch, or flatwork at grade.
+enum class OutdoorKind { Deck, ConcretePatio, PaverPatio, Walkway, Driveway };
+constexpr OutdoorKind kLastOutdoorKind = OutdoorKind::Driveway;
+
 struct Deck {
     Id id = 0;
     Id level = 0;
@@ -188,6 +192,10 @@ struct Deck {
     double height = units::inches(24);  // surface above the ground
     bool railing = true;                // on every edge that is not against the house
     Id layer = 0;
+    OutdoorKind kind = OutdoorKind::Deck;
+    double thickness = units::inches(4);  // concrete flatwork
+
+    bool flatwork() const { return kind != OutdoorKind::Deck; }
 
     double area() const { return hewn::area(boundary); }
 };
@@ -354,7 +362,7 @@ public:
     const Fixture *fixture(Id id) const;
 
     const std::vector<Deck> &decks() const { return m_decks; }
-    Deck makeDeck(const Polygon &boundary);
+    Deck makeDeck(const Polygon &boundary, OutdoorKind kind = OutdoorKind::Deck);
     void addDeck(const Deck &d);
     bool removeDeck(Id id);
     bool replaceDeck(const Deck &d);

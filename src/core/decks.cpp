@@ -1,4 +1,6 @@
 #include "decks.h"
+#include "materials.h"
+#include <QStringList>
 #include "foundation.h"
 
 #include <algorithm>
@@ -50,7 +52,7 @@ Vec2 deckBoardDirection(const Project &project, const Deck &deck)
     for (size_t i = 0; i < n; ++i) {
         const Vec2 a = deck.boundary[i], b = deck.boundary[(i + 1) % n];
         const double len = distance(a, b);
-        const bool against = deckEdgeAgainstHouse(project, deck, i);
+        const bool against = !deck.flatwork() && deckEdgeAgainstHouse(project, deck, i);
         if ((against && !bestAgainst) || (against == bestAgainst && len > bestLen)) {
             best = (b - a).normalized();
             bestLen = len;
@@ -100,11 +102,105 @@ void addBox(Mesh &m, Vec2 a, Vec2 b, double halfWidth, double z0, double z1, Sur
 }
 } // namespace
 
+QString outdoorKindName(OutdoorKind kind)
+{
+    switch (kind) {
+    case OutdoorKind::Deck: return QStringLiteral("Deck or porch");
+    case OutdoorKind::ConcretePatio: return QStringLiteral("Concrete patio");
+    case OutdoorKind::PaverPatio: return QStringLiteral("Paver patio");
+    case OutdoorKind::Walkway: return QStringLiteral("Sidewalk");
+    case OutdoorKind::Driveway: return QStringLiteral("Driveway");
+    }
+    return {};
+}
+
+double flatworkTop(const Project &project)
+{
+    const double grade = foundationPlan(project).empty() ? 0.0 : floorSystem(project).grade;
+    return grade + units::inches(1);
+}
+
+void addFlatworkMaterials(const Project &p, std::vector<MaterialLine> &lines)
+{
+    const QString cat = QStringLiteral("Flatwork");
+    auto add = [&](const QString &item, double qty, const QString &unit, const QString &note = {}) {
+        if (qty > 0)
+            lines.push_back({cat, item, qty, unit, note});
+    };
+    auto up = [](double x) { return std::ceil(x - 1e-9); };
+    const double ft = 304.8, sqft = ft * ft, cuft = sqft * ft;
+    double concrete = 0, concreteArea = 0, edgeFt = 0, driveArea = 0, pavers = 0, paverEdge = 0;
+    QStringList parts;
+    for (const Deck &d : p.decks()) {
+        if (!d.flatwork())
+            continue;
+        const double a = std::abs(area(d.boundary));
+        double perim = 0;
+        for (size_t i = 0; i < d.boundary.size(); ++i)
+            perim += distance(d.boundary[i], d.boundary[(i + 1) % d.boundary.size()]);
+        if (d.kind == OutdoorKind::PaverPatio) {
+            pavers += a;
+            paverEdge += perim;
+            continue;
+        }
+        concrete += a * d.thickness;
+        concreteArea += a;
+        edgeFt += perim / ft;
+        if (d.kind == OutdoorKind::Driveway)
+            driveArea += a;
+        parts << QStringLiteral("%1 %2 sq ft at %3").arg(d.name).arg(std::lround(a / sqft)).arg(units::formatLength(d.thickness, units::System::Imperial));
+    }
+    if (concreteArea > 0) {
+        add(QStringLiteral("Ready-mix concrete, 3000 psi"), up(concrete / (27 * cuft) * 1.05 * 2) / 2, QStringLiteral("cu yd"),
+            parts.join(QStringLiteral("; ")) + QStringLiteral(", plus 5%"));
+        add(QStringLiteral("Gravel base, 4\" compacted"), up(concreteArea / sqft * (4.0 / 12) / 27 * 1.1), QStringLiteral("cu yd"));
+        add(QStringLiteral("#4 rebar, 20'"), up(driveArea / sqft / 4 * 1.1 / 20 * 2), QStringLiteral("pcs"),
+            QStringLiteral("Driveways: 24\" each way"));
+        add(QStringLiteral("Welded wire mesh, 5' x 10' sheets"), up((concreteArea - driveArea) / sqft * 1.1 / 50), QStringLiteral("sheets"),
+            QStringLiteral("Patios and walks"));
+        add(QStringLiteral("2x4 x 12' form boards"), up(edgeFt * 1.1 / 12), QStringLiteral("pcs"), QStringLiteral("Edge forms, reusable"));
+        add(QStringLiteral("Expansion joint, 1/2\" x 4\""), up(edgeFt * 0.5), QStringLiteral("lin ft"),
+            QStringLiteral("Against the house, steps and other slabs; tool control joints every 8' to 10'"));
+        add(QStringLiteral("Concrete sealer"), up(concreteArea / sqft / 250), QStringLiteral("gal"));
+    }
+    if (pavers > 0) {
+        add(QStringLiteral("Concrete pavers"), up(pavers / sqft * 1.08), QStringLiteral("sq ft"), QStringLiteral("Plus 8% for cuts"));
+        add(QStringLiteral("Gravel base, 6\" compacted"), up(pavers / sqft * 0.5 / 27 * 1.1), QStringLiteral("cu yd"), QStringLiteral("Under the pavers"));
+        add(QStringLiteral("Bedding sand, 1\""), up(pavers / sqft / 12 / 27 * 1.1 * 10) / 10, QStringLiteral("cu yd"));
+        add(QStringLiteral("Paver edge restraint, 8'"), up(paverEdge / ft / 8 * 1.05), QStringLiteral("pcs"));
+        add(QStringLiteral("Polymeric sand, 50 lb"), up(pavers / sqft / 60), QStringLiteral("bags"));
+    }
+}
+
 void addDeckToMesh(const Project &project, const Deck &deck, Mesh &mesh)
 {
     const size_t n = deck.boundary.size();
     if (n < 3)
         return;
+    if (deck.flatwork()) {
+        // A slab at grade: concrete, or pavers in a warm brick colour.
+        const double top = flatworkTop(project), bottom = top - deck.thickness;
+        const unsigned colour = deck.kind == OutdoorKind::PaverPatio ? 0xa88468u : 0u;
+        for (const auto &t : triangulate(deck.boundary)) {
+            Vec3 a{deck.boundary[t[0]].x, deck.boundary[t[0]].y, top};
+            Vec3 b{deck.boundary[t[1]].x, deck.boundary[t[1]].y, top};
+            Vec3 c{deck.boundary[t[2]].x, deck.boundary[t[2]].y, top};
+            if (cross(b - a, c - a).z < 0)
+                std::swap(b, c);
+            mesh.triangles.push_back({{a, b, c}, {0, 0, 1}, Surface::Concrete, colour});
+        }
+        const bool ccw = signedArea(deck.boundary) > 0;
+        for (size_t i = 0; i < n; ++i) {
+            Vec2 a = deck.boundary[i], b = deck.boundary[(i + 1) % n];
+            if (!ccw)
+                std::swap(a, b);
+            const Vec3 p0{a.x, a.y, bottom}, p1{b.x, b.y, bottom}, p2{b.x, b.y, top}, p3{a.x, a.y, top};
+            const Vec3 nn = normalize(cross(p1 - p0, p2 - p0));
+            mesh.triangles.push_back({{p0, p1, p2}, nn, Surface::Concrete, colour});
+            mesh.triangles.push_back({{p0, p2, p3}, nn, Surface::Concrete, colour});
+        }
+        return;
+    }
     // A step down from the floor inside, but never under the ground plane.
     // The ground is below the first floor by the foundation's height (see floorSystem).
     const double grade = foundationPlan(project).empty() ? 0.0 : floorSystem(project).grade;

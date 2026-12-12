@@ -310,7 +310,10 @@ void PlanScene::addDecks(const Project &p)
         if (d.level != p.activeLevel() || !p.isLayerVisible(d.layer) || d.boundary.size() < 3)
             continue;
         const QPolygonF poly = toScene(d.boundary);
-        auto *fill = new SelectablePolygon(poly, theme().deckFill, theme().selectionFill);
+        const QColor concrete = theme().darkPlan ? QColor(0x5c, 0x56, 0x4f) : QColor(0xd9, 0xd4, 0xcc);
+        const QColor paver = theme().darkPlan ? QColor(0x6a, 0x52, 0x45) : QColor(0xd8, 0xbf, 0xae);
+        auto *fill = new SelectablePolygon(poly, d.flatwork() ? (d.kind == OutdoorKind::PaverPatio ? paver : concrete) : theme().deckFill,
+                                           theme().selectionFill);
         fill->setPen(outline);
         fill->setZValue(-0.5);
         fill->setToolTip(QObject::tr("%1, %2").arg(d.name, units::formatArea(d.area(), p.unitSystem)));
@@ -326,9 +329,24 @@ void PlanScene::addDecks(const Project &p)
             u1 = std::max(u1, dot(pt, u));
         }
         QPainterPath lines;
-        for (double t = v0 + units::inches(5.75); t < v1 - 1; t += units::inches(5.75)) {
-            lines.moveTo(::toScene(u * u0 + v * t));
-            lines.lineTo(::toScene(u * u1 + v * t));
+        if (!d.flatwork()) {
+            for (double t = v0 + units::inches(5.75); t < v1 - 1; t += units::inches(5.75)) {
+                lines.moveTo(::toScene(u * u0 + v * t));
+                lines.lineTo(::toScene(u * u1 + v * t));
+            }
+        } else {
+            // Control joints in concrete (across a walk every 5', a grid about 10' elsewhere); a 12" grid for pavers.
+            const bool pavers = d.kind == OutdoorKind::PaverPatio, walk = d.kind == OutdoorKind::Walkway;
+            const double along = pavers ? units::inches(12) : walk ? units::feet(5) : units::feet(10);
+            const double across = pavers ? units::inches(12) : walk ? 1e18 : units::feet(10);
+            for (double t = u0 + along; t < u1 - 1; t += along) {
+                lines.moveTo(::toScene(u * t + v * v0));
+                lines.lineTo(::toScene(u * t + v * v1));
+            }
+            for (double t = v0 + across; t < v1 - 1; t += across) {
+                lines.moveTo(::toScene(u * u0 + v * t));
+                lines.lineTo(::toScene(u * u1 + v * t));
+            }
         }
         QPainterPath clip;
         clip.addPolygon(poly);
@@ -347,7 +365,7 @@ void PlanScene::addDecks(const Project &p)
         track(clipper);
 
         // Railing: a double line just inside each edge away from the house.
-        if (d.railing) {
+        if (d.railing && !d.flatwork()) {
             const double sign = signedArea(d.boundary) > 0 ? 1.0 : -1.0;
             QPainterPath r;
             for (size_t i = 0; i < d.boundary.size(); ++i) {
@@ -367,8 +385,13 @@ void PlanScene::addDecks(const Project &p)
             track(railItem);
         }
 
-        QStringList text{d.name, units::formatArea(d.area(), p.unitSystem),
-                         QObject::tr("%1 above ground").arg(units::formatLength(d.height, p.unitSystem))};
+        QStringList text{d.name, units::formatArea(d.area(), p.unitSystem)};
+        if (d.kind == OutdoorKind::PaverPatio)
+            text << QObject::tr("Pavers on sand and gravel");
+        else if (d.flatwork())
+            text << QObject::tr("%1 concrete").arg(units::formatLength(d.thickness, p.unitSystem));
+        else
+            text << QObject::tr("%1 above ground").arg(units::formatLength(d.height, p.unitSystem));
         if (!d.railing && d.height >= kGuardHeight)
             text << QObject::tr("Needs a railing");
         auto *label = new LabelItem(text);
@@ -1238,6 +1261,11 @@ void PlanScene::addSite(const Project &p)
     }
     for (const Polygon &d : plan.decks)
         pathItem(shape(d), thin, QBrush(theme().deckFill), 3);
+    for (const SitePlan::Flat &fl : plan.flatwork) {
+        pathItem(shape(fl.outline), thin, fl.pavers ? QBrush(concrete.darker(115), Qt::CrossPattern) : QBrush(concrete), 2);
+        const Vec2 m = centroid(fl.outline);
+        pathItem(modelText({fl.name.toUpper()}, ::toScene(m) - QPointF(units::feet(3), text / 2), text * 0.7), Qt::NoPen, theme().ink, 8);
+    }
     if (plan.eaves.size() >= 3)
         pathItem(shape(plan.eaves), dashed, Qt::NoBrush, 5);
     for (const Polygon &u : plan.upper)

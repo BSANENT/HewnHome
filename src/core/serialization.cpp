@@ -157,13 +157,19 @@ QJsonObject toJson(const Project &p)
         QJsonArray boundary;
         for (Vec2 pt : d.boundary)
             boundary.append(pointToJson(pt));
-        decks.append(QJsonObject{{"id", idStr(d.id)},
-                                 {"level", idStr(d.level)},
-                                 {"name", d.name},
-                                 {"boundary", boundary},
-                                 {"height", d.height},
-                                 {"railing", d.railing},
-                                 {"layer", idStr(d.layer)}});
+        QJsonObject deck{{"id", idStr(d.id)},
+                         {"level", idStr(d.level)},
+                         {"name", d.name},
+                         {"boundary", boundary},
+                         {"height", d.height},
+                         {"railing", d.railing},
+                         {"layer", idStr(d.layer)}};
+        if (d.flatwork()) {
+            static const char *keys[] = {"deck", "concretepatio", "paverpatio", "walkway", "driveway"};
+            deck.insert("kind", QString::fromLatin1(keys[int(d.kind)]));
+            deck.insert("thickness", d.thickness);
+        }
+        decks.append(deck);
     }
 
     QJsonArray annotations;
@@ -423,6 +429,14 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         d.height = std::max(0.0, o["height"].toDouble(units::inches(24)));
         d.railing = o["railing"].toBool(true);
         d.layer = idFrom(o["layer"]);
+        {
+            static const char *keys[] = {"deck", "concretepatio", "paverpatio", "walkway", "driveway"};
+            const QString k = o["kind"].toString();
+            for (int i = 0; i <= int(kLastOutdoorKind); ++i)
+                if (k == QLatin1String(keys[i]))
+                    d.kind = OutdoorKind(i);
+            d.thickness = std::clamp(o["thickness"].toDouble(units::inches(4)), units::inches(2), units::inches(12));
+        }
         if (d.boundary.size() >= 3)
             decks.push_back(d);
     }

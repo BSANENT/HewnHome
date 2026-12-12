@@ -210,16 +210,27 @@ Polygon Fixture::outline() const
     return {back - side * (width / 2), back + side * (width / 2), front + side * (width / 2), front - side * (width / 2)};
 }
 
-Deck Project::makeDeck(const Polygon &boundary)
+Deck Project::makeDeck(const Polygon &boundary, OutdoorKind kind)
 {
     Deck d;
     d.id = nextId();
     d.level = m_activeLevel;
-    d.name = m_decks.empty() ? QStringLiteral("Deck") : QStringLiteral("Deck %1").arg(m_decks.size() + 1);
+    d.kind = kind;
+    static const char *names[] = {"Deck", "Patio", "Paver patio", "Sidewalk", "Driveway"};
+    const QString base = QString::fromLatin1(names[int(kind)]);
+    const auto same = std::count_if(m_decks.begin(), m_decks.end(), [&](const Deck &o) { return o.name.startsWith(base); });
+    d.name = same == 0 ? base : QStringLiteral("%1 %2").arg(base).arg(same + 1);
+    if (kind == OutdoorKind::Driveway)
+        d.thickness = units::inches(5);
+    if (d.flatwork()) {
+        d.height = 0;
+        d.railing = false;
+        d.level = levels().empty() ? m_activeLevel : levels().front().id;
+    }
     d.boundary = boundary;
     const Level *lvl = level(m_activeLevel);
     // Upper floors get a balcony at their own height; the ground floor a typical low deck.
-    if (lvl && lvl->elevation > units::feet(4))
+    if (lvl && lvl->elevation > units::feet(4) && !d.flatwork())
         d.height = lvl->elevation;
     d.layer = deckLayer();
     return d;

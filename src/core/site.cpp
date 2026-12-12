@@ -124,11 +124,16 @@ SitePlan sitePlan(const Project &p)
             plan.eaves = roof.eaves;
     }
     for (const Deck &d : p.decks())
-        if (d.boundary.size() >= 3)
-            plan.decks.push_back(d.boundary);
+        if (d.boundary.size() >= 3) {
+            if (d.flatwork())
+                plan.flatwork.push_back({d.boundary, d.name, d.kind == OutdoorKind::PaverPatio});
+            else
+                plan.decks.push_back(d.boundary);
+        }
 
     // A driveway straight from each garage door that faces the street.
-    if (s.driveway) {
+    const bool drawnDriveway = std::any_of(p.decks().begin(), p.decks().end(), [](const Deck &d) { return d.kind == OutdoorKind::Driveway; });
+    if (s.driveway && !drawnDriveway) {
         const Id ground = p.levels().front().id;
         for (const Opening &o : p.openings()) {
             if (o.kind != OpeningKind::Door || o.doorStyle != DoorStyle::Garage)
@@ -155,6 +160,8 @@ SitePlan sitePlan(const Project &p)
     plan.lotArea = s.lotWidth * s.lotDepth;
     plan.houseArea = area(plan.footprint);
     plan.coveredArea = plan.houseArea + area(plan.driveway);
+    for (const SitePlan::Flat &fl : plan.flatwork)
+        plan.coveredArea += std::abs(area(fl.outline));
     for (const Polygon &d : plan.decks)
         plan.coveredArea += area(d);
 

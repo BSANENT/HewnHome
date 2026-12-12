@@ -88,7 +88,7 @@ void PropertiesPanel::showDeck(const Deck &deck)
     const Id id = deck.id;
     const Project &proj = m_doc->project();
     const auto system = proj.unitSystem;
-    m_layout->addRow(new QLabel(QStringLiteral("<b>%1</b>").arg(tr("Deck or porch")), m_form));
+    m_layout->addRow(new QLabel(QStringLiteral("<b>%1</b>").arg(outdoorKindName(deck.kind)), m_form));
 
     auto *name = new QLineEdit(deck.name, m_form);
     m_layout->addRow(tr("Name"), name);
@@ -103,6 +103,34 @@ void PropertiesPanel::showDeck(const Deck &deck)
         });
     });
     m_layout->addRow(tr("Area"), new QLabel(units::formatArea(deck.area(), system), m_form));
+    auto *kind = new QComboBox(m_form);
+    for (int i = 0; i <= int(kLastOutdoorKind); ++i)
+        kind->addItem(outdoorKindName(OutdoorKind(i)), i);
+    kind->setCurrentIndex(int(deck.kind));
+    m_layout->addRow(tr("Kind"), kind);
+    connect(kind, &QComboBox::activated, this, [this, id, kind](int index) {
+        const auto k = OutdoorKind(kind->itemData(index).toInt());
+        if (k == m_doc->project().deck(id)->kind)
+            return;
+        edit(tr("Change outdoor area"), [&](Project &p) {
+            Deck d = *p.deck(id);
+            d.kind = k;
+            if (d.flatwork()) {
+                d.railing = false;
+                d.thickness = k == OutdoorKind::Driveway ? units::inches(5) : units::inches(4);
+            }
+            p.replaceDeck(d);
+        });
+    });
+    if (deck.flatwork()) {
+        if (deck.kind != OutdoorKind::PaverPatio)
+            lengthField(tr("Concrete thickness"), deck.thickness, tr("Change slab thickness"), [id](Project &p, double v) {
+                Deck d = *p.deck(id);
+                d.thickness = std::clamp(v, units::inches(2), units::inches(12));
+                p.replaceDeck(d);
+            }, units::inches(2));
+        return;
+    }
     lengthField(tr("Above ground"), deck.height, tr("Change deck height"), [id](Project &p, double v) {
         Deck d = *p.deck(id);
         d.height = v;

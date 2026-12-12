@@ -5,6 +5,7 @@
 #include "mesh.h"
 #include "model.h"
 
+#include <QString>
 #include <vector>
 
 namespace hewn {
@@ -32,6 +33,16 @@ struct DeckFraming {
     double postLength = 0;
 };
 DeckFraming deckFraming(const Project &project, const Deck &deck);
+
+QString outdoorKindName(OutdoorKind kind);
+
+// The top of flatwork: an inch above the ground outside the house.
+double flatworkTop(const Project &project);
+
+// Adds the "Flatwork" section of the materials list: concrete patios, walks
+// and driveways, and paver patios.
+struct MaterialLine;
+void addFlatworkMaterials(const Project &project, std::vector<MaterialLine> &lines);
 
 // Adds the deck to a 3D mesh: board surface with a rim, posts and railings.
 void addDeckToMesh(const Project &project, const Deck &deck, Mesh &mesh);

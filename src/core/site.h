@@ -16,6 +16,8 @@ struct SitePlan {
     std::vector<Polygon> upper;   // upper floors that reach past the footprint
     Polygon eaves;                // roof edge, if there is a roof
     std::vector<Polygon> decks;
+    struct Flat { Polygon outline; QString name; bool pavers = false; };
+    std::vector<Flat> flatwork;  // patios, walks and drawn driveways
     Polygon driveway;             // empty if none
     double lotArea = 0, houseArea = 0, coveredArea = 0;  // covered: house, decks and driveway
     double front = 0, rear = 0, left = 0, right = 0;     // house to each lot line

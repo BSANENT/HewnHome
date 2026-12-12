@@ -2,6 +2,7 @@
 #include "theme.h"
 
 #include "commands.h"
+#include "decks.h"
 #include "roof.h"
 #include "document.h"
 #include "fixtures.h"
@@ -83,8 +84,16 @@ QString PlanView::hintForTool() const
         return m_anchor ? tr("Click the opposite corner, or type a size like 12 x 14 and press Return.")
                         : tr("Click one corner of the room.");
     case Tool::Deck:
+        if (m_outdoorKind != OutdoorKind::Deck)
+            return m_anchor ? tr("Click the opposite corner, or type a size like 4 x 30 and press Return.")
+                            : tr("%1: click one corner. Use Any shape on the bar below for curves and angles.").arg(outdoorKindName(m_outdoorKind));
         return m_anchor ? tr("Click the opposite corner, or type a size like 12 x 16 and press Return. The side against the house gets a ledger, the others a railing.")
                         : tr("Click one corner of the deck or porch, usually on the outside face of a wall.");
+    case Tool::OutdoorShape:
+        if (m_points.size() >= 3)
+            return tr("Click the next corner, or click the first corner, double-click or press Return to finish.");
+        return m_anchor ? tr("Click the next corner, or type a length and press Return.")
+                        : tr("%1: click the first corner.").arg(outdoorKindName(m_outdoorKind));
     case Tool::RoofPlane:
         if (m_points.size() >= 3)
             return tr("%1 in 12 roof plane: click the next corner, or click the first corner or press Return to finish.").arg(m_roofPlanePitch);
@@ -301,6 +310,14 @@ void PlanView::finishRoom()
     emit hintChanged(hintForTool());
 }
 
+void PlanView::setOutdoor(OutdoorKind kind, bool anyShape)
+{
+    m_outdoorKind = kind;
+    m_outdoorAnyShape = anyShape;
+    setTool(anyShape ? Tool::OutdoorShape : Tool::Deck);
+    emit hintChanged(hintForTool());
+}
+
 void PlanView::setRoofPlanePitch(double pitch)
 {
     m_roofPlanePitch = std::clamp(pitch, 0.0, 24.0);
@@ -309,6 +326,14 @@ void PlanView::setRoofPlanePitch(double pitch)
 
 void PlanView::finishCustomRoom()
 {
+    if (m_tool == Tool::OutdoorShape) {
+        if (m_points.size() >= 3 && std::abs(area(m_points)) > 1.0) {
+            const Deck deck = m_doc->project().makeDeck(m_points, m_outdoorKind);
+            applyEdit(tr("Add %1").arg(deck.name.toLower()), [&](Project &p) { p.addDeck(deck); });
+        }
+        cancelTool();
+        return;
+    }
     if (m_tool == Tool::RoofPlane) {
         if (m_points.size() >= 3 && std::abs(area(m_points)) > 1.0) {
             Project before = m_doc->project();
@@ -716,6 +741,7 @@ void PlanView::commitPoint(const Vec2 &point)
         break;
     case Tool::CustomRoom:
     case Tool::RoofPlane:
+    case Tool::OutdoorShape:
         if (!m_anchor) {
             m_points = {point};
             m_anchor = point;
@@ -737,7 +763,7 @@ void PlanView::commitPoint(const Vec2 &point)
             if (std::abs(a.x - b.x) > 1.0 && std::abs(a.y - b.y) > 1.0) {
                 const Polygon boundary{{a.x, a.y}, {b.x, a.y}, {b.x, b.y}, {a.x, b.y}};
                 if (m_tool == Tool::Deck) {
-                    const Deck deck = proj.makeDeck(boundary);
+                    const Deck deck = proj.makeDeck(boundary, m_outdoorKind);
                     applyEdit(tr("Add %1").arg(deck.name.toLower()), [&](Project &p) { p.addDeck(deck); });
                 } else {
                     m_doc->undoStack()->push(makeRoomWithWallsCommand(m_doc, boundary, m_buildWalls));

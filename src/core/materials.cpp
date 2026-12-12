@@ -97,6 +97,7 @@ std::vector<MaterialLine> materialsList(const Project &p)
         addDemolitionMaterials(p, out);
     if (p.site.placed)
         addSiteMaterials(p, out);  // the driveway's length depends on the real lot
+    addFlatworkMaterials(p, out);
 
     // ---- Walls
     std::map<QString, double> studs;  // label -> count
@@ -299,6 +300,8 @@ std::vector<MaterialLine> materialsList(const Project &p)
     int hangers = 0, footings = 0, balusters = 0, railPosts = 0;
     std::map<int, int> joistStock, postStock;
     for (const Deck &d : p.decks()) {
+        if (d.flatwork())
+            continue;  // see addFlatworkMaterials
         const DeckFraming f = deckFraming(p, d);
         const double a = sqft(d.area());
         deckArea += a;
