@@ -8,6 +8,11 @@
 #include <QPageSize>
 #include <QPainter>
 #include <QPdfWriter>
+#include "elevation.h"
+#include "materialsdialog.h"
+#include "materials.h"
+#include <QTextDocument>
+#include <QAbstractTextDocumentLayout>
 #include <vector>
 
 namespace {
@@ -34,36 +39,43 @@ QRectF modelBounds(PlanScene *scene)
 
 } // namespace
 
-bool exportPlanPdf(PlanScene *scene, const hewn::Project &project, const QString &title, const QString &path,
-                   QString *error)
+double paintTitleBlock(QPainter &painter, const QRectF &printable, const QStringList &captions, const QStringList &values)
+{
+    const QRectF block(printable.left(), printable.bottom() - kTitleBlockHeight, printable.width(), kTitleBlockHeight);
+    painter.save();
+    painter.setPen(QPen(Qt::black, 1.0));
+    painter.setBrush(Qt::NoBrush);
+    painter.drawRect(block);
+    const int n = int(captions.size());
+    const double col = block.width() / n;
+    for (int i = 1; i < n; ++i)
+        painter.drawLine(QPointF(block.left() + col * i, block.top()), QPointF(block.left() + col * i, block.bottom()));
+    for (int i = 0; i < n; ++i) {
+        const QRectF r(block.left() + col * i + 10, block.top() + 8, col - 20, block.height() - 16);
+        QFont f = painter.font();
+        f.setBold(false);
+        f.setPointSizeF(8);
+        painter.setFont(f);
+        painter.drawText(r, Qt::AlignLeft | Qt::AlignTop, captions[i].toUpper());
+        f.setPointSizeF(14);
+        f.setBold(true);
+        painter.setFont(f);
+        painter.drawText(r, Qt::AlignLeft | Qt::AlignBottom, values.value(i));
+    }
+    painter.restore();
+    return kTitleBlockHeight;
+}
+
+bool paintPlanSheet(QPainter &painter, const QRectF &printable, PlanScene *scene, const hewn::Project &project,
+                    const QString &title, const QString &sheet)
 {
     const QRectF bounds = modelBounds(scene);
-    if (bounds.isEmpty()) {
-        if (error)
-            *error = QObject::tr("There is nothing to export yet. Draw some walls or rooms first.");
+    if (bounds.isEmpty())
         return false;
-    }
     // Room for dimensions and labels around the drawing.
     const QRectF source = bounds.adjusted(-hewn::units::feet(4), -hewn::units::feet(4), hewn::units::feet(4),
                                           hewn::units::feet(4));
-
-    QPdfWriter pdf(path);
-    pdf.setResolution(72);  // 1 unit = 1 point; keeps on-screen label sizes sensible on paper
-    pdf.setPageLayout(QPageLayout(QPageSize(QPageSize::Tabloid), QPageLayout::Landscape, QMarginsF(36, 36, 36, 36)));
-    pdf.setTitle(title);
-    pdf.setCreator(QStringLiteral("HewnHome"));
-
-    QPainter painter;
-    if (!painter.begin(&pdf)) {
-        if (error)
-            *error = QObject::tr("Could not write the PDF to %1.").arg(path);
-        return false;
-    }
-
-    const QRectF page = pdf.pageLayout().paintRect(QPageLayout::Point);
-    const QRectF printable(0, 0, page.width(), page.height());
-    const double titleBlockHeight = 72;
-    const QRectF drawingArea = printable.adjusted(0, 0, 0, -titleBlockHeight - 12);
+    const QRectF drawingArea = printable.adjusted(0, 0, 0, -kTitleBlockHeight - 12);
 
     const Scale *chosen = &kScales[std::size(kScales) - 1];
     for (const Scale &s : kScales) {
@@ -74,8 +86,7 @@ bool exportPlanPdf(PlanScene *scene, const hewn::Project &project, const QString
         }
     }
     const double ptPerMm = chosen->paperInchesPerFoot * 72.0 / hewn::units::kMmPerFoot;
-    const QSizeF size = source.size() * ptPerMm;
-    QRectF target(QPointF(0, 0), size);
+    QRectF target(QPointF(0, 0), source.size() * ptPerMm);
     target.moveCenter(drawingArea.center());
 
     // Hide selection highlights and in-progress tool previews while printing.
@@ -95,35 +106,94 @@ bool exportPlanPdf(PlanScene *scene, const hewn::Project &project, const QString
         item->setSelected(true);
     scene->setPrintMode(false);
 
-    // Title block across the bottom of the sheet.
-    const QRectF block(0, printable.height() - titleBlockHeight, printable.width(), titleBlockHeight);
-    painter.setPen(QPen(Qt::black, 1.0));
-    painter.drawRect(block);
-    const double col = block.width() / 4;
-    for (int i = 1; i < 4; ++i)
-        painter.drawLine(QPointF(block.left() + col * i, block.top()), QPointF(block.left() + col * i, block.bottom()));
+    const hewn::Level *level = project.level(project.activeLevel());
+    const QString area = project.levels().size() > 1
+                             ? QStringLiteral("%1 here, %2 total")
+                                   .arg(hewn::units::formatArea(project.roomAreaOnLevel(project.activeLevel()), project.unitSystem),
+                                        hewn::units::formatArea(project.totalRoomArea(), project.unitSystem))
+                             : hewn::units::formatArea(project.totalRoomArea(), project.unitSystem);
+    paintTitleBlock(painter, printable,
+                    {QObject::tr("Project"), QObject::tr("Sheet"), QObject::tr("Scale"), QObject::tr("Living area / date")},
+                    {title,
+                     QStringLiteral("%1  %2").arg(sheet, level && project.levels().size() > 1 ? level->name + QObject::tr(" plan")
+                                                                                                 : QObject::tr("Floor plan")),
+                     QString::fromLatin1(chosen->label),
+                     QStringLiteral("%1  ·  %2").arg(area, QDate::currentDate().toString(Qt::ISODate))});
+    return true;
+}
 
-    auto cell = [&](int i, const QString &caption, const QString &value) {
-        const QRectF r(block.left() + col * i + 10, block.top() + 8, col - 20, block.height() - 16);
-        QFont f = painter.font();
-        f.setPointSizeF(8);
-        painter.setFont(f);
-        painter.drawText(r, Qt::AlignLeft | Qt::AlignTop, caption.toUpper());
-        f.setPointSizeF(14);
-        f.setBold(true);
-        painter.setFont(f);
-        painter.drawText(r, Qt::AlignLeft | Qt::AlignBottom, value);
-        f.setBold(false);
-        painter.setFont(f);
-    };
-    cell(0, QObject::tr("Project"), title);
-    cell(1, QObject::tr("Sheet"), QObject::tr("A-1  Floor plan"));
-    cell(2, QObject::tr("Scale"), QString::fromLatin1(chosen->label));
-    cell(3, QObject::tr("Living area / date"),
-         QStringLiteral("%1  ·  %2")
-             .arg(hewn::units::formatArea(project.totalRoomArea(), project.unitSystem),
-                  QDate::currentDate().toString(Qt::ISODate)));
+namespace {
+bool beginSheetPdf(QPdfWriter &pdf, QPainter &painter, const QString &title, const QString &path, QString *error)
+{
+    pdf.setResolution(72);  // 1 unit = 1 point; keeps on-screen label sizes sensible on paper
+    pdf.setPageLayout(QPageLayout(QPageSize(QPageSize::Tabloid), QPageLayout::Landscape, QMarginsF(36, 36, 36, 36)));
+    pdf.setTitle(title);
+    pdf.setCreator(QStringLiteral("HewnHome"));
+    if (!painter.begin(&pdf)) {
+        if (error)
+            *error = QObject::tr("Could not write the PDF to %1.").arg(path);
+        return false;
+    }
+    return true;
+}
+QRectF printableOf(const QPdfWriter &pdf)
+{
+    const QRectF page = pdf.pageLayout().paintRect(QPageLayout::Point);
+    return QRectF(0, 0, page.width(), page.height());
+}
+} // namespace
 
+bool exportPlanPdf(PlanScene *scene, const hewn::Project &project, const QString &title, const QString &path,
+                   QString *error)
+{
+    if (modelBounds(scene).isEmpty()) {
+        if (error)
+            *error = QObject::tr("There is nothing to export yet. Draw some walls or rooms first.");
+        return false;
+    }
+    QPdfWriter pdf(path);
+    QPainter painter;
+    if (!beginSheetPdf(pdf, painter, title, path, error))
+        return false;
+    paintPlanSheet(painter, printableOf(pdf), scene, project, title, QStringLiteral("A-1"));
+    painter.end();
+    return true;
+}
+
+bool exportPlanSet(PlanScene *scene, hewn::Project &project, const QString &title, const QString &path, QString *error)
+{
+    if (project.walls().empty()) {
+        if (error)
+            *error = QObject::tr("There is nothing to export yet. Draw some walls or rooms first.");
+        return false;
+    }
+    QPdfWriter pdf(path);
+    QPainter painter;
+    if (!beginSheetPdf(pdf, painter, title, path, error))
+        return false;
+    const QRectF printable = printableOf(pdf);
+    const hewn::Id active = project.activeLevel();
+    int sheet = 1;
+    bool first = true;
+    for (const hewn::Level &l : std::vector<hewn::Level>(project.levels())) {
+        project.setActiveLevel(l.id);
+        scene->rebuild(project);
+        if (modelBounds(scene).isEmpty())
+            continue;
+        if (!first)
+            pdf.newPage();
+        first = false;
+        paintPlanSheet(painter, printable, scene, project, title, QStringLiteral("A-%1").arg(sheet++));
+    }
+    project.setActiveLevel(active);
+    scene->rebuild(project);
+
+    if (!first)
+        pdf.newPage();
+    paintElevationsSheet(painter, printable, project, title, QStringLiteral("A-%1").arg(sheet++));
+
+    pdf.newPage();
+    paintMaterialsPages(painter, pdf, printable, project, title, QStringLiteral("A-%1").arg(sheet));
     painter.end();
     return true;
 }

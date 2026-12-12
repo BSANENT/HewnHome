@@ -80,6 +80,7 @@ struct Unit {
     Polygon poly;  // convex, counter-clockwise
     std::vector<RoofPlane> planes;
     std::vector<HalfPlane> edges;
+    bool extended[2] = {false, false};  // gable ends run on into another roof
 
     bool contains(Vec2 p) const
     {
@@ -338,18 +339,23 @@ std::vector<Unit> rectUnits(const Polygon &eaves, RoofStyle style, double z0, do
             }
             return std::min(got, want);
         };
+        // An end that cannot run on (the roof beyond is narrower) keeps a gable
+        // wall; the part of it under the other roof is hidden.
+        double ext[2] = {0, 0};
         if (ridgeX) {
             if (!openBeyond(true, b0 - 1, c0, c1))
-                x0 -= reach(true, false, h / 2);
+                x0 -= ext[0] = reach(true, false, h / 2);
             if (!openBeyond(true, b1, c0, c1))
-                x1 += reach(true, true, h / 2);
+                x1 += ext[1] = reach(true, true, h / 2);
         } else {
             if (!openBeyond(false, c0 - 1, b0, b1))
-                y0 -= reach(false, false, w / 2);
+                y0 -= ext[0] = reach(false, false, w / 2);
             if (!openBeyond(false, c1, b0, b1))
-                y1 += reach(false, true, w / 2);
+                y1 += ext[1] = reach(false, true, w / 2);
         }
         units.push_back(rectUnit(x0, y0, x1, y1, z0, s, ridgeX, !ridgeX));
+        units.back().extended[0] = ext[0] > 0;
+        units.back().extended[1] = ext[1] > 0;
     }
     return units;
 }
@@ -664,13 +670,13 @@ RoofModel buildRoof(const Project &p)
                 Vec2 a, b, c;
                 if (ridgeX) {
                     const double x = end ? x1 : x0;
-                    if (!onEaves({x, (y0 + y1) / 2}))
+                    if (u.extended[end])
                         continue;  // this end runs into another roof
                     const double xw = end ? x - inset : x + inset;
                     a = {xw, y0 + inset}, b = {xw, y1 - inset}, c = {xw, (y0 + y1) / 2};
                 } else {
                     const double y = end ? y1 : y0;
-                    if (!onEaves({(x0 + x1) / 2, y}))
+                    if (u.extended[end])
                         continue;
                     const double yw = end ? y - inset : y + inset;
                     a = {x0 + inset, yw}, b = {x1 - inset, yw}, c = {(x0 + x1) / 2, yw};

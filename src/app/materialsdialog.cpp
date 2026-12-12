@@ -1,5 +1,7 @@
 #include "materialsdialog.h"
 
+#include "pdfexport.h"
+
 #include <QDate>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -10,6 +12,7 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QPageLayout>
+#include <QPainter>
 #include <QPdfWriter>
 #include <QPushButton>
 #include <QSaveFile>
@@ -112,8 +115,7 @@ void MaterialsDialog::savePdf()
         QMessageBox::warning(this, tr("Save materials list"), error);
 }
 
-bool MaterialsDialog::writePdf(const std::vector<MaterialLine> &lines, const QString &planName, const QString &path,
-                               QString *error)
+QString MaterialsDialog::html(const std::vector<MaterialLine> &lines, const QString &planName)
 {
     QString html = QStringLiteral(
         "<html><body style='font-family: Helvetica, Arial, sans-serif; font-size: 9pt;'>"
@@ -138,6 +140,13 @@ bool MaterialsDialog::writePdf(const std::vector<MaterialLine> &lines, const QSt
         shade = !shade;
     }
     html += QStringLiteral("</table><p style='color:#888; font-size:7pt'>Made with HewnHome</p></body></html>");
+    return html;
+}
+
+bool MaterialsDialog::writePdf(const std::vector<MaterialLine> &lines, const QString &planName, const QString &path,
+                               QString *error)
+{
+    const QString html = MaterialsDialog::html(lines, planName);
 
     QPdfWriter writer(path);
     if (!QFile::exists(path) && !QFileInfo(path).dir().exists()) {
@@ -159,4 +168,27 @@ bool MaterialsDialog::writePdf(const std::vector<MaterialLine> &lines, const QSt
         return false;
     }
     return true;
+}
+
+void paintMaterialsPages(QPainter &painter, QPdfWriter &pdf, const QRectF &printable, const Project &project,
+                         const QString &title, const QString &sheet)
+{
+    QTextDocument doc;
+    doc.setDocumentMargin(0);
+    doc.setHtml(MaterialsDialog::html(materialsList(project), title));
+    // Two columns would be nicer on 11x17; one wide column keeps it simple to read.
+    const QSizeF pageSize(printable.width(), printable.height() - kTitleBlockHeight - 18);
+    doc.setPageSize(pageSize);
+    const int pages = doc.pageCount();
+    for (int i = 0; i < pages; ++i) {
+        if (i > 0)
+            pdf.newPage();
+        painter.save();
+        painter.translate(printable.left(), printable.top() - i * pageSize.height());
+        doc.drawContents(&painter, QRectF(0, i * pageSize.height(), pageSize.width(), pageSize.height()));
+        painter.restore();
+        paintTitleBlock(painter, printable, {QObject::tr("Project"), QObject::tr("Sheet"), QObject::tr("Page"), QObject::tr("Date")},
+                        {title, QStringLiteral("%1  %2").arg(sheet, QObject::tr("Materials list")),
+                         QObject::tr("%1 of %2").arg(i + 1).arg(pages), QDate::currentDate().toString(Qt::ISODate)});
+    }
 }

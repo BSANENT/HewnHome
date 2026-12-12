@@ -10,6 +10,7 @@
 #include "planview.h"
 #include "fixtures.h"
 #include "roof.h"
+#include "stepbar.h"
 #include "propertiespanel.h"
 #include "view3d.h"
 
@@ -76,8 +77,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     createLayersPanel();
     createFixturePanel();
     createFloorControls();
+    createStepBar();
     refresh();
-    m_view->setTool(Tool::Wall);
+    m_view->setTool(Tool::Room);
     resize(1280, 820);
 }
 
@@ -97,6 +99,9 @@ void MainWindow::createActions()
         dialog.exec();
     });
     materials->setToolTip(tr("Lumber, sheets, drywall, flooring, paint and roofing for this plan"));
+    QAction *planSet = file->addAction(tr("Export plan &set…"), this, &MainWindow::exportPlanSet);
+    planSet->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_P));
+    planSet->setToolTip(tr("One PDF with every floor plan, the elevations and the materials list"));
     file->addSeparator();
     file->addAction(tr("&Quit"), QKeySequence::Quit, qApp, &QApplication::closeAllWindows);
 
@@ -388,7 +393,7 @@ void MainWindow::createFloorControls()
     });
 
     QMenu *menu = menuBar()->addMenu(tr("F&loors"));
-    QAction *above = menu->addAction(tr("Add floor above, with the same outside walls"), this, [this] {
+    QAction *above = m_addFloorAbove = menu->addAction(tr("Add floor above, with the same outside walls"), this, [this] {
         floorEdit(tr("Add floor"), [](Project &p) {
             const Id from = p.levels().back().id;
             const Id id = p.addLevelAbove();
@@ -464,7 +469,65 @@ void MainWindow::refresh()
     for (auto it = p.levels().rbegin(); it != p.levels().rend(); ++it)
         m_floors->addItem(it->name, QVariant::fromValue<qulonglong>(it->id));
     m_floors->setCurrentIndex(m_floors->findData(QVariant::fromValue<qulonglong>(p.activeLevel())));
+    if (m_steps)
+        m_steps->refresh(p, m_planSetSaved);
     updateTitle();
+}
+
+void MainWindow::createStepBar()
+{
+    addToolBarBreak();
+    QToolBar *bar = addToolBar(tr("Steps"));
+    bar->setMovable(false);
+    m_steps = new StepBar(bar);
+    bar->addWidget(m_steps);
+    auto choose = [this](StepBar::Step step) {
+        switch (step) {
+        case StepBar::Rooms: m_view->setTool(Tool::Room); break;
+        case StepBar::Openings: m_view->setTool(Tool::Door); break;
+        case StepBar::Floors:
+            if (m_doc->project().levels().size() > 1)
+                m_view->setTool(Tool::Stairs);
+            break;
+        case StepBar::Fixtures:
+            m_fixtureDock->show();
+            m_view->setFixtureKind(m_view->fixtureKind());
+            break;
+        case StepBar::Roof:
+        case StepBar::PlanSet:
+        case StepBar::StepCount: m_view->setTool(Tool::Select); break;
+        }
+    };
+    connect(m_steps, &StepBar::stepChosen, this, choose);
+    connect(m_steps, &StepBar::actionRequested, this, [this, choose](StepBar::Step step) {
+        switch (step) {
+        case StepBar::Floors: m_addFloorAbove->trigger(); break;
+        case StepBar::Roof: editRoof(); break;
+        case StepBar::PlanSet: exportPlanSet(); break;
+        default: choose(step); break;
+        }
+    });
+}
+
+void MainWindow::exportPlanSet()
+{
+    QString path = QFileDialog::getSaveFileName(
+        this, tr("Export plan set"),
+        QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + QLatin1Char('/') + displayName() +
+            tr(" plan set.pdf"),
+        tr("PDF (*.pdf)"));
+    if (path.isEmpty())
+        return;
+    if (!path.endsWith(QLatin1String(".pdf"), Qt::CaseInsensitive))
+        path += QStringLiteral(".pdf");
+    QString error;
+    if (!::exportPlanSet(m_scene, m_doc->project(), displayName(), path, &error)) {
+        QMessageBox::warning(this, tr("Could not export plan set"), error);
+        return;
+    }
+    m_planSetSaved = true;
+    refresh();
+    statusBar()->showMessage(tr("Saved %1").arg(QFileInfo(path).fileName()), 4000);
 }
 
 QString MainWindow::displayName() const

@@ -1,6 +1,7 @@
 #include "elevation.h"
 
 #include "mesh.h"
+#include "pdfexport.h"
 #include "roof.h"
 
 #include <QDate>
@@ -246,37 +247,20 @@ constexpr Scale kScales[] = {
 };
 } // namespace
 
-bool exportElevationsPdf(const Project &project, const QString &title, const QString &path, QString *error)
+bool paintElevationsSheet(QPainter &painter, const QRectF &printable, const Project &project, const QString &title,
+                          const QString &sheet)
 {
     const Facing order[] = {Facing::South, Facing::East, Facing::North, Facing::West};
     // Measure first at low resolution to pick a scale.
     double maxW = 0, maxH = 0;
     for (Facing f : order) {
         const Elevation probe = renderElevation(project, f, 0.002);
-        if (probe.empty()) {
-            if (error)
-                *error = QObject::tr("There is nothing to show yet. Draw some walls first.");
+        if (probe.empty())
             return false;
-        }
         maxW = std::max(maxW, probe.width());
         maxH = std::max(maxH, probe.height());
     }
-
-    QPdfWriter pdf(path);
-    pdf.setResolution(72);
-    pdf.setPageLayout(QPageLayout(QPageSize(QPageSize::Tabloid), QPageLayout::Landscape, QMarginsF(36, 36, 36, 36)));
-    pdf.setTitle(title);
-    pdf.setCreator(QStringLiteral("HewnHome"));
-    QPainter painter;
-    if (!painter.begin(&pdf)) {
-        if (error)
-            *error = QObject::tr("Could not write the PDF to %1.").arg(path);
-        return false;
-    }
-    const QRectF page = pdf.pageLayout().paintRect(QPageLayout::Point);
-    const QRectF printable(0, 0, page.width(), page.height());
-    const double titleBlock = 72;
-    const QRectF area = printable.adjusted(0, 0, 0, -titleBlock - 12);
+    const QRectF area = printable.adjusted(0, 0, 0, -kTitleBlockHeight - 12);
     const QSizeF cell(area.width() / 2, area.height() / 2);
     const double captionH = 24, markerRoom = 150, ground = units::feet(3);
 
@@ -291,6 +275,7 @@ bool exportElevationsPdf(const Project &project, const QString &title, const QSt
     const double k = chosen->paperInchesPerFoot * 72.0 / units::kMmPerFoot;
     const double pxPerMm = k * 200.0 / 72.0;  // images at about 200 dpi on paper
 
+    painter.save();
     for (int i = 0; i < 4; ++i) {
         const Elevation e = renderElevation(project, order[i], pxPerMm);
         const QPointF cellTop(area.left() + (i % 2) * cell.width(), area.top() + (i / 2) * cell.height());
@@ -306,30 +291,33 @@ bool exportElevationsPdf(const Project &project, const QString &title, const QSt
         painter.drawText(QRectF(cellTop.x(), bottom + 4, cell.width(), captionH), Qt::AlignHCenter | Qt::AlignTop,
                          QStringLiteral("%1 %2").arg(i + 1).arg(facingName(order[i]).toUpper()));
     }
+    painter.restore();
+    paintTitleBlock(painter, printable, {QObject::tr("Project"), QObject::tr("Sheet"), QObject::tr("Scale"), QObject::tr("Date")},
+                    {title, QStringLiteral("%1  %2").arg(sheet, QObject::tr("Elevations")), QString::fromLatin1(chosen->label),
+                     QDate::currentDate().toString(Qt::ISODate)});
+    return true;
+}
 
-    // Title block, as on the plan sheet.
-    const QRectF block(0, printable.height() - titleBlock, printable.width(), titleBlock);
-    painter.setPen(QPen(Qt::black, 1.0));
-    painter.drawRect(block);
-    const double col = block.width() / 4;
-    for (int i = 1; i < 4; ++i)
-        painter.drawLine(QPointF(block.left() + col * i, block.top()), QPointF(block.left() + col * i, block.bottom()));
-    auto cellText = [&](int i, const QString &caption, const QString &value) {
-        const QRectF r(block.left() + col * i + 10, block.top() + 8, col - 20, block.height() - 16);
-        QFont f = painter.font();
-        f.setBold(false);
-        f.setPointSizeF(8);
-        painter.setFont(f);
-        painter.drawText(r, Qt::AlignLeft | Qt::AlignTop, caption.toUpper());
-        f.setPointSizeF(14);
-        f.setBold(true);
-        painter.setFont(f);
-        painter.drawText(r, Qt::AlignLeft | Qt::AlignBottom, value);
-    };
-    cellText(0, QObject::tr("Project"), title);
-    cellText(1, QObject::tr("Sheet"), QObject::tr("A-2  Elevations"));
-    cellText(2, QObject::tr("Scale"), QString::fromLatin1(chosen->label));
-    cellText(3, QObject::tr("Date"), QDate::currentDate().toString(Qt::ISODate));
+bool exportElevationsPdf(const Project &project, const QString &title, const QString &path, QString *error)
+{
+    if (renderElevation(project, Facing::South, 0.002).empty()) {
+        if (error)
+            *error = QObject::tr("There is nothing to show yet. Draw some walls first.");
+        return false;
+    }
+    QPdfWriter pdf(path);
+    pdf.setResolution(72);
+    pdf.setPageLayout(QPageLayout(QPageSize(QPageSize::Tabloid), QPageLayout::Landscape, QMarginsF(36, 36, 36, 36)));
+    pdf.setTitle(title);
+    pdf.setCreator(QStringLiteral("HewnHome"));
+    QPainter painter;
+    if (!painter.begin(&pdf)) {
+        if (error)
+            *error = QObject::tr("Could not write the PDF to %1.").arg(path);
+        return false;
+    }
+    const QRectF page = pdf.pageLayout().paintRect(QPageLayout::Point);
+    paintElevationsSheet(painter, QRectF(0, 0, page.width(), page.height()), project, title, QStringLiteral("A-2"));
     painter.end();
     return true;
 }

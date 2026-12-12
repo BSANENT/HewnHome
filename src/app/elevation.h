@@ -8,6 +8,7 @@
 #include <QString>
 
 class QPainter;
+class QRectF;
 
 enum class Facing { South, North, East, West };
 
@@ -32,5 +33,8 @@ Elevation renderElevation(const hewn::Project &project, Facing facing, double px
 double paintElevation(QPainter &painter, QPointF origin, double unitsPerMm, const Elevation &e,
                       const hewn::Project &project, double fontPoints);
 
-// All four elevations on one 11x17 sheet at a standard scale.
+// All four elevations on one 11x17 sheet at a standard scale, with a title block.
+bool paintElevationsSheet(QPainter &painter, const QRectF &printable, const hewn::Project &project, const QString &title,
+                          const QString &sheet);
+
 bool exportElevationsPdf(const hewn::Project &project, const QString &title, const QString &path, QString *error);

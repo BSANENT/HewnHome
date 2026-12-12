@@ -31,6 +31,8 @@ private:
     void createActions();
     void createLayersPanel();
     void createFixturePanel();
+    void createStepBar();
+    void exportPlanSet();
     void createFloorControls();
     void editRoof();
     void floorEdit(const QString &undoText, const std::function<void(hewn::Project &)> &change);
@@ -52,6 +54,9 @@ private:
     QSplitter *m_split;
     QListWidget *m_layers = nullptr;
     QDockWidget *m_fixtureDock = nullptr;
+    class StepBar *m_steps = nullptr;
+    QAction *m_addFloorAbove = nullptr;
+    bool m_planSetSaved = false;
     QListWidget *m_fixtureList = nullptr;
     QLabel *m_hint = nullptr;
     QLabel *m_cursorInfo = nullptr;
