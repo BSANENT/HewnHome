@@ -294,7 +294,7 @@ Fixture PlanView::fixtureAt(const Vec2 &cursor) const
     f.depth = spec.depth;
     f.height = spec.height;
     f.elevation = spec.elevation;
-    f.layer = proj.fixtureLayer();
+    f.layer = isElectrical(m_fixtureKind) ? proj.electricalLayer() : proj.fixtureLayer();
     const double reach = units::inches(24) + kSnapPixels / transform().m11();
     if (!placeAgainstWall(proj, f, cursor, reach) && m_snapOn)
         f.position = snapToGrid(cursor, proj.defaults.gridSpacing);

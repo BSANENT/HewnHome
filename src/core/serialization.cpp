@@ -227,7 +227,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         Fixture f;
         f.id = track(idFrom(o["id"]));
         f.level = idFrom(o["level"]);
-        f.kind = FixtureKind(std::clamp(o["kind"].toInt(0), 0, int(FixtureKind::WaterHeater)));
+        f.kind = FixtureKind(std::clamp(o["kind"].toInt(0), 0, int(kLastFixtureKind)));
         f.position = pointFromJson(o["position"]);
         f.facing = pointFromJson(o["facing"]);
         f.width = o["width"].toDouble();

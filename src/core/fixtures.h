@@ -11,7 +11,7 @@ namespace hewn {
 struct FixtureSpec {
     FixtureKind kind;
     QString name;
-    QString group;  // "Kitchen", "Bath", "Laundry and utility"
+    QString group;  // "Kitchen", "Bath", "Laundry and utility", "Electrical"
     double width, depth, height, elevation;
     std::vector<double> widths;  // standard widths to choose from (empty: any)
     bool againstWall = true;     // islands stand free

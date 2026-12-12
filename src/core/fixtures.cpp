@@ -37,6 +37,17 @@ const std::vector<FixtureSpec> &fixtureCatalog()
         {FixtureKind::Washer, QStringLiteral("Washer"), QStringLiteral("Laundry and utility"), in(27), in(30), in(38), 0, {}},
         {FixtureKind::Dryer, QStringLiteral("Dryer"), QStringLiteral("Laundry and utility"), in(27), in(30), in(38), 0, {}},
         {FixtureKind::WaterHeater, QStringLiteral("Water heater"), QStringLiteral("Laundry and utility"), in(24), in(24), in(60), 0, {}},
+        // Electrical: the footprint is the plan symbol; elevation is the box's height on the wall.
+        {FixtureKind::Outlet, QStringLiteral("Outlet"), QStringLiteral("Electrical"), in(8), in(6), in(4), in(16), {}},
+        {FixtureKind::GfciOutlet, QStringLiteral("GFCI outlet"), QStringLiteral("Electrical"), in(8), in(6), in(4), in(42), {}},
+        {FixtureKind::Switch, QStringLiteral("Light switch"), QStringLiteral("Electrical"), in(6), in(6), in(4), in(46), {}},
+        {FixtureKind::ThreeWaySwitch, QStringLiteral("3-way switch"), QStringLiteral("Electrical"), in(6), in(6), in(4), in(46), {}},
+        {FixtureKind::CeilingLight, QStringLiteral("Ceiling light"), QStringLiteral("Electrical"), in(12), in(12), in(4), 0, {}, false},
+        {FixtureKind::RecessedLight, QStringLiteral("Recessed light"), QStringLiteral("Electrical"), in(8), in(8), in(4), 0, {}, false},
+        {FixtureKind::WallLight, QStringLiteral("Wall light"), QStringLiteral("Electrical"), in(10), in(6), in(4), in(66), {}},
+        {FixtureKind::CeilingFan, QStringLiteral("Ceiling fan"), QStringLiteral("Electrical"), in(52), in(52), in(12), 0, ins({42, 52, 60}), false},
+        {FixtureKind::SmokeAlarm, QStringLiteral("Smoke alarm"), QStringLiteral("Electrical"), in(9), in(9), in(2), 0, {}, false},
+        {FixtureKind::ExhaustFan, QStringLiteral("Bath fan"), QStringLiteral("Electrical"), in(12), in(12), in(4), 0, {}, false},
     };
     return catalog;
 }
@@ -61,7 +72,7 @@ Fixture Project::makeFixture(FixtureKind kind, Vec2 position, Vec2 facing)
     f.depth = s.depth;
     f.height = s.height;
     f.elevation = s.elevation;
-    f.layer = fixtureLayer();
+    f.layer = isElectrical(kind) ? electricalLayer() : fixtureLayer();
     return f;
 }
 
@@ -98,9 +109,11 @@ bool placeAgainstWall(const Project &project, Fixture &f, Vec2 cursor, double re
 
     // Butt up against a neighbour on the same wall, so cabinet runs close up
     // and never overlap. Two passes settle a item squeezed between two others.
+    if (isElectrical(f.kind))
+        return true;  // outlets and switches can sit anywhere along a wall
     for (int pass = 0; pass < 2; ++pass)
     for (const Fixture &o : project.fixtures()) {
-        if (o.id == f.id || o.level != f.level || dot(o.facing, n) < 0.999 || o.elevation != f.elevation)
+        if (o.id == f.id || isElectrical(o.kind) || o.level != f.level || dot(o.facing, n) < 0.999 || o.elevation != f.elevation)
             continue;
         const Vec2 oBack = o.position - o.facing * (o.depth / 2), back = f.position - n * (f.depth / 2);
         if (std::abs(dot(oBack - back, n)) > 1.0)

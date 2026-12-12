@@ -114,13 +114,20 @@ struct Stair {
     Id layer = 0;
 };
 
-// Cabinets, appliances and plumbing fixtures. See fixtures.h for sizes and names.
+// Cabinets, appliances, plumbing fixtures and electrical devices. See
+// fixtures.h for sizes and names. New kinds go at the end: files store the number.
 enum class FixtureKind {
     BaseCabinet, SinkBase, WallCabinet, TallCabinet, Island,
     Refrigerator, Range, Dishwasher,
     Toilet, Vanity, DoubleVanity, Bathtub, Shower,
     Washer, Dryer, WaterHeater,
+    Outlet, GfciOutlet, Switch, ThreeWaySwitch,
+    CeilingLight, RecessedLight, WallLight, CeilingFan, SmokeAlarm, ExhaustFan,
 };
+constexpr FixtureKind kLastFixtureKind = FixtureKind::ExhaustFan;
+
+// Outlets, switches, lights and alarms: drawn as symbols, not built in 3D.
+inline bool isElectrical(FixtureKind k) { return int(k) >= int(FixtureKind::Outlet); }
 
 // A box-shaped item standing on the floor (or hung on the wall, for wall
 // cabinets). `facing` points out of its front, into the room.
@@ -229,6 +236,7 @@ public:
     Id roofLayer() const { return m_layers.at(5).id; }
     Id fixtureLayer() const { return m_layers.at(6).id; }
     Id noteLayer() const { return m_layers.at(7).id; }
+    Id electricalLayer() const { return m_layers.at(8).id; }
 
     // Factories that apply the defaults. They do not add the object.
     Wall makeWall(Vec2 start, Vec2 end, WallKind kind = WallKind::Exterior);

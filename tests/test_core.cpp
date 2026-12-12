@@ -142,7 +142,7 @@ private slots:
         const Wall in = p.makeWall({0, 0}, {1000, 0}, WallKind::Interior);
         QVERIFY(ext.thickness > in.thickness);
         QCOMPARE(units::formatLength(ext.height), QStringLiteral("9' 0\""));
-        QCOMPARE(p.layers().size(), size_t(8));
+        QCOMPARE(p.layers().size(), size_t(9));
     }
 
     void saveAndLoadRoundTrip()
@@ -712,6 +712,44 @@ private slots:
         p.addAnnotation(p.makeNote({0, 0}, "Attic access"));
         QVERIFY(p.removeLevel(up));
         QCOMPARE(p.annotations().size(), size_t(2));
+    }
+
+    void electricalDevices()
+    {
+        Project p;
+        const double f = units::feet(1);
+        p.addWall(p.makeWall({0, 0}, {12 * f, 0}, WallKind::Interior));
+        // A base cabinet and an outlet on the same wall: the outlet is not pushed along the run.
+        Fixture cab = p.makeFixture(FixtureKind::BaseCabinet, {}, {0, 1});
+        QVERIFY(placeAgainstWall(p, cab, {6 * f, 1 * f}, 2 * f));
+        p.addFixture(cab);
+        Fixture outlet = p.makeFixture(FixtureKind::Outlet, {}, {0, 1});
+        QVERIFY(placeAgainstWall(p, outlet, {6 * f, 1 * f}, 2 * f));
+        QVERIFY(std::abs(outlet.position.x - 6 * f) < 1);
+        QCOMPARE(outlet.layer, p.electricalLayer());
+        p.addFixture(outlet);
+        Fixture fan = p.makeFixture(FixtureKind::CeilingFan, {6 * f, 6 * f}, {0, 1});
+        QVERIFY(!placeAgainstWall(p, fan, {6 * f, 6 * f}, 2 * f));  // ceiling items stay where clicked
+        p.addFixture(fan);
+        p.addFixture(p.makeFixture(FixtureKind::Switch, {1 * f, 0.5 * f}, {0, 1}));
+
+        // Not built in 3D, but listed with their boxes.
+        Project noElectrical = p;
+        for (const Fixture &x : p.fixtures())
+            if (isElectrical(x.kind))
+                noElectrical.removeFixture(x.id);
+        QCOMPARE(buildMesh(p).triangles.size(), buildMesh(noElectrical).triangles.size());
+        bool fanBox = false, wallBoxes = false;
+        for (const MaterialLine &l : materialsList(p)) {
+            fanBox = fanBox || (l.item == "Fan-rated ceiling box" && l.quantity == 1);
+            wallBoxes = wallBoxes || (l.item == "Single-gang wall box" && l.quantity == 2);
+        }
+        QVERIFY(fanBox);
+        QVERIFY(wallBoxes);
+
+        // Hiding the Electrical layer hides them from picking but not the cabinets.
+        p.setLayerVisible(p.electricalLayer(), false);
+        QCOMPARE(hitTest(p, {6 * f, 6 * f}, 10).kind, HitKind::None);
     }
 
     void rejectsForeignFiles()

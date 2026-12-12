@@ -136,8 +136,21 @@ void PropertiesPanel::showFixture(const Fixture &fixture)
     auto setWidth = [id](Project &p, double v) {
         Fixture f = *p.fixture(id);
         f.width = v;
+        if (f.kind == FixtureKind::CeilingFan)
+            f.depth = v;  // a fan's blade sweep is round
         p.replaceFixture(f);
     };
+    const bool electrical = isElectrical(fixture.kind);
+    if (electrical && spec.widths.empty()) {
+        // Outlets, switches and lights: only where they sit matters.
+        if (spec.againstWall)
+            lengthField(tr("Height above floor"), fixture.elevation, tr("Change height"), [id](Project &p, double v) {
+                Fixture f = *p.fixture(id);
+                f.elevation = v;
+                p.replaceFixture(f);
+            }, 0.0);
+        return;
+    }
     if (!spec.widths.empty()) {
         // Cabinets and appliances come in standard widths, so offer those.
         auto *width = new QComboBox(m_form);
@@ -160,6 +173,8 @@ void PropertiesPanel::showFixture(const Fixture &fixture)
     } else {
         lengthField(tr("Width"), fixture.width, tr("Change width"), setWidth, units::inches(6));
     }
+    if (electrical)
+        return;
     lengthField(tr("Depth"), fixture.depth, tr("Change depth"), [id](Project &p, double v) {
         Fixture f = *p.fixture(id);
         // Keep the back where it is, so cabinets stay against the wall.

@@ -34,9 +34,8 @@ Hit hitTest(const Project &project, Vec2 p, double tolerance)
     for (auto it = project.annotations().rbegin(); it != project.annotations().rend(); ++it)
         if (it->level == project.activeLevel() && project.isLayerVisible(it->layer) && annotationHit(*it, p, tolerance))
             return {HitKind::Annotation, it->id, {}};
-    if (project.isLayerVisible(project.fixtureLayer()))
-        for (auto it = project.fixtures().rbegin(); it != project.fixtures().rend(); ++it)  // topmost first
-            if (it->level == project.activeLevel() && containsPoint(it->outline(), p))
+    for (auto it = project.fixtures().rbegin(); it != project.fixtures().rend(); ++it)  // topmost first
+        if (it->level == project.activeLevel() && project.isLayerVisible(it->layer) && containsPoint(it->outline(), p))
                 return {HitKind::Fixture, it->id, {}};
     if (project.isLayerVisible(project.stairLayer()))
         for (const Stair &s : project.stairs()) {

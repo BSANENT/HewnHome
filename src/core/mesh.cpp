@@ -199,7 +199,7 @@ Mesh buildMesh(const Project &p, Id upToLevel)
 
     if (p.isLayerVisible(p.fixtureLayer())) {
         for (const Fixture &f : p.fixtures()) {
-            if (!shown(f.level))
+            if (!shown(f.level) || isElectrical(f.kind))
                 continue;
             const Level *lvl = p.level(f.level);
             const double base = (lvl ? lvl->elevation : 0.0) + f.elevation;
@@ -245,6 +245,8 @@ Mesh buildMesh(const Project &p, Id upToLevel)
             case FixtureKind::Shower:
                 box(0, f.depth, 0, units::inches(3), Surface::Porcelain);
                 box(f.depth - 8, f.depth, units::inches(3), units::inches(76), Surface::Glass);
+                break;
+            default:
                 break;
             }
         }

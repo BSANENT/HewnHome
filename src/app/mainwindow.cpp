@@ -176,7 +176,7 @@ void MainWindow::createActions()
     QAction *fixtures = tools->addAction(tr("Cabinets"));
     fixtures->setCheckable(true);
     fixtures->setShortcut(QKeySequence(Qt::Key_F));
-    fixtures->setToolTip(tr("Kitchen cabinets, appliances, bathroom and laundry fixtures (F)"));
+    fixtures->setToolTip(tr("Kitchen cabinets, appliances, bathroom and laundry fixtures, outlets, switches and lights (F)"));
     connect(fixtures, &QAction::triggered, this, [this] {
         m_fixtureDock->show();
         m_view->setFixtureKind(m_view->fixtureKind());

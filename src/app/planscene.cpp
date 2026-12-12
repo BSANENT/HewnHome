@@ -485,6 +485,81 @@ QPainterPath PlanScene::fixtureSymbol(const Fixture &f)
     case FixtureKind::Refrigerator:
     case FixtureKind::Dishwasher:
         break;
+    // Electrical symbols, in the usual plan style. Wall devices have a short
+    // lead from the wall face (y = 0) to the symbol.
+    case FixtureKind::Outlet:
+    case FixtureKind::GfciOutlet: {
+        s = QPainterPath();
+        const double r = 2.5 * in;
+        const QPointF c(w / 2, d - r - 0.5 * in);
+        s.moveTo(w / 2, 0);
+        s.lineTo(w / 2, c.y() - r);
+        s.addEllipse(c, r, r);
+        for (double dy : {-0.9 * in, 0.9 * in}) {  // the two lines of a duplex, parallel to the wall
+            const double half = std::sqrt(r * r - dy * dy);
+            s.moveTo(c.x() - half - 1.5 * in, c.y() + dy);
+            s.lineTo(c.x() + half + 1.5 * in, c.y() + dy);
+        }
+        break;
+    }
+    case FixtureKind::Switch:
+    case FixtureKind::ThreeWaySwitch:
+        s = QPainterPath();
+        s.moveTo(w / 2, 0);
+        s.lineTo(w / 2, 1.5 * in);
+        break;
+    case FixtureKind::WallLight: {
+        s = QPainterPath();
+        const double r = 2.5 * in;
+        s.moveTo(0, 0);
+        s.lineTo(w, 0);
+        s.addEllipse(QPointF(w / 2, d - r - 0.5 * in), r, r);
+        s.moveTo(w / 2, 0);
+        s.lineTo(w / 2, d - 2 * r - 0.5 * in);
+        break;
+    }
+    case FixtureKind::CeilingLight: {
+        s = QPainterPath();
+        const double r = std::min(w, d) / 2;
+        const QPointF c(w / 2, d / 2);
+        s.addEllipse(c, r, r);
+        const double k = r * 0.7071;
+        s.moveTo(c.x() - k, c.y() - k);
+        s.lineTo(c.x() + k, c.y() + k);
+        s.moveTo(c.x() + k, c.y() - k);
+        s.lineTo(c.x() - k, c.y() + k);
+        break;
+    }
+    case FixtureKind::RecessedLight: {
+        s = QPainterPath();
+        const double r = std::min(w, d) / 2;
+        s.addEllipse(QPointF(w / 2, d / 2), r, r);
+        s.addEllipse(QPointF(w / 2, d / 2), r * 0.55, r * 0.55);
+        break;
+    }
+    case FixtureKind::CeilingFan: {
+        s = QPainterPath();
+        const QPointF c(w / 2, d / 2);
+        const double r = std::min(w, d) / 2;
+        s.addEllipse(c, 3 * in, 3 * in);
+        for (int i = 0; i < 4; ++i) {  // four blades
+            QPainterPath blade;
+            blade.addRoundedRect(QRectF(3 * in, -2.5 * in, r - 3 * in, 5 * in), 2 * in, 2 * in);
+            QTransform t;
+            t.translate(c.x(), c.y());
+            t.rotate(45 + 90 * i);
+            s.addPath(t.map(blade));
+        }
+        break;
+    }
+    case FixtureKind::SmokeAlarm: {
+        s = QPainterPath();
+        s.addEllipse(QPointF(w / 2, d / 2), std::min(w, d) / 2, std::min(w, d) / 2);
+        break;
+    }
+    case FixtureKind::ExhaustFan:
+        s.addEllipse(QPointF(w / 2, d / 2), std::min(w, d) * 0.35, std::min(w, d) * 0.35);
+        break;
     }
     const Vec2 fw = f.facing.normalized();
     const Vec2 side{fw.y, -fw.x};
@@ -503,6 +578,10 @@ QPainterPath PlanScene::fixtureText(const Fixture &f)
     case FixtureKind::Washer: text = QStringLiteral("W"); break;
     case FixtureKind::Dryer: text = QStringLiteral("D"); break;
     case FixtureKind::WaterHeater: text = QStringLiteral("WH"); break;
+    case FixtureKind::GfciOutlet: text = QStringLiteral("GFI"); break;
+    case FixtureKind::Switch: text = QStringLiteral("S"); break;
+    case FixtureKind::ThreeWaySwitch: text = QStringLiteral("S3"); break;
+    case FixtureKind::SmokeAlarm: text = QStringLiteral("SD"); break;
     default: return {};
     }
     QFont font;
@@ -511,9 +590,16 @@ QPainterPath PlanScene::fixtureText(const Fixture &f)
     QPainterPath path;
     path.addText(0, 0, font, text);
     const QRectF r = path.boundingRect();
-    const double height = units::inches(5);
+    double height = units::inches(5);
+    Vec2 at = f.position;
+    if (f.kind == FixtureKind::GfciOutlet) {
+        at = f.position + f.facing.normalized() * (f.depth / 2 + units::inches(3));  // in front of the outlet
+        height = units::inches(3.5);
+    } else if (f.kind == FixtureKind::Switch || f.kind == FixtureKind::ThreeWaySwitch) {
+        at = f.position + f.facing.normalized() * units::inches(1.5);  // clear of the lead from the wall
+    }
     QTransform t;
-    t.translate(::toScene(f.position).x(), ::toScene(f.position).y());
+    t.translate(::toScene(at).x(), ::toScene(at).y());
     t.scale(height / r.height(), height / r.height());
     t.translate(-r.center().x(), -r.center().y());
     return t.map(path);
@@ -571,8 +657,6 @@ void PlanScene::addAnnotations(const Project &p)
 
 void PlanScene::addFixtures(const Project &p)
 {
-    if (!p.isLayerVisible(p.fixtureLayer()))
-        return;
     QPen pen(theme().dimension, 1.0);
     pen.setCosmetic(true);
     QPen dashed(theme().dimension, 1.0, Qt::DashLine);
@@ -580,15 +664,17 @@ void PlanScene::addFixtures(const Project &p)
     // Floor items first, then wall cabinets over them, as in a drawn plan.
     std::vector<const Fixture *> order;
     for (const Fixture &f : p.fixtures())
-        if (f.level == p.activeLevel())
+        if (f.level == p.activeLevel() && p.isLayerVisible(f.layer))
             order.push_back(&f);
     std::stable_sort(order.begin(), order.end(), [](const Fixture *a, const Fixture *b) {
-        return (a->kind == FixtureKind::WallCabinet) < (b->kind == FixtureKind::WallCabinet);
+        auto rank = [](const Fixture *f) { return isElectrical(f->kind) ? 2 : f->kind == FixtureKind::WallCabinet ? 1 : 0; };
+        return rank(a) < rank(b);
     });
     double z = 5;
     for (const Fixture *f : order) {
         const bool wall = f->kind == FixtureKind::WallCabinet;
-        auto *hit = new SelectablePolygon(toScene(f->outline()), wall ? QColor(0, 0, 0, 0) : theme().fixtureFill,
+        auto *hit = new SelectablePolygon(toScene(f->outline()),
+                                          wall || isElectrical(f->kind) ? QColor(0, 0, 0, 0) : theme().fixtureFill,
                                           theme().selectionFill);
         hit->setZValue(z);
         hit->setToolTip(QStringLiteral("%1, %2 wide").arg(fixtureSpec(f->kind).name,

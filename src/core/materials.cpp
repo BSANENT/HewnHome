@@ -200,6 +200,8 @@ std::vector<MaterialLine> materialsList(const Project &p)
     // ---- Cabinets, appliances and fixtures, grouped by kind and width
     std::map<std::pair<int, QString>, int> fixtureCounts;
     for (const Fixture &f : p.fixtures()) {
+        if (isElectrical(f.kind))
+            continue;
         const FixtureSpec &spec = fixtureSpec(f.kind);
         const QString name = f.kind == FixtureKind::Toilet ? spec.name
                                                              : QStringLiteral("%1, %2 wide").arg(spec.name, bareInches(f.width));
@@ -214,6 +216,41 @@ std::vector<MaterialLine> materialsList(const Project &p)
             counterLf += ft(f.width);
     add(QStringLiteral("Cabinets and fixtures"), QStringLiteral("Countertop"), std::round(counterLf * 10) / 10,
         QStringLiteral("lin ft"), QStringLiteral("Over base cabinets, the dishwasher and the island"));
+
+    // ---- Electrical: devices, and the boxes they mount in
+    const QString elecCat = QStringLiteral("Electrical");
+    std::map<std::pair<int, QString>, int> deviceCounts;
+    int wallBoxes = 0, ceilingBoxes = 0, fanBoxes = 0;
+    for (const Fixture &f : p.fixtures()) {
+        if (!isElectrical(f.kind))
+            continue;
+        const FixtureSpec &spec = fixtureSpec(f.kind);
+        const QString name = f.kind == FixtureKind::CeilingFan ? QStringLiteral("%1, %2").arg(spec.name, bareInches(f.width))
+                                                               : spec.name;
+        ++deviceCounts[{int(f.kind), name}];
+        switch (f.kind) {
+        case FixtureKind::Outlet:
+        case FixtureKind::GfciOutlet:
+        case FixtureKind::Switch:
+        case FixtureKind::ThreeWaySwitch:
+        case FixtureKind::WallLight: ++wallBoxes; break;
+        case FixtureKind::CeilingLight:
+        case FixtureKind::SmokeAlarm: ++ceilingBoxes; break;
+        case FixtureKind::CeilingFan: ++fanBoxes; break;
+        default: break;  // recessed lights and bath fans bring their own housing
+        }
+    }
+    for (const auto &[key, n] : deviceCounts)
+        add(elecCat, key.second, n, QStringLiteral("pcs"));
+    if (wallBoxes)
+        add(elecCat, QStringLiteral("Single-gang wall box"), wallBoxes, QStringLiteral("pcs"),
+            QStringLiteral("One per outlet, switch and wall light; gang switches together as needed"));
+    if (ceilingBoxes)
+        add(elecCat, QStringLiteral("Round ceiling box"), ceilingBoxes, QStringLiteral("pcs"));
+    if (fanBoxes)
+        add(elecCat, QStringLiteral("Fan-rated ceiling box"), fanBoxes, QStringLiteral("pcs"));
+    if (wallBoxes)
+        add(elecCat, QStringLiteral("Cover plate"), wallBoxes, QStringLiteral("pcs"));
 
     // ---- Stairs
     const QString stairCat = QStringLiteral("Stairs");
