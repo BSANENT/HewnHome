@@ -12,7 +12,7 @@ struct Theme {
     QColor accent, accentHover, accentText;  // buttons that are on, selections, focus
     // Plan canvas (paper)
     QColor paper, gridMinor, gridMajor, ink, faintInk;
-    QColor wallFill, roomFill, fixtureFill, stairFill, deckFill;
+    QColor wallFill, existingWallFill, roomFill, fixtureFill, stairFill, deckFill;
     QColor selection, selectionFill;  // selected items and tool previews
     QColor dimension, roofLines;
     // 3D view

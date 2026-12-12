@@ -800,6 +800,107 @@ void MainWindow::createFloorControls()
         floorEdit(tr("Delete floor"), [](Project &q) { q.removeLevel(q.activeLevel()); });
     });
     createSketchMenu();
+    createRemodelMenu();
+}
+
+void MainWindow::markSelection(Phase phase)
+{
+    const auto ids = m_scene->selectedIds();
+    if (ids.empty()) {
+        statusBar()->showMessage(tr("Select walls, doors, windows, fixtures or rooms first"), 4000);
+        return;
+    }
+    const QString what = phase == Phase::New        ? tr("Mark as new")
+                         : phase == Phase::Existing ? tr("Mark as existing")
+                                                    : tr("Mark to be removed");
+    m_view->applyEdit(what, [&ids, phase](Project &p) {
+        for (Id id : ids) {
+            if (const Wall *w = p.wall(id)) {
+                Wall c = *w;
+                c.phase = phase;
+                p.replaceWall(c);
+            } else if (const Opening *o = p.opening(id)) {
+                Opening c = *o;
+                c.phase = phase;
+                p.replaceOpening(c);
+            } else if (const Fixture *f = p.fixture(id)) {
+                Fixture c = *f;
+                c.phase = phase;
+                p.replaceFixture(c);
+            } else if (const Room *r = p.room(id)) {
+                Room c = *r;
+                c.phase = phase == Phase::Demolish ? Phase::Existing : phase;  // a room's floor stays or is redone
+                p.replaceRoom(c);
+            }
+        }
+    });
+}
+
+void MainWindow::createRemodelMenu()
+{
+    QMenu *menu = menuBar()->addMenu(tr("&Remodel"));
+    menu->setToolTipsVisible(true);
+    menu->addAction(tr("Mark whole floor as existing"), this, [this] {
+        m_view->applyEdit(tr("Mark floor as existing"), [](Project &p) {
+            const Id level = p.activeLevel();
+            for (Wall w : p.walls())
+                if (w.level == level && w.phase == Phase::New) {
+                    w.phase = Phase::Existing;
+                    p.replaceWall(w);
+                }
+            for (Opening o : p.openings())
+                if (const Wall *w = p.wall(o.wallId); w && w->level == level && o.phase == Phase::New) {
+                    o.phase = Phase::Existing;
+                    p.replaceOpening(o);
+                }
+            for (Fixture f : p.fixtures())
+                if (f.level == level && f.phase == Phase::New) {
+                    f.phase = Phase::Existing;
+                    p.replaceFixture(f);
+                }
+            for (Room r : p.rooms())
+                if (r.level == level && r.phase == Phase::New) {
+                    r.phase = Phase::Existing;
+                    p.replaceRoom(r);
+                }
+        });
+        statusBar()->showMessage(tr("Everything on this floor is now existing. Draw the new work, and mark what comes out."), 8000);
+    })->setToolTip(tr("Start a remodel: draw or trace the house as it is, then mark it all existing"));
+    menu->addSeparator();
+    QAction *existing = menu->addAction(tr("Mark selection as existing"), this, [this] { markSelection(Phase::Existing); });
+    existing->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_E));
+    existing->setToolTip(tr("Already there and staying: drawn light grey and left off the materials list"));
+    QAction *demo = menu->addAction(tr("Mark selection to be removed"), this, [this] { markSelection(Phase::Demolish); });
+    demo->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_D));
+    demo->setToolTip(tr("Comes out: drawn dashed, left out of 3D and elevations, and listed under Demolition"));
+    QAction *fresh = menu->addAction(tr("Mark selection as new"), this, [this] { markSelection(Phase::New); });
+    fresh->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_N));
+    menu->addSeparator();
+    menu->addAction(tr("Remodel settings…"), this, [this] {
+        QDialog dialog(this);
+        dialog.setWindowTitle(tr("Remodel settings"));
+        auto *form = new QFormLayout(&dialog);
+        form->addRow(new QLabel(tr("Once anything is marked existing, the materials list counts only the new work.\n"
+                                   "Tick what stays as it is on the existing house:"), &dialog));
+        const RemodelSettings now = m_doc->project().remodel;
+        auto *foundation = new QCheckBox(tr("Keep the existing foundation"), &dialog);
+        foundation->setChecked(now.keepFoundation);
+        auto *roof = new QCheckBox(tr("Keep the existing roof"), &dialog);
+        roof->setChecked(now.keepRoof);
+        auto *siding = new QCheckBox(tr("Keep the existing siding (side only new outside walls)"), &dialog);
+        siding->setChecked(now.keepSiding);
+        form->addRow(foundation);
+        form->addRow(roof);
+        form->addRow(siding);
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        form->addRow(buttons);
+        if (dialog.exec() != QDialog::Accepted)
+            return;
+        RemodelSettings next{foundation->isChecked(), roof->isChecked(), siding->isChecked()};
+        m_view->applyEdit(tr("Change remodel settings"), [next](Project &p) { p.remodel = next; });
+    })->setToolTip(tr("Whether the foundation, roof and siding are new or stay as they are"));
 }
 
 void MainWindow::createSketchMenu()

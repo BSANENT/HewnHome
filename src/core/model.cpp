@@ -17,6 +17,16 @@ auto findById(const std::vector<T> &v, Id id)
 }
 } // namespace
 
+QString phaseName(Phase ph)
+{
+    switch (ph) {
+    case Phase::New: return QStringLiteral("New");
+    case Phase::Existing: return QStringLiteral("Existing");
+    case Phase::Demolish: return QStringLiteral("Demolish");
+    }
+    return {};
+}
+
 QString doorStyleName(DoorStyle s)
 {
     switch (s) {
@@ -506,6 +516,56 @@ std::vector<Opening> Project::openingsOnWall(Id wallId) const
     std::vector<Opening> out;
     std::copy_if(m_openings.begin(), m_openings.end(), std::back_inserter(out),
                  [wallId](const Opening &o) { return o.wallId == wallId; });
+    return out;
+}
+
+bool Project::hasDemolition() const
+{
+    for (const Wall &w : m_walls)
+        if (w.phase == Phase::Demolish)
+            return true;
+    for (const Opening &o : m_openings)
+        if (o.phase == Phase::Demolish)
+            return true;
+    for (const Fixture &f : m_fixtures)
+        if (f.phase == Phase::Demolish)
+            return true;
+    return false;
+}
+
+bool Project::isRemodel() const
+{
+    if (hasDemolition())
+        return true;
+    for (const Wall &w : m_walls)
+        if (w.phase != Phase::New)
+            return true;
+    for (const Opening &o : m_openings)
+        if (o.phase != Phase::New)
+            return true;
+    for (const Fixture &f : m_fixtures)
+        if (f.phase != Phase::New)
+            return true;
+    for (const Room &r : m_rooms)
+        if (r.phase != Phase::New)
+            return true;
+    return false;
+}
+
+Project asBuilt(const Project &p)
+{
+    Project out = p;
+    if (!p.hasDemolition())
+        return out;
+    for (const Wall &w : p.walls())
+        if (w.phase == Phase::Demolish)
+            out.removeWall(w.id);
+    for (const Opening &o : p.openings())
+        if (o.phase == Phase::Demolish)
+            out.removeOpening(o.id);
+    for (const Fixture &f : p.fixtures())
+        if (f.phase == Phase::Demolish)
+            out.removeFixture(f.id);
     return out;
 }
 

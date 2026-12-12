@@ -102,6 +102,8 @@ std::vector<std::pair<double, double>> cutIntervals(const Polygon &poly, Vec2 a,
 
 SectionCut defaultSectionCut(const Project &p)
 {
+    if (p.hasDemolition())
+        return defaultSectionCut(asBuilt(p));
     if (p.levels().empty())
         return {};
     const Polygon outline = exteriorOutline(p, p.levels().front().id);
@@ -140,6 +142,8 @@ SectionCut defaultSectionCut(const Project &p)
 
 SectionDrawing buildingSection(const Project &p, const SectionCut &cut)
 {
+    if (p.hasDemolition())
+        return buildingSection(asBuilt(p), cut);
     SectionDrawing d;
     if (!cut.valid() || p.levels().empty())
         return d;
@@ -351,6 +355,8 @@ SectionDrawing buildingSection(const Project &p, const SectionCut &cut)
 
 SectionDrawing wallSectionDetail(const Project &p)
 {
+    if (p.hasDemolition())
+        return wallSectionDetail(asBuilt(p));
     SectionDrawing d;
     Builder b{d};
     const Defaults &df = p.defaults;

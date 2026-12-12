@@ -1,4 +1,5 @@
 #include "materials.h"
+#include "remodel.h"
 
 #include "decks.h"
 #include "finishes.h"
@@ -85,7 +86,12 @@ std::vector<MaterialLine> materialsList(const Project &p)
         if (q > 0)
             out.push_back({cat, item, q, unit, note});
     };
-    addFoundationMaterials(p, out);
+    const bool remodel = p.isRemodel();
+    auto isNew = [](Phase ph) { return ph == Phase::New; };
+    if (!remodel || !p.remodel.keepFoundation)
+        addFoundationMaterials(p, out);
+    if (remodel)
+        addDemolitionMaterials(p, out);
     if (p.site.placed)
         addSiteMaterials(p, out);  // the driveway's length depends on the real lot
 
@@ -103,6 +109,17 @@ std::vector<MaterialLine> materialsList(const Project &p)
         if (len < 1)
             continue;
         const bool ext = w.kind == WallKind::Exterior;
+        if (w.phase == Phase::Demolish)
+            continue;  // counted under Demolition
+        if (w.phase == Phase::Existing) {
+            // Only new doors and windows cut into it: jacks and a header each.
+            for (const Opening &o : p.openingsOnWall(w.id))
+                if (isNew(o.phase)) {
+                    (ext ? headerExt : headerInt) += 2 * ft(o.width + units::inches(3));
+                    studs[studLabel(w.thickness >= units::inches(6) ? QStringLiteral("2x6") : QStringLiteral("2x4"), w.height)] += 4;
+                }
+            continue;
+        }
         const QString size = w.thickness >= units::inches(6) ? QStringLiteral("2x6") : QStringLiteral("2x4");
         const auto openings = p.openingsOnWall(w.id);
         double holes = 0;
@@ -152,6 +169,8 @@ std::vector<MaterialLine> materialsList(const Project &p)
     std::map<int, double> floorArea;  // sq ft by kind of floor
     std::map<unsigned, double> paintArea;  // sq ft of wall by paint colour
     for (const Room &r : p.rooms()) {
+        if (!isNew(r.phase))
+            continue;  // an existing room keeps its floor, ceiling and paint
         const double a = r.area();
         ceiling += a;
         if (r.level == top)
@@ -194,10 +213,10 @@ std::vector<MaterialLine> materialsList(const Project &p)
 
     double baseboard = 0;
     for (const Room &r : p.rooms())
-        for (size_t i = 0; i < r.boundary.size(); ++i)
+        for (size_t i = 0; isNew(r.phase) && i < r.boundary.size(); ++i)
             baseboard += distance(r.boundary[i], r.boundary[(i + 1) % r.boundary.size()]);
     for (const Opening &o : p.openings())
-        if (o.kind == OpeningKind::Door) {
+        if (o.kind == OpeningKind::Door && isNew(o.phase)) {
             const Wall *w = p.wall(o.wallId);
             baseboard -= o.width * (w && w->kind == WallKind::Interior ? 2 : 1);
         }
@@ -208,6 +227,8 @@ std::vector<MaterialLine> materialsList(const Project &p)
     int doorCasings = 0, windowCasings = 0;
     for (const Opening &o : p.openings()) {
         const Wall *w = p.wall(o.wallId);
+        if (!isNew(o.phase) || (w && w->phase == Phase::Demolish))
+            continue;
         if (o.kind == OpeningKind::Door)
             doorCasings += w && w->kind == WallKind::Interior ? 2 : 1;
         else
@@ -232,6 +253,9 @@ std::vector<MaterialLine> materialsList(const Project &p)
     // ---- Doors and windows, grouped by style and size
     std::map<QString, int> openingCounts;
     for (const Opening &o : p.openings()) {
+        const Wall *host = p.wall(o.wallId);
+        if (!isNew(o.phase) || (host && host->phase == Phase::Demolish))
+            continue;
         const QString size = QStringLiteral("%1 x %2").arg(bareInches(o.width), bareInches(o.height));
         const QString name = o.kind == OpeningKind::Door ? QStringLiteral("%1 door, %2").arg(doorStyleName(o.doorStyle), size)
                                                          : QStringLiteral("%1 window, %2").arg(windowStyleName(o.windowStyle), size);
@@ -243,7 +267,7 @@ std::vector<MaterialLine> materialsList(const Project &p)
     // ---- Cabinets, appliances and fixtures, grouped by kind and width
     std::map<std::pair<int, QString>, int> fixtureCounts;
     for (const Fixture &f : p.fixtures()) {
-        if (isElectrical(f.kind) || isFurniture(f.kind))
+        if (isElectrical(f.kind) || isFurniture(f.kind) || !isNew(f.phase))
             continue;
         const FixtureSpec &spec = fixtureSpec(f.kind);
         const QString name = f.kind == FixtureKind::Toilet ? spec.name
@@ -254,8 +278,8 @@ std::vector<MaterialLine> materialsList(const Project &p)
         add(QStringLiteral("Cabinets and fixtures"), key.second, n, QStringLiteral("pcs"));
     double counterLf = 0;
     for (const Fixture &f : p.fixtures())
-        if (f.kind == FixtureKind::BaseCabinet || f.kind == FixtureKind::SinkBase || f.kind == FixtureKind::Dishwasher ||
-            f.kind == FixtureKind::Island)
+        if (isNew(f.phase) && (f.kind == FixtureKind::BaseCabinet || f.kind == FixtureKind::SinkBase || f.kind == FixtureKind::Dishwasher ||
+            f.kind == FixtureKind::Island))
             counterLf += ft(f.width);
     add(QStringLiteral("Cabinets and fixtures"), QStringLiteral("Countertop"), std::round(counterLf * 10) / 10,
         QStringLiteral("lin ft"), QStringLiteral("Over base cabinets, the dishwasher and the island"));
@@ -317,7 +341,7 @@ std::vector<MaterialLine> materialsList(const Project &p)
     std::map<std::pair<int, QString>, int> deviceCounts;
     int wallBoxes = 0, ceilingBoxes = 0, fanBoxes = 0;
     for (const Fixture &f : p.fixtures()) {
-        if (!isElectrical(f.kind))
+        if (!isElectrical(f.kind) || !isNew(f.phase))
             continue;
         const FixtureSpec &spec = fixtureSpec(f.kind);
         const QString name = f.kind == FixtureKind::CeilingFan ? QStringLiteral("%1, %2").arg(spec.name, bareInches(f.width))
@@ -347,7 +371,19 @@ std::vector<MaterialLine> materialsList(const Project &p)
     if (wallBoxes)
         add(elecCat, QStringLiteral("Cover plate"), wallBoxes, QStringLiteral("pcs"));
 
-    addMepMaterials(p, out);
+    if (remodel) {
+        // Pipes and ducts for the new fixtures and rooms only.
+        Project mepWork = asBuilt(p);
+        for (const Fixture &f : p.fixtures())
+            if (f.phase == Phase::Existing)
+                mepWork.removeFixture(f.id);
+        for (const Room &r : p.rooms())
+            if (r.phase == Phase::Existing)
+                mepWork.removeRoom(r.id);
+        addMepMaterials(mepWork, out);
+    } else {
+        addMepMaterials(p, out);
+    }
 
     // ---- Stairs
     const QString stairCat = QStringLiteral("Stairs");
@@ -384,7 +420,27 @@ std::vector<MaterialLine> materialsList(const Project &p)
     // ---- Siding and trim
     {
         const QString cat = QStringLiteral("Siding and trim");
-        const ExteriorTakeoff t = exteriorTakeoff(p);
+        ExteriorTakeoff t = exteriorTakeoff(p);
+        if (remodel && p.remodel.keepSiding) {
+            // Side only the new outside walls; scale the takeoff by their share of the wall area.
+            double all = 0, fresh = 0;
+            for (const Wall &w : p.walls())
+                if (w.kind == WallKind::Exterior && w.phase != Phase::Demolish) {
+                    all += w.length() * w.height;
+                    if (isNew(w.phase))
+                        fresh += w.length() * w.height;
+                }
+            const double share = all > 0 ? fresh / all : 0.0;
+            t.wallArea *= share;
+            t.openingPerimeter *= share;
+            t.outsideCorners = int(std::round(t.outsideCorners * share));
+            t.cornerHeight *= share;
+            t.basePerimeter *= share;
+        }
+        if (remodel && p.remodel.keepRoof) {
+            t.eaveLength = 0;  // fascia, soffit and gutters stay with the roof
+            t.soffitArea = 0;
+        }
         const double wall = sqft(t.wallArea);
         const QString colour = QStringLiteral("%1 sq ft of outside wall").arg(formatQuantity(std::round(wall)));
         if (wall > 0) {
@@ -441,7 +497,7 @@ std::vector<MaterialLine> materialsList(const Project &p)
     }
 
     // ---- Roof
-    const RoofModel roof = buildRoof(p);
+    const RoofModel roof = remodel && p.remodel.keepRoof ? RoofModel{} : buildRoof(p);
     if (roof.valid()) {
         const QString cat = QStringLiteral("Roofing");
         const double roofArea = sqft(roof.surfaceArea());

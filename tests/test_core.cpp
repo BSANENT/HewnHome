@@ -27,6 +27,7 @@
 #include "interior.h"
 #include "dxf.h"
 #include "walk.h"
+#include "remodel.h"
 #include <QJsonArray>
 #include <QSet>
 #include <QTest>
@@ -765,6 +766,117 @@ private slots:
         const Vec2 stopped = walkStep(p, start.level, beside, beside + start.facing * 5000.0);
         QVERIFY(!containsPoint(outline, stopped));
         QVERIFY(distance(stopped, beside) > 1000.0);  // got right up to the wall
+    }
+
+    void remodelPhases()
+    {
+        Project p = buildTemplate(StarterTemplate::Ranch);
+        QVERIFY(!p.isRemodel());
+        QVERIFY(remodelNotes(p).isEmpty());
+        auto has = [](const std::vector<MaterialLine> &lines, const QString &cat, const QString &start = {}) {
+            return std::any_of(lines.begin(), lines.end(),
+                               [&](const MaterialLine &l) { return l.category == cat && l.item.startsWith(start); });
+        };
+        const auto before = materialsList(p);
+        QVERIFY(has(before, "Roofing"));
+        QVERIFY(has(before, "Foundation"));
+        QVERIFY(!has(before, "Demolition"));
+
+        // Everything is existing; one inside wall (with its door) comes out, plus a window and a toilet.
+        Id insideWall = 0, window = 0, toilet = 0;
+        for (Wall w : p.walls()) {
+            w.phase = Phase::Existing;
+            p.replaceWall(w);
+        }
+        for (Opening o : p.openings()) {
+            o.phase = Phase::Existing;
+            p.replaceOpening(o);
+        }
+        for (Fixture f : p.fixtures()) {
+            f.phase = Phase::Existing;
+            p.replaceFixture(f);
+            if (f.kind == FixtureKind::Toilet && !toilet)
+                toilet = f.id;
+        }
+        for (Room r : p.rooms()) {
+            r.phase = Phase::Existing;
+            p.replaceRoom(r);
+        }
+        QVERIFY(p.isRemodel());
+        QVERIFY(!p.hasDemolition());
+        const auto existingOnly = materialsList(p);
+        QVERIFY(!has(existingOnly, "Roofing"));
+        QVERIFY(!has(existingOnly, "Foundation"));
+        QVERIFY(!has(existingOnly, "Doors and windows"));
+        QVERIFY(!has(existingOnly, "Flooring"));
+        QVERIFY(!has(existingOnly, "Demolition"));
+        p.remodel.keepRoof = false;  // a re-roof brings the roofing back
+        QVERIFY(has(materialsList(p), "Roofing"));
+
+        for (const Wall &w : p.walls())
+            if (w.kind == WallKind::Interior && !p.openingsOnWall(w.id).empty() && !insideWall)
+                insideWall = w.id;
+        for (const Opening &o : p.openings())
+            if (o.kind == OpeningKind::Window && !window)
+                window = o.id;
+        QVERIFY(insideWall && window && toilet);
+        Wall gone = *p.wall(insideWall);
+        gone.phase = Phase::Demolish;
+        p.replaceWall(gone);
+        Opening out = *p.opening(window);
+        out.phase = Phase::Demolish;
+        p.replaceOpening(out);
+        Fixture loo = *p.fixture(toilet);
+        loo.phase = Phase::Demolish;
+        p.replaceFixture(loo);
+        // A new outside wall with a new door: an addition.
+        const Vec2 a = p.walls().front().start;
+        Wall added = p.makeWall(a + Vec2{0, -4000}, a + Vec2{4000, -4000});
+        p.addWall(added);
+        p.addOpening(p.makeOpening(added.id, OpeningKind::Door, 2000));
+
+        QVERIFY(p.hasDemolition());
+        const DemolitionTakeoff t = demolitionTakeoff(p);
+        QVERIFY(std::abs(t.insideWall - gone.length()) < 1);
+        QCOMPARE(t.windows, 1);
+        QCOMPARE(t.doors, 0);  // the door in the removed wall goes with it
+        QCOMPARE(t.fixtures, 1);
+        const auto lines = materialsList(p);
+        QVERIFY(has(lines, "Demolition", "Remove inside wall"));
+        QVERIFY(has(lines, "Demolition", "Remove window"));
+        QVERIFY(has(lines, "Demolition", "Remove toilet"));
+        QVERIFY(has(lines, "Demolition", "10 yd roll-off"));
+        QVERIFY(has(lines, "Framing"));  // the new wall
+        int doors = 0;
+        for (const MaterialLine &l : lines)
+            if (l.category == "Doors and windows")
+                doors += int(l.quantity);
+        QCOMPARE(doors, 1);
+        const CostEstimate cost = estimateCost(p, lines);
+        QVERIFY(cost.total > 0);
+
+        // As built: the wall, window and toilet are gone; the walk goes through where the wall was.
+        const Project built = asBuilt(p);
+        QVERIFY(!built.wall(insideWall));
+        QVERIFY(!built.opening(window));
+        QVERIFY(!built.fixture(toilet));
+        QCOMPARE(built.walls().size(), p.walls().size() - 1);
+        const Vec2 mid = (gone.start + gone.end) * 0.5;
+        QVERIFY(walkBlocked(built, gone.level, mid) == walkBlocked(p, gone.level, mid));
+        QVERIFY(!buildMesh(p).empty());
+
+        QVERIFY(!remodelNotes(p).isEmpty());
+
+        // Saved and loaded.
+        Project loaded;
+        QVERIFY(fromJson(toJson(p), loaded));
+        QCOMPARE(loaded.wall(insideWall)->phase, Phase::Demolish);
+        QCOMPARE(loaded.opening(window)->phase, Phase::Demolish);
+        QCOMPARE(loaded.fixture(toilet)->phase, Phase::Demolish);
+        QCOMPARE(loaded.wall(added.id)->phase, Phase::New);
+        QCOMPARE(loaded.rooms().front().phase, Phase::Existing);
+        QVERIFY(!loaded.remodel.keepRoof);
+        QVERIFY(loaded.remodel.keepFoundation);
     }
 
     void dxfWriter()

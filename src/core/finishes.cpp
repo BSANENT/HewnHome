@@ -218,6 +218,8 @@ FinishPattern roofingPattern(RoofingKind k)
 
 ExteriorTakeoff exteriorTakeoff(const Project &p)
 {
+    if (p.hasDemolition())
+        return exteriorTakeoff(asBuilt(p));
     ExteriorTakeoff t;
     for (const Wall &w : p.walls()) {
         if (w.kind != WallKind::Exterior || w.length() < 1)

@@ -39,6 +39,8 @@ private:
     void editFoundation();
     void editSite();
     void createSketchMenu();
+    void createRemodelMenu();
+    void markSelection(hewn::Phase phase);
     void importSketch();
     void setPlanMode(PlanMode mode);
     void floorEdit(const QString &undoText, const std::function<void(hewn::Project &)> &change);

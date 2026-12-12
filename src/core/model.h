@@ -49,6 +49,11 @@ struct Defaults {
 
 enum class WallKind { Exterior, Interior };
 
+// Remodel work: what is already there and stays, what comes out, and what is
+// built new. Everything is new unless the drawing says otherwise.
+enum class Phase { New, Existing, Demolish };
+QString phaseName(Phase ph);
+
 struct Wall {
     Id id = 0;
     Vec2 start;
@@ -58,6 +63,7 @@ struct Wall {
     WallKind kind = WallKind::Exterior;
     Id layer = 0;
     Id level = 0;
+    Phase phase = Phase::New;
 
     double length() const { return distance(start, end); }
     // The four corners of the wall's footprint (centre-line +/- half thickness).
@@ -86,6 +92,7 @@ struct Opening {
     double height = 0.0;
     double sill = 0.0;  // 0 for doors
     Id layer = 0;
+    Phase phase = Phase::New;
 
     DoorStyle doorStyle = DoorStyle::Hinged;
     WindowStyle windowStyle = WindowStyle::Sliding;
@@ -103,6 +110,7 @@ struct Room {
     Id level = 0;
     FloorFinish floor = FloorFinish::VinylPlank;
     unsigned wallColor = 0xefebe3;  // wall paint, 0xRRGGBB
+    Phase phase = Phase::New;  // Existing keeps the floor and paint as they are
 
     double area() const { return hewn::area(boundary); }
 };
@@ -153,6 +161,7 @@ struct Fixture {
     double height = 0.0;
     double elevation = 0.0;  // bottom above the floor
     Id layer = 0;
+    Phase phase = Phase::New;
 
     Polygon outline() const;  // back-left, back-right, front-right, front-left
 };
@@ -267,6 +276,14 @@ struct TraceImage {
     bool operator==(const TraceImage &) const = default;
 };
 
+// For remodels: which parts of the existing house stay as they are. They only
+// matter once something in the drawing is marked existing.
+struct RemodelSettings {
+    bool keepFoundation = true;
+    bool keepRoof = true;
+    bool keepSiding = true;  // side only the new outside walls
+};
+
 class Project {
 public:
     Project();
@@ -278,6 +295,7 @@ public:
     CostSettings costs;
     FoundationSettings foundation;
     SiteSettings site;
+    RemodelSettings remodel;
     std::vector<TraceImage> traces;  // at most one per floor
 
     const std::vector<Layer> &layers() const { return m_layers; }
@@ -380,6 +398,10 @@ public:
 
     void clear();
 
+    // Remodels. isRemodel: anything is marked existing or to be demolished.
+    bool isRemodel() const;
+    bool hasDemolition() const;
+
     // Restores state when loading a file.
     void setContents(std::vector<Layer> layers, std::vector<Wall> walls, std::vector<Opening> openings,
                      std::vector<Room> rooms, Id nextId, std::vector<Level> levels = {}, Id activeLevel = 0,
@@ -402,5 +424,10 @@ private:
     Id m_activeLevel = 0;
     Id m_nextId = 1;
 };
+
+// The house once demolition is done: demolished walls (with their doors and
+// windows), openings and fixtures removed. Used for 3D, elevations, sections,
+// the roof and everything else that shows what will stand.
+Project asBuilt(const Project &p);
 
 } // namespace hewn

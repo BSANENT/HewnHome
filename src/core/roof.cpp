@@ -467,6 +467,8 @@ Polygon exteriorOutline(const Project &p, Id level)
 
 RoofModel buildRoof(const Project &p)
 {
+    if (p.hasDemolition())
+        return buildRoof(asBuilt(p));
     RoofModel m;
     if (!p.roof.enabled)
         return m;

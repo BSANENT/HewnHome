@@ -126,6 +126,8 @@ Vec2 stackFor(const std::vector<Vec2> &points)
 
 MepPlan plumbingPlan(const Project &p, Id level)
 {
+    if (p.hasDemolition())
+        return plumbingPlan(asBuilt(p), level);
     MepPlan plan;
     std::vector<const Fixture *> fixtures;
     for (const Fixture &f : p.fixtures())
@@ -242,6 +244,8 @@ MepPlan plumbingPlan(const Project &p, Id level)
 
 HvacSizing hvacSizing(const Project &p)
 {
+    if (p.hasDemolition())
+        return hvacSizing(asBuilt(p));
     HvacSizing s;
     for (const Room &r : p.rooms()) {
         const QString n = r.name.toLower();
@@ -255,6 +259,8 @@ HvacSizing hvacSizing(const Project &p)
 
 MepPlan hvacPlan(const Project &p, Id level)
 {
+    if (p.hasDemolition())
+        return hvacPlan(asBuilt(p), level);
     MepPlan plan;
     const Box box = levelBox(p, level);
     if (!box.valid())
@@ -392,6 +398,8 @@ MepPlan hvacPlan(const Project &p, Id level)
 
 void addMepMaterials(const Project &p, std::vector<MaterialLine> &lines)
 {
+    if (p.hasDemolition())
+        { addMepMaterials(asBuilt(p), lines); return; }
     std::map<QString, double> pipeFt;  // item -> feet
     int fixtures = 0, vents = 0, cleanouts = 0;
     std::map<QString, int> registers;

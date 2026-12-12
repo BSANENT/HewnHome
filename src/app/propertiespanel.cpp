@@ -188,6 +188,11 @@ void PropertiesPanel::showFixture(const Fixture &fixture)
     const FixtureSpec &spec = fixtureSpec(fixture.kind);
     const auto system = m_doc->project().unitSystem;
     m_layout->addRow(new QLabel(QStringLiteral("<b>%1</b>").arg(spec.name), m_form));
+    phaseField(fixture.phase, true, [id](Project &p, Phase ph) {
+        Fixture f = *p.fixture(id);
+        f.phase = ph;
+        p.replaceFixture(f);
+    });
 
     auto setWidth = [id](Project &p, double v) {
         Fixture f = *p.fixture(id);
@@ -299,6 +304,21 @@ QLineEdit *PropertiesPanel::lengthField(const QString &label, double mm, const Q
     return field;
 }
 
+void PropertiesPanel::phaseField(Phase current, bool canRemove, const std::function<void(Project &, Phase)> &apply)
+{
+    auto *phase = new QComboBox(m_form);
+    phase->addItem(tr("New"));
+    phase->addItem(tr("Existing, stays"));
+    if (canRemove)
+        phase->addItem(tr("Existing, remove"));
+    phase->setCurrentIndex(std::min(int(current), phase->count() - 1));
+    phase->setToolTip(tr("For remodels: what is built new, what is already there, and what comes out"));
+    m_layout->addRow(tr("Work"), phase);
+    connect(phase, &QComboBox::activated, this, [this, apply](int index) {
+        edit(tr("Change remodel work"), [&](Project &p) { apply(p, Phase(index)); });
+    });
+}
+
 void PropertiesPanel::showWall(const Wall &wall)
 {
     const Id id = wall.id;
@@ -316,6 +336,11 @@ void PropertiesPanel::showWall(const Wall &wall)
             w.thickness = index == 0 ? p.defaults.exteriorWallThickness : p.defaults.interiorWallThickness;
             p.replaceWall(w);
         });
+    });
+    phaseField(wall.phase, true, [id](Project &p, Phase ph) {
+        Wall w = *p.wall(id);
+        w.phase = ph;
+        p.replaceWall(w);
     });
 
     lengthField(tr("Length"), wall.length(), tr("Change wall length"), [id](Project &p, double len) {
@@ -341,6 +366,11 @@ void PropertiesPanel::showRoom(const Room &room)
     const Id id = room.id;
     const auto system = m_doc->project().unitSystem;
     m_layout->addRow(new QLabel(QStringLiteral("<b>%1</b>").arg(tr("Room")), m_form));
+    phaseField(room.phase, false, [id = room.id](Project &p, Phase ph) {
+        Room r = *p.room(id);
+        r.phase = ph;
+        p.replaceRoom(r);
+    });
 
     auto *name = new QLineEdit(room.name, m_form);
     m_layout->addRow(tr("Name"), name);
@@ -450,6 +480,11 @@ void PropertiesPanel::showOpening(const Opening &opening)
     const Id id = opening.id;
     const bool door = opening.kind == OpeningKind::Door;
     m_layout->addRow(new QLabel(QStringLiteral("<b>%1</b>").arg(door ? tr("Door") : tr("Window")), m_form));
+    phaseField(opening.phase, true, [id](Project &p, Phase ph) {
+        Opening o = *p.opening(id);
+        o.phase = ph;
+        p.replaceOpening(o);
+    });
 
     auto *style = new QComboBox(m_form);
     if (door) {

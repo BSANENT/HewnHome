@@ -170,7 +170,7 @@ const std::vector<DxfLayerSpec> &planDxfLayers()
         {"A-FLOR-PATT", 8, false}, {"A-FLOR-STRS", 6, false}, {"A-FLOR-CASE", 30, false}, {"P-FIXT", 5, false},
         {"E-DEVC", 1, false},      {"I-FURN", 8, false},      {"A-ROOF-OTLN", 6, true},  {"A-DECK", 32, false},
         {"A-ANNO-DIMS", 2, false}, {"A-ANNO-NOTE", 2, false}, {"A-ANNO-SYMB", 7, false}, {"A-ANNO-REFR", 8, true},
-        {"A-ANNO-TTLB", 7, false},
+        {"A-ANNO-TTLB", 7, false}, {"A-WALL-EXST", 8, false}, {"A-WALL-DEMO", 1, true},
     };
     return layers;
 }

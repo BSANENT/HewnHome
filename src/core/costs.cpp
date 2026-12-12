@@ -121,6 +121,10 @@ const Price kPriceBook[] = {
     // Appliances and plumbing fixtures
     {"Refrigerator", 1800.0}, {"Range", 950.0}, {"Dishwasher", 750.0}, {"Washer", 850.0}, {"Dryer", 800.0},
     {"Water heater", 1300.0}, {"Toilet", 280.0}, {"Bathtub", 550.0}, {"Shower", 950.0}, {"Countertop", 95.0},
+    // Demolition, priced installed (labour included)
+    {"Remove outside wall", 22.0}, {"Remove inside wall", 9.0}, {"Remove door", 75.0}, {"Remove window", 110.0},
+    {"Remove electrical device", 25.0}, {"Remove ", 90.0}, {"Infill framing and patch", 250.0},
+    {"10 yd roll-off dumpster", 450.0}, {"20 yd roll-off dumpster", 550.0}, {"30 yd roll-off dumpster", 650.0},
     // Electrical
     {"GFCI outlet", 24.0}, {"Outlet", 3.5}, {"Light switch", 3.5}, {"3-way switch", 8.0}, {"Ceiling light", 55.0},
     {"Recessed light", 28.0}, {"Wall light", 65.0}, {"Ceiling fan", 180.0}, {"Smoke alarm", 38.0}, {"Bath fan", 95.0},
@@ -208,7 +212,7 @@ double typicalUnitPrice(const MaterialLine &l)
 double laborFactor(const QString &category)
 {
     static const std::pair<const char *, double> factors[] = {
-        {"Foundation", 1.4}, {"Site work", 1.3}, {"Plumbing", 3.5}, {"Heating and cooling", 1.0}, {"Framing", 1.1}, {"Sheathing and insulation", 0.8}, {"Flooring", 0.9}, {"Trim", 2.0},
+        {"Demolition", 0.0}, {"Foundation", 1.4}, {"Site work", 1.3}, {"Plumbing", 3.5}, {"Heating and cooling", 1.0}, {"Framing", 1.1}, {"Sheathing and insulation", 0.8}, {"Flooring", 0.9}, {"Trim", 2.0},
         {"Drywall and paint", 2.2}, {"Doors and windows", 0.35}, {"Cabinets and fixtures", 0.3},
         {"Decks and porches", 1.0}, {"Electrical", 3.0}, {"Stairs", 1.2}, {"Siding and trim", 1.1}, {"Roofing", 0.9},
     };
@@ -254,14 +258,23 @@ CostEstimate estimateCost(const Project &p, const std::vector<MaterialLine> &lin
     }
     // Work the plan does not draw yet, priced installed per square foot or per fixture.
     const QString allowCat = QStringLiteral("Allowances (installed)");
-    const double houseSqft = p.totalRoomArea() / (304.8 * 304.8);
+    // In a remodel only new rooms and fixtures count; existing ones are already wired, plumbed and heated.
+    const bool remodel = p.isRemodel();
+    double houseSqft = 0.0, groundSqft = 0.0;
+    for (const Room &r : p.rooms())
+        if (r.phase == Phase::New) {
+            houseSqft += area(r.boundary) / (304.8 * 304.8);
+            if (!p.levels().empty() && r.level == p.levels().front().id)
+                groundSqft += area(r.boundary) / (304.8 * 304.8);
+        }
     double heatedSqft = 0.0;  // garages and porches are not heated
     for (const Room &r : p.rooms()) {
+        if (r.phase != Phase::New)
+            continue;
         const QString n = r.name.toLower();
         if (!n.contains(QLatin1String("garage")) && !n.contains(QLatin1String("porch")) && !n.contains(QLatin1String("shop")))
             heatedSqft += area(r.boundary) / (304.8 * 304.8);
     }
-    const double groundSqft = p.levels().empty() ? 0.0 : p.roomAreaOnLevel(p.levels().front().id) / (304.8 * 304.8);
     bool hasPlumbingPlan = false, hasHvacPlan = false;
     for (const CostLine &c : e.lines) {
         hasPlumbingPlan |= c.line.category == QLatin1String("Plumbing");
@@ -269,6 +282,8 @@ CostEstimate estimateCost(const Project &p, const std::vector<MaterialLine> &lin
     }
     int plumbing = 0;
     for (const Fixture &f : p.fixtures()) {
+        if (f.phase != Phase::New)
+            continue;
         switch (f.kind) {
         case FixtureKind::DoubleVanity: plumbing += 2; break;
         case FixtureKind::Toilet: case FixtureKind::Vanity: case FixtureKind::Bathtub: case FixtureKind::Shower:
@@ -285,7 +300,7 @@ CostEstimate estimateCost(const Project &p, const std::vector<MaterialLine> &lin
         double price;
         const char *note;
     } allowances[] = {
-        {"Foundation and slab", foundationPlan(p).empty() ? groundSqft : 0.0, "sq ft", 14.0,
+        {"Foundation and slab", foundationPlan(p).empty() && !(remodel && p.remodel.keepFoundation) ? groundSqft : 0.0, "sq ft", 14.0,
          "Footings, stem wall or slab under the first floor"},
         {"Plumbing rough-in and supply", hasPlumbingPlan ? 0.0 : double(plumbing), "fixtures", 1150.0, "Drain, waste, vent and water lines per fixture"},
         {"Heating and cooling", hasHvacPlan ? 0.0 : heatedSqft, "sq ft", 9.0, "Furnace or heat pump, ducts and registers"},

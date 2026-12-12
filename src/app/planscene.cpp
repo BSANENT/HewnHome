@@ -62,7 +62,7 @@ Polygon jointedOutline(const Wall &w, const Project &p)
 
 class SelectablePolygon : public QGraphicsPolygonItem {
 public:
-    SelectablePolygon(const QPolygonF &poly, QColor fill, QColor selectedFill)
+    SelectablePolygon(const QPolygonF &poly, QBrush fill, QBrush selectedFill)
         : QGraphicsPolygonItem(poly), m_fill(fill), m_selectedFill(selectedFill)
     {
         setFlag(ItemIsSelectable);
@@ -75,10 +75,15 @@ public:
         painter->drawPolygon(polygon());
         Q_UNUSED(option);
     }
+    void setFill(const QBrush &b)
+    {
+        m_fill = b;
+        update();
+    }
     static inline bool printMode = false;
 
 private:
-    QColor m_fill, m_selectedFill;
+    QBrush m_fill, m_selectedFill;
 };
 
 } // namespace
@@ -461,25 +466,48 @@ void PlanScene::addWalls(const Project &p)
 
     // Selectable fill per wall, plus one merged outline drawn on top so
     // joined walls read as one continuous wall.
-    QPainterPath merged;
+    // Remodels: new walls are solid, existing walls a light grey, and walls
+    // coming out are dashed outlines with no fill, as on a demolition plan.
+    QPainterPath merged[2];  // new, existing
+    QPen dashed(Qt::black, 1.2, Qt::DashLine);
+    dashed.setCosmetic(true);
     for (const Wall &w : p.walls()) {
         if (!p.onActiveLevel(w))
             continue;
         const QPolygonF poly = toScene(jointedOutline(w, p));
-        auto *item = new SelectablePolygon(poly, theme().wallFill, theme().selection);
-        item->setZValue(10);
-        item->setToolTip(QObject::tr("%1 wall, %2 long")
-                             .arg(w.kind == WallKind::Exterior ? QObject::tr("Outside") : QObject::tr("Inside"),
-                                  units::formatLength(w.length(), p.unitSystem)));
+        const QBrush fill = w.phase == Phase::Existing   ? QBrush(theme().existingWallFill)
+                            : w.phase == Phase::Demolish ? QBrush(Qt::transparent)
+                                                         : QBrush(theme().wallFill);
+        auto *item = new SelectablePolygon(poly, fill, theme().selection);
+        item->setZValue(w.phase == Phase::Demolish ? 9 : 10);
+        QString tip = QObject::tr("%1 wall, %2 long")
+                          .arg(w.kind == WallKind::Exterior ? QObject::tr("Outside") : QObject::tr("Inside"),
+                               units::formatLength(w.length(), p.unitSystem));
+        if (w.phase != Phase::New)
+            tip += QStringLiteral(" (%1)").arg(w.phase == Phase::Existing ? QObject::tr("existing") : QObject::tr("to be removed"));
+        item->setToolTip(tip);
+        if (w.phase == Phase::Demolish) {
+            item->setPen(dashed);
+            m_cadLayer = QStringLiteral("A-WALL-DEMO");
+        } else if (w.phase == Phase::Existing) {
+            m_cadLayer = QStringLiteral("A-WALL-EXST");
+        } else {
+            m_cadLayer = QStringLiteral("A-WALL");
+        }
         track(item, w.id);
+        if (w.phase == Phase::Demolish)
+            continue;
         QPainterPath path;
         path.addPolygon(poly);
         path.closeSubpath();
-        merged = merged.united(path);
+        merged[w.phase == Phase::Existing ? 1 : 0] = merged[w.phase == Phase::Existing ? 1 : 0].united(path);
     }
-    if (!merged.isEmpty()) {
-        auto *outline = new QGraphicsPathItem(merged.simplified());
-        QPen pen(Qt::black, 1.5);
+    for (int i = 0; i < 2; ++i) {
+        if (merged[i].isEmpty())
+            continue;
+        m_cadLayer = i ? QStringLiteral("A-WALL-EXST") : QStringLiteral("A-WALL");
+        auto *outline = new QGraphicsPathItem(merged[i].simplified());
+        QPen pen(Qt::black, i ? 1.0 : 1.5);
         pen.setCosmetic(true);
         outline->setPen(pen);
         outline->setBrush(Qt::NoBrush);
@@ -487,6 +515,7 @@ void PlanScene::addWalls(const Project &p)
         outline->setAcceptedMouseButtons(Qt::NoButton);
         track(outline);
     }
+    m_cadLayer = QStringLiteral("A-WALL");
 }
 
 namespace {
@@ -1644,15 +1673,17 @@ void PlanScene::addFixtures(const Project &p)
     for (const Fixture *f : order) {
         m_cadLayer = dxfFixtureLayer(f->kind);
         const bool wall = f->kind == FixtureKind::WallCabinet;
+        const bool removing = f->phase == Phase::Demolish;
         auto *hit = new SelectablePolygon(toScene(f->outline()),
-                                          wall || isElectrical(f->kind) ? QColor(0, 0, 0, 0) : theme().fixtureFill,
+                                          wall || removing || isElectrical(f->kind) ? QColor(0, 0, 0, 0) : theme().fixtureFill,
                                           theme().selectionFill);
         hit->setZValue(z);
         hit->setToolTip(QStringLiteral("%1, %2 wide").arg(fixtureSpec(f->kind).name,
-                                                          units::formatLength(f->width, p.unitSystem)));
+                                                          units::formatLength(f->width, p.unitSystem)) +
+                        (removing ? QObject::tr(" (to be removed)") : f->phase == Phase::Existing ? QObject::tr(" (existing)") : QString()));
         track(hit, f->id);
         auto *sym = new QGraphicsPathItem(fixtureSymbol(*f));
-        sym->setPen(wall ? dashed : pen);
+        sym->setPen(wall || removing ? dashed : pen);
         sym->setZValue(z + 0.1);
         sym->setAcceptedMouseButtons(Qt::NoButton);
         track(sym);
@@ -1744,9 +1775,26 @@ void PlanScene::addOpenings(const Project &p)
                                      units::formatLength(o.width, p.unitSystem)));
         track(gapItem, o.id);
 
+        const bool removing = o.phase == Phase::Demolish || w->phase == Phase::Demolish;
+        if (removing) {
+            QPen dash(Qt::black, 1.0, Qt::DashLine);
+            dash.setCosmetic(true);
+            gapItem->setPen(dash);
+            if (w->phase == Phase::Demolish)
+                gapItem->setFill(Qt::transparent);
+            gapItem->setToolTip(gapItem->toolTip() + QObject::tr(" (to be removed)"));
+        } else if (o.phase == Phase::Existing) {
+            gapItem->setToolTip(gapItem->toolTip() + QObject::tr(" (existing)"));
+        }
         const QPainterPath symbol = openingSymbol(*w, o);
         auto *sym = new QGraphicsPathItem(symbol);
-        sym->setPen(pen);
+        if (removing) {
+            QPen dash(Qt::black, 1.0, Qt::DashLine);
+            dash.setCosmetic(true);
+            sym->setPen(dash);
+        } else {
+            sym->setPen(pen);
+        }
         sym->setZValue(13);
         sym->setAcceptedMouseButtons(Qt::NoButton);
         track(sym);
@@ -1808,7 +1856,7 @@ void PlanScene::addDimensions(const Project &p)
         middle = middle * (1.0 / count);
 
     for (const Wall &w : p.walls()) {
-        if (w.length() < 1.0 || !p.onActiveLevel(w))
+        if (w.length() < 1.0 || !p.onActiveLevel(w) || w.phase == Phase::Demolish)
             continue;
         const Vec2 mid = (w.start + w.end) * 0.5;
         const Vec2 n = (w.end - w.start).normalized().perpendicular();

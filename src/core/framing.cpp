@@ -81,6 +81,8 @@ WallFraming wallFraming(const Project &p, const Wall &w)
 
 OverheadFraming overheadFraming(const Project &p, Id level)
 {
+    if (p.hasDemolition())
+        return overheadFraming(asBuilt(p), level);
     OverheadFraming o;
     const Polygon outline = exteriorOutline(p, level);
     if (outline.size() < 3)
@@ -117,6 +119,8 @@ OverheadFraming overheadFraming(const Project &p, Id level)
 
 QStringList framingNotes(const Project &p, Id level)
 {
+    if (p.hasDemolition())
+        return framingNotes(asBuilt(p), level);
     Q_UNUSED(level);
     QStringList notes;
     notes << QStringLiteral("Studs at 16\" on centre; outside walls 2x6, inside walls 2x4")

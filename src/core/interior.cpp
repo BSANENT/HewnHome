@@ -77,6 +77,8 @@ struct Draw {
 
 std::vector<InteriorElevation> interiorElevations(const Project &p)
 {
+    if (p.hasDemolition())
+        return interiorElevations(asBuilt(p));
     std::vector<InteriorElevation> out;
     const Defaults &df = p.defaults;
     for (const Level &level : p.levels()) {

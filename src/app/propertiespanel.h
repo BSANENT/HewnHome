@@ -22,6 +22,8 @@ public slots:
 private:
     void refresh();
     void showWall(const hewn::Wall &w);
+    // Remodel: new, existing or to be removed.
+    void phaseField(hewn::Phase current, bool canRemove, const std::function<void(hewn::Project &, hewn::Phase)> &apply);
     void showRoom(const hewn::Room &r);
     void showOpening(const hewn::Opening &o);
     void showStair(const hewn::Stair &s);

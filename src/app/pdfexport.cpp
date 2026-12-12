@@ -1,5 +1,7 @@
 #include "pdfexport.h"
 #include "site.h"
+#include "remodel.h"
+#include "theme.h"
 #include "sectionview.h"
 #include "interiorview.h"
 
@@ -98,7 +100,10 @@ bool paintPlanSheet(QPainter &painter, const QRectF &printable, PlanScene *scene
     // Room for dimensions and labels around the drawing.
     const QRectF source = bounds.adjusted(-hewn::units::feet(4), -hewn::units::feet(4), hewn::units::feet(4),
                                           hewn::units::feet(4));
-    const QRectF drawingArea = printable.adjusted(0, 0, 0, -kTitleBlockHeight - 12);
+    // Remodel floor plans carry a legend and notes under the drawing.
+    const QStringList remodel = scene->mode() == PlanMode::Floor ? hewn::remodelNotes(project) : QStringList{};
+    const double legendHeight = remodel.isEmpty() ? 0.0 : 14.0 + 10.0 * remodel.size() + 6.0;
+    const QRectF drawingArea = printable.adjusted(0, 0, 0, -kTitleBlockHeight - 12 - legendHeight);
 
     const auto scales = drawingScales(project.unitSystem);
     const DrawingScale *chosen = &scales.back();
@@ -127,6 +132,32 @@ bool paintPlanSheet(QPainter &painter, const QRectF &printable, PlanScene *scene
     for (QGraphicsItem *item : selection)
         item->setSelected(true);
     scene->setPrintMode(false);
+
+    if (!remodel.isEmpty()) {
+        const QRectF box(printable.left(), drawingArea.bottom() + 6, printable.width(), legendHeight - 6);
+        painter.save();
+        QFont font = painter.font();
+        font.setPointSizeF(7);
+        painter.setFont(font);
+        double x = box.left();
+        const double y = box.top();
+        auto swatch = [&](const QBrush &fill, Qt::PenStyle style, const QString &label) {
+            painter.setPen(QPen(Qt::black, 0.6, style));
+            painter.setBrush(fill);
+            painter.drawRect(QRectF(x, y + 2, 22, 6));
+            painter.setPen(Qt::black);
+            painter.drawText(QRectF(x + 26, y, 140, 10), Qt::AlignLeft | Qt::AlignVCenter, label);
+            x += 26 + painter.fontMetrics().horizontalAdvance(label) + 18;
+        };
+        swatch(theme().wallFill, Qt::SolidLine, QObject::tr("New wall"));
+        swatch(theme().existingWallFill, Qt::SolidLine, QObject::tr("Existing wall to remain"));
+        swatch(Qt::NoBrush, Qt::DashLine, QObject::tr("Existing to be removed"));
+        painter.setPen(Qt::black);
+        for (int i = 1; i < remodel.size(); ++i)
+            painter.drawText(QRectF(box.left(), y + 4 + 10.0 * i, box.width(), 10), Qt::AlignLeft | Qt::AlignVCenter,
+                             QStringLiteral("%1. %2").arg(i).arg(remodel[i]));
+        painter.restore();
+    }
 
     const hewn::Level *level = project.level(project.activeLevel());
     const QString area = project.levels().size() > 1

@@ -113,6 +113,8 @@ std::vector<std::array<int, 3>> triangulate(const Polygon &poly)
 
 Mesh buildMesh(const Project &p, Id upToLevel)
 {
+    if (p.hasDemolition())
+        return buildMesh(asBuilt(p), upToLevel);
     const Level *cap = upToLevel ? p.level(upToLevel) : nullptr;
     auto shown = [&](Id levelId) {
         const Level *l = p.level(levelId);

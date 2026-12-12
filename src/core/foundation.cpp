@@ -76,6 +76,8 @@ std::vector<Segment> chordsAt(const Polygon &poly, double c, bool alongX)
 
 FoundationPlan foundationPlan(const Project &p)
 {
+    if (p.hasDemolition())
+        return foundationPlan(asBuilt(p));
     FoundationPlan plan;
     if (p.levels().empty())
         return plan;
@@ -190,6 +192,8 @@ QStringList foundationNotes(const Project &p, const FoundationPlan &plan)
 
 void addFoundationMaterials(const Project &p, std::vector<MaterialLine> &lines)
 {
+    if (p.hasDemolition())
+        { addFoundationMaterials(asBuilt(p), lines); return; }
     const FoundationPlan plan = foundationPlan(p);
     if (plan.empty())
         return;

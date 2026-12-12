@@ -19,10 +19,10 @@ WalkPose walkStart(const Project &p)
     const Opening *best = nullptr;
     Vec2 bestMid, bestOut;
     for (const Opening &o : p.openings()) {
-        if (o.kind != OpeningKind::Door || o.doorStyle == DoorStyle::Garage)
+        if (o.kind != OpeningKind::Door || o.doorStyle == DoorStyle::Garage || o.phase == Phase::Demolish)
             continue;
         const Wall *w = p.wall(o.wallId);
-        if (!w || w->level != ground || w->kind != WallKind::Exterior)
+        if (!w || w->phase == Phase::Demolish || w->level != ground || w->kind != WallKind::Exterior)
             continue;
         const Vec2 dir = (w->end - w->start).normalized();
         const Vec2 mid = w->start + dir * o.offset;
@@ -52,7 +52,7 @@ WalkPose walkStart(const Project &p)
 bool walkBlocked(const Project &p, Id level, Vec2 at, double radius)
 {
     for (const Wall &w : p.walls()) {
-        if (w.level != level)
+        if (w.level != level || w.phase == Phase::Demolish)
             continue;
         const double len = w.length();
         if (len < 1.0)
@@ -68,7 +68,7 @@ bool walkBlocked(const Project &p, Id level, Vec2 at, double radius)
         // A doorway lets you through if you are within its width.
         bool doorway = false;
         for (const Opening &o : p.openings())
-            if (o.wallId == w.id && o.kind == OpeningKind::Door && std::abs(along - o.offset) < o.width / 2 - radius * 0.4) {
+            if (o.wallId == w.id && o.kind == OpeningKind::Door && o.phase != Phase::Demolish && std::abs(along - o.offset) < o.width / 2 - radius * 0.4) {
                 doorway = true;
                 break;
             }

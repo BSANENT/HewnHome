@@ -22,6 +22,26 @@ Vec2 pointFromJson(const QJsonValue &v)
 QString idStr(Id id) { return QString::number(id); }
 Id idFrom(const QJsonValue &v) { return v.toString().toULongLong(); }
 
+// Remodel phase: written only when it is not new, so plain projects are unchanged.
+QJsonObject withPhase(QJsonObject o, Phase ph)
+{
+    if (ph == Phase::Existing)
+        o.insert("phase", "existing");
+    else if (ph == Phase::Demolish)
+        o.insert("phase", "demolish");
+    return o;
+}
+
+Phase phaseFrom(const QJsonValue &v)
+{
+    const QString s = v.toString();
+    if (s == QLatin1String("existing"))
+        return Phase::Existing;
+    if (s == QLatin1String("demolish"))
+        return Phase::Demolish;
+    return Phase::New;
+}
+
 void setError(QString *error, const QString &msg)
 {
     if (error)
@@ -38,18 +58,18 @@ QJsonObject toJson(const Project &p)
 
     QJsonArray walls;
     for (const Wall &w : p.walls())
-        walls.append(QJsonObject{{"id", idStr(w.id)},
+        walls.append(withPhase(QJsonObject{{"id", idStr(w.id)},
                                  {"start", pointToJson(w.start)},
                                  {"end", pointToJson(w.end)},
                                  {"thickness", w.thickness},
                                  {"height", w.height},
                                  {"kind", w.kind == WallKind::Exterior ? "exterior" : "interior"},
                                  {"layer", idStr(w.layer)},
-                                 {"level", idStr(w.level)}});
+                                 {"level", idStr(w.level)}}, w.phase));
 
     QJsonArray openings;
     for (const Opening &o : p.openings())
-        openings.append(QJsonObject{{"id", idStr(o.id)},
+        openings.append(withPhase(QJsonObject{{"id", idStr(o.id)},
                                     {"wall", idStr(o.wallId)},
                                     {"kind", o.kind == OpeningKind::Door ? "door" : "window"},
                                     {"offset", o.offset},
@@ -60,16 +80,16 @@ QJsonObject toJson(const Project &p)
                                     {"doorStyle", int(o.doorStyle)},
                                     {"windowStyle", int(o.windowStyle)},
                                     {"swingFlipped", o.swingFlipped},
-                                    {"hingeAtEnd", o.hingeAtEnd}});
+                                    {"hingeAtEnd", o.hingeAtEnd}}, o.phase));
 
     QJsonArray rooms;
     for (const Room &r : p.rooms()) {
         QJsonArray boundary;
         for (Vec2 pt : r.boundary)
             boundary.append(pointToJson(pt));
-        rooms.append(QJsonObject{{"id", idStr(r.id)}, {"name", r.name}, {"boundary", boundary}, {"layer", idStr(r.layer)},
+        rooms.append(withPhase(QJsonObject{{"id", idStr(r.id)}, {"name", r.name}, {"boundary", boundary}, {"layer", idStr(r.layer)},
                                  {"level", idStr(r.level)}, {"floor", floorFinishKey(r.floor)},
-                                 {"wallColor", QStringLiteral("#%1").arg(r.wallColor, 6, 16, QLatin1Char('0'))}});
+                                 {"wallColor", QStringLiteral("#%1").arg(r.wallColor, 6, 16, QLatin1Char('0'))}}, r.phase));
     }
 
     QJsonArray stairs;
@@ -84,7 +104,7 @@ QJsonObject toJson(const Project &p)
 
     QJsonArray fixtures;
     for (const Fixture &f : p.fixtures())
-        fixtures.append(QJsonObject{{"id", idStr(f.id)},
+        fixtures.append(withPhase(QJsonObject{{"id", idStr(f.id)},
                                     {"level", idStr(f.level)},
                                     {"kind", int(f.kind)},
                                     {"position", pointToJson(f.position)},
@@ -93,7 +113,7 @@ QJsonObject toJson(const Project &p)
                                     {"depth", f.depth},
                                     {"height", f.height},
                                     {"elevation", f.elevation},
-                                    {"layer", idStr(f.layer)}});
+                                    {"layer", idStr(f.layer)}}, f.phase));
 
     QJsonArray decks;
     for (const Deck &d : p.decks()) {
@@ -172,6 +192,9 @@ QJsonObject toJson(const Project &p)
                              {"northAngle", p.site.northAngle},
                              {"driveway", p.site.driveway},
                              {"street", p.site.street}}},
+        {"remodel", QJsonObject{{"keepFoundation", p.remodel.keepFoundation},
+                                {"keepRoof", p.remodel.keepRoof},
+                                {"keepSiding", p.remodel.keepSiding}}},
         {"traces", [&] {
              QJsonArray traces;
              for (const TraceImage &t : p.traces)
@@ -226,6 +249,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         w.kind = o["kind"].toString() == QLatin1String("interior") ? WallKind::Interior : WallKind::Exterior;
         w.layer = idFrom(o["layer"]);
         w.level = idFrom(o["level"]);
+        w.phase = phaseFrom(o["phase"]);
         walls.push_back(w);
     }
 
@@ -241,6 +265,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         op.height = o["height"].toDouble();
         op.sill = o["sill"].toDouble();
         op.layer = idFrom(o["layer"]);
+        op.phase = phaseFrom(o["phase"]);
         // Added after the first release of format 1; missing keys keep the defaults.
         op.doorStyle = DoorStyle(std::clamp(o["doorStyle"].toInt(0), 0, int(kLastDoorStyle)));
         op.windowStyle = WindowStyle(std::clamp(o["windowStyle"].toInt(int(WindowStyle::Sliding)), 0, int(WindowStyle::DoubleHung)));
@@ -259,6 +284,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
             r.boundary.push_back(pointFromJson(pt));
         r.layer = idFrom(o["layer"]);
         r.level = idFrom(o["level"]);
+        r.phase = phaseFrom(o["phase"]) == Phase::Existing ? Phase::Existing : Phase::New;
         if (o.contains("floor"))
             r.floor = floorFinishFromKey(o["floor"].toString());
         if (const QString c = o["wallColor"].toString(); c.startsWith(QLatin1Char('#'))) {
@@ -306,6 +332,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         f.height = o["height"].toDouble();
         f.elevation = o["elevation"].toDouble();
         f.layer = idFrom(o["layer"]);
+        f.phase = phaseFrom(o["phase"]);
         fixtures.push_back(f);
     }
 
@@ -371,6 +398,11 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         st.northAngle = std::fmod(o.value("northAngle").toDouble(0) + 3600.0, 360.0);
         st.driveway = o.value("driveway").toBool(true);
         st.street = o.value("street").toString();
+    }
+    if (const QJsonObject o = json.value("remodel").toObject(); !o.isEmpty()) {
+        project.remodel.keepFoundation = o.value("keepFoundation").toBool(true);
+        project.remodel.keepRoof = o.value("keepRoof").toBool(true);
+        project.remodel.keepSiding = o.value("keepSiding").toBool(true);
     }
 
     project.costs = CostSettings{};

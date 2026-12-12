@@ -31,6 +31,7 @@ Theme makeTheme()
     t.ink = QColor("#1c1917");
     t.faintInk = QColor("#a8a29e");
     t.wallFill = QColor("#44403c");
+    t.existingWallFill = QColor("#b9b3ab");
     t.roomFill = QColor("#faf7f3");
     t.fixtureFill = QColor("#ffffff");
     t.stairFill = QColor("#fafaf9");

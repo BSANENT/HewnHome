@@ -88,6 +88,8 @@ SiteSettings effectiveSite(const Project &p)
 
 SitePlan sitePlan(const Project &p)
 {
+    if (p.hasDemolition())
+        return sitePlan(asBuilt(p));
     SitePlan plan;
     if (p.levels().empty())
         return plan;
