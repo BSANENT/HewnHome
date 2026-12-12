@@ -22,6 +22,7 @@
 
 #include <QTemporaryDir>
 #include "trace.h"
+#include "site.h"
 #include <QJsonArray>
 #include <QTest>
 
@@ -741,6 +742,46 @@ private slots:
         QVERIFY(pex);
         QVERIFY(heatPump);
         QVERIFY(!allowance);
+    }
+
+    void sitePlanAndSetbacks()
+    {
+        QVERIFY(sitePlan(Project{}).empty());
+        Project p = buildTemplate(StarterTemplate::Garage);
+        SitePlan plan = sitePlan(p);
+        QVERIFY(!plan.empty());
+        // Until the lot is set, it is centred on the house inside the setbacks.
+        QVERIFY(std::abs(plan.left - plan.right) < 1.0);
+        QVERIFY(std::abs(plan.front - units::feet(30)) < 1.0);
+        QVERIFY(plan.problems.isEmpty());
+        QVERIFY(plan.lotArea > plan.houseArea);
+        qInfo() << "driveway points" << plan.driveway.size() << "front" << plan.front / 304.8;
+        QVERIFY2(plan.driveway.size() == 4, "the garage door faces the street");
+        QVERIFY(plan.coveredArea > plan.houseArea);
+        for (const MaterialLine &m : materialsList(p))
+            QVERIFY(m.category != QLatin1String("Site work"));
+
+        // Place the house 3' from the left line and 12' back from the street.
+        p.site.placed = true;
+        p.site.lotCorner = lotCornerFor(p, {units::feet(3), units::feet(12)});
+        const Vec2 off = houseOffset(p, p.site);
+        QVERIFY(std::abs(off.x - units::feet(3)) < 1e-6 && std::abs(off.y - units::feet(12)) < 1e-6);
+        plan = sitePlan(p);
+        QCOMPARE(plan.problems.size(), qsizetype(2));  // front and left
+        QVERIFY(plan.problems.join(' ').contains("front"));
+        QVERIFY(plan.problems.join(' ').contains("left"));
+        QVERIFY(siteNotes(p, plan).join(' ').contains("setback is"));
+        bool concrete = false;
+        for (const MaterialLine &m : materialsList(p))
+            concrete |= m.category == QLatin1String("Site work") && m.item.startsWith("Ready-mix") && m.quantity > 0;
+        QVERIFY(concrete);
+        QVERIFY(std::abs(area(plan.driveway) - (units::feet(18) * units::feet(12) - 0)) < units::feet(1) * units::feet(20));
+
+        p.site.northAngle = 30;
+        p.site.street = QStringLiteral("Elm St");
+        Project loaded;
+        QVERIFY(fromJson(toJson(p), loaded));
+        QVERIFY(loaded.site == p.site);
     }
 
     void traceSketch()

@@ -16,6 +16,7 @@
 #include "foundation.h"
 #include "sketchimport.h"
 #include "trace.h"
+#include "site.h"
 #include "stepbar.h"
 #include "propertiespanel.h"
 #include "view3d.h"
@@ -397,6 +398,11 @@ void MainWindow::setPlanMode(PlanMode mode)
     m_view->zoomToFit();
     if (mode == PlanMode::Framing)
         statusBar()->showMessage(tr("Studs, headers and joists worked out from this floor's walls. Pick another floor to see its framing."), 10000);
+    if (mode == PlanMode::Site)
+        statusBar()->showMessage(m_doc->project().site.placed
+                                     ? tr("Floors > Site and lot… changes the lot, setbacks and where the house sits.")
+                                     : tr("The lot shown is a placeholder. Floors > Site and lot… sets its real size and setbacks."),
+                                 10000);
     if (mode == PlanMode::Foundation)
         statusBar()->showMessage(tr("The foundation follows the first floor's outside walls. Floors > Foundation… changes its type and sizes."), 10000);
 }
@@ -453,6 +459,83 @@ void MainWindow::editFoundation()
     m_doc->project().foundation = f;
     m_doc->notifyChanged();
     m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Change foundation"), std::move(before), m_doc->project()));
+}
+
+void MainWindow::editSite()
+{
+    const Project &p = m_doc->project();
+    if (sitePlan(p).empty()) {
+        QMessageBox::information(this, tr("Site and lot"), tr("Draw the first floor's outside walls first, so the house has a footprint to place on the lot."));
+        return;
+    }
+    SiteSettings s = effectiveSite(p);
+    const bool metric = p.unitSystem == units::System::Metric;
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Site and lot"));
+    auto *form = new QFormLayout(&dialog);
+    auto *intro = new QLabel(tr("The lot from your survey or plat, your zoning setbacks, and where the house sits. "
+                                "The street runs along the front (bottom) of the lot."),
+                             &dialog);
+    intro->setWordWrap(true);
+    form->addRow(intro);
+    auto length = [&](const QString &label, double mm, double hiFeet) {
+        auto *spin = new QDoubleSpinBox(&dialog);
+        const double k = metric ? 1000.0 : units::feet(1);
+        spin->setDecimals(1);
+        spin->setRange(0, hiFeet * units::feet(1) / k);
+        spin->setSingleStep(metric ? 0.5 : 1);
+        spin->setSuffix(metric ? QStringLiteral(" m") : QStringLiteral(" ft"));
+        spin->setValue(mm / k);
+        form->addRow(label, spin);
+        return [spin, k] { return spin->value() * k; };
+    };
+    const Vec2 off = houseOffset(p, s);
+    auto width = length(tr("Lot width (along the street)"), s.lotWidth, 5000);
+    auto depth = length(tr("Lot depth"), s.lotDepth, 5000);
+    auto fromLeft = length(tr("House from the left lot line"), off.x, 5000);
+    auto fromFront = length(tr("House from the front lot line"), off.y, 5000);
+    auto front = length(tr("Front setback"), s.frontSetback, 500);
+    auto side = length(tr("Side setbacks"), s.sideSetback, 500);
+    auto rear = length(tr("Rear setback"), s.rearSetback, 500);
+    auto *north = new QDoubleSpinBox(&dialog);
+    north->setRange(-180, 180);
+    north->setDecimals(0);
+    north->setSuffix(QStringLiteral("°"));
+    north->setValue(s.northAngle > 180 ? s.northAngle - 360 : s.northAngle);
+    north->setToolTip(tr("0 means north is straight up the page; 90 means north is to the right"));
+    form->addRow(tr("North, turned from straight up"), north);
+    auto *street = new QLineEdit(s.street, &dialog);
+    street->setPlaceholderText(tr("Street name"));
+    form->addRow(tr("Street"), street);
+    auto *driveway = new QCheckBox(tr("Driveway from a garage door that faces the street"), &dialog);
+    driveway->setChecked(s.driveway);
+    form->addRow(driveway);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    form->addRow(buttons);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    s.placed = true;
+    s.lotWidth = std::max(units::feet(10), width());
+    s.lotDepth = std::max(units::feet(10), depth());
+    s.lotCorner = lotCornerFor(p, {fromLeft(), fromFront()});
+    s.frontSetback = front();
+    s.sideSetback = side();
+    s.rearSetback = rear();
+    s.northAngle = std::fmod(north->value() + 360.0, 360.0);
+    s.street = street->text().trimmed();
+    s.driveway = driveway->isChecked();
+    if (s == p.site)
+        return;
+    Project before = m_doc->project();
+    m_doc->project().site = s;
+    m_doc->notifyChanged();
+    m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Change site and lot"), std::move(before), m_doc->project()));
+    setPlanMode(PlanMode::Site);
+    const SitePlan plan = sitePlan(m_doc->project());
+    if (!plan.problems.isEmpty())
+        QMessageBox::warning(this, tr("Setbacks"), plan.problems.join(QLatin1Char('\n')));
 }
 
 void MainWindow::editFinishes()
@@ -560,6 +643,7 @@ void MainWindow::createFloorControls()
     bar->addWidget(new QLabel(tr("  Show: "), bar));
     m_planMode = new QComboBox(bar);
     m_planMode->addItem(tr("Floor plan"), int(PlanMode::Floor));
+    m_planMode->addItem(tr("Site plan"), int(PlanMode::Site));
     m_planMode->addItem(tr("Foundation plan"), int(PlanMode::Foundation));
     m_planMode->addItem(tr("Framing plan"), int(PlanMode::Framing));
     m_planMode->addItem(tr("Plumbing plan"), int(PlanMode::Plumbing));
@@ -596,6 +680,9 @@ void MainWindow::createFloorControls()
         floorEdit(tr("Add basement"), [](Project &p) { p.setActiveLevel(p.addLevelBelow()); });
     });
     menu->addSeparator();
+    menu->addAction(tr("Site and lot…"), this, &MainWindow::editSite)
+        ->setToolTip(tr("Lot size, setbacks, where the house sits and which way is north"));
+    menu->addAction(tr("Show site plan"), this, [this] { setPlanMode(PlanMode::Site); });
     menu->addAction(tr("Foundation…"), this, &MainWindow::editFoundation)
         ->setToolTip(tr("Slab or crawlspace, footing sizes and frost depth"));
     menu->addAction(tr("Show foundation plan"), this, [this] { setPlanMode(PlanMode::Foundation); });

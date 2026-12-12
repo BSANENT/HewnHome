@@ -37,6 +37,7 @@ private:
     void editRoof();
     void editFinishes();
     void editFoundation();
+    void editSite();
     void createSketchMenu();
     void importSketch();
     void setPlanMode(PlanMode mode);

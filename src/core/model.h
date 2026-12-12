@@ -224,6 +224,23 @@ struct FoundationSettings {
     bool operator==(const FoundationSettings &) const = default;
 };
 
+// The lot the house sits on, for the site plan (see site.h). The street
+// runs along the lot's front (bottom) edge. Until `placed`, the lot is
+// centred on the house.
+struct SiteSettings {
+    bool placed = false;
+    double lotWidth = units::feet(70);
+    double lotDepth = units::feet(120);
+    Vec2 lotCorner;  // the lot's front-left corner
+    double frontSetback = units::feet(25);
+    double sideSetback = units::feet(5);
+    double rearSetback = units::feet(20);
+    double northAngle = 0.0;  // degrees clockwise from straight up the page
+    bool driveway = true;     // from a garage door facing the street
+    QString street;
+    bool operator==(const SiteSettings &) const = default;
+};
+
 // How a cost estimate is priced: a region's cost factor, markups, and any
 // unit prices typed in for this job (by material item name). See costs.h.
 struct CostSettings {
@@ -260,6 +277,7 @@ public:
     ExteriorFinish exterior;
     CostSettings costs;
     FoundationSettings foundation;
+    SiteSettings site;
     std::vector<TraceImage> traces;  // at most one per floor
 
     const std::vector<Layer> &layers() const { return m_layers; }

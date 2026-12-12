@@ -21,6 +21,7 @@ add_library(hewn_core STATIC
   mep.h mep.cpp
   presets.h presets.cpp
   trace.h trace.cpp
+  site.h site.cpp
 )
 target_include_directories(hewn_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # The core only uses QtCore (JSON, strings). No widgets, no GUI.

@@ -7,6 +7,7 @@
 #include <QJsonDocument>
 #include <QSaveFile>
 #include <algorithm>
+#include <cmath>
 
 namespace hewn {
 
@@ -161,6 +162,16 @@ QJsonObject toJson(const Project &p)
                                    {"frostDepth", p.foundation.frostDepth},
                                    {"stemHeight", p.foundation.stemHeight},
                                    {"slabThickness", p.foundation.slabThickness}}},
+        {"site", QJsonObject{{"placed", p.site.placed},
+                             {"lotWidth", p.site.lotWidth},
+                             {"lotDepth", p.site.lotDepth},
+                             {"lotCorner", pointToJson(p.site.lotCorner)},
+                             {"frontSetback", p.site.frontSetback},
+                             {"sideSetback", p.site.sideSetback},
+                             {"rearSetback", p.site.rearSetback},
+                             {"northAngle", p.site.northAngle},
+                             {"driveway", p.site.driveway},
+                             {"street", p.site.street}}},
         {"traces", [&] {
              QJsonArray traces;
              for (const TraceImage &t : p.traces)
@@ -341,6 +352,25 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         fs.frostDepth = len("frostDepth", fs.frostDepth, units::inches(6), units::inches(100));
         fs.stemHeight = len("stemHeight", fs.stemHeight, units::inches(8), units::inches(72));
         fs.slabThickness = len("slabThickness", fs.slabThickness, units::inches(3), units::inches(8));
+    }
+
+    project.site = SiteSettings{};
+    if (const QJsonObject o = json.value("site").toObject(); !o.isEmpty()) {
+        SiteSettings &st = project.site;
+        auto len = [&](const char *key, double fallback, double lo, double hi) {
+            return std::clamp(o.value(QLatin1String(key)).toDouble(fallback), lo, hi);
+        };
+        st.placed = o.value("placed").toBool(false);
+        st.lotWidth = len("lotWidth", st.lotWidth, units::feet(10), units::feet(5000));
+        st.lotDepth = len("lotDepth", st.lotDepth, units::feet(10), units::feet(5000));
+        if (o.contains("lotCorner"))
+            st.lotCorner = pointFromJson(o.value("lotCorner"));
+        st.frontSetback = len("frontSetback", st.frontSetback, 0, units::feet(500));
+        st.sideSetback = len("sideSetback", st.sideSetback, 0, units::feet(500));
+        st.rearSetback = len("rearSetback", st.rearSetback, 0, units::feet(500));
+        st.northAngle = std::fmod(o.value("northAngle").toDouble(0) + 3600.0, 360.0);
+        st.driveway = o.value("driveway").toBool(true);
+        st.street = o.value("street").toString();
     }
 
     project.costs = CostSettings{};

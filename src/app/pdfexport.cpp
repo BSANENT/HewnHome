@@ -1,4 +1,5 @@
 #include "pdfexport.h"
+#include "site.h"
 
 #include "model.h"
 #include "planscene.h"
@@ -65,7 +66,7 @@ std::vector<DrawingScale> drawingScales(hewn::units::System system)
 {
     if (system == hewn::units::System::Metric) {
         std::vector<DrawingScale> out;
-        for (int ratio : {20, 50, 100, 200, 500})
+        for (int ratio : {20, 50, 100, 200, 500, 1000})
             out.push_back({72.0 / 25.4 / ratio, QStringLiteral("1:%1").arg(ratio)});
         return out;
     }
@@ -73,6 +74,8 @@ std::vector<DrawingScale> drawingScales(hewn::units::System system)
     const std::pair<double, const char *> imperial[] = {
         {0.5, "1/2\" = 1'-0\""}, {0.25, "1/4\" = 1'-0\""}, {3.0 / 16.0, "3/16\" = 1'-0\""},
         {0.125, "1/8\" = 1'-0\""}, {3.0 / 32.0, "3/32\" = 1'-0\""}, {1.0 / 16.0, "1/16\" = 1'-0\""},
+        // Engineering scales, for site plans of big lots.
+        {1.0 / 20.0, "1\" = 20'"}, {1.0 / 30.0, "1\" = 30'"}, {1.0 / 50.0, "1\" = 50'"}, {1.0 / 100.0, "1\" = 100'"},
     };
     for (const auto &[inchesPerFoot, label] : imperial)
         out.push_back({inchesPerFoot * 72.0 / hewn::units::kMmPerFoot, QString::fromLatin1(label)});
@@ -193,9 +196,16 @@ bool exportPlanSet(PlanScene *scene, hewn::Project &project, const QString &titl
     const QRectF printable = printableOf(pdf);
     const hewn::Id active = project.activeLevel();
     const PlanMode mode = scene->mode();
+    bool first = true;
+    // The site plan leads the set once the real lot has been entered.
+    if (project.site.placed && !hewn::sitePlan(project).empty()) {
+        scene->setMode(PlanMode::Site);
+        scene->rebuild(project);
+        paintPlanSheet(painter, printable, scene, project, title, QStringLiteral("A-0"), QObject::tr("Site plan"));
+        first = false;
+    }
     scene->setMode(PlanMode::Floor);
     int sheet = 1;
-    bool first = true;
     for (const hewn::Level &l : std::vector<hewn::Level>(project.levels())) {
         project.setActiveLevel(l.id);
         scene->rebuild(project);

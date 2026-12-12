@@ -9,6 +9,7 @@
 #include "fixtures.h"
 #include "roof.h"
 #include "foundation.h"
+#include "site.h"
 #include "framing.h"
 #include "mep.h"
 #include "stairs.h"
@@ -157,6 +158,10 @@ void PlanScene::rebuild(const Project &project)
 
     if (m_mode == PlanMode::Foundation) {
         addFoundation(project);
+        return;
+    }
+    if (m_mode == PlanMode::Site) {
+        addSite(project);
         return;
     }
     if (m_mode == PlanMode::Framing) {
@@ -1071,6 +1076,151 @@ void PlanScene::addFoundation(const Project &p)
                            ::toScene(c) - QPointF(units::feet(4), 0), units::inches(14), true),
                  Qt::NoPen, theme().ink, 8);
     }
+}
+
+void PlanScene::addSite(const Project &p)
+{
+    const SitePlan plan = sitePlan(p);
+    if (plan.empty())
+        return;
+    const SiteSettings &s = plan.site;
+    auto poly = [](const Polygon &pts) {
+        QPolygonF q = toScene(pts);
+        q << q.first();
+        return q;
+    };
+    auto pathItem = [&](const QPainterPath &path, const QPen &pen, const QBrush &brush, double z) {
+        auto *item = new QGraphicsPathItem(path);
+        item->setPen(pen);
+        item->setBrush(brush);
+        item->setZValue(z);
+        item->setAcceptedMouseButtons(Qt::NoButton);
+        track(item);
+        return item;
+    };
+    auto shape = [&](const Polygon &pts) {
+        QPainterPath path;
+        path.addPolygon(poly(pts));
+        return path;
+    };
+    QPen ink(theme().ink, 1.8);
+    ink.setCosmetic(true);
+    QPen thin(theme().ink, 0.8);
+    thin.setCosmetic(true);
+    QPen dashed(theme().ink, 0.9, Qt::DashLine);
+    dashed.setCosmetic(true);
+    // Property lines: long dash, two short dashes.
+    QPen property(theme().ink, 2.2);
+    property.setCosmetic(true);
+    property.setDashPattern({14, 3, 3, 3, 3, 3});
+    const QColor concrete(0xdd, 0xd8, 0xcf);
+    const double text = units::inches(20);
+    const Vec2 c = s.lotCorner;
+    const Vec2 far = c + Vec2{s.lotWidth, s.lotDepth};
+
+    // Street along the front, and the curb.
+    QPainterPath street;
+    street.moveTo(::toScene({c.x - units::feet(10), c.y - units::feet(12)}));
+    street.lineTo(::toScene({far.x + units::feet(10), c.y - units::feet(12)}));
+    pathItem(street, thin, Qt::NoBrush, 1);
+    const QString streetName = s.street.trimmed().isEmpty() ? QObject::tr("STREET") : s.street.trimmed().toUpper();
+    pathItem(modelText({streetName}, ::toScene({c.x + s.lotWidth / 2 - streetName.size() * text * 0.32, c.y - units::feet(16)}), text * 1.3, true),
+             Qt::NoPen, theme().ink, 8);
+
+    pathItem(shape(plan.lot), property, QColor(0xee, 0xf0, 0xe4), 0);
+    if (!plan.buildable.empty()) {
+        pathItem(shape(plan.buildable), dashed, Qt::NoBrush, 1);
+        const Vec2 b = plan.buildable.front();
+        pathItem(modelText({QObject::tr("SETBACK LINE")}, ::toScene(b + Vec2{units::feet(1), units::feet(1) + text}), text * 0.7),
+                 Qt::NoPen, theme().faintInk, 2);
+    }
+    if (plan.driveway.size() >= 3) {
+        pathItem(shape(plan.driveway), thin, QBrush(concrete), 2);
+        const Vec2 m = centroid(plan.driveway);
+        pathItem(modelText({QObject::tr("CONCRETE"), QObject::tr("DRIVEWAY")}, ::toScene(m) - QPointF(units::feet(4), text), text * 0.8),
+                 Qt::NoPen, theme().ink, 8);
+    }
+    for (const Polygon &d : plan.decks)
+        pathItem(shape(d), thin, QBrush(theme().deckFill), 3);
+    if (plan.eaves.size() >= 3)
+        pathItem(shape(plan.eaves), dashed, Qt::NoBrush, 5);
+    for (const Polygon &u : plan.upper)
+        pathItem(shape(u), dashed, Qt::NoBrush, 5);
+    pathItem(shape(plan.footprint), ink, QBrush(QColor(0xcf, 0xc9, 0xbf)), 4);
+    {
+        const Vec2 m = centroid(plan.footprint);
+        const QString area = units::formatArea(plan.houseArea, p.unitSystem);
+        pathItem(modelText({QObject::tr("PROPOSED HOUSE"), area}, ::toScene(m) - QPointF(units::feet(9), text * 1.5), text * 1.5, true),
+                 Qt::NoPen, theme().ink, 8);
+    }
+
+    // The lot's size, outside it.
+    const Vec2 lotA = c, lotB = c + Vec2{s.lotWidth, 0}, lotC = far, lotD = c + Vec2{0, s.lotDepth};
+    track(makeDimension(lotD, lotC, units::feet(5), units::formatLength(s.lotWidth, p.unitSystem)));
+    track(makeDimension(lotA, lotD, units::feet(5), units::formatLength(s.lotDepth, p.unitSystem)));
+    (void)lotB;
+    // How far the house sits from each lot line, from the middle of each side.
+    double lx = 1e18, ly = 1e18, hx = -1e18, hy = -1e18;
+    for (Vec2 v : plan.footprint) {
+        lx = std::min(lx, v.x), ly = std::min(ly, v.y), hx = std::max(hx, v.x), hy = std::max(hy, v.y);
+    }
+    const double mx = (lx + hx) / 2 + units::feet(3), my = (ly + hy) / 2 + units::feet(3);
+    auto gap = [&](Vec2 a, Vec2 b) {
+        if (distance(a, b) > units::inches(6))
+            track(makeDimension(a, b, 0, units::formatLength(distance(a, b), p.unitSystem)));
+    };
+    double fx = mx;  // keep the front dimension off the driveway
+    if (plan.driveway.size() >= 3 && fx > plan.driveway[0].x - units::feet(3) && fx < plan.driveway[1].x + units::feet(3))
+        fx = plan.driveway[0].x - lx > hx - plan.driveway[1].x ? lx + units::feet(3) : hx - units::feet(3);
+    gap({fx, c.y}, {fx, c.y + plan.front});
+    gap({mx, far.y - plan.rear}, {mx, far.y});
+    gap({c.x, my}, {c.x + plan.left, my});
+    gap({far.x - plan.right, my}, {far.x, my});
+
+    // North arrow beyond the lot's rear-right corner.
+    {
+        const QPointF o = ::toScene(far + Vec2{units::feet(12), -units::feet(6)});
+        const double r = units::feet(4);
+        QPainterPath ring;
+        ring.addEllipse(o, r, r);
+        pathItem(ring, thin, Qt::NoBrush, 8);
+        QPainterPath arrow;
+        arrow.moveTo(0, -r * 1.25);
+        arrow.lineTo(r * 0.45, r * 0.7);
+        arrow.lineTo(0, r * 0.35);
+        arrow.lineTo(-r * 0.45, r * 0.7);
+        arrow.closeSubpath();
+        QPainterPath n = modelText({QStringLiteral("N")}, QPointF(-text * 0.4, -r * 1.35 - text * 1.4), text * 1.2, true);
+        QTransform t;
+        t.translate(o.x(), o.y());
+        t.rotate(s.northAngle);
+        pathItem(t.map(arrow), thin, theme().ink, 8);
+        pathItem(t.map(n), Qt::NoPen, theme().ink, 8);
+    }
+
+    // Title and notes beside the lot.
+    const QPointF at = ::toScene({far.x + units::feet(8), c.y + s.lotDepth * 0.7});
+    const double line = units::inches(24);
+    pathItem(modelText({QObject::tr("SITE PLAN")}, at, line * 1.4, true), Qt::NoPen, theme().ink, 8);
+    auto wrap = [](const QString &note, QStringList &out) {
+        QString lineText = QStringLiteral("•  ");
+        for (const QString &word : note.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+            if (lineText.size() + word.size() > 46 && lineText.trimmed().size() > 1) {
+                out << lineText;
+                lineText = QStringLiteral("   ");
+            }
+            lineText += word + QLatin1Char(' ');
+        }
+        out << lineText;
+    };
+    QStringList notes, problems;
+    for (const QString &n : siteNotes(p, plan))
+        wrap(n, plan.problems.contains(n) ? problems : notes);
+    if (!s.placed)
+        wrap(QObject::tr("Lot size and setbacks are placeholders until set in Floors > Site and lot…"), notes);
+    pathItem(modelText(notes, at + QPointF(0, line * 1.8), line), Qt::NoPen, theme().ink, 8);
+    if (!problems.isEmpty())
+        pathItem(modelText(problems, at + QPointF(0, line * (2.3 + notes.size())), line), Qt::NoPen, QColor(0xa3, 0x2a, 0x1e), 8);
 }
 
 void PlanScene::addFraming(const Project &p)

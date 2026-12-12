@@ -5,6 +5,7 @@
 #include "fixtures.h"
 #include "roof.h"
 #include "foundation.h"
+#include "site.h"
 #include "mep.h"
 #include "stairs.h"
 
@@ -85,6 +86,8 @@ std::vector<MaterialLine> materialsList(const Project &p)
             out.push_back({cat, item, q, unit, note});
     };
     addFoundationMaterials(p, out);
+    if (p.site.placed)
+        addSiteMaterials(p, out);  // the driveway's length depends on the real lot
 
     // ---- Walls
     std::map<QString, double> studs;  // label -> count
