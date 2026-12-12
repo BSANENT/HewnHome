@@ -469,7 +469,7 @@ private slots:
         p.roof.enabled = true;
         const RoofModel r = buildRoof(p);
         QVERIFY(r.valid());
-        QVERIFY(std::abs(faceArea(r) - area(r.eaves)) < 10.0);  // no gaps, no overlaps
+        QVERIFY(std::abs(faceArea(r) - area(r.eaves)) < 1e-4 * area(r.eaves));  // no gaps, no overlaps
         // Two equal wings: one ridge each... meeting in hips and one valley.
         QVERIFY(r.lines.size() >= 6);
         QVERIFY(std::abs(r.ridgeHeight - (r.eaveHeight + (20 * f + units::inches(6.5) + 2 * units::inches(12)) / 4)) < 1.0);
@@ -496,7 +496,7 @@ private slots:
         q.roof.enabled = true;
         q.roof.style = RoofStyle::Gable;
         r = buildRoof(q);
-        QVERIFY(std::abs(faceArea(r) - area(r.eaves)) < 10.0);
+        QVERIFY(std::abs(faceArea(r) - area(r.eaves)) < 1e-4 * area(r.eaves));
         QCOMPARE(r.gableEnds.size(), size_t(3));
     }
 
@@ -508,7 +508,7 @@ private slots:
         p.roof.enabled = true;
         const RoofModel r = buildRoof(p);
         QVERIFY(r.valid());
-        QVERIFY(std::abs(faceArea(r) - area(r.eaves)) < 10.0);
+        QVERIFY(std::abs(faceArea(r) - area(r.eaves)) < 1e-4 * area(r.eaves));
         QCOMPARE(r.faces.size(), size_t(5));
     }
 

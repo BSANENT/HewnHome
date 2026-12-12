@@ -14,7 +14,7 @@ QString roofStyleName(RoofStyle s)
 namespace {
 
 constexpr double kMerge = 1.0;   // mm: points closer than this are the same corner
-constexpr double kTie = 0.5;     // mm: roof heights closer than this are equal
+constexpr double kTie = 0.01;    // mm: roof heights closer than this are equal
 constexpr double kFascia = 200;  // mm: depth of the fascia board along the eaves
 
 // a*x + b*y + c >= 0 is inside.
