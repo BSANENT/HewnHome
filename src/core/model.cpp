@@ -1,4 +1,5 @@
 #include "model.h"
+#include "finishes.h"
 
 #include <algorithm>
 
@@ -399,6 +400,9 @@ Room Project::makeRoom(const Polygon &boundary, const QString &name)
     r.id = nextId();
     r.boundary = boundary;
     r.name = name.isEmpty() ? QStringLiteral("Room %1").arg(m_rooms.size() + 1) : name;
+    if (!name.isEmpty())
+        if (const RoomType type = roomTypeFromName(name); type != RoomType::Other && type != RoomType::Unset)
+            r.floor = usualFloorForType(type);  // garages get concrete, baths tile
     r.layer = roomLayer();
     r.level = m_activeLevel;
     return r;

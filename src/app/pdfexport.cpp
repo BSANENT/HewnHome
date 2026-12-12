@@ -16,6 +16,7 @@
 #include "elevation.h"
 #include "materialsdialog.h"
 #include "materials.h"
+#include "schedule.h"
 #include "foundation.h"
 #include "mep.h"
 #include <tuple>
@@ -272,6 +273,28 @@ bool exportPlanSet(PlanScene *scene, hewn::Project &project, const QString &titl
             const std::vector<hewn::InteriorElevation> part(interiors.begin() + i,
                                                              interiors.begin() + std::min(interiors.size(), i + kInteriorPerSheet));
             paintInteriorSheet(painter, printable, project, part, int(i) + 1, title, QStringLiteral("A-%1").arg(sheet++));
+        }
+    }
+    // Door and window schedules.
+    if (!hewn::doorSchedule(project).empty() || !hewn::windowSchedule(project).empty()) {
+        pdf.newPage();
+        QTextDocument doc;
+        doc.setDocumentMargin(0);
+        doc.setHtml(hewn::schedulesHtml(project, title));
+        const QSizeF pageSize(printable.width(), printable.height() - kTitleBlockHeight - 18);
+        doc.setPageSize(pageSize);
+        const QString sheetNo = QStringLiteral("A-%1").arg(sheet++);
+        const int pages = doc.pageCount();
+        for (int i = 0; i < pages; ++i) {
+            if (i > 0)
+                pdf.newPage();
+            painter.save();
+            painter.translate(printable.left(), printable.top() - i * pageSize.height());
+            doc.drawContents(&painter, QRectF(0, i * pageSize.height(), pageSize.width(), pageSize.height()));
+            painter.restore();
+            paintTitleBlock(painter, printable, {QObject::tr("Project"), QObject::tr("Sheet"), QObject::tr("Page"), QObject::tr("Date")},
+                            {title, QStringLiteral("%1  %2").arg(sheetNo, QObject::tr("Door and window schedules")),
+                             QObject::tr("%1 of %2").arg(i + 1).arg(pages), QDate::currentDate().toString(Qt::ISODate)});
         }
     }
     // The foundation plan, on its own structural sheet.

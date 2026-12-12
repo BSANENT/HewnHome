@@ -1,6 +1,7 @@
 #include "mainwindow.h"
 #include "decks.h"
 #include "catalog.h"
+#include "schedule.h"
 #include "finishesdialog.h"
 
 #include "autosave.h"
@@ -66,6 +67,8 @@
 #include <QMenu>
 #include <QPixmap>
 #include <QIcon>
+#include <QHBoxLayout>
+#include <QTextBrowser>
 #include <QToolBar>
 #include <QToolButton>
 #include <QUndoStack>
@@ -535,6 +538,30 @@ void MainWindow::createActions()
         InteriorElevationsDialog dialog(m_doc->project(), displayName(), this);
         dialog.exec();
     })->setToolTip(tr("Each wall with cabinets, appliances or fixtures, seen from inside the room"));
+    view->addAction(tr("Door and window &schedules…"), this, [this] {
+        QDialog dialog(this);
+        dialog.setWindowTitle(tr("Door and window schedules"));
+        auto *layout = new QVBoxLayout(&dialog);
+        auto *browser = new QTextBrowser(&dialog);
+        browser->setHtml(schedulesHtml(m_doc->project(), displayName()));
+        layout->addWidget(browser);
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+        QPushButton *csv = buttons->addButton(tr("Save as spreadsheet…"), QDialogButtonBox::ActionRole);
+        connect(csv, &QPushButton::clicked, &dialog, [this, &dialog] {
+            const QString path = QFileDialog::getSaveFileName(&dialog, tr("Save schedules"),
+                QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + QLatin1Char('/') + displayName() +
+                    tr(" schedules.csv"), tr("Spreadsheet (*.csv)"));
+            if (path.isEmpty())
+                return;
+            QFile f(path);
+            if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(schedulesCsv(m_doc->project()).toUtf8()) < 0)
+                QMessageBox::warning(&dialog, tr("Save schedules"), tr("The file could not be saved."));
+        });
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        layout->addWidget(buttons);
+        dialog.resize(980, 620);
+        dialog.exec();
+    })->setToolTip(tr("Every door and window by type and size, with the marks shown on the plan, where it goes, its header and code notes"));
 
     // ---- 3D: walkthrough, sun and pictures
     view->addSeparator();
@@ -1229,6 +1256,28 @@ void MainWindow::editRoof()
     }
     form->addRow(note);
 
+    // Hand-drawn planes: slope and eave height for each.
+    std::vector<std::pair<QComboBox *, QLineEdit *>> planeRows;
+    for (size_t i = 0; i < p.roofPlanes.size(); ++i) {
+        const CustomRoofPlane &plane = p.roofPlanes[i];
+        auto *row = new QWidget(&dialog);
+        auto *h = new QHBoxLayout(row);
+        h->setContentsMargins(0, 0, 0, 0);
+        auto *planePitch = new QComboBox(row);
+        for (int rise = 1; rise <= 12; ++rise)
+            planePitch->addItem(tr("%1 in 12").arg(rise), rise);
+        planePitch->setCurrentIndex(std::clamp(int(std::lround(plane.pitch)) - 1, 0, 11));
+        auto *eave = new QLineEdit(plane.baseHeight > 0 ? units::formatLength(plane.baseHeight, p.unitSystem) : QString(), row);
+        eave->setPlaceholderText(tr("wall top"));
+        eave->setToolTip(tr("Height of the low (eave) edge above its floor, such as 8' 6\". Leave empty for the top of the walls."));
+        h->addWidget(planePitch);
+        h->addWidget(new QLabel(tr("eave at"), row));
+        h->addWidget(eave, 1);
+        const Level *l = p.level(plane.level);
+        form->addRow(tr("Drawn plane %1%2").arg(i + 1).arg(l ? QStringLiteral(" (%1)").arg(l->name) : QString()), row);
+        planeRows.push_back({planePitch, eave});
+    }
+
     QCheckBox *clearPlanes = nullptr;
     if (!p.roofPlanes.empty()) {
         clearPlanes = new QCheckBox(tr("Remove the %n hand-drawn roof plane(s)", nullptr, int(p.roofPlanes.size())), &dialog);
@@ -1243,6 +1292,11 @@ void MainWindow::editRoof()
             QMessageBox::information(&dialog, tr("Roof"), tr("Type the overhang as a length, such as 12\" or 1' 6\"."));
             return;
         }
+        for (const auto &[planePitch, eave] : planeRows)
+            if (!eave->text().trimmed().isEmpty() && !units::parseLength(eave->text(), p.unitSystem)) {
+                QMessageBox::information(&dialog, tr("Roof"), tr("Type the eave height as a length, such as 8' 6\", or leave it empty."));
+                return;
+            }
         dialog.accept();
     });
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
@@ -1258,6 +1312,12 @@ void MainWindow::editRoof()
 
     Project before = m_doc->project();
     m_doc->project().roof = next;
+    for (size_t i = 0; i < planeRows.size() && i < m_doc->project().roofPlanes.size(); ++i) {
+        CustomRoofPlane &plane = m_doc->project().roofPlanes[i];
+        plane.pitch = planeRows[i].first->currentData().toInt();
+        const QString text = planeRows[i].second->text().trimmed();
+        plane.baseHeight = text.isEmpty() ? 0.0 : std::clamp(*units::parseLength(text, p.unitSystem), units::feet(2), units::feet(30));
+    }
     if (clearPlanes && clearPlanes->isChecked())
         m_doc->project().roofPlanes.clear();
     m_doc->notifyChanged();

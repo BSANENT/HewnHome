@@ -1,4 +1,5 @@
 #include "planscene.h"
+#include "schedule.h"
 #include "trace.h"
 #include <QGraphicsPixmapItem>
 
@@ -1883,12 +1884,47 @@ void PlanScene::addOpenings(const Project &p)
         return;
     QPen pen(theme().ink, 1.0);
     pen.setCosmetic(true);
+    // Schedule marks (D1, W1) beside each door and window on the floor plan.
+    std::map<Id, QString> marks;
+    if (m_mode == PlanMode::Floor)
+        for (const auto &list : {doorSchedule(p), windowSchedule(p)})
+            for (const ScheduleEntry &e : list)
+                for (Id id : e.openings)
+                    marks[id] = e.mark;
 
     for (const Opening &o : p.openings()) {
         const Wall *w = p.wall(o.wallId);
         if (!w || !p.onActiveLevel(*w))
             continue;
         m_cadLayer = o.kind == OpeningKind::Window ? QStringLiteral("A-GLAZ") : QStringLiteral("A-DOOR");
+        if (auto it = marks.find(o.id); it != marks.end()) {
+            const Vec2 d = (w->end - w->start).normalized();
+            // Outside walls: tag on the outside (right of the wall direction for counter-clockwise loops); inside: either side.
+            const Vec2 side = d.perpendicular() * (w->kind == WallKind::Exterior ? -1.0 : 1.0);
+            const Vec2 at = w->start + d * o.offset + side * (w->thickness / 2 + units::inches(o.kind == OpeningKind::Window || w->kind == WallKind::Exterior ? 14 : 36));
+            const double r = units::inches(7);
+            QPainterPath tag;
+            if (o.kind == OpeningKind::Door)
+                tag.addEllipse(::toScene(at), r, r);
+            else
+                tag.addRect(QRectF(::toScene(at) - QPointF(r, r * 0.8), QSizeF(2 * r, 1.6 * r)));
+            auto *frame = new QGraphicsPathItem(tag);
+            QPen tagPen(theme().ink, 0.8);
+            tagPen.setCosmetic(true);
+            frame->setPen(tagPen);
+            frame->setBrush(theme().paper);
+            frame->setZValue(14);
+            frame->setAcceptedMouseButtons(Qt::NoButton);
+            track(frame);
+            const QString mark = it->second;
+            const double h = units::inches(6.5);
+            auto *text = new QGraphicsPathItem(modelText({mark}, ::toScene(at) - QPointF(h * 0.3 * mark.size(), h * 0.62), h, true));
+            text->setPen(Qt::NoPen);
+            text->setBrush(theme().ink);
+            text->setZValue(15);
+            text->setAcceptedMouseButtons(Qt::NoButton);
+            track(text);
+        }
         const Vec2 dir = (w->end - w->start).normalized();
         const Vec2 n = dir.perpendicular();
         const Vec2 c = w->start + dir * o.offset;

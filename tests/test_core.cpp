@@ -1,5 +1,7 @@
 #include <QJsonDocument>
 #include "catalog.h"
+#include "schedule.h"
+#include "templates.h"
 #include "annotations.h"
 #include "costs.h"
 #include "decks.h"
@@ -1534,6 +1536,27 @@ private slots:
         const CatalogProduct *acme = catalogProduct(QStringLiteral("acme-lap"));
         QVERIFY(acme && acme->siding == SidingKind::VinylLap && acme->colors.size() == 1);
         QCOMPARE(acme->colors.front().rgb, 0x6f7477u);
+    }
+
+    void doorAndWindowSchedules()
+    {
+        const Project p = buildTemplate(StarterTemplate::Ranch);
+        const auto doors = doorSchedule(p), windows = windowSchedule(p);
+        QVERIFY(!doors.empty() && !windows.empty());
+        int count = 0;
+        for (const auto &e : doors)
+            count += e.count;
+        for (const auto &e : windows)
+            count += e.count;
+        QCOMPARE(size_t(count), p.openings().size());
+        QCOMPARE(doors.front().mark, QStringLiteral("D1"));
+        QVERIFY(doors.front().exterior);
+        QVERIFY(!scheduleMark(p, p.openings().front().id).isEmpty());
+        QVERIFY(schedulesCsv(p).count(QLatin1Char('\n')) == int(doors.size() + windows.size()) + 1);
+        QVERIFY(schedulesHtml(p, QStringLiteral("Ranch")).contains(QStringLiteral("W1")));
+        // Named rooms start on their usual floor: garages on concrete.
+        Project g;
+        QVERIFY(g.makeRoom({{0, 0}, {6000, 0}, {6000, 6000}, {0, 6000}}, QStringLiteral("Garage")).floor == FloorFinish::Concrete);
     }
 
     void outdoorFlatwork()
