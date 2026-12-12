@@ -129,11 +129,15 @@ enum class FixtureKind {
     Washer, Dryer, WaterHeater,
     Outlet, GfciOutlet, Switch, ThreeWaySwitch,
     CeilingLight, RecessedLight, WallLight, CeilingFan, SmokeAlarm, ExhaustFan,
+    QueenBed, KingBed, TwinBed, Sofa, Loveseat, Armchair, DiningTable, CoffeeTable, Desk, Dresser, Nightstand,
+    TvConsole, Bookshelf,
 };
-constexpr FixtureKind kLastFixtureKind = FixtureKind::ExhaustFan;
+constexpr FixtureKind kLastFixtureKind = FixtureKind::Bookshelf;
 
 // Outlets, switches, lights and alarms: drawn as symbols, not built in 3D.
-inline bool isElectrical(FixtureKind k) { return int(k) >= int(FixtureKind::Outlet); }
+inline bool isElectrical(FixtureKind k) { return int(k) >= int(FixtureKind::Outlet) && int(k) <= int(FixtureKind::ExhaustFan); }
+// Furniture is drawn and shown in 3D but is not building material.
+inline bool isFurniture(FixtureKind k) { return int(k) >= int(FixtureKind::QueenBed); }
 
 // A box-shaped item standing on the floor (or hung on the wall, for wall
 // cabinets). `facing` points out of its front, into the room.
@@ -308,6 +312,7 @@ public:
     Id fixtureLayer() const { return m_layers.at(6).id; }
     Id noteLayer() const { return m_layers.at(7).id; }
     Id electricalLayer() const { return m_layers.at(8).id; }
+    Id furnitureLayer() const { return m_layers.at(10).id; }
     Id deckLayer() const { return m_layers.at(9).id; }
 
     // Factories that apply the defaults. They do not add the object.

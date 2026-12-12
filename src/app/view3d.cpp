@@ -44,6 +44,8 @@ QVector3D colourFor(Surface s, const ExteriorFinish &ext)
     case Surface::Porcelain: return {0.97f, 0.97f, 0.96f};
     case Surface::Deck: return {0.66f, 0.50f, 0.36f};
     case Surface::Railing: return {0.95f, 0.94f, 0.91f};
+    case Surface::Furniture: return {0.55f, 0.42f, 0.30f};
+    case Surface::Fabric: return {0.62f, 0.64f, 0.66f};
     }
     return {1, 1, 1};
 }

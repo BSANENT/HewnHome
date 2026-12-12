@@ -770,6 +770,74 @@ QPainterPath PlanScene::fixtureSymbol(const Fixture &f)
     case FixtureKind::ExhaustFan:
         s.addEllipse(QPointF(w / 2, d / 2), std::min(w, d) * 0.35, std::min(w, d) * 0.35);
         break;
+    case FixtureKind::QueenBed:
+    case FixtureKind::KingBed:
+    case FixtureKind::TwinBed: {
+        // Headboard at the back, pillows, and the turned-down sheet.
+        s.moveTo(0, 3 * in);
+        s.lineTo(w, 3 * in);
+        const int pillows = f.kind == FixtureKind::TwinBed ? 1 : 2;
+        const double pw = (w - 6 * in) / pillows;
+        for (int i = 0; i < pillows; ++i)
+            s.addRoundedRect(3 * in + i * pw + in, 5 * in, pw - 2 * in, 12 * in, 3 * in, 3 * in);
+        s.moveTo(0, 24 * in);
+        s.lineTo(w, 24 * in);
+        s.moveTo(0, 24 * in);
+        s.lineTo(w * 0.3, 30 * in);
+        break;
+    }
+    case FixtureKind::Sofa:
+    case FixtureKind::Loveseat:
+    case FixtureKind::Armchair: {
+        const double arm = 6 * in, back = 9 * in;
+        s.addRect(arm, 0, w - 2 * arm, back);
+        s.moveTo(arm, back);
+        s.lineTo(arm, d);
+        s.moveTo(w - arm, back);
+        s.lineTo(w - arm, d);
+        const int seats = f.kind == FixtureKind::Armchair ? 1 : f.kind == FixtureKind::Loveseat ? 2 : 3;
+        for (int i = 1; i < seats; ++i) {
+            const double x = arm + (w - 2 * arm) * i / seats;
+            s.moveTo(x, back);
+            s.lineTo(x, d - 2 * in);
+        }
+        break;
+    }
+    case FixtureKind::DiningTable: {
+        // Chairs around the table, drawn just outside it.
+        const double cw = 18 * in, cd = 16 * in;
+        const int perSide = std::max(1, int((w - 6 * in) / (24 * in)));
+        for (int i = 0; i < perSide; ++i) {
+            const double x = (w / perSide) * (i + 0.5) - cw / 2;
+            s.addRect(x, -cd + 4 * in, cw, cd - 4 * in);
+            s.addRect(x, d, cw, cd - 4 * in);
+        }
+        s.addRect(-cd + 4 * in, d / 2 - cw / 2, cd - 4 * in, cw);
+        s.addRect(w, d / 2 - cw / 2, cd - 4 * in, cw);
+        break;
+    }
+    case FixtureKind::Desk: {
+        const double cw = 20 * in;
+        s.addEllipse(QPointF(w / 2, d + 10 * in), cw / 2, cw / 2);  // the chair
+        break;
+    }
+    case FixtureKind::Dresser:
+        s.moveTo(0, d - 2 * in);
+        s.lineTo(w, d - 2 * in);
+        break;
+    case FixtureKind::Bookshelf:
+        s.moveTo(0, 0);
+        s.lineTo(w, d);
+        break;
+    case FixtureKind::TvConsole:
+        s.addRect(w * 0.15, in, w * 0.7, 2 * in);  // the screen
+        break;
+    case FixtureKind::CoffeeTable:
+        s.addRect(2 * in, 2 * in, w - 4 * in, d - 4 * in);
+        break;
+    case FixtureKind::Nightstand:
+        s.addEllipse(QPointF(w / 2, d / 2), 4 * in, 4 * in);  // lamp
+        break;
     }
     const Vec2 fw = f.facing.normalized();
     const Vec2 side{fw.y, -fw.x};

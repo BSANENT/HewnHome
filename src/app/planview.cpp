@@ -5,11 +5,13 @@
 #include "document.h"
 #include "fixtures.h"
 #include "planscene.h"
+#include "presets.h"
 #include "stairs.h"
 
 #include <QGraphicsEllipseItem>
 #include <QGraphicsPathItem>
 #include <QInputDialog>
+#include <QCursor>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMouseEvent>
@@ -87,6 +89,9 @@ QString PlanView::hintForTool() const
     case Tool::Stairs:
         return m_anchor ? tr("Point the way up and click. Change width or make it L-shaped in Details.")
                         : tr("Click where the bottom step starts.");
+    case Tool::Preset:
+        return tr("Click where the %1's lower-left corner goes. Cmd+R turns it a quarter turn. Walls and items come with it; change any of them after.")
+            .arg(roomPresets().at(size_t(m_preset)).name.toLower());
     case Tool::Fixture:
         return fixtureSpec(m_fixtureKind).againstWall
                    ? tr("Click to place the %1. Near a wall it backs up against it; turn or resize it in Details.")
@@ -279,6 +284,37 @@ void PlanView::finishCustomRoom()
     cancelTool();
 }
 
+void PlanView::setRoomPreset(int index)
+{
+    m_preset = std::clamp(index, 0, int(roomPresets().size()) - 1);
+    setTool(Tool::Preset);
+}
+
+void PlanView::showPresetPreview(const Vec2 &corner)
+{
+    clearPreview();
+    const RoomPreset &preset = roomPresets().at(size_t(m_preset));
+    Project scratch;  // draw the room and its items as they would land, without touching the plan
+    scratch.defaults = m_doc->project().defaults;
+    QPainterPath path;
+    QPolygonF outline;
+    for (Vec2 v : presetOutline(preset, corner, m_presetTurned))
+        outline << toScene(v);
+    outline << outline.first();
+    path.addPolygon(outline);
+    addRoomPreset(scratch, preset, corner, m_presetTurned, true, m_furnish);
+    for (const Fixture &f : scratch.fixtures())
+        path.addPath(PlanScene::fixtureSymbol(f));
+    QPen pen(theme().selection, 1.5);
+    pen.setCosmetic(true);
+    m_preview = m_scene->addPath(path, pen, QColor(theme().selection.red(), theme().selection.green(), theme().selection.blue(), 30));
+    m_preview->setZValue(50);
+    m_preview->setData(kKindRole, QStringLiteral("preview"));
+    const double w = units::feet(m_presetTurned ? preset.depth : preset.width), d = units::feet(m_presetTurned ? preset.width : preset.depth);
+    emit cursorInfo(tr("%1, %2 x %3").arg(preset.name, units::formatLength(w, m_doc->project().unitSystem),
+                                          units::formatLength(d, m_doc->project().unitSystem)));
+}
+
 void PlanView::setFixtureKind(FixtureKind kind)
 {
     m_fixtureKind = kind;
@@ -297,7 +333,7 @@ Fixture PlanView::fixtureAt(const Vec2 &cursor) const
     f.depth = spec.depth;
     f.height = spec.height;
     f.elevation = spec.elevation;
-    f.layer = isElectrical(m_fixtureKind) ? proj.electricalLayer() : proj.fixtureLayer();
+    f.layer = isElectrical(m_fixtureKind) ? proj.electricalLayer() : isFurniture(m_fixtureKind) ? proj.furnitureLayer() : proj.fixtureLayer();
     const double reach = units::inches(24) + kSnapPixels / transform().m11();
     if (!placeAgainstWall(proj, f, cursor, reach) && m_snapOn)
         f.position = snapToGrid(cursor, proj.defaults.gridSpacing);
@@ -395,6 +431,14 @@ void PlanView::mousePressEvent(QMouseEvent *event)
         const QString text = QInputDialog::getMultiLineText(this, tr("Add a note"), tr("Note:"), {}, &ok);
         if (ok)
             addNote(at, text);
+        return;
+    }
+    if (m_tool == Tool::Preset) {
+        const Vec2 corner = snap(event->position(), nullptr).point;
+        const RoomPreset &preset = roomPresets().at(size_t(m_preset));
+        const bool turned = m_presetTurned, walls = m_buildWalls, furnish = m_furnish;
+        applyEdit(tr("Add %1").arg(preset.name.toLower()),
+                  [&](Project &p) { addRoomPreset(p, preset, corner, turned, walls, furnish); });
         return;
     }
     if (m_tool == Tool::Fixture) {
@@ -741,6 +785,11 @@ void PlanView::mirrorSelection(bool leftRight)
 
 void PlanView::rotateSelection(bool clockwise)
 {
+    if (m_tool == Tool::Preset) {
+        m_presetTurned = !m_presetTurned;
+        showPresetPreview(snap(mapFromGlobal(QCursor::pos()).toPointF(), nullptr).point);
+        return;
+    }
     const Selection sel = gather(m_doc->project(), m_scene->selectedIds());
     if (sel.empty()) {
         emit hintChanged(tr("Select what to rotate first. Select all (Cmd+A) turns the whole plan."));
@@ -924,6 +973,8 @@ void PlanView::mouseMoveEvent(QMouseEvent *event)
     }
     if (m_tool == Tool::Fixture)
         showFixturePreview(toModel(mapToScene(event->pos())));
+    if (m_tool == Tool::Preset)
+        showPresetPreview(snap(event->position(), nullptr).point);
     QGraphicsView::mouseMoveEvent(event);
 }
 

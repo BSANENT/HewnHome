@@ -240,7 +240,7 @@ std::vector<MaterialLine> materialsList(const Project &p)
     // ---- Cabinets, appliances and fixtures, grouped by kind and width
     std::map<std::pair<int, QString>, int> fixtureCounts;
     for (const Fixture &f : p.fixtures()) {
-        if (isElectrical(f.kind))
+        if (isElectrical(f.kind) || isFurniture(f.kind))
             continue;
         const FixtureSpec &spec = fixtureSpec(f.kind);
         const QString name = f.kind == FixtureKind::Toilet ? spec.name

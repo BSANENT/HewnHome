@@ -58,6 +58,8 @@ private:
     QSplitter *m_split;
     QListWidget *m_layers = nullptr;
     QDockWidget *m_fixtureDock = nullptr;
+    QDockWidget *m_presetDock = nullptr;
+    QListWidget *m_presetList = nullptr;
     QAction *m_metric = nullptr;
     void setMetric(bool on, bool undoable);
     class StepBar *m_steps = nullptr;

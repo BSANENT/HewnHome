@@ -12,6 +12,7 @@
 #include "fixtures.h"
 #include "roof.h"
 #include "templates.h"
+#include "presets.h"
 #include "foundation.h"
 #include "stepbar.h"
 #include "propertiespanel.h"
@@ -192,6 +193,20 @@ void MainWindow::createActions()
     connect(m_view, &PlanView::toolChanged, fixtures, [fixtures](Tool now) { fixtures->setChecked(now == Tool::Fixture); });
     bar->addAction(fixtures);
     toolMenu->addAction(fixtures);
+    QAction *presets = tools->addAction(tr("Presets"));
+    presets->setCheckable(true);
+    presets->setShortcut(QKeySequence(Qt::Key_G));
+    presets->setToolTip(tr("Ready-made rooms with their fixtures and furniture: bedrooms, baths, kitchen, living, laundry (G)"));
+    connect(presets, &QAction::triggered, this, [this] {
+        m_presetDock->show();
+        const int row = m_presetList->currentRow();
+        if (row < 0 || !(m_presetList->item(row)->flags() & Qt::ItemIsEnabled))
+            m_presetList->setCurrentRow(1);
+        m_view->setRoomPreset(m_presetList->currentItem()->data(Qt::UserRole).toInt());
+    });
+    connect(m_view, &PlanView::toolChanged, presets, [presets](Tool now) { presets->setChecked(now == Tool::Preset); });
+    bar->addAction(presets);
+    toolMenu->addAction(presets);
 
     bar->addSeparator();
     QAction *buildWalls = bar->addAction(tr("Auto walls"));
@@ -275,6 +290,47 @@ void MainWindow::createFixturePanel()
     m_fixtureDock->setWidget(m_fixtureList);
     addDockWidget(Qt::LeftDockWidgetArea, m_fixtureDock);
     m_fixtureDock->hide();
+
+    // Ready-made rooms.
+    m_presetDock = new QDockWidget(tr("Room presets"), this);
+    m_presetDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetClosable);
+    auto *presetPanel = new QWidget(m_presetDock);
+    auto *presetLayout = new QVBoxLayout(presetPanel);
+    presetLayout->setContentsMargins(0, 0, 0, 0);
+    m_presetList = new QListWidget(presetPanel);
+    QString presetGroup;
+    for (size_t i = 0; i < roomPresets().size(); ++i) {
+        const RoomPreset &r = roomPresets()[i];
+        if (r.group != presetGroup) {
+            presetGroup = r.group;
+            auto *heading = new QListWidgetItem(presetGroup, m_presetList);
+            QFont f = heading->font();
+            f.setBold(true);
+            heading->setFont(f);
+            heading->setFlags(Qt::NoItemFlags);
+            heading->setForeground(palette().color(QPalette::WindowText));
+        }
+        auto *item = new QListWidgetItem(QStringLiteral("   %1  %2' x %3'").arg(r.name).arg(r.width).arg(r.depth), m_presetList);
+        item->setData(Qt::UserRole, int(i));
+        QStringList contents;
+        for (const PresetItem &it : r.items)
+            contents << fixtureSpec(it.kind).name.toLower();
+        item->setToolTip(contents.isEmpty() ? r.name : tr("%1 with %2").arg(r.name, contents.join(QStringLiteral(", "))));
+    }
+    presetLayout->addWidget(m_presetList, 1);
+    auto *furnish = new QCheckBox(tr("Add furniture"), presetPanel);
+    furnish->setChecked(true);
+    furnish->setToolTip(tr("Beds, sofas, tables and desks come with the room. Cabinets and plumbing fixtures always do."));
+    presetLayout->addWidget(furnish);
+    connect(furnish, &QCheckBox::toggled, m_view, &PlanView::setFurnishPresets);
+    presetPanel->setMaximumWidth(230);
+    m_presetDock->setWidget(presetPanel);
+    addDockWidget(Qt::LeftDockWidgetArea, m_presetDock);
+    m_presetDock->hide();
+    connect(m_presetList, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
+        if (item->flags() & Qt::ItemIsEnabled)
+            m_view->setRoomPreset(item->data(Qt::UserRole).toInt());
+    });
     connect(m_fixtureList, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
         if (item->flags() & Qt::ItemIsEnabled)
             m_view->setFixtureKind(FixtureKind(item->data(Qt::UserRole).toInt()));

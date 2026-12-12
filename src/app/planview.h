@@ -16,7 +16,7 @@ class QGraphicsPathItem;
 class QGraphicsEllipseItem;
 class QLabel;
 
-enum class Tool { Select, Wall, InsideWall, Room, CustomRoom, Door, Window, Stairs, Fixture, Note, Dimension, Deck };
+enum class Tool { Select, Wall, InsideWall, Room, CustomRoom, Door, Window, Stairs, Fixture, Note, Dimension, Deck, Preset };
 
 // The 2D plan canvas: grid, zoom and pan, and the drawing tools.
 class PlanView : public QGraphicsView {
@@ -28,6 +28,9 @@ public:
     void setTool(Tool tool);
     // Switches to placing cabinets or fixtures of this kind.
     void setFixtureKind(hewn::FixtureKind kind);
+    // Drop a ready-made room (see presets.h) with each click.
+    void setRoomPreset(int index);
+    void setFurnishPresets(bool on) { m_furnish = on; }
     hewn::FixtureKind fixtureKind() const { return m_fixtureKind; }
 
     bool buildWallsForRooms() const { return m_buildWalls; }
@@ -83,6 +86,7 @@ private:
     void placeOpening(const hewn::Vec2 &p);
     hewn::Fixture fixtureAt(const hewn::Vec2 &cursor) const;  // where the fixture tool would put it
     void showFixturePreview(const hewn::Vec2 &cursor);
+    void showPresetPreview(const hewn::Vec2 &corner);
     void commitPoint(const hewn::Vec2 &p);
     double dimensionOffset(const hewn::Vec2 &cursor) const;
 
@@ -110,6 +114,9 @@ private:
     Tool m_tool = Tool::Select;
     hewn::FixtureKind m_fixtureKind = hewn::FixtureKind::BaseCabinet;
     bool m_buildWalls = true;
+    int m_preset = 0;
+    bool m_presetTurned = false;
+    bool m_furnish = true;
     bool m_snapOn = true;
     bool m_shown = false;
 

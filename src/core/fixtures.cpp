@@ -48,6 +48,20 @@ const std::vector<FixtureSpec> &fixtureCatalog()
         {FixtureKind::CeilingFan, QStringLiteral("Ceiling fan"), QStringLiteral("Electrical"), in(52), in(52), in(12), 0, ins({42, 52, 60}), false},
         {FixtureKind::SmokeAlarm, QStringLiteral("Smoke alarm"), QStringLiteral("Electrical"), in(9), in(9), in(2), 0, {}, false},
         {FixtureKind::ExhaustFan, QStringLiteral("Bath fan"), QStringLiteral("Electrical"), in(12), in(12), in(4), 0, {}, false},
+        // Furniture: standard US sizes, to check that rooms work. Not on the materials list.
+        {FixtureKind::QueenBed, QStringLiteral("Queen bed"), QStringLiteral("Furniture"), in(60), in(80), in(24), 0, {}},
+        {FixtureKind::KingBed, QStringLiteral("King bed"), QStringLiteral("Furniture"), in(76), in(80), in(24), 0, {}},
+        {FixtureKind::TwinBed, QStringLiteral("Twin bed"), QStringLiteral("Furniture"), in(39), in(75), in(22), 0, ins({39, 54})},
+        {FixtureKind::Sofa, QStringLiteral("Sofa"), QStringLiteral("Furniture"), in(84), in(36), in(34), 0, ins({72, 84, 96})},
+        {FixtureKind::Loveseat, QStringLiteral("Loveseat"), QStringLiteral("Furniture"), in(60), in(36), in(34), 0, {}},
+        {FixtureKind::Armchair, QStringLiteral("Armchair"), QStringLiteral("Furniture"), in(32), in(34), in(34), 0, {}, false},
+        {FixtureKind::DiningTable, QStringLiteral("Dining table"), QStringLiteral("Furniture"), in(72), in(40), in(30), 0, ins({48, 60, 72, 84, 96}), false},
+        {FixtureKind::CoffeeTable, QStringLiteral("Coffee table"), QStringLiteral("Furniture"), in(48), in(24), in(18), 0, {}, false},
+        {FixtureKind::Desk, QStringLiteral("Desk"), QStringLiteral("Furniture"), in(54), in(24), in(30), 0, ins({48, 54, 60})},
+        {FixtureKind::Dresser, QStringLiteral("Dresser"), QStringLiteral("Furniture"), in(60), in(20), in(34), 0, ins({36, 48, 60, 72})},
+        {FixtureKind::Nightstand, QStringLiteral("Nightstand"), QStringLiteral("Furniture"), in(22), in(18), in(26), 0, {}},
+        {FixtureKind::TvConsole, QStringLiteral("TV console"), QStringLiteral("Furniture"), in(60), in(18), in(24), 0, ins({48, 60, 72})},
+        {FixtureKind::Bookshelf, QStringLiteral("Bookshelf"), QStringLiteral("Furniture"), in(36), in(12), in(72), 0, {}},
     };
     return catalog;
 }
@@ -72,7 +86,7 @@ Fixture Project::makeFixture(FixtureKind kind, Vec2 position, Vec2 facing)
     f.depth = s.depth;
     f.height = s.height;
     f.elevation = s.elevation;
-    f.layer = isElectrical(kind) ? electricalLayer() : fixtureLayer();
+    f.layer = isElectrical(kind) ? electricalLayer() : isFurniture(kind) ? furnitureLayer() : fixtureLayer();
     return f;
 }
 

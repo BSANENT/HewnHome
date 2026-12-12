@@ -297,9 +297,9 @@ Mesh buildMesh(const Project &p, Id upToLevel)
         }
     }
 
-    if (p.isLayerVisible(p.fixtureLayer())) {
+    {
         for (const Fixture &f : p.fixtures()) {
-            if (!shown(f.level) || isElectrical(f.kind))
+            if (!shown(f.level) || isElectrical(f.kind) || !p.isLayerVisible(f.layer))
                 continue;
             const Level *lvl = p.level(f.level);
             const double base = (lvl ? lvl->elevation : 0.0) + f.elevation;
@@ -345,6 +345,39 @@ Mesh buildMesh(const Project &p, Id upToLevel)
             case FixtureKind::Shower:
                 box(0, f.depth, 0, units::inches(3), Surface::Porcelain);
                 box(f.depth - 8, f.depth, units::inches(3), units::inches(76), Surface::Glass);
+                break;
+            case FixtureKind::QueenBed:
+            case FixtureKind::KingBed:
+            case FixtureKind::TwinBed:
+                box(0, units::inches(3), 0, units::inches(44), Surface::Furniture);  // headboard
+                box(units::inches(3), f.depth, units::inches(4), units::inches(14), Surface::Furniture, units::inches(1));
+                box(units::inches(3), f.depth, units::inches(14), f.height, Surface::Fabric, units::inches(1));
+                break;
+            case FixtureKind::Sofa:
+            case FixtureKind::Loveseat:
+            case FixtureKind::Armchair: {
+                const double arm = units::inches(6);
+                box(0, f.depth, units::inches(4), units::inches(18), Surface::Fabric);
+                box(0, units::inches(9), units::inches(18), f.height, Surface::Fabric);
+                const Vec2 o = f.position - fw * (f.depth / 2) - side * (f.width / 2);
+                addWallBox(mesh, o + fw * (f.depth / 2), side, f.depth / 2, 0, arm, base + units::inches(4), base + units::inches(25), Surface::Fabric);
+                addWallBox(mesh, o + fw * (f.depth / 2), side, f.depth / 2, f.width - arm, f.width, base + units::inches(4), base + units::inches(25), Surface::Fabric);
+                break;
+            }
+            case FixtureKind::DiningTable:
+            case FixtureKind::CoffeeTable:
+            case FixtureKind::Desk: {
+                const double leg = units::inches(2.5), top = units::inches(1.5);
+                box(0, f.depth, f.height - top, f.height, Surface::Furniture);
+                box(units::inches(2), units::inches(2) + leg, 0, f.height - top, Surface::Furniture, units::inches(2));
+                box(f.depth - units::inches(2) - leg, f.depth - units::inches(2), 0, f.height - top, Surface::Furniture, units::inches(2));
+                break;
+            }
+            case FixtureKind::Dresser:
+            case FixtureKind::Nightstand:
+            case FixtureKind::TvConsole:
+            case FixtureKind::Bookshelf:
+                box(0, f.depth, units::inches(2), f.height, Surface::Furniture);
                 break;
             default:
                 break;

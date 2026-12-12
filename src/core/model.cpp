@@ -354,7 +354,7 @@ double Project::roomAreaOnLevel(Id levelId) const
 void Project::createDefaultLayers()
 {
     m_layers.clear();
-    for (const char *name : {"Walls", "Doors and windows", "Rooms", "Dimensions", "Stairs", "Roof", "Cabinets and fixtures", "Notes", "Electrical", "Decks and porches"})
+    for (const char *name : {"Walls", "Doors and windows", "Rooms", "Dimensions", "Stairs", "Roof", "Cabinets and fixtures", "Notes", "Electrical", "Decks and porches", "Furniture"})
         m_layers.push_back(Layer{nextId(), QString::fromLatin1(name)});
 }
 
@@ -561,6 +561,8 @@ void Project::setContents(std::vector<Layer> layers, std::vector<Wall> walls, st
         m_layers.push_back(Layer{this->nextId(), QStringLiteral("Electrical")});
     if (m_layers.size() == 9)
         m_layers.push_back(Layer{this->nextId(), QStringLiteral("Decks and porches")});
+    if (m_layers.size() == 10)
+        m_layers.push_back(Layer{this->nextId(), QStringLiteral("Furniture")});
     m_levels = std::move(levels);
     if (m_levels.empty()) {
         // Files from before storeys existed: everything is on the first floor.

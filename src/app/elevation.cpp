@@ -78,6 +78,8 @@ QColor fillFor(Surface s, double light, const ExteriorFinish &ext)
     case Surface::Roof: base = softened(ext.roofColor); break;
     case Surface::Glass: base = QColor(205, 222, 235); break;
     case Surface::Deck: base = QColor(225, 218, 208); break;
+    case Surface::Furniture: base = QColor(200, 185, 165); break;
+    case Surface::Fabric: base = QColor(205, 208, 210); break;
     case Surface::Cabinet:
     case Surface::Counter:
     case Surface::Appliance:

@@ -6,6 +6,7 @@
 #include "foundation.h"
 #include "framing.h"
 #include "mep.h"
+#include "presets.h"
 #include "fixtures.h"
 #include "geometry.h"
 #include "materials.h"
@@ -149,7 +150,7 @@ private slots:
         const Wall in = p.makeWall({0, 0}, {1000, 0}, WallKind::Interior);
         QVERIFY(ext.thickness > in.thickness);
         QCOMPARE(units::formatLength(ext.height), QStringLiteral("9' 0\""));
-        QCOMPARE(p.layers().size(), size_t(10));
+        QCOMPARE(p.layers().size(), size_t(11));
     }
 
     void saveAndLoadRoundTrip()
@@ -739,6 +740,61 @@ private slots:
         QVERIFY(pex);
         QVERIFY(heatPump);
         QVERIFY(!allowance);
+    }
+
+    void roomPresetsAndFurniture()
+    {
+        // Furniture is its own layer, not electrical, and stays off the materials list.
+        QVERIFY(isFurniture(FixtureKind::Sofa) && !isElectrical(FixtureKind::Sofa));
+        QVERIFY(isElectrical(FixtureKind::ExhaustFan) && !isFurniture(FixtureKind::ExhaustFan));
+        Project p;
+        QCOMPARE(p.layers().size(), size_t(11));
+        QCOMPARE(p.makeFixture(FixtureKind::QueenBed, {0, 0}, {0, -1}).layer, p.furnitureLayer());
+
+        const double f = units::feet(1);
+        for (const RoomPreset &r : roomPresets()) {
+            Project q;
+            addRoomPreset(q, r, {0, 0}, false, true, true);
+            QCOMPARE(q.rooms().size(), size_t(1));
+            QCOMPARE(q.walls().size(), size_t(4));
+            QVERIFY(std::abs(area(q.rooms().front().boundary) - r.width * r.depth * f * f) < 1);
+            QCOMPARE(q.fixtures().size(), r.items.size());
+            // Everything lands inside the room.
+            for (const Fixture &x : q.fixtures())
+                for (Vec2 v : x.outline())
+                    QVERIFY2(v.x > -1 && v.y > -1 && v.x < r.width * f + 1 && v.y < r.depth * f + 1,
+                             qPrintable(r.name + QStringLiteral(": ") + fixtureSpec(x.kind).name));
+            // Turned a quarter turn, it is depth wide.
+            Project t;
+            addRoomPreset(t, r, {0, 0}, true, true, true);
+            double maxX = 0;
+            for (Vec2 v : t.rooms().front().boundary)
+                maxX = std::max(maxX, v.x);
+            QVERIFY(std::abs(maxX - r.depth * f) < 1);
+        }
+
+        // A bedroom: queen bed against the far wall, and no furniture when asked.
+        const RoomPreset *bedroom = nullptr;
+        for (const RoomPreset &r : roomPresets())
+            if (r.name == QStringLiteral("Bedroom"))
+                bedroom = &r;
+        QVERIFY(bedroom);
+        addRoomPreset(p, *bedroom, {0, 0}, false, true, true);
+        QCOMPARE(p.rooms().front().floor, FloorFinish::Carpet);
+        bool bed = false;
+        for (const Fixture &x : p.fixtures())
+            bed |= x.kind == FixtureKind::QueenBed && x.facing.y < -0.99;  // headboard on the north wall
+        QVERIFY(bed);
+        for (const MaterialLine &l : materialsList(p))
+            QVERIFY2(!l.item.contains(QStringLiteral("bed")) && !l.item.contains(QStringLiteral("Dresser")), qPrintable(l.item));
+        Project bare;
+        addRoomPreset(bare, *bedroom, {0, 0}, false, true, false);
+        QVERIFY(bare.fixtures().empty());
+
+        Project loaded;
+        QVERIFY(fromJson(toJson(p), loaded));
+        QCOMPARE(loaded.fixtures().size(), p.fixtures().size());
+        QCOMPARE(loaded.fixtures().front().kind, p.fixtures().front().kind);
     }
 
     static void addLoop(Project &p, const Polygon &pts)
