@@ -1,0 +1,257 @@
+#include "materials.h"
+
+#include "roof.h"
+#include "stairs.h"
+
+#include <QLocale>
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <numeric>
+
+namespace hewn {
+
+namespace {
+
+constexpr double kWaste = 1.10;
+constexpr double kSqFt = 304.8 * 304.8;  // mm² per square foot
+constexpr double kFt = 304.8;
+constexpr double kSheet = 32.0;  // sq ft in a 4x8 sheet
+
+double sqft(double mm2) { return mm2 / kSqFt; }
+double ft(double mm) { return mm / kFt; }
+double up(double x) { return std::ceil(x - 1e-9); }
+
+QString inches(double mm) { return units::formatLength(mm, units::System::Imperial, 8); }
+
+// Door and window sizes are ordered in inches: 32" x 80".
+QString bareInches(double mm)
+{
+    const double eighths = std::round(mm / 25.4 * 8);
+    const int whole = int(eighths) / 8, frac = int(eighths) % 8;
+    if (!frac)
+        return QStringLiteral("%1\"").arg(whole);
+    const int g = std::gcd(frac, 8);
+    return QStringLiteral("%1 %2/%3\"").arg(whole).arg(frac / g).arg(8 / g);
+}
+
+// Precut stud lengths for the usual wall heights (three 1 1/2" plates).
+QString studLabel(const QString &size, double wallHeight)
+{
+    const double h = wallHeight / 25.4;
+    if (std::abs(h - 96) < 1)
+        return QStringLiteral("%1 studs, 92 5/8\" precut (8' walls)").arg(size);
+    if (std::abs(h - 108) < 1)
+        return QStringLiteral("%1 studs, 104 5/8\" precut (9' walls)").arg(size);
+    if (std::abs(h - 120) < 1)
+        return QStringLiteral("%1 studs, 116 5/8\" precut (10' walls)").arg(size);
+    const int feet = int(std::ceil(h / 12.0 / 2.0) * 2);  // lumber comes in even lengths
+    return QStringLiteral("%1 x %2' studs, cut to %3").arg(size).arg(feet).arg(inches(wallHeight - 3 * 38.1));
+}
+
+int joinedEnds(const Project &p, const Wall &w)
+{
+    int n = 0;
+    for (Vec2 end : {w.start, w.end})
+        for (const Wall &o : p.walls())
+            if (o.id != w.id && o.level == w.level &&
+                distance(closestPointOnSegment(end, o.start, o.end), end) < 1.0) {
+                ++n;
+                break;
+            }
+    return n;
+}
+
+} // namespace
+
+QString formatQuantity(double q)
+{
+    QLocale en(QLocale::English, QLocale::UnitedStates);
+    if (std::abs(q - std::round(q)) < 1e-6)
+        return en.toString(qlonglong(std::llround(q)));
+    return en.toString(q, 'f', 1);
+}
+
+std::vector<MaterialLine> materialsList(const Project &p)
+{
+    std::vector<MaterialLine> out;
+    auto add = [&](const QString &cat, const QString &item, double q, const QString &unit, const QString &note = {}) {
+        if (q > 0)
+            out.push_back({cat, item, q, unit, note});
+    };
+
+    // ---- Walls
+    std::map<QString, double> studs;  // label -> count
+    double plateLf[2] = {0, 0};       // exterior, interior (feet)
+    double headerExt = 0, headerInt = 0;  // feet
+    double extArea = 0, extOpenings = 0;  // one face of the outside walls, mm²
+    double drywallWalls = 0;
+    double extInsulated = 0;
+    const double spacing = units::inches(16);
+
+    for (const Wall &w : p.walls()) {
+        const double len = w.length();
+        if (len < 1)
+            continue;
+        const bool ext = w.kind == WallKind::Exterior;
+        const QString size = w.thickness >= units::inches(6) ? QStringLiteral("2x6") : QStringLiteral("2x4");
+        const auto openings = p.openingsOnWall(w.id);
+        double holes = 0;
+        int count = int(std::floor(len / spacing)) + 1 + 2 * joinedEnds(p, w);
+        for (const Opening &o : openings) {
+            holes += o.width * o.height;
+            count += 2;  // jack studs; the king studs replace studs at 16"
+            (ext ? headerExt : headerInt) += 2 * ft(o.width + units::inches(3));
+        }
+        studs[studLabel(size, w.height)] += count;
+        plateLf[ext ? 0 : 1] += 3 * ft(len);  // one bottom plate, two top plates
+        const double face = len * w.height;
+        if (ext) {
+            extArea += face;
+            extOpenings += holes;
+            extInsulated += face - holes;
+            drywallWalls += face - holes;
+        } else {
+            drywallWalls += 2 * (face - holes);
+        }
+    }
+    const QString framing = QStringLiteral("Framing");
+    for (const auto &[label, n] : studs)
+        add(framing, label, up(n * kWaste), QStringLiteral("pcs"), QStringLiteral("16\" on centre, with corners, jacks and 10% extra"));
+    const QString extSize = p.defaults.exteriorWallThickness >= units::inches(6) ? QStringLiteral("2x6") : QStringLiteral("2x4");
+    add(framing, QStringLiteral("%1 x 16' plates, outside walls").arg(extSize), up(plateLf[0] * kWaste / 16), QStringLiteral("pcs"),
+        QStringLiteral("%1 lin ft: one bottom plate and a double top plate").arg(formatQuantity(std::round(plateLf[0]))));
+    add(framing, QStringLiteral("2x4 x 16' plates, inside walls"), up(plateLf[1] * kWaste / 16), QStringLiteral("pcs"),
+        QStringLiteral("%1 lin ft: one bottom plate and a double top plate").arg(formatQuantity(std::round(plateLf[1]))));
+    add(framing, QStringLiteral("2x10 x 12' header stock, outside walls"), up(headerExt * kWaste / 12), QStringLiteral("pcs"),
+        QStringLiteral("Doubled over each door and window"));
+    add(framing, QStringLiteral("2x4 x 12' header stock, inside walls"), up(headerInt * kWaste / 12), QStringLiteral("pcs"),
+        QStringLiteral("Doubled over each inside door"));
+
+    const QString shell = QStringLiteral("Sheathing and insulation");
+    const double sheathing = sqft(extArea - extOpenings);
+    add(shell, QStringLiteral("7/16\" OSB wall sheathing, 4x8"), up(sheathing * kWaste / kSheet), QStringLiteral("sheets"),
+        QStringLiteral("%1 sq ft of outside wall").arg(formatQuantity(std::round(sheathing))));
+    add(shell, QStringLiteral("House wrap, 9' x 100' roll"), up(sheathing * kWaste / 900), QStringLiteral("rolls"));
+    add(shell, extSize == QLatin1String("2x6") ? QStringLiteral("R-21 wall insulation batts") : QStringLiteral("R-13 wall insulation batts"),
+        up(sqft(extInsulated) * kWaste), QStringLiteral("sq ft"));
+
+    // ---- Rooms: ceilings, floors, trim
+    double ceiling = 0, topCeiling = 0;
+    const Id top = roofLevel(p);
+    const QString floors = QStringLiteral("Flooring");
+    for (const Room &r : p.rooms()) {
+        const double a = r.area();
+        ceiling += a;
+        if (r.level == top)
+            topCeiling += a;
+        const Level *l = p.level(r.level);
+        const QString where = p.levels().size() > 1 && l ? QStringLiteral(" (%1)").arg(l->name) : QString();
+        add(floors, QStringLiteral("%1%2").arg(r.name.isEmpty() ? QStringLiteral("Room") : r.name, where), up(sqft(a) * kWaste),
+            QStringLiteral("sq ft"), QStringLiteral("%1 sq ft plus 10% for cuts").arg(formatQuantity(std::round(sqft(a)))));
+    }
+
+    double baseboard = 0;
+    for (const Room &r : p.rooms())
+        for (size_t i = 0; i < r.boundary.size(); ++i)
+            baseboard += distance(r.boundary[i], r.boundary[(i + 1) % r.boundary.size()]);
+    for (const Opening &o : p.openings())
+        if (o.kind == OpeningKind::Door) {
+            const Wall *w = p.wall(o.wallId);
+            baseboard -= o.width * (w && w->kind == WallKind::Interior ? 2 : 1);
+        }
+    const QString trim = QStringLiteral("Trim");
+    add(trim, QStringLiteral("Baseboard, 16' lengths"), up(ft(std::max(0.0, baseboard)) * kWaste / 16), QStringLiteral("pcs"),
+        QStringLiteral("%1 lin ft around the rooms, less doorways").arg(formatQuantity(std::round(ft(std::max(0.0, baseboard))))));
+
+    int doorCasings = 0, windowCasings = 0;
+    for (const Opening &o : p.openings()) {
+        const Wall *w = p.wall(o.wallId);
+        if (o.kind == OpeningKind::Door)
+            doorCasings += w && w->kind == WallKind::Interior ? 2 : 1;
+        else
+            ++windowCasings;
+    }
+    add(trim, QStringLiteral("Door casing sets"), doorCasings, QStringLiteral("sets"), QStringLiteral("One per side of each door"));
+    add(trim, QStringLiteral("Window casing sets"), windowCasings, QStringLiteral("sets"));
+
+    const QString drywall = QStringLiteral("Drywall and paint");
+    const double board = sqft(drywallWalls + ceiling);
+    add(drywall, QStringLiteral("1/2\" drywall, 4x8"), up(board * kWaste / kSheet), QStringLiteral("sheets"),
+        QStringLiteral("%1 sq ft of walls and %2 sq ft of ceilings")
+            .arg(formatQuantity(std::round(sqft(drywallWalls))), formatQuantity(std::round(sqft(ceiling)))));
+    add(drywall, QStringLiteral("Joint compound, 4.5 gal box"), up(board / 450), QStringLiteral("boxes"));
+    add(drywall, QStringLiteral("Drywall tape, 500' roll"), up(board * 0.37 / 500), QStringLiteral("rolls"));
+    add(drywall, QStringLiteral("Primer"), up(board / 300), QStringLiteral("gal"), QStringLiteral("One coat"));
+    add(drywall, QStringLiteral("Wall and ceiling paint"), up(board * 2 / 350), QStringLiteral("gal"), QStringLiteral("Two coats"));
+
+    // ---- Doors and windows, grouped by style and size
+    std::map<QString, int> openingCounts;
+    for (const Opening &o : p.openings()) {
+        const QString size = QStringLiteral("%1 x %2").arg(bareInches(o.width), bareInches(o.height));
+        const QString name = o.kind == OpeningKind::Door ? QStringLiteral("%1 door, %2").arg(doorStyleName(o.doorStyle), size)
+                                                         : QStringLiteral("%1 window, %2").arg(windowStyleName(o.windowStyle), size);
+        ++openingCounts[name];
+    }
+    for (const auto &[name, n] : openingCounts)
+        add(QStringLiteral("Doors and windows"), name, n, QStringLiteral("pcs"));
+
+    // ---- Stairs
+    const QString stairCat = QStringLiteral("Stairs");
+    for (const Stair &s : p.stairs()) {
+        const StairLayout l = layoutStair(p, s);
+        const Level *lvl = p.level(s.level);
+        const QString from = lvl ? lvl->name : QString();
+        const int stringers = int(std::ceil(s.width / units::inches(16))) + 1;
+        const double run = l.tread * (l.risers - 1);
+        const double stringerLen = std::hypot(run, l.rise) + units::feet(1);
+        add(stairCat, QStringLiteral("2x12 x %1' stringers (%2)").arg(int(std::ceil(ft(stringerLen) / 2) * 2)).arg(from), stringers,
+            QStringLiteral("pcs"),
+            QStringLiteral("%1 risers of %2, %3 treads of %4").arg(l.risers).arg(inches(l.riser)).arg(l.risers - 1).arg(inches(l.tread)));
+        add(stairCat, QStringLiteral("Treads, %1 wide (%2)").arg(inches(s.width), from), l.risers - 1, QStringLiteral("pcs"));
+        add(stairCat, QStringLiteral("Riser boards, %1 wide (%2)").arg(inches(s.width), from), l.risers, QStringLiteral("pcs"));
+    }
+
+    // ---- Roof
+    const RoofModel roof = buildRoof(p);
+    if (roof.valid()) {
+        const QString cat = QStringLiteral("Roofing");
+        const double roofArea = sqft(roof.surfaceArea());
+        const double squares = roofArea / 100 * kWaste;
+        double creases = 0;
+        for (double l : roof.lineLengths)
+            creases += ft(l);
+        double eaves = 0;
+        for (size_t i = 0; i < roof.eaves.size(); ++i)
+            eaves += ft(distance(roof.eaves[i], roof.eaves[(i + 1) % roof.eaves.size()]));
+        add(cat, QStringLiteral("7/16\" OSB roof sheathing, 4x8"), up(roofArea * kWaste / kSheet), QStringLiteral("sheets"),
+            QStringLiteral("%1 sq ft of roof at %2 in 12").arg(formatQuantity(std::round(roofArea))).arg(p.roof.pitch));
+        add(cat, QStringLiteral("Architectural shingles, bundles"), up(squares * 3), QStringLiteral("bundles"),
+            QStringLiteral("%1 squares with 10% extra, 3 bundles a square").arg(formatQuantity(std::round(squares * 10) / 10)));
+        add(cat, QStringLiteral("Synthetic underlayment, 10-square roll"), up(squares / 10), QStringLiteral("rolls"));
+        add(cat, QStringLiteral("Drip edge, 10' lengths"), up(eaves * kWaste / 10), QStringLiteral("pcs"),
+            QStringLiteral("%1 lin ft of roof edge").arg(formatQuantity(std::round(eaves))));
+        add(cat, QStringLiteral("Ridge and hip cap shingles"), up(creases * kWaste), QStringLiteral("lin ft"),
+            QStringLiteral("Also the length to flash at valleys"));
+        add(cat, QStringLiteral("R-49 attic insulation"), up(sqft(topCeiling) * kWaste), QStringLiteral("sq ft"),
+            QStringLiteral("Over the top floor's ceilings"));
+    }
+    return out;
+}
+
+QString materialsCsv(const std::vector<MaterialLine> &lines)
+{
+    auto cell = [](QString s) {
+        if (s.contains(QLatin1Char(',')) || s.contains(QLatin1Char('"')) || s.contains(QLatin1Char('\n')))
+            s = QLatin1Char('"') + s.replace(QLatin1String("\""), QLatin1String("\"\"")) + QLatin1Char('"');
+        return s;
+    };
+    QString csv = QStringLiteral("Category,Item,Quantity,Unit,Notes\n");
+    for (const MaterialLine &l : lines)
+        csv += QStringList{cell(l.category), cell(l.item), QString::number(l.quantity, 'g', 10), cell(l.unit), cell(l.note)}.join(
+                   QLatin1Char(',')) +
+               QLatin1Char('\n');
+    return csv;
+}
+
+} // namespace hewn

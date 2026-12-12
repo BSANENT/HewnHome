@@ -33,11 +33,13 @@ struct RoofModel {
     std::vector<RoofFace> faces;
     std::vector<std::array<Vec3, 3>> gableEnds;  // wall triangles under gable ends
     std::vector<std::pair<Vec2, Vec2>> lines;    // ridges, hips and valleys, for the plan
+    std::vector<double> lineLengths;  // true (sloped) length of each line
     double eaveHeight = 0;  // height of the eave line
     double wallTop = 0;     // top of the outside walls
     double ridgeHeight = 0; // highest point
     bool simplified = false;  // angled walls: the roof follows the convex outline
     bool valid() const { return !faces.empty(); }
+    double surfaceArea() const;  // area of the roof surface itself, along the slope
 };
 
 // The storey that carries the roof: the top one with outside walls.

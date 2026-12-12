@@ -635,8 +635,12 @@ RoofModel buildRoof(const Project &p)
                     return (distance(l.first, ma) < 5.0 && distance(l.second, mb) < 5.0) ||
                            (distance(l.first, mb) < 5.0 && distance(l.second, ma) < 5.0);
                 });
-                if (!dup)
+                if (!dup) {
+                    const Vec2 la = a + (b - a) * (double(k) / steps), lb = a + (b - a) * (double(e) / steps);
+                    const double dz = pc.plane.at(lb) - pc.plane.at(la);
                     m.lines.push_back({ma, mb});
+                    m.lineLengths.push_back(std::hypot(distance(la, lb), dz));
+                }
                 k = e;
             }
         }
@@ -673,6 +677,18 @@ RoofModel buildRoof(const Project &p)
         }
     }
     return m;
+}
+
+double RoofModel::surfaceArea() const
+{
+    double total = 0;
+    for (const RoofFace &f : faces) {
+        Polygon plan;
+        for (const Vec3 &v : f.outline)
+            plan.push_back({v.x, v.y});
+        total += area(plan) * std::sqrt(1 + f.plane.a * f.plane.a + f.plane.b * f.plane.b);
+    }
+    return total;
 }
 
 void addRoofToMesh(const RoofModel &roof, Mesh &mesh)

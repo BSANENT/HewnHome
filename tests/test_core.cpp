@@ -1,5 +1,6 @@
 #include "editing.h"
 #include "geometry.h"
+#include "materials.h"
 #include "mesh.h"
 #include "selection.h"
 #include "model.h"
@@ -541,6 +542,46 @@ private slots:
         QCOMPARE(loaded.roof.pitch, 8.0);
         QCOMPARE(loaded.roof.overhang, units::inches(18));
         QVERIFY(loaded.isLayerVisible(loaded.roofLayer()));
+    }
+
+    void materialsListCountsFraming()
+    {
+        Project p;
+        const double f = units::feet(1);
+        addLoop(p, {{0, 0}, {40 * f, 0}, {40 * f, 30 * f}, {0, 30 * f}});
+        const Id south = p.walls().front().id;
+        p.addOpening(p.makeOpening(south, OpeningKind::Door, 10 * f));
+        p.addOpening(p.makeOpening(south, OpeningKind::Window, 30 * f));
+        p.addRoom(p.makeRoom({{0, 0}, {40 * f, 0}, {40 * f, 30 * f}, {0, 30 * f}}, "Great room"));
+
+        auto find = [](const std::vector<MaterialLine> &lines, const QString &start) -> const MaterialLine * {
+            for (const MaterialLine &l : lines)
+                if (l.item.startsWith(start))
+                    return &l;
+            return nullptr;
+        };
+        std::vector<MaterialLine> list = materialsList(p);
+        // 108 studs at 16", 16 at the corners, 4 jacks; plus 10%.
+        const MaterialLine *studs = find(list, "2x6 studs, 104 5/8\"");
+        QVERIFY(studs);
+        QCOMPARE(studs->quantity, 141.0);
+        // 140' of wall, three plates, 10% extra, in 16' boards.
+        QCOMPARE(find(list, "2x6 x 16' plates")->quantity, 29.0);
+        QVERIFY(find(list, "Hinged door, 32\" x 80\""));
+        QVERIFY(find(list, "Great room"));
+        QCOMPARE(find(list, "Great room")->quantity, 1320.0);
+        QVERIFY(!find(list, "Architectural shingles"));  // no roof yet
+
+        p.roof.enabled = true;
+        list = materialsList(p);
+        const MaterialLine *shingles = find(list, "Architectural shingles");
+        QVERIFY(shingles);
+        // Hip roof over 42' 6 1/2" x 32' 6 1/2" at 6 in 12 is about 1,545 sq ft: 17 squares, 51 bundles.
+        QVERIFY(shingles->quantity >= 50 && shingles->quantity <= 53);
+
+        const QString csv = materialsCsv(list);
+        QVERIFY(csv.startsWith("Category,Item,Quantity,Unit,Notes\n"));
+        QVERIFY(csv.contains("\"2x6 studs, 104 5/8\"\" precut (9' walls)\""));
     }
 
     void rejectsForeignFiles()

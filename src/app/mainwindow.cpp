@@ -3,6 +3,7 @@
 #include "autosave.h"
 #include "commands.h"
 #include "document.h"
+#include "materialsdialog.h"
 #include "pdfexport.h"
 #include "planscene.h"
 #include "planview.h"
@@ -88,6 +89,11 @@ void MainWindow::createActions()
     file->addSeparator();
     QAction *pdf = file->addAction(tr("&Export plan as PDF…"), this, &MainWindow::exportPdf);
     pdf->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_P));
+    QAction *materials = file->addAction(tr("&Materials list…"), this, [this] {
+        MaterialsDialog dialog(m_doc->project(), displayName(), this);
+        dialog.exec();
+    });
+    materials->setToolTip(tr("Lumber, sheets, drywall, flooring, paint and roofing for this plan"));
     file->addSeparator();
     file->addAction(tr("&Quit"), QKeySequence::Quit, qApp, &QApplication::closeAllWindows);
 
@@ -177,6 +183,7 @@ void MainWindow::createActions()
     connect(roofAction, &QAction::triggered, this, &MainWindow::editRoof);
     toolMenu->addSeparator();
     toolMenu->addAction(roofAction);
+    bar->addAction(materials);
 
     QAction *snapAction = bar->addAction(tr("Snap"));
     snapAction->setCheckable(true);
