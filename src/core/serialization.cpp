@@ -1,0 +1,178 @@
+#include "serialization.h"
+
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QSaveFile>
+
+namespace hewn {
+
+namespace {
+
+QJsonArray pointToJson(Vec2 p) { return QJsonArray{p.x, p.y}; }
+Vec2 pointFromJson(const QJsonValue &v)
+{
+    const QJsonArray a = v.toArray();
+    return {a.at(0).toDouble(), a.at(1).toDouble()};
+}
+QString idStr(Id id) { return QString::number(id); }
+Id idFrom(const QJsonValue &v) { return v.toString().toULongLong(); }
+
+void setError(QString *error, const QString &msg)
+{
+    if (error)
+        *error = msg;
+}
+
+} // namespace
+
+QJsonObject toJson(const Project &p)
+{
+    QJsonArray layers;
+    for (const Layer &l : p.layers())
+        layers.append(QJsonObject{{"id", idStr(l.id)}, {"name", l.name}, {"visible", l.visible}, {"locked", l.locked}});
+
+    QJsonArray walls;
+    for (const Wall &w : p.walls())
+        walls.append(QJsonObject{{"id", idStr(w.id)},
+                                 {"start", pointToJson(w.start)},
+                                 {"end", pointToJson(w.end)},
+                                 {"thickness", w.thickness},
+                                 {"height", w.height},
+                                 {"kind", w.kind == WallKind::Exterior ? "exterior" : "interior"},
+                                 {"layer", idStr(w.layer)}});
+
+    QJsonArray openings;
+    for (const Opening &o : p.openings())
+        openings.append(QJsonObject{{"id", idStr(o.id)},
+                                    {"wall", idStr(o.wallId)},
+                                    {"kind", o.kind == OpeningKind::Door ? "door" : "window"},
+                                    {"offset", o.offset},
+                                    {"width", o.width},
+                                    {"height", o.height},
+                                    {"sill", o.sill},
+                                    {"layer", idStr(o.layer)}});
+
+    QJsonArray rooms;
+    for (const Room &r : p.rooms()) {
+        QJsonArray boundary;
+        for (Vec2 pt : r.boundary)
+            boundary.append(pointToJson(pt));
+        rooms.append(QJsonObject{{"id", idStr(r.id)}, {"name", r.name}, {"boundary", boundary}, {"layer", idStr(r.layer)}});
+    }
+
+    // nextId is recomputed on load from the max id, so it is not stored.
+    return QJsonObject{
+        {"format", "hewnhome"},
+        {"version", kFormatVersion},
+        {"units", p.unitSystem == units::System::Imperial ? "imperial" : "metric"},
+        {"layers", layers},
+        {"walls", walls},
+        {"openings", openings},
+        {"rooms", rooms},
+    };
+}
+
+bool fromJson(const QJsonObject &json, Project &project, QString *error)
+{
+    if (json.value("format").toString() != QLatin1String("hewnhome")) {
+        setError(error, QStringLiteral("This is not a HewnHome file."));
+        return false;
+    }
+    const int version = json.value("version").toInt();
+    if (version < 1 || version > kFormatVersion) {
+        setError(error, QStringLiteral("This file was made by a newer version of HewnHome (file version %1).").arg(version));
+        return false;
+    }
+
+    Id maxId = 0;
+    auto track = [&maxId](Id id) {
+        maxId = std::max(maxId, id);
+        return id;
+    };
+
+    std::vector<Layer> layers;
+    for (const QJsonValue &v : json.value("layers").toArray()) {
+        const QJsonObject o = v.toObject();
+        layers.push_back(Layer{track(idFrom(o["id"])), o["name"].toString(), o["visible"].toBool(true), o["locked"].toBool(false)});
+    }
+
+    std::vector<Wall> walls;
+    for (const QJsonValue &v : json.value("walls").toArray()) {
+        const QJsonObject o = v.toObject();
+        Wall w;
+        w.id = track(idFrom(o["id"]));
+        w.start = pointFromJson(o["start"]);
+        w.end = pointFromJson(o["end"]);
+        w.thickness = o["thickness"].toDouble();
+        w.height = o["height"].toDouble();
+        w.kind = o["kind"].toString() == QLatin1String("interior") ? WallKind::Interior : WallKind::Exterior;
+        w.layer = idFrom(o["layer"]);
+        walls.push_back(w);
+    }
+
+    std::vector<Opening> openings;
+    for (const QJsonValue &v : json.value("openings").toArray()) {
+        const QJsonObject o = v.toObject();
+        Opening op;
+        op.id = track(idFrom(o["id"]));
+        op.wallId = idFrom(o["wall"]);
+        op.kind = o["kind"].toString() == QLatin1String("window") ? OpeningKind::Window : OpeningKind::Door;
+        op.offset = o["offset"].toDouble();
+        op.width = o["width"].toDouble();
+        op.height = o["height"].toDouble();
+        op.sill = o["sill"].toDouble();
+        op.layer = idFrom(o["layer"]);
+        openings.push_back(op);
+    }
+
+    std::vector<Room> rooms;
+    for (const QJsonValue &v : json.value("rooms").toArray()) {
+        const QJsonObject o = v.toObject();
+        Room r;
+        r.id = track(idFrom(o["id"]));
+        r.name = o["name"].toString();
+        for (const QJsonValue &pt : o["boundary"].toArray())
+            r.boundary.push_back(pointFromJson(pt));
+        r.layer = idFrom(o["layer"]);
+        rooms.push_back(r);
+    }
+
+    project.unitSystem = json.value("units").toString() == QLatin1String("metric") ? units::System::Metric
+                                                                                   : units::System::Imperial;
+    project.setContents(std::move(layers), std::move(walls), std::move(openings), std::move(rooms), maxId + 1);
+    return true;
+}
+
+bool saveProject(const Project &project, const QString &path, QString *error)
+{
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) {
+        setError(error, QStringLiteral("Could not write to %1: %2").arg(path, file.errorString()));
+        return false;
+    }
+    file.write(QJsonDocument(toJson(project)).toJson(QJsonDocument::Indented));
+    if (!file.commit()) {
+        setError(error, QStringLiteral("Could not save %1: %2").arg(path, file.errorString()));
+        return false;
+    }
+    return true;
+}
+
+bool loadProject(const QString &path, Project &project, QString *error)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        setError(error, QStringLiteral("Could not open %1: %2").arg(path, file.errorString()));
+        return false;
+    }
+    QJsonParseError parseError;
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parseError);
+    if (doc.isNull()) {
+        setError(error, QStringLiteral("The file is damaged: %1").arg(parseError.errorString()));
+        return false;
+    }
+    return fromJson(doc.object(), project, error);
+}
+
+} // namespace hewn

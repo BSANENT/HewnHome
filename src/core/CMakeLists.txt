@@ -1,0 +1,10 @@
+add_library(hewn_core STATIC
+  geometry.h geometry.cpp
+  units.h units.cpp
+  model.h model.cpp
+  snapping.h snapping.cpp
+  serialization.h serialization.cpp
+)
+target_include_directories(hewn_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+# The core only uses QtCore (JSON, strings). No widgets, no GUI.
+target_link_libraries(hewn_core PUBLIC Qt6::Core)

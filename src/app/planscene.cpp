@@ -1,0 +1,334 @@
+#include "planscene.h"
+
+#include <QGraphicsPathItem>
+#include <QGraphicsPolygonItem>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPen>
+#include <QStyleOptionGraphicsItem>
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+#include <unordered_set>
+
+using namespace hewn;
+
+namespace {
+
+const QColor kWallFill(70, 74, 82);
+const QColor kWallSelected(40, 110, 220);
+const QColor kRoomFill(240, 236, 226);
+const QColor kRoomSelected(205, 222, 250);
+const QColor kDimension(60, 60, 60);
+
+QPolygonF toScene(const Polygon &poly)
+{
+    QPolygonF out;
+    for (Vec2 p : poly)
+        out << ::toScene(p);
+    return out;
+}
+
+// Walls that share an end point are extended by half their thickness so the
+// corners meet cleanly when the outlines are merged.
+Polygon jointedOutline(const Wall &w, const Project &p)
+{
+    auto joined = [&](Vec2 pt) {
+        return std::any_of(p.walls().begin(), p.walls().end(), [&](const Wall &o) {
+            return o.id != w.id && (distance(o.start, pt) < 1.0 || distance(o.end, pt) < 1.0);
+        });
+    };
+    const Vec2 dir = (w.end - w.start).normalized();
+    Wall extended = w;
+    if (joined(w.start))
+        extended.start = w.start - dir * (w.thickness / 2.0);
+    if (joined(w.end))
+        extended.end = w.end + dir * (w.thickness / 2.0);
+    return extended.outline();
+}
+
+class SelectablePolygon : public QGraphicsPolygonItem {
+public:
+    SelectablePolygon(const QPolygonF &poly, QColor fill, QColor selectedFill)
+        : QGraphicsPolygonItem(poly), m_fill(fill), m_selectedFill(selectedFill)
+    {
+        setFlag(ItemIsSelectable);
+        setPen(Qt::NoPen);
+    }
+    void paint(QPainter *painter, const QStyleOptionGraphicsItem *option, QWidget *) override
+    {
+        painter->setPen(pen());
+        painter->setBrush(isSelected() && !printMode ? m_selectedFill : m_fill);
+        painter->drawPolygon(polygon());
+        Q_UNUSED(option);
+    }
+    static inline bool printMode = false;
+
+private:
+    QColor m_fill, m_selectedFill;
+};
+
+} // namespace
+
+// ---------------------------------------------------------------- LabelItem
+
+LabelItem::LabelItem(const QStringList &lines, QGraphicsItem *parent) : QGraphicsItem(parent), m_lines(lines)
+{
+    setFlag(ItemIgnoresTransformations);
+}
+
+void LabelItem::setLines(const QStringList &lines)
+{
+    prepareGeometryChange();
+    m_lines = lines;
+}
+
+QRectF LabelItem::boundingRect() const
+{
+    const double h = 16.0 * m_lines.size();
+    return QRectF(-90, -h / 2 - 2, 180, h + 4);
+}
+
+void LabelItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidget *)
+{
+    QFont f = painter->font();
+    f.setPointSizeF(11);
+    painter->setPen(QColor(30, 30, 30));
+    const double h = 16.0 * m_lines.size();
+    for (int i = 0; i < m_lines.size(); ++i) {
+        f.setBold(m_bold && i == 0);
+        painter->setFont(f);
+        const QRectF r(-90, -h / 2 + 16.0 * i, 180, 16);
+        painter->drawText(r, Qt::AlignCenter, m_lines.at(i));
+    }
+}
+
+// ---------------------------------------------------------------- PlanScene
+
+PlanScene::PlanScene(QObject *parent) : QGraphicsScene(parent)
+{
+    setItemIndexMethod(QGraphicsScene::NoIndex);
+}
+
+void PlanScene::track(QGraphicsItem *item, Id id)
+{
+    if (id)
+        item->setData(kIdRole, QVariant::fromValue<qulonglong>(id));
+    addItem(item);
+    m_modelItems.push_back(item);
+}
+
+std::vector<Id> PlanScene::selectedIds() const
+{
+    std::vector<Id> ids;
+    for (QGraphicsItem *item : selectedItems())
+        if (const auto id = item->data(kIdRole).toULongLong())
+            ids.push_back(id);
+    return ids;
+}
+
+void PlanScene::setPrintMode(bool on)
+{
+    SelectablePolygon::printMode = on;
+    update();
+}
+
+void PlanScene::rebuild(const Project &project)
+{
+    const auto previous = selectedIds();
+    for (QGraphicsItem *item : m_modelItems) {
+        removeItem(item);
+        delete item;
+    }
+    m_modelItems.clear();
+
+    addRooms(project);
+    addWalls(project);
+    addOpenings(project);
+    addDimensions(project);
+
+    const std::unordered_set<Id> keep(previous.begin(), previous.end());
+    for (QGraphicsItem *item : m_modelItems)
+        if (keep.count(item->data(kIdRole).toULongLong()))
+            item->setSelected(true);
+}
+
+void PlanScene::addRooms(const Project &p)
+{
+    if (!p.isLayerVisible(p.roomLayer()))
+        return;
+    for (const Room &r : p.rooms()) {
+        auto *poly = new SelectablePolygon(toScene(r.boundary), kRoomFill, kRoomSelected);
+        poly->setZValue(0);
+        track(poly, r.id);
+        auto *label = new LabelItem({r.name, units::formatArea(r.area(), p.unitSystem)});
+        label->setBold(true);
+        label->setPos(::toScene(centroid(r.boundary)));
+        label->setZValue(5);
+        track(label);
+    }
+}
+
+void PlanScene::addWalls(const Project &p)
+{
+    if (!p.isLayerVisible(p.wallLayer()))
+        return;
+
+    // Selectable fill per wall, plus one merged outline drawn on top so
+    // joined walls read as one continuous wall.
+    QPainterPath merged;
+    for (const Wall &w : p.walls()) {
+        const QPolygonF poly = toScene(jointedOutline(w, p));
+        auto *item = new SelectablePolygon(poly, kWallFill, kWallSelected);
+        item->setZValue(10);
+        item->setToolTip(QObject::tr("%1 wall, %2 long")
+                             .arg(w.kind == WallKind::Exterior ? QObject::tr("Outside") : QObject::tr("Inside"),
+                                  units::formatLength(w.length(), p.unitSystem)));
+        track(item, w.id);
+        QPainterPath path;
+        path.addPolygon(poly);
+        path.closeSubpath();
+        merged = merged.united(path);
+    }
+    if (!merged.isEmpty()) {
+        auto *outline = new QGraphicsPathItem(merged.simplified());
+        QPen pen(Qt::black, 1.5);
+        pen.setCosmetic(true);
+        outline->setPen(pen);
+        outline->setBrush(Qt::NoBrush);
+        outline->setZValue(11);
+        outline->setAcceptedMouseButtons(Qt::NoButton);
+        track(outline);
+    }
+}
+
+void PlanScene::addOpenings(const Project &p)
+{
+    if (!p.isLayerVisible(p.openingLayer()))
+        return;
+    QPen pen(Qt::black, 1.0);
+    pen.setCosmetic(true);
+
+    for (const Opening &o : p.openings()) {
+        const Wall *w = p.wall(o.wallId);
+        if (!w)
+            continue;
+        const Vec2 dir = (w->end - w->start).normalized();
+        const Vec2 n = dir.perpendicular();
+        const Vec2 c = w->start + dir * o.offset;
+        const Vec2 a = c - dir * (o.width / 2);
+        const Vec2 b = c + dir * (o.width / 2);
+        const double t = w->thickness / 2 + 2.0;
+
+        // Clear the wall where the opening is.
+        Polygon gap{a + n * t, b + n * t, b - n * t, a - n * t};
+        auto *gapItem = new SelectablePolygon(toScene(gap), Qt::white, kRoomSelected);
+        gapItem->setPen(pen);
+        gapItem->setZValue(12);
+        gapItem->setToolTip(o.kind == OpeningKind::Door
+                                ? QObject::tr("Door, %1 wide").arg(units::formatLength(o.width, p.unitSystem))
+                                : QObject::tr("Window, %1 wide").arg(units::formatLength(o.width, p.unitSystem)));
+        track(gapItem, o.id);
+
+        QPainterPath symbol;
+        if (o.kind == OpeningKind::Door) {
+            // Door leaf hinged at `a`, swinging to the +n side, with a quarter-circle swing.
+            const Vec2 leafEnd = a + n * o.width;
+            symbol.moveTo(toScene(a));
+            symbol.lineTo(toScene(leafEnd));
+            const int steps = 24;
+            for (int i = 0; i <= steps; ++i) {
+                const double ang = (std::numbers::pi / 2) * i / steps;
+                const Vec2 pt = a + (n * std::cos(ang) + dir * std::sin(ang)) * o.width;
+                if (i == 0)
+                    symbol.moveTo(::toScene(pt));
+                else
+                    symbol.lineTo(::toScene(pt));
+            }
+        } else {
+            // Window: glass line plus the two jamb faces.
+            symbol.moveTo(::toScene(a + n * (w->thickness / 2)));
+            symbol.lineTo(::toScene(b + n * (w->thickness / 2)));
+            symbol.moveTo(::toScene(a));
+            symbol.lineTo(::toScene(b));
+            symbol.moveTo(::toScene(a - n * (w->thickness / 2)));
+            symbol.lineTo(::toScene(b - n * (w->thickness / 2)));
+        }
+        auto *sym = new QGraphicsPathItem(symbol);
+        sym->setPen(pen);
+        sym->setZValue(13);
+        sym->setAcceptedMouseButtons(Qt::NoButton);
+        track(sym);
+    }
+}
+
+QGraphicsItemGroup *PlanScene::makeDimension(Vec2 a, Vec2 b, double offset, const QString &text)
+{
+    auto *group = new QGraphicsItemGroup;
+    const Vec2 dir = (b - a).normalized();
+    const Vec2 n = dir.perpendicular();
+    const Vec2 a2 = a + n * offset;
+    const Vec2 b2 = b + n * offset;
+
+    QPen pen(kDimension, 1.0);
+    pen.setCosmetic(true);
+
+    QPainterPath path;
+    // Extension lines from the wall to the dimension line.
+    const double gap = offset > 0 ? 50.0 : -50.0;
+    const double over = offset > 0 ? 75.0 : -75.0;
+    path.moveTo(::toScene(a + n * gap));
+    path.lineTo(::toScene(a + n * (offset + over)));
+    path.moveTo(::toScene(b + n * gap));
+    path.lineTo(::toScene(b + n * (offset + over)));
+    // The dimension line with 45-degree ticks, the usual architectural style.
+    path.moveTo(::toScene(a2));
+    path.lineTo(::toScene(b2));
+    const Vec2 tick = (dir + n).normalized() * 60.0;
+    for (Vec2 e : {a2, b2}) {
+        path.moveTo(::toScene(e - tick));
+        path.lineTo(::toScene(e + tick));
+    }
+    auto *line = new QGraphicsPathItem(path);
+    line->setPen(pen);
+    group->addToGroup(line);
+
+    auto *label = new LabelItem({text});
+    label->setPos(::toScene((a2 + b2) * 0.5 + n * (offset > 0 ? 120.0 : -120.0)));
+    group->addToGroup(label);
+    group->setZValue(20);
+    group->setAcceptedMouseButtons(Qt::NoButton);
+    return group;
+}
+
+void PlanScene::addDimensions(const Project &p)
+{
+    if (!p.isLayerVisible(p.dimensionLayer()) || !p.isLayerVisible(p.wallLayer()))
+        return;
+    // Put each wall's dimension on the side away from the middle of the house.
+    Vec2 middle;
+    for (const Wall &w : p.walls())
+        middle = middle + (w.start + w.end) * 0.5;
+    if (!p.walls().empty())
+        middle = middle * (1.0 / p.walls().size());
+
+    for (const Wall &w : p.walls()) {
+        if (w.length() < 1.0)
+            continue;
+        const Vec2 mid = (w.start + w.end) * 0.5;
+        const Vec2 n = (w.end - w.start).normalized().perpendicular();
+        const double side = dot(mid - middle, n) >= 0 ? 1.0 : -1.0;
+        const double offset = side * (w.thickness / 2 + units::inches(18));
+        // Walls with a room on both sides are inside walls; their length is
+        // already shown by the outside dimensions, so skip them to keep the plan clean.
+        const Vec2 probe = mid + n * (w.thickness / 2 + units::inches(12));
+        const Vec2 probe2 = mid - n * (w.thickness / 2 + units::inches(12));
+        auto inRoom = [&p](Vec2 pt) {
+            return std::any_of(p.rooms().begin(), p.rooms().end(),
+                               [pt](const Room &r) { return containsPoint(r.boundary, pt); });
+        };
+        if (inRoom(probe) && inRoom(probe2))
+            continue;
+        track(makeDimension(w.start, w.end, offset, units::formatLength(w.length(), p.unitSystem)));
+    }
+}

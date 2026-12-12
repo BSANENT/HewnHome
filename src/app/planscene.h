@@ -1,0 +1,53 @@
+#pragma once
+// Draws the model as a plan. The scene is rebuilt from the model whenever the
+// document changes; tools draw their previews on top with temporary items.
+#include "model.h"
+
+#include <QGraphicsItem>
+#include <QGraphicsScene>
+#include <QPointF>
+#include <vector>
+
+// Model is y-up in millimetres; the scene is y-down in millimetres.
+inline QPointF toScene(hewn::Vec2 p) { return {p.x, -p.y}; }
+inline hewn::Vec2 toModel(QPointF p) { return {p.x(), -p.y()}; }
+
+enum ItemData { kIdRole = 0, kKindRole = 1 };
+
+// Text that stays the same size on screen however far you zoom.
+class LabelItem : public QGraphicsItem {
+public:
+    LabelItem(const QStringList &lines, QGraphicsItem *parent = nullptr);
+    QRectF boundingRect() const override;
+    void paint(QPainter *painter, const QStyleOptionGraphicsItem *option, QWidget *widget) override;
+    void setLines(const QStringList &lines);
+    void setBold(bool bold) { m_bold = bold; update(); }
+
+private:
+    QStringList m_lines;
+    bool m_bold = false;
+};
+
+class PlanScene : public QGraphicsScene {
+    Q_OBJECT
+public:
+    explicit PlanScene(QObject *parent = nullptr);
+
+    void rebuild(const hewn::Project &project);
+    std::vector<hewn::Id> selectedIds() const;
+
+    // A dimension line between a and b (model coords), offset to one side.
+    static QGraphicsItemGroup *makeDimension(hewn::Vec2 a, hewn::Vec2 b, double offset, const QString &text);
+
+    // Used by PDF export: hide selection highlights while printing.
+    void setPrintMode(bool on);
+
+private:
+    void addWalls(const hewn::Project &p);
+    void addOpenings(const hewn::Project &p);
+    void addRooms(const hewn::Project &p);
+    void addDimensions(const hewn::Project &p);
+    void track(QGraphicsItem *item, hewn::Id id = 0);
+
+    std::vector<QGraphicsItem *> m_modelItems;
+};

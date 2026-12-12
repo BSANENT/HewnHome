@@ -1,0 +1,124 @@
+#include "commands.h"
+
+#include "document.h"
+
+#include <QObject>
+#include <algorithm>
+
+using namespace hewn;
+
+AddWallCommand::AddWallCommand(Document *doc, const Wall &wall, QUndoCommand *parent)
+    : QUndoCommand(QObject::tr("Draw wall"), parent), m_doc(doc), m_wall(wall)
+{
+}
+void AddWallCommand::redo()
+{
+    m_doc->project().addWall(m_wall);
+    m_doc->notifyChanged();
+}
+void AddWallCommand::undo()
+{
+    m_doc->project().removeWall(m_wall.id);
+    m_doc->notifyChanged();
+}
+
+AddRoomCommand::AddRoomCommand(Document *doc, const Room &room, QUndoCommand *parent)
+    : QUndoCommand(QObject::tr("Draw room"), parent), m_doc(doc), m_room(room)
+{
+}
+void AddRoomCommand::redo()
+{
+    m_doc->project().addRoom(m_room);
+    m_doc->notifyChanged();
+}
+void AddRoomCommand::undo()
+{
+    m_doc->project().removeRoom(m_room.id);
+    m_doc->notifyChanged();
+}
+
+AddOpeningCommand::AddOpeningCommand(Document *doc, const Opening &opening, QUndoCommand *parent)
+    : QUndoCommand(opening.kind == OpeningKind::Door ? QObject::tr("Place door") : QObject::tr("Place window"), parent),
+      m_doc(doc), m_opening(opening)
+{
+}
+void AddOpeningCommand::redo()
+{
+    m_doc->project().addOpening(m_opening);
+    m_doc->notifyChanged();
+}
+void AddOpeningCommand::undo()
+{
+    m_doc->project().removeOpening(m_opening.id);
+    m_doc->notifyChanged();
+}
+
+DeleteCommand::DeleteCommand(Document *doc, const std::vector<Id> &ids) : m_doc(doc)
+{
+    const Project &p = doc->project();
+    auto selected = [&ids](Id id) { return std::find(ids.begin(), ids.end(), id) != ids.end(); };
+    for (const Wall &w : p.walls())
+        if (selected(w.id))
+            m_walls.push_back(w);
+    for (const Room &r : p.rooms())
+        if (selected(r.id))
+            m_rooms.push_back(r);
+    for (const Opening &o : p.openings()) {
+        const bool hostDeleted = std::any_of(m_walls.begin(), m_walls.end(), [&o](const Wall &w) { return w.id == o.wallId; });
+        if (selected(o.id) || hostDeleted)
+            m_openings.push_back(o);
+    }
+    const auto count = m_walls.size() + m_rooms.size() + m_openings.size();
+    setText(count == 1 ? QObject::tr("Delete item") : QObject::tr("Delete %1 items").arg(count));
+}
+
+void DeleteCommand::redo()
+{
+    Project &p = m_doc->project();
+    for (const Opening &o : m_openings)
+        p.removeOpening(o.id);
+    for (const Wall &w : m_walls)
+        p.removeWall(w.id);
+    for (const Room &r : m_rooms)
+        p.removeRoom(r.id);
+    m_doc->notifyChanged();
+}
+
+void DeleteCommand::undo()
+{
+    Project &p = m_doc->project();
+    for (const Wall &w : m_walls)
+        p.addWall(w);
+    for (const Room &r : m_rooms)
+        p.addRoom(r);
+    for (const Opening &o : m_openings)
+        p.addOpening(o);
+    m_doc->notifyChanged();
+}
+
+namespace {
+bool wallExistsAlong(const Project &p, Vec2 a, Vec2 b)
+{
+    constexpr double eps = 1.0;  // 1 mm
+    return std::any_of(p.walls().begin(), p.walls().end(), [&](const Wall &w) {
+        return (distance(w.start, a) < eps && distance(w.end, b) < eps) ||
+               (distance(w.start, b) < eps && distance(w.end, a) < eps);
+    });
+}
+} // namespace
+
+QUndoCommand *makeRoomWithWallsCommand(Document *doc, const Polygon &boundary, bool buildWalls)
+{
+    Project &p = doc->project();
+    auto *macro = new QUndoCommand(buildWalls ? QObject::tr("Draw room with walls") : QObject::tr("Draw room"));
+    new AddRoomCommand(doc, p.makeRoom(boundary), macro);
+    if (buildWalls) {
+        for (size_t i = 0; i < boundary.size(); ++i) {
+            const Vec2 a = boundary[i];
+            const Vec2 b = boundary[(i + 1) % boundary.size()];
+            if (distance(a, b) > 1.0 && !wallExistsAlong(p, a, b))
+                new AddWallCommand(doc, p.makeWall(a, b), macro);
+        }
+    }
+    return macro;
+}

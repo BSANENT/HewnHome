@@ -1,0 +1,78 @@
+#pragma once
+#include "model.h"
+#include "snapping.h"
+
+#include <QGraphicsView>
+#include <optional>
+
+class Document;
+class PlanScene;
+class QGraphicsItem;
+class QGraphicsItemGroup;
+class QGraphicsPathItem;
+class QGraphicsEllipseItem;
+
+enum class Tool { Select, Wall, Room, Door, Window };
+
+// The 2D plan canvas: grid, zoom and pan, and the drawing tools.
+class PlanView : public QGraphicsView {
+    Q_OBJECT
+public:
+    PlanView(Document *doc, PlanScene *scene, QWidget *parent = nullptr);
+
+    Tool tool() const { return m_tool; }
+    void setTool(Tool tool);
+
+    bool buildWallsForRooms() const { return m_buildWalls; }
+    void setBuildWallsForRooms(bool on) { m_buildWalls = on; }
+
+    bool snappingEnabled() const { return m_snapOn; }
+    void setSnappingEnabled(bool on) { m_snapOn = on; }
+
+    void zoomToFit();
+    void zoomBy(double factor);
+    void deleteSelection();
+
+signals:
+    void hintChanged(const QString &text);
+    void cursorInfo(const QString &text);
+
+protected:
+    void drawBackground(QPainter *painter, const QRectF &rect) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+    void mouseDoubleClickEvent(QMouseEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
+    void showEvent(QShowEvent *event) override;
+    void keyPressEvent(QKeyEvent *event) override;
+    void keyReleaseEvent(QKeyEvent *event) override;
+
+private:
+    const hewn::Vec2 *angleAnchor() const;
+    hewn::SnapResult snap(QPointF viewPos, const hewn::Vec2 *anchor = nullptr) const;
+    void updatePreview(const hewn::Vec2 &p);
+    void clearPreview();
+    void cancelTool();
+    void finishRoom();
+    void placeOpening(const hewn::Vec2 &p);
+    QString hintForTool() const;
+
+    Document *m_doc;
+    PlanScene *m_scene;
+    Tool m_tool = Tool::Select;
+    bool m_buildWalls = true;
+    bool m_snapOn = true;
+    bool m_shown = false;
+
+    // In-progress drawing state.
+    std::optional<hewn::Vec2> m_anchor;  // wall start or room first corner
+    QGraphicsPathItem *m_preview = nullptr;
+    QGraphicsItemGroup *m_previewDim = nullptr;
+    QGraphicsEllipseItem *m_snapMarker = nullptr;
+
+    // Panning with the middle button or space + drag.
+    bool m_panning = false;
+    bool m_spaceDown = false;
+    QPoint m_panLast;
+};

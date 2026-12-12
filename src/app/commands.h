@@ -1,0 +1,58 @@
+#pragma once
+// Every change to the model is a QUndoCommand, so undo/redo always works.
+#include "model.h"
+
+#include <QUndoCommand>
+#include <vector>
+
+class Document;
+
+class AddWallCommand : public QUndoCommand {
+public:
+    AddWallCommand(Document *doc, const hewn::Wall &wall, QUndoCommand *parent = nullptr);
+    void redo() override;
+    void undo() override;
+
+private:
+    Document *m_doc;
+    hewn::Wall m_wall;
+};
+
+class AddRoomCommand : public QUndoCommand {
+public:
+    AddRoomCommand(Document *doc, const hewn::Room &room, QUndoCommand *parent = nullptr);
+    void redo() override;
+    void undo() override;
+
+private:
+    Document *m_doc;
+    hewn::Room m_room;
+};
+
+class AddOpeningCommand : public QUndoCommand {
+public:
+    AddOpeningCommand(Document *doc, const hewn::Opening &opening, QUndoCommand *parent = nullptr);
+    void redo() override;
+    void undo() override;
+
+private:
+    Document *m_doc;
+    hewn::Opening m_opening;
+};
+
+class DeleteCommand : public QUndoCommand {
+public:
+    DeleteCommand(Document *doc, const std::vector<hewn::Id> &ids);
+    void redo() override;
+    void undo() override;
+    bool isEmpty() const { return m_walls.empty() && m_rooms.empty() && m_openings.empty(); }
+
+private:
+    Document *m_doc;
+    std::vector<hewn::Wall> m_walls;
+    std::vector<hewn::Room> m_rooms;
+    std::vector<hewn::Opening> m_openings;  // includes openings hosted by deleted walls
+};
+
+// Draws a room and, in one undo step, builds walls along any edge that has none.
+QUndoCommand *makeRoomWithWallsCommand(Document *doc, const hewn::Polygon &boundary, bool buildWalls);

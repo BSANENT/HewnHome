@@ -1,0 +1,41 @@
+# HewnHome
+
+House plans as detailed as the pro tools, without the learning curve. HewnHome is a desktop app for small contractors and homeowners: draw rooms, and it builds the walls, dimensions and a printable plan for you.
+
+Status: early scaffold (phase 1a). Mac first, Windows later from the same code.
+
+## What works today
+
+- **Room tool (R):** click two corners. The room gets a name and live square footage, and its outside walls are built for you (turn off "Build walls around rooms" to draw just the room).
+- **Wall tool (W):** click to click, walls chain together. Snaps to a 6" grid, wall ends, other walls and 15° angles, with a live dimension while you draw. Esc or double-click stops.
+- **Door (D) and Window (N):** click any wall.
+- **Select (V):** click or drag a box, Delete to remove. Deleting a wall removes its doors and windows.
+- Automatic wall dimensions in feet and inches, merged wall outlines at corners.
+- Layers panel (Walls, Doors and windows, Rooms, Dimensions) to show or hide.
+- Undo and redo for every change.
+- Save and open `.hewn` files (readable JSON).
+- Export to PDF on 11x17 paper at the largest standard scale that fits (1/4" = 1'-0" for most houses), with a title block.
+- Scroll to zoom, middle-drag or hold Space to pan, Cmd+0 to fit.
+
+## Build on macOS
+
+```sh
+brew install cmake ninja qt
+cmake --preset macos-debug
+cmake --build --preset macos-debug
+ctest --preset macos-debug
+open build/macos-debug/src/app/HewnHome.app
+```
+
+Requires Qt 6.4 or newer and CMake 3.21 or newer. On Linux, use the `linux-debug` preset with your distribution's Qt 6 packages.
+
+## Layout
+
+```
+src/core/   hewn_core: model, units, geometry, snapping, file format (no UI code)
+src/app/    HewnHome app: main window, plan canvas, tools, undo commands, PDF export
+tests/      unit tests for the core (Qt Test)
+docs/       roadmap and architecture
+```
+
+See [docs/roadmap.md](docs/roadmap.md) for the plan.

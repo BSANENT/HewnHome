@@ -1,0 +1,155 @@
+#include "geometry.h"
+#include "model.h"
+#include "serialization.h"
+#include "snapping.h"
+#include "units.h"
+
+#include <QTemporaryDir>
+#include <QTest>
+
+using namespace hewn;
+
+class TestCore : public QObject {
+    Q_OBJECT
+private slots:
+    void roomArea()
+    {
+        // 12' x 15' room = 180 sq ft
+        const Polygon room{{0, 0}, {units::feet(12), 0}, {units::feet(12), units::feet(15)}, {0, units::feet(15)}};
+        QCOMPARE(units::formatArea(area(room)), QStringLiteral("180 sq ft"));
+        const Vec2 c = centroid(room);
+        QVERIFY(qAbs(c.x - units::feet(6)) < 1e-6);
+        QVERIFY(qAbs(c.y - units::feet(7.5)) < 1e-6);
+    }
+
+    void pointInRoom()
+    {
+        const Polygon l{{0, 0}, {2000, 0}, {2000, 1000}, {1000, 1000}, {1000, 2000}, {0, 2000}};  // L-shape
+        QVERIFY(containsPoint(l, {500, 1500}));
+        QVERIFY(!containsPoint(l, {1500, 1500}));
+        QCOMPARE(area(l), 3e6);
+    }
+
+    void formatLength_data()
+    {
+        QTest::addColumn<double>("mm");
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("15 ft") << units::feet(15) << QStringLiteral("15' 0\"");
+        QTest::newRow("12 ft 6 in") << units::feet(12) + units::inches(6) << QStringLiteral("12' 6\"");
+        QTest::newRow("half inch") << units::inches(32.5) << QStringLiteral("2' 8 1/2\"");
+        QTest::newRow("under a foot") << units::inches(4.5) << QStringLiteral("4 1/2\"");
+    }
+    void formatLength()
+    {
+        QFETCH(double, mm);
+        QFETCH(QString, expected);
+        QCOMPARE(units::formatLength(mm), expected);
+    }
+
+    void parseLength_data()
+    {
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<double>("mm");
+        QTest::newRow("feet") << "12'" << units::feet(12);
+        QTest::newRow("feet inches") << "12'6\"" << units::feet(12) + units::inches(6);
+        QTest::newRow("spaced fraction") << "12' 6 1/2\"" << units::feet(12) + units::inches(6.5);
+        QTest::newRow("inches") << "150\"" << units::inches(150);
+        QTest::newRow("bare number is feet") << "10" << units::feet(10);
+        QTest::newRow("metres") << "3.5m" << 3500.0;
+        QTest::newRow("cm") << "350 cm" << 3500.0;
+    }
+    void parseLength()
+    {
+        QFETCH(QString, text);
+        QFETCH(double, mm);
+        const auto parsed = units::parseLength(text);
+        QVERIFY2(parsed.has_value(), qPrintable(text));
+        QVERIFY2(qAbs(*parsed - mm) < 1e-6, qPrintable(QStringLiteral("%1 -> %2").arg(text).arg(*parsed)));
+    }
+
+    void parseRejectsJunk() { QVERIFY(!units::parseLength(QStringLiteral("abc")).has_value()); }
+
+    void snapsToGridAndEndpoints()
+    {
+        Project p;
+        SnapSettings s;
+        const SnapResult g = snapPoint(p, {units::inches(7), units::inches(11)}, s);
+        QCOMPARE(g.kind, SnapKind::Grid);
+        QCOMPARE(g.point, (Vec2{units::inches(6), units::inches(12)}));
+
+        p.addWall(p.makeWall({0, 0}, {units::feet(10), 0}));
+        const SnapResult e = snapPoint(p, {units::feet(10) + 20, 30}, s);
+        QCOMPARE(e.kind, SnapKind::Endpoint);
+        QCOMPARE(e.point, (Vec2{units::feet(10), 0}));
+    }
+
+    void snapsAngles()
+    {
+        // 44 degrees snaps to 45, length rounds to the 6" grid.
+        const Vec2 snapped = snapAngle({0, 0}, {1000 * std::cos(qDegreesToRadians(44.0)), 1000 * std::sin(qDegreesToRadians(44.0))}, 15);
+        QVERIFY(qAbs(snapped.x - snapped.y) < 1e-6);
+    }
+
+    void deletingWallRemovesItsOpenings()
+    {
+        Project p;
+        const Wall w = p.makeWall({0, 0}, {units::feet(12), 0});
+        p.addWall(w);
+        p.addOpening(p.makeOpening(w.id, OpeningKind::Door, units::feet(3)));
+        p.addOpening(p.makeOpening(w.id, OpeningKind::Window, units::feet(8)));
+        QCOMPARE(p.openings().size(), size_t(2));
+        QVERIFY(p.removeWall(w.id));
+        QVERIFY(p.openings().empty());
+    }
+
+    void defaultsAreSensible()
+    {
+        Project p;
+        const Wall ext = p.makeWall({0, 0}, {1000, 0}, WallKind::Exterior);
+        const Wall in = p.makeWall({0, 0}, {1000, 0}, WallKind::Interior);
+        QVERIFY(ext.thickness > in.thickness);
+        QCOMPARE(units::formatLength(ext.height), QStringLiteral("9' 0\""));
+        QCOMPARE(p.layers().size(), size_t(4));
+    }
+
+    void saveAndLoadRoundTrip()
+    {
+        Project p;
+        const Wall w = p.makeWall({0, 0}, {units::feet(20), 0});
+        p.addWall(w);
+        p.addOpening(p.makeOpening(w.id, OpeningKind::Window, units::feet(10)));
+        p.addRoom(p.makeRoom({{0, 0}, {units::feet(20), 0}, {units::feet(20), units::feet(12)}, {0, units::feet(12)}},
+                             QStringLiteral("Living room")));
+        p.setLayerVisible(p.dimensionLayer(), false);
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("house.hewn"));
+        QString error;
+        QVERIFY2(saveProject(p, path, &error), qPrintable(error));
+
+        Project loaded;
+        QVERIFY2(loadProject(path, loaded, &error), qPrintable(error));
+        QCOMPARE(loaded.walls().size(), size_t(1));
+        QCOMPARE(loaded.walls().front().start, w.start);
+        QCOMPARE(loaded.walls().front().end, w.end);
+        QCOMPARE(loaded.openings().size(), size_t(1));
+        QCOMPARE(loaded.openings().front().wallId, w.id);
+        QCOMPARE(loaded.rooms().front().name, QStringLiteral("Living room"));
+        QVERIFY(qAbs(loaded.totalRoomArea() - p.totalRoomArea()) < 1e-3);
+        QVERIFY(!loaded.isLayerVisible(loaded.dimensionLayer()));
+        // New ids never collide with loaded ones.
+        QVERIFY(loaded.nextId() > loaded.rooms().front().id);
+    }
+
+    void rejectsForeignFiles()
+    {
+        Project p;
+        QString error;
+        QVERIFY(!fromJson(QJsonObject{{"format", "something-else"}}, p, &error));
+        QVERIFY(!error.isEmpty());
+    }
+};
+
+QTEST_GUILESS_MAIN(TestCore)
+#include "test_core.moc"
