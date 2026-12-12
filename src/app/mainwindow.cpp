@@ -4,6 +4,7 @@
 #include "pdfexport.h"
 #include "planscene.h"
 #include "planview.h"
+#include "propertiespanel.h"
 
 #include <QAction>
 #include <QActionGroup>
@@ -141,8 +142,15 @@ void MainWindow::createLayersPanel()
     auto *dock = new QDockWidget(tr("Layers"), this);
     dock->setFeatures(QDockWidget::DockWidgetMovable);
     m_layers = new QListWidget(dock);
+    m_layers->setMaximumHeight(110);  // four layers; leave the rest of the column for Details
     dock->setWidget(m_layers);
     addDockWidget(Qt::RightDockWidgetArea, dock);
+
+    auto *props = new QDockWidget(tr("Details"), this);
+    props->setFeatures(QDockWidget::DockWidgetMovable);
+    props->setWidget(new PropertiesPanel(m_doc, m_scene, props));
+    addDockWidget(Qt::RightDockWidgetArea, props);
+    splitDockWidget(dock, props, Qt::Vertical);
 
     // Layer visibility is a view setting, so it is not part of undo history.
     connect(m_layers, &QListWidget::itemChanged, this, [this](QListWidgetItem *item) {

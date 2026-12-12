@@ -1,0 +1,39 @@
+#pragma once
+#include "model.h"
+
+#include <QWidget>
+#include <functional>
+
+class Document;
+class PlanScene;
+class QFormLayout;
+class QLineEdit;
+
+// Shows and edits the selected wall, room, door or window in plain language.
+// Every change is one undo step.
+class PropertiesPanel : public QWidget {
+    Q_OBJECT
+public:
+    PropertiesPanel(Document *doc, PlanScene *scene, QWidget *parent = nullptr);
+
+public slots:
+    void scheduleRefresh();
+
+private:
+    void refresh();
+    void showWall(const hewn::Wall &w);
+    void showRoom(const hewn::Room &r);
+    void showOpening(const hewn::Opening &o);
+    void showMessage(const QString &text);
+
+    // A text box for a length. `apply` changes the model; it is wrapped in an undo step.
+    QLineEdit *lengthField(const QString &label, double mm, const QString &undoText,
+                           std::function<void(hewn::Project &, double)> apply, double minimum = 1.0);
+    void edit(const QString &undoText, const std::function<void(hewn::Project &)> &change);
+
+    Document *m_doc;
+    PlanScene *m_scene;
+    QWidget *m_form = nullptr;
+    QFormLayout *m_layout = nullptr;
+    bool m_refreshQueued = false;
+};

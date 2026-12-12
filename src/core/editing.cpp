@@ -79,6 +79,32 @@ void pushWall(Project &project, Id wallId, double dist)
     moveCorner(project, b, b + shift);
 }
 
+void setWallLength(Project &project, Id wallId, double length)
+{
+    const Wall *w = project.wall(wallId);
+    if (!w || length <= 0.0)
+        return;
+    const Vec2 dir = (w->end - w->start).normalized();
+    const double delta = length - w->length();
+    const Vec2 end = w->end;
+
+    std::vector<WallEnd> joined;
+    for (const WallEnd &e : wallEndsAt(project, end, kSame))
+        if (e.wall != wallId)
+            joined.push_back(e);
+
+    if (joined.size() == 1) {
+        const Wall *other = project.wall(joined.front().wall);
+        const Vec2 n = (other->end - other->start).normalized().perpendicular();
+        const double along = dot(n, dir);
+        if (std::abs(along) > 0.999) {  // square corner
+            pushWall(project, other->id, delta / along);
+            return;
+        }
+    }
+    moveCorner(project, end, w->start + dir * length);
+}
+
 double slideOffset(const Wall &wall, const Opening &opening, Vec2 p)
 {
     const Vec2 dir = (wall.end - wall.start).normalized();

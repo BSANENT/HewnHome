@@ -36,6 +36,11 @@ void moveCorner(Project &project, Vec2 from, Vec2 to);
 // ends stretch to follow, and so do room corners.
 void pushWall(Project &project, Id wallId, double distance);
 
+// Changes a wall's length by moving its end. A wall joined square to that end
+// slides along with it, so rectangles stay rectangles; otherwise the joined
+// walls stretch.
+void setWallLength(Project &project, Id wallId, double length);
+
 // The offset along the host wall that puts an opening's centre nearest `p`,
 // rounded to the inch and kept fully inside the wall.
 double slideOffset(const Wall &wall, const Opening &opening, Vec2 p);

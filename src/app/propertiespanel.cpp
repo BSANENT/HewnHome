@@ -1,0 +1,201 @@
+#include "propertiespanel.h"
+
+#include "commands.h"
+#include "document.h"
+#include "editing.h"
+#include "planscene.h"
+
+#include <QComboBox>
+#include <QFormLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QTimer>
+#include <QUndoStack>
+#include <QVBoxLayout>
+
+using namespace hewn;
+
+PropertiesPanel::PropertiesPanel(Document *doc, PlanScene *scene, QWidget *parent)
+    : QWidget(parent), m_doc(doc), m_scene(scene)
+{
+    auto *outer = new QVBoxLayout(this);
+    outer->setContentsMargins(8, 8, 8, 8);
+    outer->addStretch();
+    connect(scene, &QGraphicsScene::selectionChanged, this, &PropertiesPanel::scheduleRefresh);
+    connect(doc, &Document::changed, this, &PropertiesPanel::scheduleRefresh);
+    refresh();
+}
+
+void PropertiesPanel::scheduleRefresh()
+{
+    // Rebuilding the form from inside a field's own signal would delete the
+    // field while it is still in use, so always rebuild on the next turn of the event loop.
+    if (m_refreshQueued)
+        return;
+    m_refreshQueued = true;
+    QTimer::singleShot(0, this, [this] {
+        m_refreshQueued = false;
+        refresh();
+    });
+}
+
+void PropertiesPanel::refresh()
+{
+    if (m_form)
+        m_form->deleteLater();
+    m_form = new QWidget(this);
+    m_layout = new QFormLayout(m_form);
+    m_layout->setContentsMargins(0, 0, 0, 0);
+    m_layout->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    static_cast<QVBoxLayout *>(layout())->insertWidget(0, m_form);
+
+    const auto ids = m_scene->selectedIds();
+    const Project &p = m_doc->project();
+    if (ids.size() != 1) {
+        showMessage(ids.empty() ? tr("Select a wall, room, door or window to see and change its details.")
+                                : tr("%1 items selected. Select just one to change its details.").arg(ids.size()));
+        return;
+    }
+    if (const Wall *w = p.wall(ids.front()))
+        showWall(*w);
+    else if (const Room *r = p.room(ids.front()))
+        showRoom(*r);
+    else if (const Opening *o = p.opening(ids.front()))
+        showOpening(*o);
+}
+
+void PropertiesPanel::showMessage(const QString &text)
+{
+    auto *label = new QLabel(text, m_form);
+    label->setWordWrap(true);
+    label->setStyleSheet(QStringLiteral("color: palette(mid);"));
+    m_layout->addRow(label);
+}
+
+void PropertiesPanel::edit(const QString &undoText, const std::function<void(Project &)> &change)
+{
+    Project before = m_doc->project();
+    change(m_doc->project());
+    clampOpenings(m_doc->project());
+    m_doc->notifyChanged();
+    m_doc->undoStack()->push(new SnapshotCommand(m_doc, undoText, std::move(before), m_doc->project()));
+}
+
+QLineEdit *PropertiesPanel::lengthField(const QString &label, double mm, const QString &undoText,
+                                        std::function<void(Project &, double)> apply, double minimum)
+{
+    const auto system = m_doc->project().unitSystem;
+    auto *field = new QLineEdit(units::formatLength(mm, system), m_form);
+    field->setToolTip(tr("Type a length such as 12' 6\", 36\" or 3.5m"));
+    m_layout->addRow(label, field);
+    connect(field, &QLineEdit::editingFinished, this, [=, this] {
+        const auto value = units::parseLength(field->text(), system);
+        if (!value || *value < minimum) {
+            field->setText(units::formatLength(mm, system));  // put back the old value
+            return;
+        }
+        if (std::abs(*value - mm) < 0.01)
+            return;
+        edit(undoText, [&](Project &p) { apply(p, *value); });
+    });
+    return field;
+}
+
+void PropertiesPanel::showWall(const Wall &wall)
+{
+    const Id id = wall.id;
+    auto *title = new QLabel(QStringLiteral("<b>%1</b>").arg(wall.kind == WallKind::Exterior ? tr("Outside wall") : tr("Inside wall")), m_form);
+    m_layout->addRow(title);
+
+    auto *kind = new QComboBox(m_form);
+    kind->addItems({tr("Outside wall"), tr("Inside wall")});
+    kind->setCurrentIndex(wall.kind == WallKind::Exterior ? 0 : 1);
+    m_layout->addRow(tr("Type"), kind);
+    connect(kind, &QComboBox::currentIndexChanged, this, [this, id](int index) {
+        edit(tr("Change wall type"), [&](Project &p) {
+            Wall w = *p.wall(id);
+            w.kind = index == 0 ? WallKind::Exterior : WallKind::Interior;
+            w.thickness = index == 0 ? p.defaults.exteriorWallThickness : p.defaults.interiorWallThickness;
+            p.replaceWall(w);
+        });
+    });
+
+    lengthField(tr("Length"), wall.length(), tr("Change wall length"), [id](Project &p, double len) {
+        setWallLength(p, id, len);
+    });
+    lengthField(tr("Thickness"), wall.thickness, tr("Change wall thickness"), [id](Project &p, double t) {
+        Wall w = *p.wall(id);
+        w.thickness = t;
+        p.replaceWall(w);
+    });
+    lengthField(tr("Height"), wall.height, tr("Change wall height"), [id](Project &p, double h) {
+        Wall w = *p.wall(id);
+        w.height = h;
+        p.replaceWall(w);
+    });
+
+    const auto openings = m_doc->project().openingsOnWall(id);
+    m_layout->addRow(tr("Openings"), new QLabel(openings.empty() ? tr("None") : QString::number(openings.size()), m_form));
+}
+
+void PropertiesPanel::showRoom(const Room &room)
+{
+    const Id id = room.id;
+    const auto system = m_doc->project().unitSystem;
+    m_layout->addRow(new QLabel(QStringLiteral("<b>%1</b>").arg(tr("Room")), m_form));
+
+    auto *name = new QLineEdit(room.name, m_form);
+    m_layout->addRow(tr("Name"), name);
+    connect(name, &QLineEdit::editingFinished, this, [this, id, name] {
+        const QString text = name->text().trimmed();
+        if (text.isEmpty() || text == m_doc->project().room(id)->name)
+            return;
+        edit(tr("Rename room"), [&](Project &p) {
+            Room r = *p.room(id);
+            r.name = text;
+            p.replaceRoom(r);
+        });
+    });
+
+    m_layout->addRow(tr("Floor area"), new QLabel(units::formatArea(room.area(), system), m_form));
+    double perimeter = 0.0;
+    for (size_t i = 0; i < room.boundary.size(); ++i)
+        perimeter += distance(room.boundary[i], room.boundary[(i + 1) % room.boundary.size()]);
+    m_layout->addRow(tr("Perimeter"), new QLabel(units::formatLength(perimeter, system), m_form));
+    m_layout->addRow(tr("Corners"), new QLabel(QString::number(room.boundary.size()), m_form));
+}
+
+void PropertiesPanel::showOpening(const Opening &opening)
+{
+    const Id id = opening.id;
+    const bool door = opening.kind == OpeningKind::Door;
+    m_layout->addRow(new QLabel(QStringLiteral("<b>%1</b>").arg(door ? tr("Door") : tr("Window")), m_form));
+
+    lengthField(tr("Width"), opening.width, door ? tr("Change door width") : tr("Change window width"),
+                [id](Project &p, double v) {
+                    Opening o = *p.opening(id);
+                    o.width = v;
+                    p.replaceOpening(o);
+                });
+    lengthField(tr("Height"), opening.height, door ? tr("Change door height") : tr("Change window height"),
+                [id](Project &p, double v) {
+                    Opening o = *p.opening(id);
+                    o.height = v;
+                    p.replaceOpening(o);
+                });
+    if (!door)
+        lengthField(tr("Sill height"), opening.sill, tr("Change sill height"),
+                    [id](Project &p, double v) {
+                        Opening o = *p.opening(id);
+                        o.sill = v;
+                        p.replaceOpening(o);
+                    },
+                    0.0);
+    lengthField(tr("From corner"), opening.offset - opening.width / 2, door ? tr("Move door") : tr("Move window"),
+                [id](Project &p, double v) {
+                    Opening o = *p.opening(id);
+                    o.offset = v + o.width / 2;
+                    p.replaceOpening(o);
+                },
+                0.0);
+}

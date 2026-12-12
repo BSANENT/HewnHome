@@ -200,6 +200,27 @@ private slots:
         QCOMPARE(units::formatArea(p.rooms().front().area()), QStringLiteral("120 sq ft"));
     }
 
+    void settingWallLengthKeepsRectangles()
+    {
+        Project p;
+        const Polygon box{{0, 0}, {units::feet(20), 0}, {units::feet(20), units::feet(15)}, {0, units::feet(15)}};
+        std::vector<Id> ids;
+        for (size_t i = 0; i < 4; ++i) {
+            const Wall w = p.makeWall(box[i], box[(i + 1) % 4]);
+            ids.push_back(w.id);
+            p.addWall(w);
+        }
+        p.addRoom(p.makeRoom(box));
+        setWallLength(p, ids[1], units::feet(18));  // right wall, 15' -> 18'
+        QCOMPARE(units::formatArea(p.rooms().front().area()), QStringLiteral("360 sq ft"));
+        QCOMPARE(units::formatLength(p.wall(ids[3])->length()), QStringLiteral("18' 0\""));
+        // A lone wall just gets longer.
+        const Wall lone = p.makeWall({0, units::feet(40)}, {units::feet(10), units::feet(40)});
+        p.addWall(lone);
+        setWallLength(p, lone.id, units::feet(12));
+        QCOMPARE(units::formatLength(p.wall(lone.id)->length()), QStringLiteral("12' 0\""));
+    }
+
     void slidingKeepsOpeningInsideWall()
     {
         Project p;

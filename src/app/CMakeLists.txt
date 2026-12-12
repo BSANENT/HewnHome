@@ -5,6 +5,7 @@ qt_add_executable(HewnHome
   planscene.h planscene.cpp
   planview.h planview.cpp
   pdfexport.h pdfexport.cpp
+  propertiespanel.h propertiespanel.cpp
   mainwindow.h mainwindow.cpp
 )
 
