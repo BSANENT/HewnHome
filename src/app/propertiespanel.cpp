@@ -4,6 +4,7 @@
 #include "document.h"
 #include "editing.h"
 #include "planscene.h"
+#include "stairs.h"
 
 #include <QComboBox>
 #include <QFormLayout>
@@ -64,6 +65,8 @@ void PropertiesPanel::refresh()
         showRoom(*r);
     else if (const Opening *o = p.opening(ids.front()))
         showOpening(*o);
+    else if (const Stair *s = p.stair(ids.front()))
+        showStair(*s);
 }
 
 void PropertiesPanel::showMessage(const QString &text)
@@ -165,6 +168,52 @@ void PropertiesPanel::showRoom(const Room &room)
         perimeter += distance(room.boundary[i], room.boundary[(i + 1) % room.boundary.size()]);
     m_layout->addRow(tr("Perimeter"), new QLabel(units::formatLength(perimeter, system), m_form));
     m_layout->addRow(tr("Corners"), new QLabel(QString::number(room.boundary.size()), m_form));
+}
+
+void PropertiesPanel::showStair(const Stair &stair)
+{
+    const Id id = stair.id;
+    const auto system = m_doc->project().unitSystem;
+    m_layout->addRow(new QLabel(QStringLiteral("<b>%1</b>").arg(tr("Stairs")), m_form));
+
+    auto *shape = new QComboBox(m_form);
+    for (int i = 0; i <= int(StairShape::LTurnRight); ++i)
+        shape->addItem(shapeName(StairShape(i)));
+    shape->setCurrentIndex(int(stair.shape));
+    m_layout->addRow(tr("Shape"), shape);
+    connect(shape, &QComboBox::currentIndexChanged, this, [this, id](int index) {
+        edit(tr("Change stair shape"), [&](Project &p) {
+            Stair s = *p.stair(id);
+            s.shape = StairShape(index);
+            p.replaceStair(s);
+        });
+    });
+
+    lengthField(tr("Width"), stair.width, tr("Change stair width"), [id](Project &p, double v) {
+        Stair s = *p.stair(id);
+        s.width = v;
+        p.replaceStair(s);
+    }, units::inches(24));
+
+    auto *turn = new QPushButton(tr("Turn 90°"), m_form);
+    turn->setToolTip(tr("Turn the stairs a quarter turn about the bottom step"));
+    m_layout->addRow(tr("Direction"), turn);
+    connect(turn, &QPushButton::clicked, this, [this, id] {
+        edit(tr("Turn stairs"), [&](Project &p) {
+            Stair s = *p.stair(id);
+            s.direction = s.direction.perpendicular() * -1.0;  // clockwise
+            p.replaceStair(s);
+        });
+    });
+
+    const StairLayout layout = layoutStair(m_doc->project(), stair);
+    m_layout->addRow(tr("Floor to floor"), new QLabel(units::formatLength(layout.rise, system), m_form));
+    m_layout->addRow(tr("Risers"), new QLabel(tr("%1 of %2").arg(layout.risers).arg(units::formatLength(layout.riser, system, 8)), m_form));
+    m_layout->addRow(tr("Treads"), new QLabel(tr("%1 of %2").arg(layout.risers - 1).arg(units::formatLength(layout.tread, system)), m_form));
+    auto *note = new QLabel(tr("Risers stay at or under 7 3/4\" and treads at 10 1/2\", inside the usual residential code limits. Check your local code."), m_form);
+    note->setWordWrap(true);
+    note->setStyleSheet(QStringLiteral("color: palette(mid);"));
+    m_layout->addRow(note);
 }
 
 void PropertiesPanel::showOpening(const Opening &opening)

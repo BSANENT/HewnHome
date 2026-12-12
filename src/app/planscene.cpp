@@ -1,5 +1,7 @@
 #include "planscene.h"
 
+#include "stairs.h"
+
 #include <QGraphicsPathItem>
 #include <QGraphicsPolygonItem>
 #include <QPainter>
@@ -146,6 +148,7 @@ void PlanScene::rebuild(const Project &project)
     addRooms(project);
     addWalls(project);
     addOpenings(project);
+    addStairs(project);
     addDimensions(project);
 
     const std::unordered_set<Id> keep(previous.begin(), previous.end());
@@ -335,6 +338,77 @@ QPainterPath PlanScene::openingSymbol(const Wall &w, const Opening &o)
     }
     }
     return path;
+}
+
+QPainterPath PlanScene::stairSymbol(const Project &p, const Stair &s, bool arrow)
+{
+    const StairLayout layout = layoutStair(p, s);
+    QPainterPath path;
+    for (const StairStep &step : layout.steps) {
+        QPolygonF poly = toScene(step.footprint);
+        poly << poly.first();
+        path.addPolygon(poly);
+    }
+    if (arrow && layout.walkLine.size() >= 2) {
+        path.moveTo(::toScene(layout.walkLine.front()));
+        for (size_t i = 1; i < layout.walkLine.size(); ++i)
+            path.lineTo(::toScene(layout.walkLine[i]));
+        // Arrowhead at the top.
+        const Vec2 tip = layout.walkLine.back();
+        const Vec2 back = (layout.walkLine[layout.walkLine.size() - 2] - tip).normalized() * units::inches(9);
+        const Vec2 side = back.perpendicular() * 0.5;
+        path.moveTo(::toScene(tip + back + side));
+        path.lineTo(::toScene(tip));
+        path.lineTo(::toScene(tip + back - side));
+    }
+    return path;
+}
+
+void PlanScene::addStairs(const Project &p)
+{
+    if (!p.isLayerVisible(p.stairLayer()))
+        return;
+    QPen pen(Qt::black, 1.0);
+    pen.setCosmetic(true);
+    QPen dashed(QColor(90, 90, 90), 1.0, Qt::DashLine);
+    dashed.setCosmetic(true);
+    const Level *below = p.levelBelow(p.activeLevel());
+
+    for (const Stair &s : p.stairs()) {
+        const bool here = s.level == p.activeLevel();
+        const bool fromBelow = below && s.level == below->id;  // the stair arriving through this floor
+        if (!here && !fromBelow)
+            continue;
+        const StairLayout layout = layoutStair(p, s);
+        if (here) {
+            // One selectable shape covering the whole stair, then the symbol on top.
+            QPainterPath outline;
+            for (const StairStep &step : layout.steps) {
+                QPainterPath part;
+                part.addPolygon(toScene(step.footprint));
+                part.closeSubpath();
+                outline = outline.united(part);
+            }
+            auto *hit = new SelectablePolygon(outline.simplified().toFillPolygon(), QColor(250, 248, 243), kRoomSelected);
+            hit->setZValue(14);
+            hit->setToolTip(QObject::tr("Stairs: %1 risers of %2, %3 treads")
+                                .arg(layout.risers)
+                                .arg(units::formatLength(layout.riser, p.unitSystem, 8))
+                                .arg(layout.risers - 1));
+            track(hit, s.id);
+        }
+        auto *sym = new QGraphicsPathItem(stairSymbol(p, s, here));
+        sym->setPen(here ? pen : dashed);
+        sym->setZValue(15);
+        sym->setAcceptedMouseButtons(Qt::NoButton);
+        track(sym);
+        if (!layout.walkLine.empty()) {
+            auto *label = new LabelItem({here ? QObject::tr("UP") : QObject::tr("DN")});
+            label->setPos(::toScene(layout.walkLine.front() - s.direction * units::inches(10)));
+            label->setZValue(25);
+            track(label);
+        }
+    }
 }
 
 void PlanScene::addOpenings(const Project &p)

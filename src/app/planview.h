@@ -16,7 +16,7 @@ class QGraphicsPathItem;
 class QGraphicsEllipseItem;
 class QLabel;
 
-enum class Tool { Select, Wall, InsideWall, Room, CustomRoom, Door, Window };
+enum class Tool { Select, Wall, InsideWall, Room, CustomRoom, Door, Window, Stairs };
 
 // The 2D plan canvas: grid, zoom and pan, and the drawing tools.
 class PlanView : public QGraphicsView {

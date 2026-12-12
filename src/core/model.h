@@ -40,6 +40,9 @@ struct Defaults {
     double windowSill = units::inches(36);
     double gridSpacing = units::inches(6);
     double floorStructure = units::inches(12);  // joists and subfloor between storeys
+    double stairWidth = units::inches(36);      // IRC minimum clear width
+    double maxRiser = units::inches(7.75);      // IRC R311.7.5.1
+    double treadDepth = units::inches(10.5);    // comfortable; the IRC minimum is 10"
 };
 
 enum class WallKind { Exterior, Interior };
@@ -97,6 +100,20 @@ struct Room {
     double area() const { return hewn::area(boundary); }
 };
 
+enum class StairShape { Straight, LTurnLeft, LTurnRight };
+
+// A flight of stairs from its floor up to the floor above. Riser and tread
+// sizes are worked out from the floor-to-floor height (see stairs.h).
+struct Stair {
+    Id id = 0;
+    Id level = 0;
+    Vec2 start;           // centre of the bottom step's front edge
+    Vec2 direction{1, 0};  // unit vector pointing up the stairs
+    double width = 0.0;
+    StairShape shape = StairShape::Straight;
+    Id layer = 0;
+};
+
 class Project {
 public:
     Project();
@@ -109,6 +126,12 @@ public:
     const std::vector<Opening> &openings() const { return m_openings; }
     const std::vector<Room> &rooms() const { return m_rooms; }
     const std::vector<Level> &levels() const { return m_levels; }  // sorted bottom to top
+    const std::vector<Stair> &stairs() const { return m_stairs; }
+    Stair makeStair(Vec2 start, Vec2 direction);
+    void addStair(const Stair &s);
+    bool removeStair(Id id);
+    bool replaceStair(const Stair &s);
+    const Stair *stair(Id id) const;
 
     // The floor being drawn on. New walls and rooms go here, and the plan shows it.
     Id activeLevel() const { return m_activeLevel; }
@@ -134,6 +157,7 @@ public:
     Id openingLayer() const { return m_layers.at(1).id; }
     Id roomLayer() const { return m_layers.at(2).id; }
     Id dimensionLayer() const { return m_layers.at(3).id; }
+    Id stairLayer() const { return m_layers.at(4).id; }
 
     // Factories that apply the defaults. They do not add the object.
     Wall makeWall(Vec2 start, Vec2 end, WallKind kind = WallKind::Exterior);
@@ -169,7 +193,8 @@ public:
 
     // Restores state when loading a file.
     void setContents(std::vector<Layer> layers, std::vector<Wall> walls, std::vector<Opening> openings,
-                     std::vector<Room> rooms, Id nextId, std::vector<Level> levels = {}, Id activeLevel = 0);
+                     std::vector<Room> rooms, Id nextId, std::vector<Level> levels = {}, Id activeLevel = 0,
+                     std::vector<Stair> stairs = {});
 
 private:
     void createDefaultLayers();
@@ -181,6 +206,7 @@ private:
     std::vector<Opening> m_openings;
     std::vector<Room> m_rooms;
     std::vector<Level> m_levels;
+    std::vector<Stair> m_stairs;
     Id m_activeLevel = 0;
     Id m_nextId = 1;
 };

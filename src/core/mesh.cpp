@@ -1,5 +1,7 @@
 #include "mesh.h"
 
+#include "stairs.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -172,6 +174,24 @@ Mesh buildMesh(const Project &p, Id upToLevel)
                 if (cross(b - a, c - a).z < 0)
                     std::swap(b, c);
                 mesh.triangles.push_back({{a, b, c}, {0, 0, 1}, Surface::Floor});
+            }
+        }
+    }
+
+    if (p.isLayerVisible(p.stairLayer())) {
+        for (const Stair &s : p.stairs()) {
+            if (!shown(s.level))
+                continue;
+            const Level *lvl = p.level(s.level);
+            const double base = lvl ? lvl->elevation : 0.0;
+            // Each step is a solid block from the floor up to its tread: simple and reads well.
+            for (const StairStep &step : layoutStair(p, s).steps) {
+                const Polygon &f = step.footprint;
+                const Vec2 a = f[0], b = f[1], d = f[3];
+                const Vec2 along = (b - a).normalized();
+                const Vec2 centreStart = (a + d) * 0.5;
+                addWallBox(mesh, centreStart, along, distance(a, d) / 2, 0, distance(a, b), base, base + step.top,
+                           Surface::Stair);
             }
         }
     }

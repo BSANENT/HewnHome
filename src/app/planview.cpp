@@ -3,6 +3,7 @@
 #include "commands.h"
 #include "document.h"
 #include "planscene.h"
+#include "stairs.h"
 
 #include <QGraphicsEllipseItem>
 #include <QGraphicsPathItem>
@@ -74,6 +75,9 @@ QString PlanView::hintForTool() const
             return tr("Click the next corner or type a length. Click the first corner, double-click or press Return to finish.");
         return m_anchor ? tr("Click the next corner, or type a length and press Return.")
                         : tr("Click the first corner of the room.");
+    case Tool::Stairs:
+        return m_anchor ? tr("Point the way up and click. Change width or make it L-shaped in Details.")
+                        : tr("Click where the bottom step starts.");
     case Tool::Door:
         return tr("Click on a wall to place a door.");
     case Tool::Window:
@@ -84,10 +88,10 @@ QString PlanView::hintForTool() const
 
 bool PlanView::isDrawingTool() const
 {
-    return isWallTool() || m_tool == Tool::Room || m_tool == Tool::CustomRoom;
+    return isWallTool() || m_tool == Tool::Room || m_tool == Tool::CustomRoom || m_tool == Tool::Stairs;
 }
 
-bool PlanView::drawsLines() const { return isWallTool() || m_tool == Tool::CustomRoom; }
+bool PlanView::drawsLines() const { return isWallTool() || m_tool == Tool::CustomRoom || m_tool == Tool::Stairs; }
 
 WallKind PlanView::wallKind() const { return m_tool == Tool::InsideWall ? WallKind::Interior : WallKind::Exterior; }
 
@@ -184,6 +188,20 @@ void PlanView::updatePreview(const Vec2 &p)
             m_scene->addItem(m_previewDim);
         }
         emit cursorInfo(tr("Length %1").arg(units::formatLength(distance(*m_anchor, p), proj.unitSystem)));
+    } else if (m_tool == Tool::Stairs) {
+        if (distance(*m_anchor, p) > 1.0) {
+            Stair s;  // a preview only, so it takes no id
+            s.level = proj.activeLevel();
+            s.start = *m_anchor;
+            s.direction = (p - *m_anchor).normalized();
+            s.width = proj.defaults.stairWidth;
+            path = PlanScene::stairSymbol(proj, s);
+            const StairLayout layout = layoutStair(proj, s);
+            emit cursorInfo(tr("%1 risers of %2, %3 deep")
+                                .arg(layout.risers)
+                                .arg(units::formatLength(layout.riser, proj.unitSystem, 8))
+                                .arg(units::formatLength((layout.risers - 1) * layout.tread, proj.unitSystem)));
+        }
     } else if (m_tool == Tool::CustomRoom) {
         QPolygonF poly;
         for (Vec2 v : m_points)
@@ -314,6 +332,15 @@ void PlanView::commitPoint(const Vec2 &point)
         }
         setTyped({});
         break;
+    case Tool::Stairs:
+        if (!m_anchor) {
+            m_anchor = point;
+        } else if (distance(*m_anchor, point) > 1.0) {
+            m_doc->undoStack()->push(new AddStairCommand(m_doc, proj.makeStair(*m_anchor, point - *m_anchor)));
+            cancelTool();
+            return;
+        }
+        break;
     case Tool::CustomRoom:
         if (!m_anchor) {
             m_points = {point};
@@ -412,6 +439,16 @@ void PlanView::updateDrag(QMouseEvent *event)
         emit cursorInfo(tr("Moved wall %1").arg(units::formatLength(std::abs(dist), system)));
         break;
     }
+    case HitKind::Stair: {
+        Stair s = *proj.stair(d.hit.id);
+        Vec2 delta = raw - d.pressModel;
+        if (m_snapOn)
+            delta = snapToGrid(delta, proj.defaults.gridSpacing);
+        s.start = s.start + delta;
+        proj.replaceStair(s);
+        emit cursorInfo(tr("Moved stairs %1").arg(units::formatLength(delta.length(), system)));
+        break;
+    }
     case HitKind::Opening: {
         Opening o = *proj.opening(d.hit.id);
         const Wall *w = proj.wall(o.wallId);
@@ -443,6 +480,7 @@ void PlanView::endDrag()
     switch (d.hit.kind) {
     case HitKind::Corner: text = tr("Move corner"); break;
     case HitKind::Wall: text = tr("Move wall"); break;
+    case HitKind::Stair: text = tr("Move stairs"); break;
     case HitKind::Opening: text = tr("Slide %1").arg(m_doc->project().opening(d.hit.id)->kind == OpeningKind::Door ? tr("door") : tr("window")); break;
     case HitKind::None: return;
     }
@@ -569,6 +607,7 @@ void PlanView::updateHoverCursor(QPointF viewPos)
     switch (hit.kind) {
     case HitKind::Corner: viewport()->setCursor(Qt::SizeAllCursor); break;
     case HitKind::Wall:
+    case HitKind::Stair:
     case HitKind::Opening: viewport()->setCursor(Qt::OpenHandCursor); break;
     case HitKind::None: viewport()->setCursor(Qt::ArrowCursor); break;
     }

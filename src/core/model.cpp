@@ -157,6 +157,7 @@ bool Project::removeLevel(Id id)
     for (Id w : walls)
         removeWall(w);
     std::erase_if(m_rooms, [id](const Room &r) { return r.level == id; });
+    std::erase_if(m_stairs, [id](const Stair &s) { return s.level == id; });
     std::erase_if(m_levels, [id](const Level &l) { return l.id == id; });
     if (m_activeLevel == id)
         m_activeLevel = m_levels.front().id;
@@ -172,6 +173,44 @@ bool Project::renameLevel(Id id, const QString &name)
     return true;
 }
 
+Stair Project::makeStair(Vec2 start, Vec2 direction)
+{
+    Stair s;
+    s.id = nextId();
+    s.level = m_activeLevel;
+    s.start = start;
+    s.direction = direction.length() > 0 ? direction.normalized() : Vec2{1, 0};
+    s.width = defaults.stairWidth;
+    s.layer = stairLayer();
+    return s;
+}
+
+void Project::addStair(const Stair &s) { m_stairs.push_back(s); }
+
+bool Project::removeStair(Id id)
+{
+    auto it = findById(m_stairs, id);
+    if (it == m_stairs.end())
+        return false;
+    m_stairs.erase(it);
+    return true;
+}
+
+bool Project::replaceStair(const Stair &s)
+{
+    auto it = findById(m_stairs, s.id);
+    if (it == m_stairs.end())
+        return false;
+    *it = s;
+    return true;
+}
+
+const Stair *Project::stair(Id id) const
+{
+    auto it = findById(m_stairs, id);
+    return it == m_stairs.end() ? nullptr : &*it;
+}
+
 double Project::roomAreaOnLevel(Id levelId) const
 {
     double sum = 0.0;
@@ -184,7 +223,7 @@ double Project::roomAreaOnLevel(Id levelId) const
 void Project::createDefaultLayers()
 {
     m_layers.clear();
-    for (const char *name : {"Walls", "Doors and windows", "Rooms", "Dimensions"})
+    for (const char *name : {"Walls", "Doors and windows", "Rooms", "Dimensions", "Stairs"})
         m_layers.push_back(Layer{nextId(), QString::fromLatin1(name)});
 }
 
@@ -352,6 +391,7 @@ void Project::clear()
     m_walls.clear();
     m_openings.clear();
     m_rooms.clear();
+    m_stairs.clear();
     m_nextId = 1;
     defaults = Defaults{};
     createDefaultLayers();
@@ -359,8 +399,10 @@ void Project::clear()
 }
 
 void Project::setContents(std::vector<Layer> layers, std::vector<Wall> walls, std::vector<Opening> openings,
-                          std::vector<Room> rooms, Id nextId, std::vector<Level> levels, Id activeLevel)
+                          std::vector<Room> rooms, Id nextId, std::vector<Level> levels, Id activeLevel,
+                          std::vector<Stair> stairs)
 {
+    m_stairs = std::move(stairs);
     m_layers = std::move(layers);
     m_walls = std::move(walls);
     m_openings = std::move(openings);
@@ -368,6 +410,8 @@ void Project::setContents(std::vector<Layer> layers, std::vector<Wall> walls, st
     m_nextId = nextId;
     if (m_layers.size() < 4)
         createDefaultLayers();
+    if (m_layers.size() == 4)
+        m_layers.push_back(Layer{this->nextId(), QStringLiteral("Stairs")});  // files from before stairs
     m_levels = std::move(levels);
     if (m_levels.empty()) {
         // Files from before storeys existed: everything is on the first floor.

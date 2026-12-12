@@ -1,5 +1,7 @@
 #include "editing.h"
 
+#include "stairs.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -28,6 +30,14 @@ Hit hitTest(const Project &project, Vec2 p, double tolerance)
         if (std::abs(along - o.offset) <= o.width / 2 && across <= w->thickness / 2 + tolerance)
             return {HitKind::Opening, o.id, {}};
     }
+    if (project.isLayerVisible(project.stairLayer()))
+        for (const Stair &s : project.stairs()) {
+            if (s.level != project.activeLevel())
+                continue;
+            for (const StairStep &step : layoutStair(project, s).steps)
+                if (containsPoint(step.footprint, p))
+                    return {HitKind::Stair, s.id, {}};
+        }
     for (const Wall &w : project.walls()) {
         if (!project.isLayerVisible(w.layer) || !project.onActiveLevel(w))
             continue;

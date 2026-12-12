@@ -15,7 +15,7 @@ struct WallEnd {
     bool atStart = true;
 };
 
-enum class HitKind { None, Corner, Opening, Wall };
+enum class HitKind { None, Corner, Opening, Stair, Wall };
 
 struct Hit {
     HitKind kind = HitKind::None;
@@ -23,7 +23,7 @@ struct Hit {
     Vec2 point;             // the corner position for HitKind::Corner
 };
 
-// What is under `p`. Corners win over doors and windows, which win over walls.
+// What is under `p`. Corners win over doors and windows, then stairs, then walls.
 Hit hitTest(const Project &project, Vec2 p, double tolerance);
 
 // Every wall end at `p` on the active floor (walls that meet at a corner).

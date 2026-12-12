@@ -18,7 +18,7 @@ struct Vec3 {
 Vec3 cross(Vec3 a, Vec3 b);
 Vec3 normalize(Vec3 v);
 
-enum class Surface { Wall, Floor, Glass };
+enum class Surface { Wall, Floor, Glass, Stair };
 
 struct Triangle {
     std::array<Vec3, 3> p;

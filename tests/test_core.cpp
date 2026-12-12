@@ -5,6 +5,7 @@
 #include "model.h"
 #include "serialization.h"
 #include "snapping.h"
+#include "stairs.h"
 #include "units.h"
 
 #include <QTemporaryDir>
@@ -137,7 +138,7 @@ private slots:
         const Wall in = p.makeWall({0, 0}, {1000, 0}, WallKind::Interior);
         QVERIFY(ext.thickness > in.thickness);
         QCOMPARE(units::formatLength(ext.height), QStringLiteral("9' 0\""));
-        QCOMPARE(p.layers().size(), size_t(4));
+        QCOMPARE(p.layers().size(), size_t(5));
     }
 
     void saveAndLoadRoundTrip()
@@ -389,6 +390,38 @@ private slots:
         QCOMPARE(p.levels().size(), size_t(1));
         QCOMPARE(p.walls().front().level, p.activeLevel());
         QVERIFY(p.activeLevel() != 7);  // the new level id does not collide with loaded ids
+    }
+
+    void stairsFitTheFloorHeight()
+    {
+        Project p;
+        p.addLevelAbove();
+        Stair s = p.makeStair({0, 0}, {0, 1});
+        p.addStair(s);
+        const StairLayout straight = layoutStair(p, s);
+        // 9' walls + 12" floor = 10' rise: 16 risers of 7 1/2", 15 treads of 10 1/2".
+        QCOMPARE(straight.risers, 16);
+        QCOMPARE(units::formatLength(straight.riser, units::System::Imperial, 8), QStringLiteral("7 1/2\""));
+        QCOMPARE(straight.steps.size(), size_t(15));
+        QCOMPARE(units::formatLength(distance(straight.walkLine.front(), straight.walkLine.back())), QStringLiteral("13' 1 1/2\""));
+        QVERIFY(straight.riser <= p.defaults.maxRiser);
+
+        s.shape = StairShape::LTurnRight;
+        const StairLayout l = layoutStair(p, s);
+        QCOMPARE(l.steps.size(), size_t(15));  // 7 treads, a landing, 7 treads
+        QVERIFY(l.steps.at(7).landing);
+        QCOMPARE(l.steps.back().top, 15 * l.riser);
+        QVERIFY(l.walkLine.back().x > 0);  // turning right from heading north goes east
+
+        p.replaceStair(s);
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("stairs.hewn"));
+        QVERIFY(saveProject(p, path));
+        Project loaded;
+        QVERIFY(loadProject(path, loaded));
+        QCOMPARE(loaded.stairs().size(), size_t(1));
+        QCOMPARE(loaded.stairs().front().shape, StairShape::LTurnRight);
+        QCOMPARE(hitTest(loaded, {0, units::feet(2)}, 10).kind, HitKind::Stair);
     }
 
     void rejectsForeignFiles()

@@ -53,6 +53,21 @@ void AddOpeningCommand::undo()
     m_doc->notifyChanged();
 }
 
+AddStairCommand::AddStairCommand(Document *doc, const Stair &stair)
+    : QUndoCommand(QObject::tr("Place stairs")), m_doc(doc), m_stair(stair)
+{
+}
+void AddStairCommand::redo()
+{
+    m_doc->project().addStair(m_stair);
+    m_doc->notifyChanged();
+}
+void AddStairCommand::undo()
+{
+    m_doc->project().removeStair(m_stair.id);
+    m_doc->notifyChanged();
+}
+
 DeleteCommand::DeleteCommand(Document *doc, const std::vector<Id> &ids) : m_doc(doc)
 {
     const Project &p = doc->project();
@@ -63,12 +78,15 @@ DeleteCommand::DeleteCommand(Document *doc, const std::vector<Id> &ids) : m_doc(
     for (const Room &r : p.rooms())
         if (selected(r.id))
             m_rooms.push_back(r);
+    for (const Stair &s : p.stairs())
+        if (selected(s.id))
+            m_stairs.push_back(s);
     for (const Opening &o : p.openings()) {
         const bool hostDeleted = std::any_of(m_walls.begin(), m_walls.end(), [&o](const Wall &w) { return w.id == o.wallId; });
         if (selected(o.id) || hostDeleted)
             m_openings.push_back(o);
     }
-    const auto count = m_walls.size() + m_rooms.size() + m_openings.size();
+    const auto count = m_walls.size() + m_rooms.size() + m_openings.size() + m_stairs.size();
     setText(count == 1 ? QObject::tr("Delete item") : QObject::tr("Delete %1 items").arg(count));
 }
 
@@ -81,6 +99,8 @@ void DeleteCommand::redo()
         p.removeWall(w.id);
     for (const Room &r : m_rooms)
         p.removeRoom(r.id);
+    for (const Stair &s : m_stairs)
+        p.removeStair(s.id);
     m_doc->notifyChanged();
 }
 
@@ -93,6 +113,8 @@ void DeleteCommand::undo()
         p.addRoom(r);
     for (const Opening &o : m_openings)
         p.addOpening(o);
+    for (const Stair &s : m_stairs)
+        p.addStair(s);
     m_doc->notifyChanged();
 }
 

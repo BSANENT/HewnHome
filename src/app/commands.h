@@ -40,18 +40,30 @@ private:
     hewn::Opening m_opening;
 };
 
+class AddStairCommand : public QUndoCommand {
+public:
+    AddStairCommand(Document *doc, const hewn::Stair &stair);
+    void redo() override;
+    void undo() override;
+
+private:
+    Document *m_doc;
+    hewn::Stair m_stair;
+};
+
 class DeleteCommand : public QUndoCommand {
 public:
     DeleteCommand(Document *doc, const std::vector<hewn::Id> &ids);
     void redo() override;
     void undo() override;
-    bool isEmpty() const { return m_walls.empty() && m_rooms.empty() && m_openings.empty(); }
+    bool isEmpty() const { return m_walls.empty() && m_rooms.empty() && m_openings.empty() && m_stairs.empty(); }
 
 private:
     Document *m_doc;
     std::vector<hewn::Wall> m_walls;
     std::vector<hewn::Room> m_rooms;
     std::vector<hewn::Opening> m_openings;  // includes openings hosted by deleted walls
+    std::vector<hewn::Stair> m_stairs;
 };
 
 // Records an edit that was already applied live (a drag): redo the first time

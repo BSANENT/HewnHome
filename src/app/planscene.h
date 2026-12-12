@@ -43,6 +43,9 @@ public:
     // The plan symbol for a door or window, in scene coordinates.
     static QPainterPath openingSymbol(const hewn::Wall &wall, const hewn::Opening &opening);
 
+    // Plan symbol for a stair: outline, tread lines and the walking arrow.
+    static QPainterPath stairSymbol(const hewn::Project &project, const hewn::Stair &stair, bool arrow = true);
+
     // Used by PDF export: hide selection highlights while printing.
     void setPrintMode(bool on);
 
@@ -50,6 +53,7 @@ private:
     void addWalls(const hewn::Project &p);
     void addOpenings(const hewn::Project &p);
     void addFloorBelow(const hewn::Project &p);
+    void addStairs(const hewn::Project &p);
     void addRooms(const hewn::Project &p);
     void addDimensions(const hewn::Project &p);
     void track(QGraphicsItem *item, hewn::Id id = 0);

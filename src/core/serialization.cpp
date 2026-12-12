@@ -68,6 +68,16 @@ QJsonObject toJson(const Project &p)
                                  {"level", idStr(r.level)}});
     }
 
+    QJsonArray stairs;
+    for (const Stair &s : p.stairs())
+        stairs.append(QJsonObject{{"id", idStr(s.id)},
+                                  {"level", idStr(s.level)},
+                                  {"start", pointToJson(s.start)},
+                                  {"direction", pointToJson(s.direction)},
+                                  {"width", s.width},
+                                  {"shape", int(s.shape)},
+                                  {"layer", idStr(s.layer)}});
+
     QJsonArray levels;
     for (const Level &l : p.levels())
         levels.append(QJsonObject{{"id", idStr(l.id)}, {"name", l.name}, {"elevation", l.elevation}, {"height", l.height}});
@@ -82,6 +92,7 @@ QJsonObject toJson(const Project &p)
         {"openings", openings},
         {"rooms", rooms},
         {"levels", levels},
+        {"stairs", stairs},
         {"activeLevel", idStr(p.activeLevel())},
     };
 }
@@ -166,8 +177,22 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         levels.push_back(Level{track(idFrom(o["id"])), o["name"].toString(), o["elevation"].toDouble(), o["height"].toDouble()});
     }
 
+    std::vector<Stair> stairs;
+    for (const QJsonValue &v : json.value("stairs").toArray()) {
+        const QJsonObject o = v.toObject();
+        Stair s;
+        s.id = track(idFrom(o["id"]));
+        s.level = idFrom(o["level"]);
+        s.start = pointFromJson(o["start"]);
+        s.direction = pointFromJson(o["direction"]);
+        s.width = o["width"].toDouble();
+        s.shape = StairShape(std::clamp(o["shape"].toInt(0), 0, int(StairShape::LTurnRight)));
+        s.layer = idFrom(o["layer"]);
+        stairs.push_back(s);
+    }
+
     project.setContents(std::move(layers), std::move(walls), std::move(openings), std::move(rooms), maxId + 1,
-                        std::move(levels), idFrom(json.value("activeLevel")));
+                        std::move(levels), idFrom(json.value("activeLevel")), std::move(stairs));
     return true;
 }
 

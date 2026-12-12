@@ -131,6 +131,7 @@ void MainWindow::createActions()
         {Tool::CustomRoom, tr("Custom room"), tr("Draw a room of any shape, corner by corner (P)"), Qt::Key_P},
         {Tool::Wall, tr("Outside wall"), tr("Draw outside walls one click at a time (W)"), Qt::Key_W},
         {Tool::InsideWall, tr("Inside wall"), tr("Draw thinner 2x4 inside walls between rooms (I)"), Qt::Key_I},
+        {Tool::Stairs, tr("Stairs"), tr("Click the bottom step, then the way up; risers fit the floor height (S)"), Qt::Key_S},
         {Tool::Door, tr("Door"), tr("Click a wall to add a door (D)"), Qt::Key_D},
         {Tool::Window, tr("Window"), tr("Click a wall to add a window (N)"), Qt::Key_N},
     };
