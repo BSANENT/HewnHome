@@ -24,6 +24,7 @@ struct Triangle {
     std::array<Vec3, 3> p;
     Vec3 normal;
     Surface surface = Surface::Wall;
+    unsigned color = 0;  // a chosen finish colour (0xRRGGBB), or 0 for the surface's own
 };
 
 struct Mesh {

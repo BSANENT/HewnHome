@@ -575,8 +575,8 @@ private slots:
         // 140' of wall, three plates, 10% extra, in 16' boards.
         QCOMPARE(find(list, "2x6 x 16' plates")->quantity, 29.0);
         QVERIFY(find(list, "Hinged door, 32\" x 80\""));
-        QVERIFY(find(list, "Great room"));
-        QCOMPARE(find(list, "Great room")->quantity, 1320.0);
+        QVERIFY(find(list, "Luxury vinyl plank, Great room"));
+        QCOMPARE(find(list, "Luxury vinyl plank, Great room")->quantity, 1320.0);
         QVERIFY(!find(list, "Architectural shingles"));  // no roof yet
 
         p.roof.enabled = true;
@@ -864,6 +864,49 @@ private slots:
         QCOMPARE(q.exterior.roofing, RoofingKind::StandingSeamMetal);
         QCOMPARE(q.exterior.sidingColor, 0x2f3e55u);
         QCOMPARE(q.exterior.trimColor, 0u);
+    }
+
+    void interiorFinishes()
+    {
+        Project p;
+        const double f = units::feet(1);
+        Room kitchen = p.makeRoom({{0, 0}, {12 * f, 0}, {12 * f, 10 * f}, {0, 10 * f}}, "Kitchen");
+        kitchen.floor = FloorFinish::Tile;
+        kitchen.wallColor = 0xc9d1bd;
+        p.addRoom(kitchen);
+        p.addRoom(p.makeRoom({{12 * f, 0}, {24 * f, 0}, {24 * f, 10 * f}, {12 * f, 10 * f}}, "Bedroom"));
+        p.addWall(p.makeWall({12 * f, 0}, {12 * f, 10 * f}, WallKind::Interior));
+
+        QCOMPARE(usualFloorFor("Primary bath"), std::optional<FloorFinish>(FloorFinish::Tile));
+        QCOMPARE(usualFloorFor("Bedroom 2"), std::optional<FloorFinish>(FloorFinish::Carpet));
+        QVERIFY(!usualFloorFor("Room 3"));
+
+        // The wall between them is painted each room's colour on its own side.
+        const Mesh m = buildMesh(p);
+        bool sage = false, white = false;
+        for (const Triangle &t : m.triangles) {
+            if (t.surface != Surface::Wall)
+                continue;
+            sage = sage || (t.color == 0xc9d1bd && t.normal.x < -0.9);  // faces the kitchen, to the west
+            white = white || (t.color == 0xefebe3 && t.normal.x > 0.9);
+        }
+        QVERIFY(sage);
+        QVERIFY(white);
+
+        bool thinset = false, sagePaint = false, tileLine = false;
+        for (const MaterialLine &l : materialsList(p)) {
+            thinset = thinset || l.item.startsWith("Thinset");
+            sagePaint = sagePaint || l.item == "Wall paint, Soft sage";
+            tileLine = tileLine || l.item == "Tile, Kitchen";
+        }
+        QVERIFY(thinset);
+        QVERIFY(sagePaint);
+        QVERIFY(tileLine);
+
+        Project q;
+        QVERIFY(fromJson(toJson(p), q));
+        QCOMPARE(q.rooms().front().floor, FloorFinish::Tile);
+        QCOMPARE(q.rooms().front().wallColor, 0xc9d1bdu);
     }
 
     void rejectsForeignFiles()

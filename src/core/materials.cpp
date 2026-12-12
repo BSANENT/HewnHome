@@ -143,16 +143,48 @@ std::vector<MaterialLine> materialsList(const Project &p)
     double ceiling = 0, topCeiling = 0;
     const Id top = roofLevel(p);
     const QString floors = QStringLiteral("Flooring");
+    std::map<int, double> floorArea;  // sq ft by kind of floor
+    std::map<unsigned, double> paintArea;  // sq ft of wall by paint colour
     for (const Room &r : p.rooms()) {
         const double a = r.area();
         ceiling += a;
         if (r.level == top)
             topCeiling += a;
+        {
+            double perimeter = 0;
+            for (size_t i = 0; i < r.boundary.size(); ++i)
+                perimeter += distance(r.boundary[i], r.boundary[(i + 1) % r.boundary.size()]);
+            const Level *lvl = p.level(r.level);
+            const double h = lvl && lvl->height > 0 ? std::min(lvl->height, p.defaults.wallHeight) : p.defaults.wallHeight;
+            paintArea[r.wallColor] += sqft(perimeter * h) * 0.85;  // less doors and windows, roughly
+        }
         const Level *l = p.level(r.level);
         const QString where = p.levels().size() > 1 && l ? QStringLiteral(" (%1)").arg(l->name) : QString();
-        add(floors, QStringLiteral("%1%2").arg(r.name.isEmpty() ? QStringLiteral("Room") : r.name, where), up(sqft(a) * kWaste),
-            QStringLiteral("sq ft"), QStringLiteral("%1 sq ft plus 10% for cuts").arg(formatQuantity(std::round(sqft(a)))));
+        const double waste = r.floor == FloorFinish::Tile ? 1.15 : kWaste;  // tile wastes more in cuts
+        const double need = sqft(a) * waste;
+        QString note;
+        switch (r.floor) {
+        case FloorFinish::VinylPlank: note = QStringLiteral("%1 boxes of about 20 sq ft").arg(int(up(need / 20))); break;
+        case FloorFinish::Laminate: note = QStringLiteral("%1 boxes of about 20 sq ft").arg(int(up(need / 20))); break;
+        case FloorFinish::Hardwood: note = QStringLiteral("%1 boxes of about 20 sq ft; let it acclimate a few days").arg(int(up(need / 20))); break;
+        case FloorFinish::Carpet: note = QStringLiteral("%1 sq yd").arg(formatQuantity(up(need / 9))); break;
+        case FloorFinish::Tile: note = QStringLiteral("Plus 15% for cuts"); break;
+        case FloorFinish::Concrete: note = QStringLiteral("Clean and seal"); break;
+        }
+        add(floors, QStringLiteral("%1, %2%3").arg(floorFinishName(r.floor), r.name.isEmpty() ? QStringLiteral("room") : r.name, where),
+            up(need), QStringLiteral("sq ft"), note);
+        floorArea[int(r.floor)] += sqft(a);
     }
+    // What goes under and with each kind of floor.
+    const double tile = floorArea[int(FloorFinish::Tile)], carpet = floorArea[int(FloorFinish::Carpet)];
+    const double floating = floorArea[int(FloorFinish::Laminate)] + floorArea[int(FloorFinish::Hardwood)];
+    add(floors, QStringLiteral("1/2\" cement board, 3x5"), up(tile * kWaste / 15), QStringLiteral("sheets"), QStringLiteral("Under the tile"));
+    add(floors, QStringLiteral("Thinset mortar, 50 lb"), up(tile / 50), QStringLiteral("bags"));
+    add(floors, QStringLiteral("Grout, 25 lb"), up(tile / 100), QStringLiteral("bags"));
+    add(floors, QStringLiteral("Carpet pad"), up(carpet * kWaste / 9), QStringLiteral("sq yd"));
+    add(floors, QStringLiteral("Underlayment, 100 sq ft roll"), up(floating * kWaste / 100), QStringLiteral("rolls"),
+        QStringLiteral("Under laminate and hardwood"));
+    add(floors, QStringLiteral("Concrete sealer"), up(floorArea[int(FloorFinish::Concrete)] / 250), QStringLiteral("gal"));
 
     double baseboard = 0;
     for (const Room &r : p.rooms())
@@ -186,7 +218,10 @@ std::vector<MaterialLine> materialsList(const Project &p)
     add(drywall, QStringLiteral("Joint compound, 4.5 gal box"), up(board / 450), QStringLiteral("boxes"));
     add(drywall, QStringLiteral("Drywall tape, 500' roll"), up(board * 0.37 / 500), QStringLiteral("rolls"));
     add(drywall, QStringLiteral("Primer"), up(board / 300), QStringLiteral("gal"), QStringLiteral("One coat"));
-    add(drywall, QStringLiteral("Wall and ceiling paint"), up(board * 2 / 350), QStringLiteral("gal"), QStringLiteral("Two coats"));
+    add(drywall, QStringLiteral("Ceiling paint, flat white"), up(sqft(ceiling) * 2 / 350), QStringLiteral("gal"), QStringLiteral("Two coats"));
+    for (const auto &[rgb, sqftWall] : paintArea)
+        add(drywall, QStringLiteral("Wall paint, %1").arg(wallPaintName(rgb)), up(sqftWall * 2 / 350), QStringLiteral("gal"),
+            QStringLiteral("Two coats over %1 sq ft").arg(formatQuantity(std::round(sqftWall))));
 
     // ---- Doors and windows, grouped by style and size
     std::map<QString, int> openingCounts;

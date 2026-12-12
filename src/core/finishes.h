@@ -4,6 +4,7 @@
 #include "model.h"
 
 #include <QString>
+#include <optional>
 #include <vector>
 
 namespace hewn {
@@ -22,6 +23,16 @@ struct ColorChoice {
 const std::vector<ColorChoice> &sidingColors();
 const std::vector<ColorChoice> &roofColors();
 const std::vector<ColorChoice> &trimColors();
+
+QString floorFinishName(FloorFinish f);  // "Luxury vinyl plank"
+QString floorFinishKey(FloorFinish f);
+FloorFinish floorFinishFromKey(const QString &key);
+unsigned floorFinishColor(FloorFinish f);  // for the 3D view
+const std::vector<ColorChoice> &wallPaintColors();
+QString wallPaintName(unsigned rgb);  // the preset's name, or "colour #rrggbb"
+// What a room called `name` usually has underfoot: tile in kitchens, baths
+// and laundries, carpet in bedrooms. Empty if the name says nothing.
+std::optional<FloorFinish> usualFloorFor(const QString &name);
 
 // "Siding: board and batten, Navy · Roofing: ... · Trim: White", for drawing notes.
 QString exteriorFinishSummary(const ExteriorFinish &finish);

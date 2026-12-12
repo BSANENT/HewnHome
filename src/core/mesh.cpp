@@ -1,6 +1,7 @@
 #include "mesh.h"
 
 #include "decks.h"
+#include "finishes.h"
 #include "roof.h"
 #include "stairs.h"
 
@@ -195,6 +196,19 @@ Mesh buildMesh(const Project &p, Id upToLevel)
                         addWallBox(mesh, o, dir, proud / 2, a - trim, b + trim, bottom - units::inches(2), bottom, Surface::Trim);
                 }
             }
+            // Inside faces take the paint colour of the room they face.
+            for (size_t i = first; i < mesh.triangles.size(); ++i) {
+                Triangle &t = mesh.triangles[i];
+                if (t.surface != Surface::Wall || std::abs(t.normal.z) > 0.1)
+                    continue;
+                const Vec2 c{(t.p[0].x + t.p[1].x + t.p[2].x) / 3 + t.normal.x * 60,
+                             (t.p[0].y + t.p[1].y + t.p[2].y) / 3 + t.normal.y * 60};
+                for (const Room &r : p.rooms())
+                    if (r.level == w.level && containsPoint(r.boundary, c)) {
+                        t.color = r.wallColor;
+                        break;
+                    }
+            }
             for (size_t i = first; i < mesh.triangles.size(); ++i)
                 for (Vec3 &v : mesh.triangles[i].p)
                     v.z += base;
@@ -213,7 +227,7 @@ Mesh buildMesh(const Project &p, Id upToLevel)
                 Vec3 c{r.boundary[t[2]].x, r.boundary[t[2]].y, z};
                 if (cross(b - a, c - a).z < 0)
                     std::swap(b, c);
-                mesh.triangles.push_back({{a, b, c}, {0, 0, 1}, Surface::Floor});
+                mesh.triangles.push_back({{a, b, c}, {0, 0, 1}, Surface::Floor, floorFinishColor(r.floor)});
             }
         }
     }

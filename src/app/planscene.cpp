@@ -269,6 +269,62 @@ void PlanScene::addDecks(const Project &p)
     }
 }
 
+void PlanScene::addFloorPattern(const Room &r)
+{
+    // A faint hint of the floor: a 12" grid for tile, board lines for wood and plank floors.
+    double spacing = 0;
+    bool grid = false;
+    switch (r.floor) {
+    case FloorFinish::Tile: spacing = units::inches(12); grid = true; break;
+    case FloorFinish::Hardwood: spacing = units::inches(4); break;
+    case FloorFinish::VinylPlank:
+    case FloorFinish::Laminate: spacing = units::inches(7); break;
+    default: return;
+    }
+    // Boards run along the room's longest side.
+    Vec2 u{1, 0};
+    double longest = 0;
+    for (size_t i = 0; i < r.boundary.size(); ++i) {
+        const Vec2 a = r.boundary[i], b = r.boundary[(i + 1) % r.boundary.size()];
+        if (distance(a, b) > longest) {
+            longest = distance(a, b);
+            u = (b - a).normalized();
+        }
+    }
+    const Vec2 v = u.perpendicular();
+    double u0 = 1e18, u1 = -1e18, v0 = 1e18, v1 = -1e18;
+    for (Vec2 pt : r.boundary) {
+        u0 = std::min(u0, dot(pt, u));
+        u1 = std::max(u1, dot(pt, u));
+        v0 = std::min(v0, dot(pt, v));
+        v1 = std::max(v1, dot(pt, v));
+    }
+    QPainterPath lines;
+    for (double t = v0 + spacing; t < v1 - 1; t += spacing) {
+        lines.moveTo(::toScene(u * u0 + v * t));
+        lines.lineTo(::toScene(u * u1 + v * t));
+    }
+    if (grid)
+        for (double t = u0 + spacing; t < u1 - 1; t += spacing) {
+            lines.moveTo(::toScene(u * t + v * v0));
+            lines.lineTo(::toScene(u * t + v * v1));
+        }
+    QPainterPath clip;
+    clip.addPolygon(toScene(r.boundary));
+    clip.closeSubpath();
+    auto *clipper = new QGraphicsPathItem(clip);
+    clipper->setPen(Qt::NoPen);
+    clipper->setFlag(QGraphicsItem::ItemClipsChildrenToShape);
+    clipper->setZValue(0.1);
+    clipper->setAcceptedMouseButtons(Qt::NoButton);
+    auto *item = new QGraphicsPathItem(lines, clipper);
+    QPen pen(theme().gridMajor, 0.6);
+    pen.setCosmetic(true);
+    item->setPen(pen);
+    item->setAcceptedMouseButtons(Qt::NoButton);
+    track(clipper);
+}
+
 void PlanScene::addRooms(const Project &p)
 {
     if (!p.isLayerVisible(p.roomLayer()))
@@ -279,6 +335,7 @@ void PlanScene::addRooms(const Project &p)
         auto *poly = new SelectablePolygon(toScene(r.boundary), theme().roomFill, theme().selectionFill);
         poly->setZValue(0);
         track(poly, r.id);
+        addFloorPattern(r);
         auto *label = new LabelItem({r.name, units::formatArea(r.area(), p.unitSystem)});
         label->setBold(true);
         label->setPos(::toScene(centroid(r.boundary)));

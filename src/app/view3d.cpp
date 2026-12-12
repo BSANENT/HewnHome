@@ -168,7 +168,7 @@ void View3D::upload()
     std::vector<Vertex> verts;
     verts.reserve(m_mesh.triangles.size() * 3 + 6);
     for (const Triangle &t : m_mesh.triangles) {
-        const QVector3D c = colourFor(t.surface, m_doc->project().exterior);
+        const QVector3D c = t.color ? rgbVec(t.color) : colourFor(t.surface, m_doc->project().exterior);
         for (const Vec3 &p : t.p)
             verts.push_back({float(p.x) * kMm, float(p.y) * kMm, float(p.z) * kMm, float(t.normal.x),
                              float(t.normal.y), float(t.normal.z), c.x(), c.y(), c.z()});

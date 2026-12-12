@@ -113,6 +113,86 @@ QString exteriorFinishSummary(const ExteriorFinish &f)
              colourName(roofColors(), f.roofColor), trim);
 }
 
+QString floorFinishName(FloorFinish f)
+{
+    switch (f) {
+    case FloorFinish::VinylPlank: return QStringLiteral("Luxury vinyl plank");
+    case FloorFinish::Hardwood: return QStringLiteral("Hardwood");
+    case FloorFinish::Laminate: return QStringLiteral("Laminate");
+    case FloorFinish::Carpet: return QStringLiteral("Carpet");
+    case FloorFinish::Tile: return QStringLiteral("Tile");
+    case FloorFinish::Concrete: return QStringLiteral("Sealed concrete");
+    }
+    return {};
+}
+
+namespace {
+const std::map<FloorFinish, QString> kFloorKeys = {
+    {FloorFinish::VinylPlank, QStringLiteral("vinyl-plank")}, {FloorFinish::Hardwood, QStringLiteral("hardwood")},
+    {FloorFinish::Laminate, QStringLiteral("laminate")},      {FloorFinish::Carpet, QStringLiteral("carpet")},
+    {FloorFinish::Tile, QStringLiteral("tile")},              {FloorFinish::Concrete, QStringLiteral("concrete")},
+};
+} // namespace
+
+QString floorFinishKey(FloorFinish f) { return kFloorKeys.at(f); }
+
+FloorFinish floorFinishFromKey(const QString &key)
+{
+    for (const auto &[k, v] : kFloorKeys)
+        if (v == key)
+            return k;
+    return FloorFinish::VinylPlank;
+}
+
+unsigned floorFinishColor(FloorFinish f)
+{
+    switch (f) {
+    case FloorFinish::VinylPlank: return 0xb59a7a;
+    case FloorFinish::Hardwood: return 0x9c6b3f;
+    case FloorFinish::Laminate: return 0xa8875f;
+    case FloorFinish::Carpet: return 0xbdb5a8;
+    case FloorFinish::Tile: return 0xd8d3ca;
+    case FloorFinish::Concrete: return 0xa3a19c;
+    }
+    return 0xb59a7a;
+}
+
+const std::vector<ColorChoice> &wallPaintColors()
+{
+    static const std::vector<ColorChoice> c = {
+        {QStringLiteral("Warm white"), 0xefebe3}, {QStringLiteral("Bright white"), 0xf8f8f6},
+        {QStringLiteral("Greige"), 0xd6cfc2},     {QStringLiteral("Light grey"), 0xd5d6d4},
+        {QStringLiteral("Soft sage"), 0xc9d1bd},  {QStringLiteral("Pale blue"), 0xc8d6df},
+        {QStringLiteral("Warm sand"), 0xe3d3b8},  {QStringLiteral("Charcoal"), 0x4a4b4d},
+        {QStringLiteral("Navy"), 0x2f3e55},
+    };
+    return c;
+}
+
+QString wallPaintName(unsigned rgb)
+{
+    for (const ColorChoice &c : wallPaintColors())
+        if (c.rgb == rgb)
+            return c.name;
+    return QStringLiteral("colour #%1").arg(rgb, 6, 16, QLatin1Char('0'));
+}
+
+std::optional<FloorFinish> usualFloorFor(const QString &name)
+{
+    const QString n = name.toLower();
+    for (const char *wet : {"kitchen", "bath", "laundry", "mud", "powder", "utility", "entry", "foyer"})
+        if (n.contains(QLatin1String(wet)))
+            return FloorFinish::Tile;
+    for (const char *soft : {"bed", "nursery", "den", "office", "family", "bonus"})
+        if (n.contains(QLatin1String(soft)))
+            return FloorFinish::Carpet;
+    if (n.contains(QLatin1String("garage")) || n.contains(QLatin1String("shop")))
+        return FloorFinish::Concrete;
+    if (n.contains(QLatin1String("living")) || n.contains(QLatin1String("dining")) || n.contains(QLatin1String("hall")))
+        return FloorFinish::VinylPlank;
+    return std::nullopt;
+}
+
 FinishPattern sidingPattern(SidingKind k)
 {
     switch (k) {

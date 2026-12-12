@@ -27,9 +27,9 @@ QIcon swatch(unsigned rgb)
     return QIcon(pm);
 }
 
-// A colour list with swatches, the current colour (added if it is not a
-// preset) and "Custom colour…" at the end.
-QComboBox *colourBox(QWidget *parent, const std::vector<ColorChoice> &choices, unsigned current, unsigned matchColour = 0)
+} // namespace
+
+QComboBox *colourChooser(QWidget *parent, const std::vector<ColorChoice> &choices, unsigned current, unsigned matchColour)
 {
     auto *box = new QComboBox(parent);
     box->setIconSize(QSize(28, 16));
@@ -66,8 +66,6 @@ QComboBox *colourBox(QWidget *parent, const std::vector<ColorChoice> &choices, u
     return box;
 }
 
-} // namespace
-
 bool editExteriorFinish(QWidget *parent, ExteriorFinish &finish)
 {
     QDialog dialog(parent);
@@ -87,7 +85,7 @@ bool editExteriorFinish(QWidget *parent, ExteriorFinish &finish)
             siding->setCurrentIndex(siding->count() - 1);
     }
     form->addRow(QObject::tr("Siding"), siding);
-    QComboBox *sidingColour = colourBox(&dialog, sidingColors(), finish.sidingColor);
+    QComboBox *sidingColour = colourChooser(&dialog, sidingColors(), finish.sidingColor);
     form->addRow(QObject::tr("Siding colour"), sidingColour);
 
     auto *roofing = new QComboBox(&dialog);
@@ -97,10 +95,10 @@ bool editExteriorFinish(QWidget *parent, ExteriorFinish &finish)
             roofing->setCurrentIndex(roofing->count() - 1);
     }
     form->addRow(QObject::tr("Roofing"), roofing);
-    QComboBox *roofColour = colourBox(&dialog, roofColors(), finish.roofColor);
+    QComboBox *roofColour = colourChooser(&dialog, roofColors(), finish.roofColor);
     form->addRow(QObject::tr("Roof colour"), roofColour);
 
-    QComboBox *trimColour = colourBox(&dialog, trimColors(), finish.trimColor, finish.sidingColor);
+    QComboBox *trimColour = colourChooser(&dialog, trimColors(), finish.trimColor, finish.sidingColor);
     trimColour->setToolTip(QObject::tr("Fascia, corner boards and the casings around doors and windows"));
     form->addRow(QObject::tr("Trim colour"), trimColour);
 

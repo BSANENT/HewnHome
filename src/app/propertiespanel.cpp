@@ -1,6 +1,7 @@
 #include "propertiespanel.h"
 
 #include "decks.h"
+#include "finishesdialog.h"
 
 #include "commands.h"
 #include "document.h"
@@ -350,6 +351,42 @@ void PropertiesPanel::showRoom(const Room &room)
         edit(tr("Rename room"), [&](Project &p) {
             Room r = *p.room(id);
             r.name = text;
+            // A room still on the starting floor gets the usual one for its name: tile in a bath, carpet in a bedroom.
+            if (r.floor == FloorFinish::VinylPlank)
+                if (const auto usual = usualFloorFor(text))
+                    r.floor = *usual;
+            p.replaceRoom(r);
+        });
+    });
+
+    auto *floor = new QComboBox(m_form);
+    for (FloorFinish k : {FloorFinish::VinylPlank, FloorFinish::Hardwood, FloorFinish::Laminate, FloorFinish::Carpet,
+                          FloorFinish::Tile, FloorFinish::Concrete}) {
+        floor->addItem(floorFinishName(k), int(k));
+        if (k == room.floor)
+            floor->setCurrentIndex(floor->count() - 1);
+    }
+    m_layout->addRow(tr("Floor"), floor);
+    connect(floor, &QComboBox::activated, this, [this, id, floor](int index) {
+        const auto kind = FloorFinish(floor->itemData(index).toInt());
+        if (kind == m_doc->project().room(id)->floor)
+            return;
+        edit(tr("Change floor"), [&](Project &p) {
+            Room r = *p.room(id);
+            r.floor = kind;
+            p.replaceRoom(r);
+        });
+    });
+    QComboBox *paint = colourChooser(m_form, wallPaintColors(), room.wallColor);
+    m_layout->addRow(tr("Wall paint"), paint);
+    connect(paint, &QComboBox::currentIndexChanged, this, [this, id, paint](int index) {
+        const QVariant v = paint->itemData(index);
+        if (!v.isValid() || v.toUInt() == m_doc->project().room(id)->wallColor)
+            return;
+        const unsigned rgb = v.toUInt();
+        edit(tr("Change wall paint"), [&](Project &p) {
+            Room r = *p.room(id);
+            r.wallColor = rgb;
             p.replaceRoom(r);
         });
     });

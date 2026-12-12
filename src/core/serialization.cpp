@@ -67,7 +67,8 @@ QJsonObject toJson(const Project &p)
         for (Vec2 pt : r.boundary)
             boundary.append(pointToJson(pt));
         rooms.append(QJsonObject{{"id", idStr(r.id)}, {"name", r.name}, {"boundary", boundary}, {"layer", idStr(r.layer)},
-                                 {"level", idStr(r.level)}});
+                                 {"level", idStr(r.level)}, {"floor", floorFinishKey(r.floor)},
+                                 {"wallColor", QStringLiteral("#%1").arg(r.wallColor, 6, 16, QLatin1Char('0'))}});
     }
 
     QJsonArray stairs;
@@ -218,6 +219,14 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
             r.boundary.push_back(pointFromJson(pt));
         r.layer = idFrom(o["layer"]);
         r.level = idFrom(o["level"]);
+        if (o.contains("floor"))
+            r.floor = floorFinishFromKey(o["floor"].toString());
+        if (const QString c = o["wallColor"].toString(); c.startsWith(QLatin1Char('#'))) {
+            bool ok = false;
+            const unsigned v = c.mid(1).toUInt(&ok, 16);
+            if (ok && v <= 0xffffff)
+                r.wallColor = v;
+        }
         rooms.push_back(r);
     }
 

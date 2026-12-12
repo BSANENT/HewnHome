@@ -90,12 +90,16 @@ struct Opening {
     bool hingeAtEnd = false;    // hinged doors: hinge on the other jamb
 };
 
+enum class FloorFinish { VinylPlank, Hardwood, Laminate, Carpet, Tile, Concrete };
+
 struct Room {
     Id id = 0;
     QString name;
     Polygon boundary;
     Id layer = 0;
     Id level = 0;
+    FloorFinish floor = FloorFinish::VinylPlank;
+    unsigned wallColor = 0xefebe3;  // wall paint, 0xRRGGBB
 
     double area() const { return hewn::area(boundary); }
 };

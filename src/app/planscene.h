@@ -63,6 +63,7 @@ private:
     void addFixtures(const hewn::Project &p);
     void addAnnotations(const hewn::Project &p);
     void addDecks(const hewn::Project &p);
+    void addFloorPattern(const hewn::Room &room);
     void addRooms(const hewn::Project &p);
     void addDimensions(const hewn::Project &p);
     void track(QGraphicsItem *item, hewn::Id id = 0);
