@@ -24,7 +24,9 @@
 #include "trace.h"
 #include "site.h"
 #include "section.h"
+#include "interior.h"
 #include <QJsonArray>
+#include <QSet>
 #include <QTest>
 
 using namespace hewn;
@@ -743,6 +745,39 @@ private slots:
         QVERIFY(pex);
         QVERIFY(heatPump);
         QVERIFY(!allowance);
+    }
+
+    void kitchenAndBathElevations()
+    {
+        QVERIFY(interiorElevations(Project{}).empty());
+        const Project p = buildTemplate(StarterTemplate::Ranch);
+        const auto els = interiorElevations(p);
+        QStringList titles;
+        for (const InteriorElevation &e : els)
+            titles << e.title;
+        qInfo() << titles;
+        QVERIFY(els.size() >= 3);
+        QCOMPARE(QSet<QString>(titles.begin(), titles.end()).size(), titles.size());
+        bool kitchen = false, bath = false;
+        for (const InteriorElevation &e : els) {
+            QVERIFY(e.length > 0 && e.height > 0);
+            QVERIFY(e.breaks.size() >= 3);
+            QCOMPARE(e.breaks.front(), 0.0);
+            QVERIFY(std::abs(e.breaks.back() - e.length) < 1.0);
+            QVERIFY(!e.heights.empty() && std::abs(e.heights.back() - e.height) < 1.0);
+            auto has = [&](ElevPart part) { return std::any_of(e.shapes.begin(), e.shapes.end(), [&](const ElevShape &s) { return s.part == part; }); };
+            // Everything stays on the wall.
+            for (const ElevShape &s : e.shapes)
+                for (Vec2 v : s.shape)
+                    QVERIFY(v.x > -1 && v.x < e.length + 1 && v.y > -1 && v.y < e.height + 1);
+            if (e.title.startsWith("Kitchen") && has(ElevPart::Counter) && has(ElevPart::Cabinet))
+                kitchen = true;
+            if (e.title.contains("bath", Qt::CaseInsensitive) && has(ElevPart::Fixture))
+                bath = true;
+            QVERIFY(e.notes.join(' ').contains("Floor"));
+        }
+        QVERIFY(kitchen);
+        QVERIFY(bath);
     }
 
     void sectionsAndWallDetail()

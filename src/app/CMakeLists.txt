@@ -17,6 +17,7 @@ qt_add_executable(HewnHome
   mainwindow.h mainwindow.cpp
   sketchimport.h sketchimport.cpp
   sectionview.h sectionview.cpp
+  interiorview.h interiorview.cpp
 )
 
 # The app icon is made from packaging/macos/icon-1024.png by make-icns.sh (macOS only).

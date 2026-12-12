@@ -23,6 +23,7 @@ add_library(hewn_core STATIC
   trace.h trace.cpp
   site.h site.cpp
   section.h section.cpp
+  interior.h interior.cpp
 )
 target_include_directories(hewn_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # The core only uses QtCore (JSON, strings). No widgets, no GUI.

@@ -6,6 +6,7 @@
 #include "document.h"
 #include "elevationsdialog.h"
 #include "sectionview.h"
+#include "interiorview.h"
 #include "materialsdialog.h"
 #include "pdfexport.h"
 #include "planscene.h"
@@ -273,6 +274,10 @@ void MainWindow::createActions()
     });
     sections->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E));
     sections->setToolTip(tr("A cut through the house, and a wall from footing to roof"));
+    view->addAction(tr("&Kitchen and bath elevations…"), this, [this] {
+        InteriorElevationsDialog dialog(m_doc->project(), displayName(), this);
+        dialog.exec();
+    })->setToolTip(tr("Each wall with cabinets, appliances or fixtures, seen from inside the room"));
 }
 
 void MainWindow::createFixturePanel()

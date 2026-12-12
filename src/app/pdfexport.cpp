@@ -1,6 +1,7 @@
 #include "pdfexport.h"
 #include "site.h"
 #include "sectionview.h"
+#include "interiorview.h"
 
 #include "model.h"
 #include "planscene.h"
@@ -223,6 +224,16 @@ bool exportPlanSet(PlanScene *scene, hewn::Project &project, const QString &titl
     if (!hewn::buildingSection(project, hewn::defaultSectionCut(project)).empty()) {
         pdf.newPage();
         paintSectionsSheet(painter, printable, project, title, QStringLiteral("A-%1").arg(sheet++));
+    }
+    // Kitchen, bath and laundry walls, six to a sheet.
+    {
+        const auto interiors = hewn::interiorElevations(project);
+        for (size_t i = 0; i < interiors.size(); i += kInteriorPerSheet) {
+            pdf.newPage();
+            const std::vector<hewn::InteriorElevation> part(interiors.begin() + i,
+                                                             interiors.begin() + std::min(interiors.size(), i + kInteriorPerSheet));
+            paintInteriorSheet(painter, printable, project, part, int(i) + 1, title, QStringLiteral("A-%1").arg(sheet++));
+        }
     }
     // The foundation plan, on its own structural sheet.
     if (!hewn::foundationPlan(project).empty()) {

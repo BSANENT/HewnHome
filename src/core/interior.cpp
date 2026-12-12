@@ -1,0 +1,346 @@
+#include "interior.h"
+
+#include "finishes.h"
+#include "fixtures.h"
+#include "units.h"
+
+#include <QStringList>
+#include <algorithm>
+#include <cmath>
+#include <map>
+
+namespace hewn {
+
+namespace {
+
+double in(double inches) { return units::inches(inches); }
+double cross(Vec2 u, Vec2 v) { return u.x * v.y - u.y * v.x; }
+
+using K = FixtureKind;
+
+bool isCeilingMounted(K k)
+{
+    return k == K::CeilingLight || k == K::RecessedLight || k == K::CeilingFan || k == K::SmokeAlarm || k == K::ExhaustFan;
+}
+
+// Cabinets, appliances and plumbing: what makes a wall worth an elevation.
+bool worthDrawing(K k) { return !isFurniture(k) && !isElectrical(k) && k != K::Island; }
+
+QString compass(Vec2 outward)
+{
+    if (std::abs(outward.y) >= std::abs(outward.x))
+        return outward.y > 0 ? QStringLiteral("north") : QStringLiteral("south");
+    return outward.x > 0 ? QStringLiteral("east") : QStringLiteral("west");
+}
+
+struct Draw {
+    InteriorElevation &e;
+    void rect(ElevPart part, double x0, double y0, double x1, double y1)
+    {
+        if (x1 - x0 > 0.5 && y1 - y0 > 0.5)
+            e.shapes.push_back({part, {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}});
+    }
+    void poly(ElevPart part, Polygon p) { e.shapes.push_back({part, std::move(p)}); }
+    void line(double x0, double y0, double x1, double y1) { e.lines.push_back({{x0, y0}, {x1, y1}}); }
+    void circle(double x, double y, double r) { e.circles.push_back({{x, y}, r}); }
+    void text(double x, double y, const QString &t, double h = in(3.5)) { e.texts.push_back({{x, y}, t, h}); }
+
+    // Doors (and a drawer band) on a cabinet face between y0 and y1.
+    void cabinetFace(double x0, double x1, double y0, double y1, bool drawer, bool handlesLow)
+    {
+        double doorTop = y1;
+        if (drawer && y1 - y0 > in(20)) {
+            doorTop = y1 - in(6);
+            line(x0, doorTop, x1, doorTop);
+            const double c = (x0 + x1) / 2;
+            line(c - in(2), y1 - in(3), c + in(2), y1 - in(3));
+        }
+        const int doors = x1 - x0 > in(24) ? 2 : 1;
+        const double w = (x1 - x0) / doors;
+        for (int i = 1; i < doors; ++i)
+            line(x0 + w * i, y0, x0 + w * i, doorTop);
+        for (int i = 0; i < doors; ++i) {
+            // Handles at the opening edge.
+            const double hx = doors == 2 ? (i == 0 ? x0 + w - in(2) : x0 + w + in(2)) : x1 - in(2);
+            const double hy = handlesLow ? y0 + in(3) : doorTop - in(3);
+            line(hx, hy - in(1.5) * (handlesLow ? 0 : 2), hx, hy + in(1.5) * (handlesLow ? 2 : 0));
+        }
+    }
+    void faucet(double c, double counter)
+    {
+        line(c, counter, c, counter + in(12));
+        line(c, counter + in(12), c + in(5), counter + in(9));
+    }
+};
+
+} // namespace
+
+std::vector<InteriorElevation> interiorElevations(const Project &p)
+{
+    std::vector<InteriorElevation> out;
+    const Defaults &df = p.defaults;
+    for (const Level &level : p.levels()) {
+        for (const Room &room : p.rooms()) {
+            if (room.level != level.id || room.boundary.size() < 3)
+                continue;
+            std::vector<const Fixture *> inside;
+            bool any = false;
+            for (const Fixture &f : p.fixtures())
+                if (f.level == level.id && containsPoint(room.boundary, f.position) && !isCeilingMounted(f.kind) && !isFurniture(f.kind) &&
+                    f.kind != K::Island) {
+                    inside.push_back(&f);
+                    any |= worthDrawing(f.kind);
+                }
+            if (!any)
+                continue;
+            Polygon b = room.boundary;
+            if (signedArea(b) < 0)
+                std::reverse(b.begin(), b.end());
+            std::map<QString, int> seen;
+            for (size_t i = 0; i < b.size(); ++i) {
+                const Vec2 a = b[i], q = b[(i + 1) % b.size()];
+                const double len = distance(a, q);
+                if (len < units::feet(1))
+                    continue;
+                const Vec2 d = (q - a) * (1.0 / len), inward = d.perpendicular();
+                auto xOf = [&](Vec2 pt) { return len - dot(pt - a, d); };  // seen from inside, left to right
+
+                // What stands against this wall.
+                std::vector<const Fixture *> on;
+                bool worth = false;
+                for (const Fixture *f : inside) {
+                    if (dot(f->facing, inward) < 0.9)
+                        continue;
+                    const Vec2 back = f->position - f->facing * (f->depth / 2);
+                    const double off = dot(back - a, inward);
+                    const double s = dot(f->position - a, d);
+                    if (off < -in(2) || off > df.exteriorWallThickness / 2 + in(8) || s < -f->width / 2 || s > len + f->width / 2)
+                        continue;
+                    on.push_back(f);
+                    worth |= worthDrawing(f->kind);
+                }
+                if (!worth)
+                    continue;
+
+                InteriorElevation e;
+                e.room = room.id;
+                e.length = len;
+                e.height = df.wallHeight;
+                const QString side = compass(inward * -1.0);
+                const int n = ++seen[side];
+                e.title = QStringLiteral("%1, %2 wall%3").arg(room.name.isEmpty() ? QStringLiteral("Room") : room.name, side,
+                                                                n > 1 ? QStringLiteral(" (%1)").arg(n) : QString());
+                Draw dr{e};
+                dr.rect(ElevPart::Wall, 0, 0, len, e.height);
+
+                // Doors and windows in the walls along this edge.
+                const Vec2 mid = (a + q) * 0.5;
+                for (const Wall &w : p.walls()) {
+                    if (w.level != level.id)
+                        continue;
+                    const Vec2 wd = (w.end - w.start).normalized();
+                    if (std::abs(cross(wd, d)) > 0.05)
+                        continue;
+                    if (std::abs(dot(mid - w.start, wd.perpendicular())) > w.thickness)
+                        continue;
+                    if (w.height > 0)
+                        e.height = w.height;
+                    for (const Opening &o : p.openings()) {
+                        if (o.wallId != w.id)
+                            continue;
+                        const double x = xOf(w.start + wd * o.offset);
+                        const double x0 = std::max(0.0, x - o.width / 2), x1 = std::min(len, x + o.width / 2);
+                        if (x1 - x0 < in(2))
+                            continue;
+                        if (o.kind == OpeningKind::Window) {
+                            dr.rect(ElevPart::Glass, x0, o.sill, x1, o.sill + o.height);
+                            dr.line((x0 + x1) / 2, o.sill, (x0 + x1) / 2, o.sill + o.height);
+                        } else {
+                            dr.rect(ElevPart::Opening, x0, 0, x1, o.height);
+                            dr.circle(x1 - in(3), in(36), in(1.2));
+                        }
+                    }
+                }
+                e.shapes.front().shape = {{0, 0}, {len, 0}, {len, e.height}, {0, e.height}};
+
+                // Wall cabinet spans, to know whether a range has cabinets over it.
+                auto upperOver = [&](double x0, double x1) {
+                    double bottom = -1;
+                    for (const Fixture *f : on)
+                        if (f->kind == K::WallCabinet) {
+                            const double c = xOf(f->position);
+                            if (c + f->width / 2 > x0 + in(1) && c - f->width / 2 < x1 - in(1))
+                                bottom = f->elevation;
+                        }
+                    return bottom;
+                };
+
+                bool anyBase = false, anyUpper = false;
+                double upperBottom = 0, upperTop = 0;
+                std::vector<double> breaks{0, len};
+                for (const Fixture *f : on) {
+                    const double c = xOf(f->position);
+                    const double x0 = std::max(0.0, c - f->width / 2), x1 = std::min(len, c + f->width / 2);
+                    const double H = f->height, E = f->elevation;
+                    if (E < in(1) && worthDrawing(f->kind)) {
+                        breaks.push_back(x0);
+                        breaks.push_back(x1);
+                    }
+                    switch (f->kind) {
+                    case K::BaseCabinet:
+                    case K::SinkBase:
+                    case K::Vanity:
+                    case K::DoubleVanity: {
+                        const double top = H;
+                        anyBase = true;
+                        dr.rect(ElevPart::Cabinet, x0, 0, x1, top - in(1.5));
+                        dr.line(x0, in(4), x1, in(4));
+                        const bool sink = f->kind != K::BaseCabinet;
+                        dr.cabinetFace(x0, x1, in(4), top - in(1.5), true, false);
+                        dr.rect(ElevPart::Counter, x0, top - in(1.5), x1, top);
+                        dr.rect(ElevPart::Backsplash, x0, top, x1, top + in(4));
+                        if (f->kind == K::DoubleVanity) {
+                            dr.faucet(x0 + (x1 - x0) / 4, top);
+                            dr.faucet(x1 - (x1 - x0) / 4, top);
+                        } else if (sink) {
+                            dr.faucet((x0 + x1) / 2, top);
+                        }
+                        if (f->kind == K::Vanity || f->kind == K::DoubleVanity) {
+                            const double mTop = std::min(top + in(44), e.height - in(10));
+                            dr.rect(ElevPart::Mirror, x0 + in(2), top + in(8), x1 - in(2), mTop);
+                            dr.text((x0 + x1) / 2, (top + in(8) + mTop) / 2, QStringLiteral("MIRROR"));
+                            dr.circle((x0 + x1) / 2, mTop + in(5), in(2.5));  // light over the mirror
+                        }
+                        if (sink)
+                            dr.text((x0 + x1) / 2, top / 2 - in(4), f->kind == K::SinkBase ? QStringLiteral("SINK") : QStringLiteral("VANITY"));
+                        break;
+                    }
+                    case K::WallCabinet:
+                        anyUpper = true;
+                        upperBottom = E;
+                        upperTop = std::max(upperTop, E + H);
+                        dr.rect(ElevPart::Cabinet, x0, E, x1, E + H);
+                        dr.cabinetFace(x0, x1, E, E + H, false, true);
+                        break;
+                    case K::TallCabinet:
+                        dr.rect(ElevPart::Cabinet, x0, 0, x1, H);
+                        dr.line(x0, in(4), x1, in(4));
+                        dr.line(x0, H * 0.55, x1, H * 0.55);
+                        dr.cabinetFace(x0, x1, in(4), H * 0.55, false, false);
+                        dr.cabinetFace(x0, x1, H * 0.55, H, false, true);
+                        dr.text((x0 + x1) / 2, H * 0.75, QStringLiteral("PANTRY"));
+                        break;
+                    case K::Refrigerator: {
+                        dr.rect(ElevPart::Appliance, x0 + in(0.5), 0, x1 - in(0.5), H);
+                        const double c2 = (x0 + x1) / 2;
+                        dr.line(x0 + in(0.5), H * 0.33, x1 - in(0.5), H * 0.33);
+                        dr.line(c2, H * 0.33, c2, H);
+                        dr.line(c2 - in(1.5), H * 0.45, c2 - in(1.5), H * 0.85);
+                        dr.line(c2 + in(1.5), H * 0.45, c2 + in(1.5), H * 0.85);
+                        dr.line(c2 - in(6), H * 0.30, c2 + in(6), H * 0.30);
+                        dr.text(c2, H * 0.17, QStringLiteral("REF"));
+                        break;
+                    }
+                    case K::Range: {
+                        dr.rect(ElevPart::Appliance, x0, 0, x1, in(36));
+                        dr.rect(ElevPart::Appliance, x0, in(36), x1, in(40));
+                        dr.line(x0, in(28), x1, in(28));
+                        dr.rect(ElevPart::Glass, x0 + in(4), in(10), x1 - in(4), in(22));
+                        dr.line(x0 + in(4), in(25), x1 - in(4), in(25));
+                        for (int k = 0; k < 5; ++k)
+                            dr.circle(x0 + (x1 - x0) * (k + 1) / 6, in(32), in(0.9));
+                        dr.text((x0 + x1) / 2, in(5), QStringLiteral("RANGE"));
+                        const double over = upperOver(x0, x1);
+                        if (over > 0) {
+                            dr.rect(ElevPart::Hood, x0, over - in(6), x1, over);
+                        } else {
+                            const double c2 = (x0 + x1) / 2;
+                            dr.poly(ElevPart::Hood, {{x0, in(62)}, {x1, in(62)}, {c2 + in(6), in(70)}, {c2 - in(6), in(70)}});
+                            dr.rect(ElevPart::Hood, c2 - in(6), in(70), c2 + in(6), e.height);
+                            dr.text(c2, in(58), QStringLiteral("HOOD, VENTED OUTSIDE"), in(2.5));
+                        }
+                        break;
+                    }
+                    case K::Dishwasher:
+                        anyBase = true;
+                        dr.rect(ElevPart::Appliance, x0, 0, x1, H);
+                        dr.line(x0, H - in(4), x1, H - in(4));
+                        dr.line(x0 + in(3), H - in(6), x1 - in(3), H - in(6));
+                        dr.rect(ElevPart::Counter, x0, H, x1, in(36));
+                        dr.rect(ElevPart::Backsplash, x0, in(36), x1, in(40));
+                        dr.text((x0 + x1) / 2, H / 2, QStringLiteral("DW"));
+                        break;
+                    case K::Toilet: {
+                        const double t = c;
+                        dr.rect(ElevPart::Fixture, t - in(10), in(15), t + in(10), in(30));
+                        dr.poly(ElevPart::Fixture, {{t - in(4), 0}, {t + in(4), 0}, {t + in(7.5), in(10)}, {t + in(8), in(15)},
+                                                    {t - in(8), in(15)}, {t - in(7.5), in(10)}});
+                        dr.line(t - in(9), in(16.5), t + in(9), in(16.5));
+                        dr.line(t - in(8), in(27), t - in(5), in(27));  // flush lever
+                        break;
+                    }
+                    case K::Bathtub:
+                        dr.rect(ElevPart::Tile, x0, H, x1, in(72));
+                        dr.rect(ElevPart::Fixture, x0, 0, x1, H);
+                        dr.circle(x0 + in(14), in(32), in(2));
+                        dr.line(x0 + in(14), in(76), x0 + in(14), in(80));
+                        dr.line(x0 + in(14), in(76), x0 + in(18), in(74));
+                        dr.text((x0 + x1) / 2, H / 2, QStringLiteral("TUB"));
+                        dr.text((x0 + x1) / 2, in(60), QStringLiteral("TILE TO 6' 0\""), in(2.5));
+                        break;
+                    case K::Shower:
+                        dr.rect(ElevPart::Tile, x0, in(4), x1, std::min(e.height, in(84)));
+                        dr.rect(ElevPart::Fixture, x0, 0, x1, in(4));
+                        dr.rect(ElevPart::Glass, x0 + in(1), in(4), x1 - in(1), in(76));
+                        dr.line((x0 + x1) / 2, in(4), (x0 + x1) / 2, in(76));
+                        dr.circle(x0 + in(10), in(42), in(2));
+                        dr.line(x0 + in(10), in(76), x0 + in(10), in(80));
+                        dr.text((x0 + x1) / 2, in(30), QStringLiteral("SHOWER"));
+                        break;
+                    case K::Washer:
+                    case K::Dryer:
+                        dr.rect(ElevPart::Appliance, x0 + in(0.5), 0, x1 - in(0.5), H);
+                        dr.line(x0 + in(0.5), H - in(7), x1 - in(0.5), H - in(7));
+                        dr.circle((x0 + x1) / 2, H * 0.42, (x1 - x0) * 0.3);
+                        dr.text((x0 + x1) / 2, H - in(3.5), f->kind == K::Washer ? QStringLiteral("WASHER") : QStringLiteral("DRYER"), in(2.5));
+                        break;
+                    case K::WaterHeater:
+                        dr.rect(ElevPart::Appliance, x0 + in(1), 0, x1 - in(1), H);
+                        dr.text((x0 + x1) / 2, H / 2, QStringLiteral("WH"));
+                        break;
+                    case K::Outlet:
+                    case K::GfciOutlet:
+                    case K::Switch:
+                    case K::ThreeWaySwitch:
+                        dr.rect(ElevPart::Device, c - in(1.4), E, c + in(1.4), E + in(4.5));
+                        break;
+                    case K::WallLight:
+                        dr.circle(c, E + in(4), in(4));
+                        break;
+                    default: break;
+                    }
+                }
+                std::sort(breaks.begin(), breaks.end());
+                for (double x : breaks)
+                    if (x > -0.5 && x < len + 0.5 && (e.breaks.empty() || x - e.breaks.back() > in(0.5)))
+                        e.breaks.push_back(x);
+                if (anyBase)
+                    e.heights.push_back(in(36));
+                if (anyUpper) {
+                    e.heights.push_back(upperBottom);
+                    e.heights.push_back(upperTop);
+                }
+                e.heights.push_back(e.height);
+                std::sort(e.heights.begin(), e.heights.end());
+                e.heights.erase(std::unique(e.heights.begin(), e.heights.end(), [](double x, double y) { return std::abs(x - y) < 1.0; }),
+                                e.heights.end());
+                e.notes << QStringLiteral("Walls: %1").arg(wallPaintName(room.wallColor));
+                e.notes << QStringLiteral("Floor: %1").arg(floorFinishName(room.floor));
+                out.push_back(std::move(e));
+            }
+        }
+    }
+    return out;
+}
+
+} // namespace hewn
