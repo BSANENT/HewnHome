@@ -2,12 +2,17 @@
 #include "theme.h"
 
 #include "document.h"
+#include "walk.h"
+
+#include <QKeyEvent>
+#include <QOpenGLFramebufferObject>
 
 #include <QMouseEvent>
 #include <QSurfaceFormat>
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <vector>
 
 using namespace hewn;
@@ -55,11 +60,16 @@ layout(location = 0) in vec3 position;
 layout(location = 1) in vec3 normal;
 layout(location = 2) in vec3 colour;
 uniform mat4 mvp;
+uniform mat4 lightMvp;
 out vec3 vNormal;
 out vec3 vColour;
+out vec3 vWorld;
+out vec4 vLight;
 void main() {
     vNormal = normal;
     vColour = colour;
+    vWorld = position;
+    vLight = lightMvp * vec4(position, 1.0);
     gl_Position = mvp * vec4(position, 1.0);
 }
 )";
@@ -67,16 +77,52 @@ void main() {
 const char *kFragmentShader = R"(#version 410 core
 in vec3 vNormal;
 in vec3 vColour;
+in vec3 vWorld;
+in vec4 vLight;
 uniform vec3 lightDir;
+uniform vec3 eye;
+uniform vec3 skyColour;
+uniform float shadowOn;
+uniform sampler2DShadow shadowMap;
 out vec4 fragColour;
+float sunlit() {
+    vec3 p = vLight.xyz / vLight.w * 0.5 + 0.5;
+    if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0)
+        return 1.0;
+    vec2 texel = 1.0 / vec2(textureSize(shadowMap, 0));
+    float s = 0.0;
+    for (int x = -1; x <= 1; ++x)
+        for (int y = -1; y <= 1; ++y)
+            s += texture(shadowMap, vec3(p.xy + vec2(x, y) * texel, p.z - 0.0008));
+    return s / 9.0;
+}
 void main() {
     vec3 n = normalize(vNormal);
-    // Soft sun plus sky light, lighting both faces so thin walls never go black.
-    float sun = abs(dot(n, normalize(lightDir)));
-    float sky = 0.55 + 0.25 * n.z;
-    fragColour = vec4(vColour * (0.35 + 0.45 * sun + 0.25 * sky), 1.0);
+    // Thin walls are single faces: light whichever side faces the camera.
+    if (dot(n, eye - vWorld) < 0.0)
+        n = -n;
+    vec3 L = normalize(lightDir);
+    float sun = max(dot(n, L), 0.0);
+    if (shadowOn > 0.5 && sun > 0.0)
+        sun *= sunlit();
+    vec3 ambient = mix(vec3(0.40, 0.38, 0.35), vec3(0.62, 0.70, 0.80), 0.5 + 0.5 * n.z);
+    vec3 c = vColour * (ambient * 0.78 + vec3(1.0, 0.95, 0.86) * sun * 0.82);
+    float fog = clamp((length(eye - vWorld) - 80.0) / 500.0, 0.0, 0.5);
+    fragColour = vec4(mix(c, skyColour, fog), 1.0);
 }
 )";
+
+const char *kDepthVertexShader = R"(#version 410 core
+layout(location = 0) in vec3 position;
+uniform mat4 lightMvp;
+void main() { gl_Position = lightMvp * vec4(position, 1.0); }
+)";
+
+const char *kDepthFragmentShader = R"(#version 410 core
+void main() {}
+)";
+
+constexpr int kShadowSize = 2048;
 
 constexpr float kMm = 0.001f;
 constexpr float kFovDegrees = 40.0f;  // the model is in millimetres; the view works in metres
@@ -97,6 +143,9 @@ View3D::View3D(Document *doc, QWidget *parent) : QOpenGLWidget(parent), m_doc(do
 {
     setMinimumSize(200, 200);
     setToolTip(tr("Drag to turn the house, right-drag to move, scroll to zoom, double-click to reset"));
+    setFocusPolicy(Qt::StrongFocus);
+    m_walkTimer.setInterval(16);
+    connect(&m_walkTimer, &QTimer::timeout, this, &View3D::walkTick);
     connect(doc, &Document::changed, this, [this] {
         m_dirty = true;
         update();
@@ -106,6 +155,11 @@ View3D::View3D(Document *doc, QWidget *parent) : QOpenGLWidget(parent), m_doc(do
 View3D::~View3D()
 {
     makeCurrent();
+    if (m_shadowFbo)
+        glDeleteFramebuffers(1, &m_shadowFbo);
+    if (m_shadowTex)
+        glDeleteTextures(1, &m_shadowTex);
+    m_depthProgram.reset();
     m_vbo.destroy();
     m_vao.destroy();
     m_program.reset();
@@ -119,6 +173,10 @@ void View3D::initializeGL()
     m_program->addShaderFromSourceCode(QOpenGLShader::Vertex, kVertexShader);
     m_program->addShaderFromSourceCode(QOpenGLShader::Fragment, kFragmentShader);
     m_program->link();
+    m_depthProgram = std::make_unique<QOpenGLShaderProgram>();
+    m_depthProgram->addShaderFromSourceCode(QOpenGLShader::Vertex, kDepthVertexShader);
+    m_depthProgram->addShaderFromSourceCode(QOpenGLShader::Fragment, kDepthFragmentShader);
+    m_depthProgram->link();
     m_vao.create();
     m_vbo.create();
     glEnable(GL_DEPTH_TEST);
@@ -130,7 +188,9 @@ void View3D::resizeGL(int, int) {}
 void View3D::rebuild()
 {
     // Show the floor being drawn and everything below it, so you can see into it.
-    m_mesh = buildMesh(m_doc->project(), m_doc->project().activeLevel());
+    // Walking, every floor and the roof are there, so floors above are ceilings.
+    const Project &p = m_doc->project();
+    m_mesh = buildMesh(p, m_walking && !p.levels().empty() ? p.levels().back().id : p.activeLevel());
     if (m_fitPending && !m_mesh.empty()) {
         fitCamera();
         m_fitPending = false;
@@ -201,43 +261,280 @@ void View3D::upload()
     m_vao.release();
 }
 
+QVector3D View3D::eyePosition() const
+{
+    if (m_walking) {
+        const Level *l = m_doc->project().level(m_walkLevel);
+        const double z = (l ? l->elevation : 0.0) + kEyeHeight;
+        return QVector3D(float(m_walkPos.x), float(m_walkPos.y), float(z)) * kMm;
+    }
+    const float yaw = qDegreesToRadians(m_yaw), pitch = qDegreesToRadians(m_pitch);
+    return m_target + m_distance * QVector3D(std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), std::sin(pitch));
+}
+
 QMatrix4x4 View3D::viewMatrix() const
 {
-    const float yaw = qDegreesToRadians(m_yaw), pitch = qDegreesToRadians(m_pitch);
-    const QVector3D eye = m_target + m_distance * QVector3D(std::cos(pitch) * std::cos(yaw),
-                                                            std::cos(pitch) * std::sin(yaw), std::sin(pitch));
     QMatrix4x4 view;
-    view.lookAt(eye, m_target, {0, 0, 1});
+    const QVector3D eye = eyePosition();
+    if (m_walking) {
+        const float yaw = qDegreesToRadians(m_walkYaw), pitch = qDegreesToRadians(m_walkPitch);
+        const QVector3D look(std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), std::sin(pitch));
+        view.lookAt(eye, eye + look, {0, 0, 1});
+    } else {
+        view.lookAt(eye, m_target, {0, 0, 1});
+    }
     return view;
 }
 
-void View3D::paintGL()
+QMatrix4x4 View3D::projectionMatrix(float aspect) const
+{
+    QMatrix4x4 projection;
+    if (m_walking)
+        projection.perspective(65.0f, aspect, 0.05f, 2000.0f);
+    else
+        projection.perspective(kFovDegrees, aspect, 0.1f, 2000.0f);
+    return projection;
+}
+
+void View3D::setSunHour(double hour)
+{
+    m_sunHour = std::clamp(hour, 6.0, 19.5);
+    update();
+}
+
+QVector3D View3D::sunDirection() const
+{
+    // A mid-latitude sun at the equinox: up in the east, south at noon, down in the west.
+    const double t = (m_sunHour - 6.0) / 12.0;
+    const double elevation = qDegreesToRadians(std::max(6.0, 58.0 * std::sin(std::numbers::pi * std::clamp(t, 0.0, 1.0))));
+    const double azimuth = qDegreesToRadians(90.0 + 180.0 * t);  // from north, clockwise
+    const double northTurn = qDegreesToRadians(m_doc->project().site.northAngle);
+    const QVector3D north(float(std::sin(northTurn)), float(std::cos(northTurn)), 0);
+    const QVector3D east(float(std::cos(northTurn)), float(-std::sin(northTurn)), 0);
+    const QVector3D flat = north * float(std::cos(azimuth)) + east * float(std::sin(azimuth));
+    return (flat * float(std::cos(elevation)) + QVector3D(0, 0, float(std::sin(elevation)))).normalized();
+}
+
+void View3D::ensureShadowMap()
+{
+    if (m_shadowFbo)
+        return;
+    glGenTextures(1, &m_shadowTex);
+    glBindTexture(GL_TEXTURE_2D, m_shadowTex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, kShadowSize, kShadowSize, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+    glGenFramebuffers(1, &m_shadowFbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, m_shadowFbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, m_shadowTex, 0);
+    const GLenum none = GL_NONE;
+    glDrawBuffers(1, &none);
+    glReadBuffer(GL_NONE);
+    m_shadows = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+}
+
+void View3D::drawScene(GLuint target, int w, int h)
 {
     if (m_dirty) {
         rebuild();
         upload();
         m_dirty = false;
     }
-    glClearColor(theme().sky.redF(), theme().sky.greenF(), theme().sky.blueF(), 1.0f);
+    // The sun's view of the house, for shadows.
+    const QVector3D L = sunDirection();
+    QVector3D centre(6, 4, 0);
+    float radius = 20;
+    if (!m_mesh.empty()) {
+        const Vec3 c = (m_mesh.min + m_mesh.max) * 0.5;
+        const Vec3 size = m_mesh.max - m_mesh.min;
+        centre = QVector3D(float(c.x), float(c.y), float(c.z)) * kMm;
+        radius = float(std::sqrt(size.x * size.x + size.y * size.y + size.z * size.z) * 0.5 * kMm) + 8.0f;
+    }
+    QMatrix4x4 lightView, lightProj;
+    lightView.lookAt(centre + L * radius * 2.0f, centre, std::abs(L.z()) > 0.99f ? QVector3D(0, 1, 0) : QVector3D(0, 0, 1));
+    lightProj.ortho(-radius, radius, -radius, radius, 0.1f, radius * 4.0f);
+    const QMatrix4x4 lightMvp = lightProj * lightView;
+
+    ensureShadowMap();
+    if (m_shadows) {
+        glBindFramebuffer(GL_FRAMEBUFFER, m_shadowFbo);
+        glViewport(0, 0, kShadowSize, kShadowSize);
+        glClear(GL_DEPTH_BUFFER_BIT);
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(2.0f, 4.0f);
+        m_depthProgram->bind();
+        m_depthProgram->setUniformValue("lightMvp", lightMvp);
+        m_vao.bind();
+        glDrawArrays(GL_TRIANGLES, 0, m_groundFirst);  // the ground casts nothing
+        m_vao.release();
+        glDisable(GL_POLYGON_OFFSET_FILL);
+    }
+
+    glBindFramebuffer(GL_FRAMEBUFFER, target);
+    glViewport(0, 0, w, h);
+    const QColor sky = theme().sky;
+    glClearColor(sky.redF(), sky.greenF(), sky.blueF(), 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
-    QMatrix4x4 projection;
-    projection.perspective(kFovDegrees, float(width()) / std::max(1, height()), 0.1f, 2000.0f);
-
     m_program->bind();
-    m_program->setUniformValue("mvp", projection * viewMatrix());
-    m_program->setUniformValue("lightDir", QVector3D(-0.4f, -0.7f, 0.6f));
+    m_program->setUniformValue("mvp", projectionMatrix(float(w) / std::max(1, h)) * viewMatrix());
+    m_program->setUniformValue("lightMvp", lightMvp);
+    m_program->setUniformValue("lightDir", L);
+    m_program->setUniformValue("eye", eyePosition());
+    m_program->setUniformValue("skyColour", QVector3D(sky.redF(), sky.greenF(), sky.blueF()));
+    m_program->setUniformValue("shadowOn", m_shadows ? 1.0f : 0.0f);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, m_shadowTex);
+    m_program->setUniformValue("shadowMap", 0);
     m_vao.bind();
     glDrawArrays(GL_TRIANGLES, 0, m_vertexCount);
     m_vao.release();
 }
 
-void View3D::mousePressEvent(QMouseEvent *event) { m_lastMouse = event->pos(); }
+void View3D::paintGL()
+{
+    const qreal dpr = devicePixelRatioF();
+    drawScene(defaultFramebufferObject(), int(width() * dpr), int(height() * dpr));
+}
+
+QImage View3D::renderImage(double scale)
+{
+    makeCurrent();
+    const QSize size(int(width() * scale), int(height() * scale));
+    QOpenGLFramebufferObjectFormat format;
+    format.setAttachment(QOpenGLFramebufferObject::Depth);
+    format.setSamples(4);
+    QOpenGLFramebufferObject fbo(size, format);
+    drawScene(fbo.handle(), size.width(), size.height());
+    QImage image = fbo.toImage();
+    doneCurrent();
+    return image;
+}
+
+// ----------------------------------------------------------------- walking
+
+void View3D::startWalk()
+{
+    const WalkPose pose = walkStart(m_doc->project());
+    m_walkPos = pose.position;
+    m_walkLevel = pose.level;
+    m_walkYaw = float(qRadiansToDegrees(std::atan2(pose.facing.y, pose.facing.x)));
+    m_walkPitch = 0;
+}
+
+void View3D::setWalking(bool on)
+{
+    if (on == m_walking)
+        return;
+    m_walking = on;
+    m_keys.clear();
+    if (on) {
+        startWalk();
+        setFocus();
+        m_walkClock.start();
+        m_walkTimer.start();
+        setToolTip(tr("W A S D or arrows to walk, drag to look around, Page Up/Down to change floors, Esc to stop"));
+    } else {
+        m_walkTimer.stop();
+        setToolTip(tr("Drag to turn the house, right-drag to move, scroll to zoom, double-click to reset"));
+    }
+    m_dirty = true;
+    update();
+    emit walkingChanged(on);
+}
+
+void View3D::changeWalkFloor(int step)
+{
+    const auto &levels = m_doc->project().levels();
+    for (size_t i = 0; i < levels.size(); ++i)
+        if (levels[i].id == m_walkLevel) {
+            const int j = std::clamp(int(i) + step, 0, int(levels.size()) - 1);
+            m_walkLevel = levels[size_t(j)].id;
+            break;
+        }
+    update();
+}
+
+void View3D::walkTick()
+{
+    const double dt = std::min(0.1, m_walkClock.restart() / 1000.0);
+    if (m_keys.isEmpty())
+        return;
+    const bool run = m_keys.contains(Qt::Key_Shift);
+    const double speed = (run ? 3.0 : 1.4) * 1000.0 * dt;  // mm this tick
+    const double yaw = qDegreesToRadians(double(m_walkYaw));
+    const Vec2 forward{std::cos(yaw), std::sin(yaw)}, right{std::sin(yaw), -std::cos(yaw)};
+    Vec2 move{0, 0};
+    if (m_keys.contains(Qt::Key_W) || m_keys.contains(Qt::Key_Up))
+        move = move + forward;
+    if (m_keys.contains(Qt::Key_S) || m_keys.contains(Qt::Key_Down))
+        move = move - forward;
+    if (m_keys.contains(Qt::Key_D))
+        move = move + right;
+    if (m_keys.contains(Qt::Key_A))
+        move = move - right;
+    if (m_keys.contains(Qt::Key_Left))
+        m_walkYaw += float(90.0 * dt);
+    if (m_keys.contains(Qt::Key_Right))
+        m_walkYaw -= float(90.0 * dt);
+    if (move.length() > 1e-6)
+        m_walkPos = walkStep(m_doc->project(), m_walkLevel, m_walkPos, m_walkPos + move.normalized() * speed);
+    update();
+}
+
+void View3D::keyPressEvent(QKeyEvent *event)
+{
+    if (!m_walking) {
+        QOpenGLWidget::keyPressEvent(event);
+        return;
+    }
+    if (event->key() == Qt::Key_Escape) {
+        setWalking(false);
+        return;
+    }
+    if (event->key() == Qt::Key_PageUp || event->key() == Qt::Key_PageDown) {
+        changeWalkFloor(event->key() == Qt::Key_PageUp ? 1 : -1);
+        return;
+    }
+    if (!event->isAutoRepeat())
+        m_keys.insert(event->key());
+}
+
+void View3D::keyReleaseEvent(QKeyEvent *event)
+{
+    if (m_walking && !event->isAutoRepeat())
+        m_keys.remove(event->key());
+    else
+        QOpenGLWidget::keyReleaseEvent(event);
+}
+
+void View3D::focusOutEvent(QFocusEvent *event)
+{
+    m_keys.clear();
+    QOpenGLWidget::focusOutEvent(event);
+}
+
+void View3D::mousePressEvent(QMouseEvent *event)
+{
+    m_lastMouse = event->pos();
+    setFocus();
+}
 
 void View3D::mouseMoveEvent(QMouseEvent *event)
 {
     const QPoint d = event->pos() - m_lastMouse;
     m_lastMouse = event->pos();
+    if (m_walking) {
+        if (event->buttons() & Qt::LeftButton) {
+            m_walkYaw -= d.x() * 0.25f;
+            m_walkPitch = std::clamp(m_walkPitch - d.y() * 0.2f, -75.0f, 75.0f);
+            update();
+        }
+        return;
+    }
     const bool pan = (event->buttons() & (Qt::RightButton | Qt::MiddleButton)) ||
                      ((event->buttons() & Qt::LeftButton) && (event->modifiers() & Qt::ShiftModifier));
     if (pan) {
@@ -254,8 +551,24 @@ void View3D::mouseMoveEvent(QMouseEvent *event)
 
 void View3D::wheelEvent(QWheelEvent *event)
 {
+    if (m_walking) {
+        // Scrolling steps forward or back.
+        const double yaw = qDegreesToRadians(double(m_walkYaw));
+        const double step = event->angleDelta().y() * 2.0;
+        m_walkPos = walkStep(m_doc->project(), m_walkLevel, m_walkPos, m_walkPos + Vec2{std::cos(yaw), std::sin(yaw)} * step);
+        update();
+        return;
+    }
     m_distance = std::clamp(m_distance * std::pow(0.999f, float(event->angleDelta().y())), 1.0f, 500.0f);
     update();
 }
 
-void View3D::mouseDoubleClickEvent(QMouseEvent *) { resetCamera(); }
+void View3D::mouseDoubleClickEvent(QMouseEvent *)
+{
+    if (m_walking) {
+        startWalk();
+        update();
+    } else {
+        resetCamera();
+    }
+}

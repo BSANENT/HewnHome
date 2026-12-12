@@ -1,14 +1,22 @@
 #pragma once
 // A live 3D view of the plan. Drag to orbit, right-drag (or two-finger drag
 // with Shift) to pan, scroll to zoom. Rebuilt whenever the plan changes.
+// The sun casts shadows and can be set to a time of day. Walk mode puts the
+// camera at eye height: W A S D or the arrows to move, drag to look around,
+// Page Up and Page Down to change floors, Esc to stop.
 #include "mesh.h"
+#include "model.h"
 
+#include <QElapsedTimer>
+#include <QImage>
 #include <QMatrix4x4>
 #include <QOpenGLBuffer>
 #include <QOpenGLExtraFunctions>
 #include <QOpenGLShaderProgram>
 #include <QOpenGLVertexArrayObject>
 #include <QOpenGLWidget>
+#include <QSet>
+#include <QTimer>
 #include <QVector3D>
 #include <memory>
 
@@ -26,6 +34,19 @@ public:
     // Sets the format every 3D view needs (call before QApplication is created).
     static void setDefaultSurfaceFormat();
 
+    // Hour of the day, 6 (sunrise) to 19 (evening). The site plan's north sets where the sun is.
+    void setSunHour(double hour);
+    double sunHour() const { return m_sunHour; }
+
+    void setWalking(bool on);
+    bool isWalking() const { return m_walking; }
+
+    // The current view at `scale` times the widget's size, for saving.
+    QImage renderImage(double scale);
+
+signals:
+    void walkingChanged(bool on);
+
 protected:
     void initializeGL() override;
     void resizeGL(int w, int h) override;
@@ -34,12 +55,23 @@ protected:
     void mouseMoveEvent(QMouseEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
     void mouseDoubleClickEvent(QMouseEvent *event) override;
+    void keyPressEvent(QKeyEvent *event) override;
+    void keyReleaseEvent(QKeyEvent *event) override;
+    void focusOutEvent(QFocusEvent *event) override;
 
 private:
     void rebuild();
     void fitCamera();
     void upload();
+    void ensureShadowMap();
+    void drawScene(GLuint target, int w, int h);
     QMatrix4x4 viewMatrix() const;
+    QMatrix4x4 projectionMatrix(float aspect) const;
+    QVector3D eyePosition() const;
+    QVector3D sunDirection() const;
+    void walkTick();
+    void startWalk();
+    void changeWalkFloor(int step);
 
     Document *m_doc;
     hewn::Mesh m_mesh;
@@ -49,8 +81,11 @@ private:
     int m_groundFirst = 0, m_groundCount = 0;
 
     std::unique_ptr<QOpenGLShaderProgram> m_program;
+    std::unique_ptr<QOpenGLShaderProgram> m_depthProgram;
     QOpenGLVertexArrayObject m_vao;
     QOpenGLBuffer m_vbo{QOpenGLBuffer::VertexBuffer};
+    GLuint m_shadowFbo = 0, m_shadowTex = 0;
+    bool m_shadows = true;
 
     // Orbit camera around m_target, in metres.
     QVector3D m_target;
@@ -58,4 +93,14 @@ private:
     float m_pitch = 28.0f;   // degrees above the horizon
     float m_distance = 20.0f;
     QPoint m_lastMouse;
+    double m_sunHour = 15.0;
+
+    // Walk mode: the eye in model millimetres on a floor, looking along m_walkYaw.
+    bool m_walking = false;
+    hewn::Vec2 m_walkPos;
+    hewn::Id m_walkLevel = 0;
+    float m_walkYaw = 90.0f, m_walkPitch = 0.0f;
+    QSet<int> m_keys;
+    QTimer m_walkTimer;
+    QElapsedTimer m_walkClock;
 };

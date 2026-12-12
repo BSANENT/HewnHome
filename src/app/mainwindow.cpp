@@ -294,6 +294,71 @@ void MainWindow::createActions()
         InteriorElevationsDialog dialog(m_doc->project(), displayName(), this);
         dialog.exec();
     })->setToolTip(tr("Each wall with cabinets, appliances or fixtures, seen from inside the room"));
+
+    // ---- 3D: walkthrough, sun and pictures
+    view->addSeparator();
+    view->addAction(show3d);
+    QAction *walk = view->addAction(tr("&Walk through"));
+    walk->setCheckable(true);
+    walk->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_W));
+    walk->setToolTip(tr("Walk around the house at eye height: W A S D or the arrows to move, drag to look, Esc to stop"));
+    connect(walk, &QAction::toggled, this, [this, show3d](bool on) {
+        if (on && !show3d->isChecked())
+            show3d->setChecked(true);
+        m_view3d->setWalking(on);
+        if (on) {
+            m_view3d->setFocus();
+            statusBar()->showMessage(tr("Walking: W A S D or arrows to move, Shift to hurry, drag to look, "
+                                        "Page Up/Down for other floors, Esc to stop"), 8000);
+        }
+    });
+    connect(m_view3d, &View3D::walkingChanged, walk, [walk](bool on) {
+        QSignalBlocker block(walk);
+        walk->setChecked(on);
+    });
+    connect(show3d, &QAction::toggled, walk, [walk](bool on) {
+        if (!on && walk->isChecked())
+            walk->setChecked(false);
+    });
+
+    QMenu *sun = view->addMenu(tr("S&un"));
+    auto *sunGroup = new QActionGroup(sun);
+    const struct { const char *name; double hour; } times[] = {
+        {QT_TR_NOOP("Morning (8 am)"), 8.0},  {QT_TR_NOOP("Late morning (10 am)"), 10.0},
+        {QT_TR_NOOP("Noon"), 12.0},           {QT_TR_NOOP("Afternoon (3 pm)"), 15.0},
+        {QT_TR_NOOP("Evening (6 pm)"), 18.0},
+    };
+    for (const auto &t : times) {
+        QAction *a = sun->addAction(tr(t.name));
+        a->setCheckable(true);
+        a->setChecked(qFuzzyCompare(t.hour, m_view3d->sunHour()));
+        sunGroup->addAction(a);
+        const double hour = t.hour;
+        connect(a, &QAction::triggered, this, [this, show3d, hour] {
+            if (!show3d->isChecked())
+                show3d->setChecked(true);
+            m_view3d->setSunHour(hour);
+        });
+    }
+    sun->setToolTip(tr("Where the sun is, for the shadows in 3D. North is set in Site and lot."));
+
+    view->addAction(tr("Save 3D &picture…"), this, [this, show3d] {
+        if (!show3d->isChecked()) {
+            show3d->setChecked(true);
+            QApplication::processEvents();
+        }
+        const QString start = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation) + "/" +
+                              displayName() + " 3D.png";
+        const QString path = QFileDialog::getSaveFileName(this, tr("Save 3D picture"), start,
+                                                          tr("PNG picture (*.png);;JPEG picture (*.jpg)"));
+        if (path.isEmpty())
+            return;
+        const QImage image = m_view3d->renderImage(2.0);
+        if (image.isNull() || !image.save(path))
+            QMessageBox::warning(this, tr("Save 3D picture"), tr("The picture could not be saved."));
+        else
+            statusBar()->showMessage(tr("Saved %1").arg(QFileInfo(path).fileName()), 5000);
+    })->setToolTip(tr("Save the 3D view as a large picture, at twice the window's size"));
 }
 
 void MainWindow::createFixturePanel()

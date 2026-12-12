@@ -26,6 +26,7 @@
 #include "section.h"
 #include "interior.h"
 #include "dxf.h"
+#include "walk.h"
 #include <QJsonArray>
 #include <QSet>
 #include <QTest>
@@ -746,6 +747,24 @@ private slots:
         QVERIFY(pex);
         QVERIFY(heatPump);
         QVERIFY(!allowance);
+    }
+
+    void walkThroughDoorsNotWalls()
+    {
+        const Project p = buildTemplate(StarterTemplate::Ranch);
+        const WalkPose start = walkStart(p);
+        const Polygon outline = exteriorOutline(p, start.level);
+        QVERIFY(!containsPoint(outline, start.position));  // outside the front door
+        QVERIFY(!walkBlocked(p, start.level, start.position));
+        // Straight ahead goes in through the door.
+        const Vec2 in = walkStep(p, start.level, start.position, start.position + start.facing * 5000.0);
+        QVERIFY(containsPoint(outline, in));
+        // Off to the side of the door, the wall stops you outside.
+        const Vec2 side = start.facing.perpendicular() * 1500.0;
+        const Vec2 beside = walkStep(p, start.level, start.position, start.position + side);
+        const Vec2 stopped = walkStep(p, start.level, beside, beside + start.facing * 5000.0);
+        QVERIFY(!containsPoint(outline, stopped));
+        QVERIFY(distance(stopped, beside) > 1000.0);  // got right up to the wall
     }
 
     void dxfWriter()
