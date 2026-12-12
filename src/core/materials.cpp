@@ -4,6 +4,7 @@
 #include "finishes.h"
 #include "fixtures.h"
 #include "roof.h"
+#include "foundation.h"
 #include "stairs.h"
 
 #include <QLocale>
@@ -82,6 +83,7 @@ std::vector<MaterialLine> materialsList(const Project &p)
         if (q > 0)
             out.push_back({cat, item, q, unit, note});
     };
+    addFoundationMaterials(p, out);
 
     // ---- Walls
     std::map<QString, double> studs;  // label -> count

@@ -1,5 +1,7 @@
 #include "costs.h"
 
+#include "foundation.h"
+
 #include <QLocale>
 #include <QRegularExpression>
 #include <algorithm>
@@ -93,6 +95,10 @@ struct Price {
 
 // Items priced per unit as listed, matched on how the name starts. First match wins.
 const Price kPriceBook[] = {
+    // Foundation
+    {"Ready-mix concrete", 165.0}, {"#4 rebar", 14.0}, {"Welded wire mesh", 12.0}, {"10 mil vapor barrier", 0.12},
+    {"6 mil vapor barrier", 0.08}, {"Gravel base", 45.0}, {"Foundation vents", 25.0}, {"8x8x16 concrete blocks", 2.5},
+    {"Anchor bolts", 3.0}, {"Sill seal", 15.0}, {"3/4\" T&G subfloor", 38.0}, {"Subfloor adhesive", 7.0},
     // Sheets, wraps and insulation
     {"7/16\" OSB", 16.0}, {"1/2\" drywall", 15.0}, {"1/2\" cement board", 13.0}, {"House wrap", 180.0},
     {"R-21 wall insulation", 0.95}, {"R-49 attic insulation", 1.40},
@@ -187,7 +193,7 @@ double typicalUnitPrice(const MaterialLine &l)
 double laborFactor(const QString &category)
 {
     static const std::pair<const char *, double> factors[] = {
-        {"Framing", 1.1}, {"Sheathing and insulation", 0.8}, {"Flooring", 0.9}, {"Trim", 2.0},
+        {"Foundation", 1.4}, {"Framing", 1.1}, {"Sheathing and insulation", 0.8}, {"Flooring", 0.9}, {"Trim", 2.0},
         {"Drywall and paint", 2.2}, {"Doors and windows", 0.35}, {"Cabinets and fixtures", 0.3},
         {"Decks and porches", 1.0}, {"Electrical", 3.0}, {"Stairs", 1.2}, {"Siding and trim", 1.1}, {"Roofing", 0.9},
     };
@@ -259,7 +265,8 @@ CostEstimate estimateCost(const Project &p, const std::vector<MaterialLine> &lin
         double price;
         const char *note;
     } allowances[] = {
-        {"Foundation and slab", groundSqft, "sq ft", 14.0, "Footings, stem wall or slab under the first floor"},
+        {"Foundation and slab", foundationPlan(p).empty() ? groundSqft : 0.0, "sq ft", 14.0,
+         "Footings, stem wall or slab under the first floor"},
         {"Plumbing rough-in and supply", double(plumbing), "fixtures", 1150.0, "Drain, waste, vent and water lines per fixture"},
         {"Heating and cooling", heatedSqft, "sq ft", 9.0, "Furnace or heat pump, ducts and registers"},
         {"Electrical wiring and panel", houseSqft, "sq ft", 6.0, "Panel, circuits and wire; devices are listed above"},

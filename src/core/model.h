@@ -205,6 +205,20 @@ struct RoofSettings {
     double overhang = units::inches(12);
 };
 
+enum class FoundationKind { Slab, Crawlspace };
+
+// What the house sits on. The foundation plan is drawn from the lowest
+// floor's outside walls (see foundation.h).
+struct FoundationSettings {
+    FoundationKind kind = FoundationKind::Slab;
+    double footingWidth = units::inches(16);
+    double footingDepth = units::inches(8);  // thickness of the footing
+    double frostDepth = units::inches(30);   // bottom of footing below grade
+    double stemHeight = units::inches(24);   // crawlspace: stem wall above the footing to the sill
+    double slabThickness = units::inches(4);
+    bool operator==(const FoundationSettings &) const = default;
+};
+
 // How a cost estimate is priced: a region's cost factor, markups, and any
 // unit prices typed in for this job (by material item name). See costs.h.
 struct CostSettings {
@@ -227,6 +241,7 @@ public:
     RoofSettings roof;
     ExteriorFinish exterior;
     CostSettings costs;
+    FoundationSettings foundation;
 
     const std::vector<Layer> &layers() const { return m_layers; }
     const std::vector<Wall> &walls() const { return m_walls; }

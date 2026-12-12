@@ -11,6 +11,7 @@
 #include "elevation.h"
 #include "materialsdialog.h"
 #include "materials.h"
+#include "foundation.h"
 #include <QTextDocument>
 #include <QAbstractTextDocumentLayout>
 #include <vector>
@@ -21,7 +22,10 @@ QRectF modelBounds(PlanScene *scene)
 {
     QRectF bounds;
     for (QGraphicsItem *item : scene->items())
-        if (item->isVisible() && !(item->flags() & QGraphicsItem::ItemIgnoresTransformations) && !item->data(kIdRole).isNull())
+        if (item->isVisible() && !(item->flags() & QGraphicsItem::ItemIgnoresTransformations) &&
+            (!item->data(kIdRole).isNull() ||
+             // Worked-out drawings (foundation, framing) have no selectable items: take all but tool previews.
+             (scene->mode() != PlanMode::Floor && item->data(kKindRole).toString() != QLatin1String("preview"))))
             bounds |= item->sceneBoundingRect();
     return bounds;
 }
@@ -79,7 +83,7 @@ QPageSize sheetSize(hewn::units::System system)
 }
 
 bool paintPlanSheet(QPainter &painter, const QRectF &printable, PlanScene *scene, const hewn::Project &project,
-                    const QString &title, const QString &sheet)
+                    const QString &title, const QString &sheet, const QString &sheetName)
 {
     const QRectF bounds = modelBounds(scene);
     if (bounds.isEmpty())
@@ -126,7 +130,8 @@ bool paintPlanSheet(QPainter &painter, const QRectF &printable, PlanScene *scene
     paintTitleBlock(painter, printable,
                     {QObject::tr("Project"), QObject::tr("Sheet"), QObject::tr("Scale"), QObject::tr("Living area / date")},
                     {title,
-                     QStringLiteral("%1  %2").arg(sheet, level && project.levels().size() > 1 ? level->name + QObject::tr(" plan")
+                     QStringLiteral("%1  %2").arg(sheet, !sheetName.isEmpty() ? sheetName
+                                                         : level && project.levels().size() > 1 ? level->name + QObject::tr(" plan")
                                                                                                  : QObject::tr("Floor plan")),
                      chosen->label,
                      QStringLiteral("%1  ·  %2").arg(area, QDate::currentDate().toString(Qt::ISODate))});
@@ -185,6 +190,8 @@ bool exportPlanSet(PlanScene *scene, hewn::Project &project, const QString &titl
         return false;
     const QRectF printable = printableOf(pdf);
     const hewn::Id active = project.activeLevel();
+    const PlanMode mode = scene->mode();
+    scene->setMode(PlanMode::Floor);
     int sheet = 1;
     bool first = true;
     for (const hewn::Level &l : std::vector<hewn::Level>(project.levels())) {
@@ -197,7 +204,16 @@ bool exportPlanSet(PlanScene *scene, hewn::Project &project, const QString &titl
         first = false;
         paintPlanSheet(painter, printable, scene, project, title, QStringLiteral("A-%1").arg(sheet++));
     }
+    // The foundation plan, on its own structural sheet.
+    if (!hewn::foundationPlan(project).empty()) {
+        scene->setMode(PlanMode::Foundation);
+        scene->rebuild(project);
+        pdf.newPage();
+        paintPlanSheet(painter, printable, scene, project, title, QStringLiteral("S-1"), QObject::tr("Foundation plan"));
+        scene->setMode(PlanMode::Floor);
+    }
     project.setActiveLevel(active);
+    scene->setMode(mode);
     scene->rebuild(project);
 
     if (!first)

@@ -6,6 +6,7 @@
 
 #include "fixtures.h"
 #include "roof.h"
+#include "foundation.h"
 #include "stairs.h"
 
 #include <QFont>
@@ -147,6 +148,10 @@ void PlanScene::rebuild(const Project &project)
     }
     m_modelItems.clear();
 
+    if (m_mode == PlanMode::Foundation) {
+        addFoundation(project);
+        return;
+    }
     addFloorBelow(project);
     addDecks(project);
     addRooms(project);
@@ -798,6 +803,166 @@ QPainterPath PlanScene::fixtureText(const Fixture &f)
     t.scale(height / r.height(), height / r.height());
     t.translate(-r.center().x(), -r.center().y());
     return t.map(path);
+}
+
+QPainterPath PlanScene::modelText(const QStringList &lines, QPointF topLeft, double lineHeight, bool bold)
+{
+    QFont font;
+    font.setPixelSize(100);
+    font.setBold(bold);
+    const QFontMetricsF fm(font);
+    QPainterPath path;
+    for (int i = 0; i < lines.size(); ++i)
+        path.addText(0, fm.ascent() + i * fm.lineSpacing(), font, lines[i]);
+    const double scale = lineHeight / fm.lineSpacing();
+    QTransform t;
+    t.translate(topLeft.x(), topLeft.y());
+    t.scale(scale, scale);
+    return t.map(path);
+}
+
+void PlanScene::addFoundation(const Project &p)
+{
+    const FoundationPlan plan = foundationPlan(p);
+    if (plan.empty())
+        return;
+    const FoundationSettings &f = p.foundation;
+    const bool slab = f.kind == FoundationKind::Slab;
+    auto poly = [](const Polygon &pts) {
+        QPolygonF q = toScene(pts);
+        q << q.first();
+        return q;
+    };
+    auto pathItem = [&](const QPainterPath &path, const QPen &pen, const QBrush &brush, double z) {
+        auto *item = new QGraphicsPathItem(path);
+        item->setPen(pen);
+        item->setBrush(brush);
+        item->setZValue(z);
+        item->setAcceptedMouseButtons(Qt::NoButton);
+        track(item);
+        return item;
+    };
+    QPen ink(theme().ink, 1.6);
+    ink.setCosmetic(true);
+    QPen thin(theme().ink, 0.8);
+    thin.setCosmetic(true);
+    QPen hidden(theme().ink, 0.9, Qt::DashLine);
+    hidden.setCosmetic(true);
+    const QColor concrete(0xd9, 0xd4, 0xcc);
+
+    // The walls above, faint, to line things up with.
+    QPainterPath above;
+    for (const Wall &w : p.walls())
+        if (w.level == plan.level)
+            above.addPolygon(poly(w.outline()));
+    QPen faint(theme().faintInk, 0.8, Qt::DotLine);
+    faint.setCosmetic(true);
+    pathItem(above, faint, Qt::NoBrush, 1);
+
+    QPainterPath outer, inner;
+    outer.addPolygon(poly(plan.wallOuter));
+    inner.addPolygon(poly(plan.wallInner));
+    if (slab) {
+        // Slab: concrete to the edge; the thickened edge and footing below it are hidden lines.
+        pathItem(outer, ink, concrete, 2);
+        pathItem(inner, hidden, Qt::NoBrush, 3);
+    } else {
+        // Crawlspace: the stem wall cut in plan, its footing dashed either side.
+        QPainterPath band = outer.subtracted(inner);
+        pathItem(band, ink, QBrush(concrete.darker(125), Qt::SolidPattern), 3);
+        QPainterPath footing;
+        footing.addPolygon(poly(plan.footingOuter));
+        footing.addPolygon(poly(plan.footingInner));
+        pathItem(footing, hidden, Qt::NoBrush, 2);
+        // Girders on piers, and the way the joists run.
+        QPen girder(theme().ink, 2.4, Qt::DashDotLine);
+        girder.setCosmetic(true);
+        QPainterPath girders, piers, pads;
+        for (const Segment &g : plan.girders) {
+            girders.moveTo(::toScene(g.a));
+            girders.lineTo(::toScene(g.b));
+        }
+        const double pier = units::inches(16), pad = units::inches(24);
+        for (Vec2 c : plan.piers) {
+            const QPointF s = ::toScene(c);
+            piers.addRect(QRectF(s.x() - pier / 2, s.y() - pier / 2, pier, pier));
+            pads.addRect(QRectF(s.x() - pad / 2, s.y() - pad / 2, pad, pad));
+        }
+        pathItem(girders, girder, Qt::NoBrush, 4);
+        pathItem(pads, hidden, Qt::NoBrush, 4);
+        pathItem(piers, ink, concrete.darker(125), 5);
+        // Joist arrow in the middle of each bay.
+        Vec2 lo{1e18, 1e18}, hi{-1e18, -1e18};
+        for (Vec2 v : plan.wallInner) {
+            lo = {std::min(lo.x, v.x), std::min(lo.y, v.y)};
+            hi = {std::max(hi.x, v.x), std::max(hi.y, v.y)};
+        }
+        const Vec2 jd = plan.joistDirection;
+        const Vec2 across = jd.perpendicular();
+        const double j0 = dot(lo, jd) < dot(hi, jd) ? dot(lo, jd) : dot(hi, jd);
+        const int bays = int(plan.girders.empty() ? 1 : std::lround((std::abs(dot(hi - lo, jd))) / plan.joistSpan));
+        const double mid = (dot(lo, across) + dot(hi, across)) / 2 + units::feet(3);
+        QPainterPath arrows;
+        const double head = units::inches(10);
+        for (int b = 0; b < std::max(1, bays); ++b) {
+            const Vec2 a = across * mid + jd * (j0 + plan.joistSpan * b + units::inches(10));
+            const Vec2 z = across * mid + jd * (j0 + plan.joistSpan * (b + 1) - units::inches(10));
+            arrows.moveTo(::toScene(a));
+            arrows.lineTo(::toScene(z));
+            for (const auto &[tip, back] : {std::pair{a, jd}, std::pair{z, jd * -1.0}}) {
+                arrows.moveTo(::toScene(tip + back * head + across * (head / 2)));
+                arrows.lineTo(::toScene(tip));
+                arrows.lineTo(::toScene(tip + back * head - across * (head / 2)));
+            }
+            const Vec2 c = (a + z) * 0.5 + across * units::inches(8);
+            QPainterPath t = modelText({QStringLiteral("2x10 joists @ 16\" o.c.")}, ::toScene(c), units::inches(9));
+            pathItem(t, Qt::NoPen, theme().ink, 6);
+        }
+        pathItem(arrows, thin, Qt::NoBrush, 6);
+    }
+
+    // Anchor bolts.
+    QPainterPath bolts;
+    const double r = units::inches(2);
+    for (Vec2 b : plan.anchorBolts) {
+        const QPointF s = ::toScene(b);
+        bolts.addEllipse(s, r, r);
+        bolts.moveTo(s.x() - r * 1.6, s.y());
+        bolts.lineTo(s.x() + r * 1.6, s.y());
+        bolts.moveTo(s.x(), s.y() - r * 1.6);
+        bolts.lineTo(s.x(), s.y() + r * 1.6);
+    }
+    pathItem(bolts, thin, Qt::NoBrush, 7);
+
+    // Overall dimensions, outside the outline.
+    for (size_t i = 0; i < plan.outline.size(); ++i) {
+        const Vec2 a = plan.outline[i], b = plan.outline[(i + 1) % plan.outline.size()];
+        if (distance(a, b) < units::feet(1))
+            continue;
+        // Counter-clockwise outline: outside is to the right of a->b, so a negative offset.
+        track(makeDimension(a, b, -units::feet(2.5), units::formatLength(distance(a, b), p.unitSystem)));
+    }
+
+    // Title and notes under the drawing.
+    double minX = 1e18, minY = 1e18;
+    for (Vec2 v : plan.outline) {
+        minX = std::min(minX, v.x);
+        minY = std::min(minY, v.y);
+    }
+    const QPointF at = ::toScene({minX, minY - units::feet(6)});
+    const double line = units::inches(12);
+    pathItem(modelText({QObject::tr("FOUNDATION PLAN: %1").arg(foundationKindName(f.kind).toUpper())}, at, line * 1.4, true),
+             Qt::NoPen, theme().ink, 8);
+    QStringList notes;
+    for (const QString &n : foundationNotes(p, plan))
+        notes << QStringLiteral("•  ") + n;
+    pathItem(modelText(notes, at + QPointF(0, line * 1.8), line), Qt::NoPen, theme().ink, 8);
+    if (slab) {
+        const Vec2 c = centroid(plan.outline);
+        pathItem(modelText({QObject::tr("%1 CONCRETE SLAB").arg(units::formatLength(f.slabThickness, units::System::Imperial))},
+                           ::toScene(c) - QPointF(units::feet(4), 0), units::inches(14), true),
+                 Qt::NoPen, theme().ink, 8);
+    }
 }
 
 QPainterPath PlanScene::noteText(const Annotation &note)

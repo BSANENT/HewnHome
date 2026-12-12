@@ -29,12 +29,19 @@ private:
     bool m_bold = false;
 };
 
+// What the plan shows: the floor plan you draw on, or a drawing worked out from it.
+enum class PlanMode { Floor, Foundation, Framing };
+
 class PlanScene : public QGraphicsScene {
     Q_OBJECT
 public:
     explicit PlanScene(QObject *parent = nullptr);
 
     void rebuild(const hewn::Project &project);
+    PlanMode mode() const { return m_mode; }
+    void setMode(PlanMode mode) { m_mode = mode; }
+    // Text as outlines in model units (left-aligned at `topLeft`, scene coordinates), so it prints like the drawing.
+    static QPainterPath modelText(const QStringList &lines, QPointF topLeft, double lineHeight, bool bold = false);
     std::vector<hewn::Id> selectedIds() const;
 
     // A dimension line between a and b (model coords), offset to one side.
@@ -55,6 +62,7 @@ public:
     void setPrintMode(bool on);
 
 private:
+    void addFoundation(const hewn::Project &p);
     void addWalls(const hewn::Project &p);
     void addOpenings(const hewn::Project &p);
     void addFloorBelow(const hewn::Project &p);
@@ -69,4 +77,5 @@ private:
     void track(QGraphicsItem *item, hewn::Id id = 0);
 
     std::vector<QGraphicsItem *> m_modelItems;
+    PlanMode m_mode = PlanMode::Floor;
 };

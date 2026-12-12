@@ -6,7 +6,7 @@
 
 class Autosave;
 class Document;
-class PlanScene;
+#include "planscene.h"
 class PlanView;
 class View3D;
 class QSplitter;
@@ -36,6 +36,8 @@ private:
     void createFloorControls();
     void editRoof();
     void editFinishes();
+    void editFoundation();
+    void setPlanMode(PlanMode mode);
     void floorEdit(const QString &undoText, const std::function<void(hewn::Project &)> &change);
     void refresh();
     void updateTitle();
@@ -66,5 +68,6 @@ private:
     QLabel *m_cursorInfo = nullptr;
     QLabel *m_totals = nullptr;
     QComboBox *m_floors = nullptr;
+    QComboBox *m_planMode = nullptr;
     bool m_updatingLayers = false;
 };

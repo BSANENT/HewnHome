@@ -16,6 +16,7 @@ add_library(hewn_core STATIC
   finishes.h finishes.cpp
   templates.h templates.cpp
   costs.h costs.cpp
+  foundation.h foundation.cpp
 )
 target_include_directories(hewn_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # The core only uses QtCore (JSON, strings). No widgets, no GUI.

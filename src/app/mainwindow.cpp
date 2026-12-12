@@ -12,6 +12,7 @@
 #include "fixtures.h"
 #include "roof.h"
 #include "templates.h"
+#include "foundation.h"
 #include "stepbar.h"
 #include "propertiespanel.h"
 #include "view3d.h"
@@ -24,6 +25,7 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QDockWidget>
 #include <QInputDialog>
@@ -278,6 +280,9 @@ void MainWindow::createFixturePanel()
             m_view->setFixtureKind(FixtureKind(item->data(Qt::UserRole).toInt()));
     });
     connect(m_view, &PlanView::toolChanged, this, [this](Tool now) {
+        // Picking a drawing tool goes back to the floor plan, where drawing happens.
+        if (now != Tool::Select && m_scene->mode() != PlanMode::Floor)
+            setPlanMode(PlanMode::Floor);
         if (now != Tool::Fixture) {
             m_fixtureList->clearSelection();
             return;
@@ -321,6 +326,73 @@ void MainWindow::floorEdit(const QString &undoText, const std::function<void(Pro
     m_doc->notifyChanged();
     m_doc->undoStack()->push(new SnapshotCommand(m_doc, undoText, std::move(before), m_doc->project()));
     m_view->zoomToFit();
+}
+
+void MainWindow::setPlanMode(PlanMode mode)
+{
+    if (mode != PlanMode::Floor && m_view->tool() != Tool::Select)
+        m_view->setTool(Tool::Select);
+    m_scene->setMode(mode);
+    m_scene->rebuild(m_doc->project());
+    if (m_planMode)
+        m_planMode->setCurrentIndex(m_planMode->findData(int(mode)));
+    m_view->zoomToFit();
+    if (mode == PlanMode::Foundation)
+        statusBar()->showMessage(tr("The foundation follows the first floor's outside walls. Floors > Foundation… changes its type and sizes."), 10000);
+}
+
+void MainWindow::editFoundation()
+{
+    const Project &p = m_doc->project();
+    FoundationSettings f = p.foundation;
+    const bool metric = p.unitSystem == units::System::Metric;
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Foundation"));
+    auto *form = new QFormLayout(&dialog);
+    auto *intro = new QLabel(tr("What the house sits on. The foundation plan, plan set and materials list follow these choices. "
+                                "Check footing sizes and frost depth with your building department."),
+                             &dialog);
+    intro->setWordWrap(true);
+    form->addRow(intro);
+    auto *kind = new QComboBox(&dialog);
+    kind->addItem(foundationKindName(FoundationKind::Slab), int(FoundationKind::Slab));
+    kind->addItem(foundationKindName(FoundationKind::Crawlspace), int(FoundationKind::Crawlspace));
+    kind->setCurrentIndex(kind->findData(int(f.kind)));
+    form->addRow(tr("Type"), kind);
+    auto length = [&](const QString &label, double mm, double loIn, double hiIn) {
+        auto *spin = new QDoubleSpinBox(&dialog);
+        const double k = metric ? 1.0 : units::kMmPerInch;
+        spin->setDecimals(metric ? 0 : 1);
+        spin->setRange(loIn * units::kMmPerInch / k, hiIn * units::kMmPerInch / k);
+        spin->setSingleStep(metric ? 10 : 1);
+        spin->setSuffix(metric ? QStringLiteral(" mm") : QStringLiteral(" in"));
+        spin->setValue(mm / k);
+        form->addRow(label, spin);
+        return [spin, k] { return spin->value() * k; };
+    };
+    auto footingWidth = length(tr("Footing width"), f.footingWidth, 8, 48);
+    auto footingDepth = length(tr("Footing thickness"), f.footingDepth, 6, 24);
+    auto frost = length(tr("Footing bottom below grade (frost depth)"), f.frostDepth, 6, 100);
+    auto stem = length(tr("Crawlspace stem wall above grade"), f.stemHeight, 8, 72);
+    auto slabThick = length(tr("Slab thickness"), f.slabThickness, 3, 8);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    form->addRow(buttons);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    f.kind = FoundationKind(kind->currentData().toInt());
+    f.footingWidth = footingWidth();
+    f.footingDepth = footingDepth();
+    f.frostDepth = frost();
+    f.stemHeight = stem();
+    f.slabThickness = slabThick();
+    if (f == p.foundation)
+        return;
+    Project before = m_doc->project();
+    m_doc->project().foundation = f;
+    m_doc->notifyChanged();
+    m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Change foundation"), std::move(before), m_doc->project()));
 }
 
 void MainWindow::editFinishes()
@@ -425,6 +497,14 @@ void MainWindow::createFloorControls()
         m_doc->project().setActiveLevel(m_floors->itemData(index).toULongLong());
         m_doc->notifyChanged();  // switching floors is not an edit, so it is not in undo history
     });
+    bar->addWidget(new QLabel(tr("  Show: "), bar));
+    m_planMode = new QComboBox(bar);
+    m_planMode->addItem(tr("Floor plan"), int(PlanMode::Floor));
+    m_planMode->addItem(tr("Foundation plan"), int(PlanMode::Foundation));
+    m_planMode->setToolTip(tr("Draw on the floor plan, or see the drawings worked out from it"));
+    bar->addWidget(m_planMode);
+    connect(m_planMode, &QComboBox::activated, this,
+            [this](int index) { setPlanMode(PlanMode(m_planMode->itemData(index).toInt())); });
 
     QMenu *menu = menuBar()->addMenu(tr("F&loors"));
     QAction *above = m_addFloorAbove = menu->addAction(tr("Add floor above, with the same outside walls"), this, [this] {
@@ -452,6 +532,10 @@ void MainWindow::createFloorControls()
     menu->addAction(tr("Add basement"), this, [this] {
         floorEdit(tr("Add basement"), [](Project &p) { p.setActiveLevel(p.addLevelBelow()); });
     });
+    menu->addSeparator();
+    menu->addAction(tr("Foundation…"), this, &MainWindow::editFoundation)
+        ->setToolTip(tr("Slab or crawlspace, footing sizes and frost depth"));
+    menu->addAction(tr("Show foundation plan"), this, [this] { setPlanMode(PlanMode::Foundation); });
     menu->addSeparator();
     menu->addAction(tr("Rename this floor…"), this, [this] {
         const Level *l = m_doc->project().level(m_doc->project().activeLevel());

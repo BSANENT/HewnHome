@@ -155,6 +155,12 @@ QJsonObject toJson(const Project &p)
                                 {"salesTax", p.costs.salesTax},
                                 {"prices", prices}};
          }()},
+        {"foundation", QJsonObject{{"kind", p.foundation.kind == FoundationKind::Crawlspace ? "crawlspace" : "slab"},
+                                   {"footingWidth", p.foundation.footingWidth},
+                                   {"footingDepth", p.foundation.footingDepth},
+                                   {"frostDepth", p.foundation.frostDepth},
+                                   {"stemHeight", p.foundation.stemHeight},
+                                   {"slabThickness", p.foundation.slabThickness}}},
         {"roof", QJsonObject{{"enabled", p.roof.enabled},
                              {"style", p.roof.style == RoofStyle::Gable ? "gable" : "hip"},
                              {"pitch", p.roof.pitch},
@@ -310,6 +316,20 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         d.layer = idFrom(o["layer"]);
         if (d.boundary.size() >= 3)
             decks.push_back(d);
+    }
+
+    project.foundation = FoundationSettings{};
+    if (const QJsonObject f = json.value("foundation").toObject(); !f.isEmpty()) {
+        FoundationSettings &fs = project.foundation;
+        fs.kind = f.value("kind").toString() == QLatin1String("crawlspace") ? FoundationKind::Crawlspace : FoundationKind::Slab;
+        auto len = [&](const char *key, double fallback, double lo, double hi) {
+            return std::clamp(f.value(QLatin1String(key)).toDouble(fallback), lo, hi);
+        };
+        fs.footingWidth = len("footingWidth", fs.footingWidth, units::inches(8), units::inches(48));
+        fs.footingDepth = len("footingDepth", fs.footingDepth, units::inches(6), units::inches(24));
+        fs.frostDepth = len("frostDepth", fs.frostDepth, units::inches(6), units::inches(100));
+        fs.stemHeight = len("stemHeight", fs.stemHeight, units::inches(8), units::inches(72));
+        fs.slabThickness = len("slabThickness", fs.slabThickness, units::inches(3), units::inches(8));
     }
 
     project.costs = CostSettings{};

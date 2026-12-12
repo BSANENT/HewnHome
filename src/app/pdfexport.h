@@ -31,7 +31,7 @@ bool exportPlanPdf(PlanScene *scene, const hewn::Project &project, const QString
 // landscape, `printable` is the area inside the margins). Returns false if
 // the plan is empty.
 bool paintPlanSheet(QPainter &painter, const QRectF &printable, PlanScene *scene, const hewn::Project &project,
-                    const QString &title, const QString &sheet);
+                    const QString &title, const QString &sheet, const QString &sheetName = {});
 
 // Four-column title block across the bottom of a sheet. Returns its height.
 double paintTitleBlock(QPainter &painter, const QRectF &printable, const QStringList &captions, const QStringList &values);

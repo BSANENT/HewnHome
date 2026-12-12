@@ -376,6 +376,8 @@ void PlanView::mousePressEvent(QMouseEvent *event)
         cancelTool();
         return;
     }
+    if (m_scene->mode() != PlanMode::Floor)
+        return;  // the foundation and framing plans are worked out from the floor plan, not drawn
     if (m_tool == Tool::Select && event->button() == Qt::LeftButton && beginDrag(event))
         return;
     if (event->button() != Qt::LeftButton || m_tool == Tool::Select) {

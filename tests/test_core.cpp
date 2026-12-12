@@ -3,6 +3,7 @@
 #include "decks.h"
 #include "editing.h"
 #include "finishes.h"
+#include "foundation.h"
 #include "fixtures.h"
 #include "geometry.h"
 #include "materials.h"
@@ -590,6 +591,52 @@ private slots:
         QVERIFY(costCsv(own).contains(QStringLiteral("Total")));
         QCOMPARE(formatMoney(1234.5), QStringLiteral("$1,235"));
         QCOMPARE(formatMoney(12.5, true), QStringLiteral("$12.50"));
+    }
+
+    void foundationPlans()
+    {
+        const double f = units::feet(1);
+        // Offsetting a square grows each side by twice the offset.
+        const Polygon sq{{0, 0}, {10 * f, 0}, {10 * f, 10 * f}, {0, 10 * f}};
+        QVERIFY(std::abs(area(offsetPolygon(sq, f)) - 144 * f * f) < 1);
+        QVERIFY(std::abs(area(offsetPolygon(sq, -f)) - 64 * f * f) < 1);
+
+        Project p;
+        QVERIFY(foundationPlan(p).empty());
+        addLoop(p, {{0, 0}, {40 * f, 0}, {40 * f, 30 * f}, {0, 30 * f}});
+        FoundationPlan slab = foundationPlan(p);
+        QVERIFY(!slab.empty());
+        const double t = p.defaults.exteriorWallThickness;
+        QVERIFY(std::abs(slab.area - (40 * f + t) * (30 * f + t)) < 10);
+        QVERIFY(slab.girders.empty() && slab.piers.empty());
+        // Bolts 12" from each corner and no more than 6' apart: 40' sides take 8, 30' sides take 6.
+        QCOMPARE(slab.anchorBolts.size(), size_t(2 * 8 + 2 * 6));
+        bool concrete = false, mesh = false;
+        for (const MaterialLine &l : materialsList(p)) {
+            concrete |= l.item.startsWith(QStringLiteral("Ready-mix concrete")) && l.quantity > 15 && l.quantity < 30;
+            mesh |= l.item.startsWith(QStringLiteral("Welded wire mesh"));
+        }
+        QVERIFY(concrete);
+        QVERIFY(mesh);
+
+        // Crawlspace: girders so no joist spans more than 14' (29' inside takes two), piers at 8' or less.
+        p.foundation.kind = FoundationKind::Crawlspace;
+        const FoundationPlan crawl = foundationPlan(p);
+        QCOMPARE(crawl.girders.size(), size_t(2));
+        QVERIFY(crawl.joistSpan <= kMaxJoistSpan);
+        QCOMPARE(crawl.piers.size(), size_t(8));  // each 40' girder in five bays
+        QVERIFY(foundationNotes(p, crawl).join(QLatin1Char(' ')).contains(QStringLiteral("stem wall")));
+        bool joists = false;
+        for (const MaterialLine &l : materialsList(p))
+            joists |= l.item.contains(QStringLiteral("floor joists"));
+        QVERIFY(joists);
+        // With a foundation drawn, the estimate prices it instead of a foundation allowance.
+        for (const CostLine &c : estimateCost(p).lines)
+            QVERIFY(c.line.item != QStringLiteral("Foundation and slab"));
+
+        Project loaded;
+        QVERIFY(fromJson(toJson(p), loaded));
+        QVERIFY(loaded.foundation == p.foundation);
     }
 
     static void addLoop(Project &p, const Polygon &pts)

@@ -531,6 +531,7 @@ void Project::clear()
     roof = RoofSettings{};
     exterior = ExteriorFinish{};
     costs = CostSettings{};
+    foundation = FoundationSettings{};
     createDefaultLayers();
     createDefaultLevel();
 }
