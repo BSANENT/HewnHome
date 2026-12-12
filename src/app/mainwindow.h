@@ -5,6 +5,8 @@ class Autosave;
 class Document;
 class PlanScene;
 class PlanView;
+class View3D;
+class QSplitter;
 class QLabel;
 class QListWidget;
 class QActionGroup;
@@ -37,6 +39,8 @@ private:
     Autosave *m_autosave;
     PlanScene *m_scene;
     PlanView *m_view;
+    View3D *m_view3d;
+    QSplitter *m_split;
     QListWidget *m_layers = nullptr;
     QLabel *m_hint = nullptr;
     QLabel *m_cursorInfo = nullptr;

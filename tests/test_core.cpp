@@ -1,5 +1,6 @@
 #include "editing.h"
 #include "geometry.h"
+#include "mesh.h"
 #include "selection.h"
 #include "model.h"
 #include "serialization.h"
@@ -305,6 +306,36 @@ private slots:
             transformInPlace(p, gather(p, {room.id}), rotateQuarter(b.center(), true));
         for (size_t i = 0; i < start.size(); ++i)
             QVERIFY(distance(p.rooms().front().boundary[i], start[i]) < 1e-6);
+    }
+
+    void triangulatesLShape()
+    {
+        const Polygon l{{0, 0}, {2000, 0}, {2000, 1000}, {1000, 1000}, {1000, 2000}, {0, 2000}};
+        for (bool reversed : {false, true}) {
+            Polygon poly = l;
+            if (reversed)
+                std::reverse(poly.begin(), poly.end());
+            const auto tris = triangulate(poly);
+            QCOMPARE(tris.size(), size_t(4));
+            double sum = 0;
+            for (const auto &t : tris)
+                sum += area({poly[t[0]], poly[t[1]], poly[t[2]]});
+            QCOMPARE(sum, 3e6);
+        }
+    }
+
+    void meshCutsOpenings()
+    {
+        Project p;
+        const Wall w = p.makeWall({0, 0}, {units::feet(10), 0});
+        p.addWall(w);
+        const size_t solid = buildMesh(p).triangles.size();
+        QCOMPARE(solid, size_t(12));  // one box
+        p.addOpening(p.makeOpening(w.id, OpeningKind::Window, units::feet(5)));
+        const Mesh m = buildMesh(p);
+        // Left piece, below sill, above head, right piece, glass = 5 boxes.
+        QCOMPARE(m.triangles.size(), size_t(60));
+        QCOMPARE(m.max.z, w.height);
     }
 
     void rejectsForeignFiles()

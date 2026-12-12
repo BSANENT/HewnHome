@@ -1,0 +1,169 @@
+#include "mesh.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace hewn {
+
+Vec3 cross(Vec3 a, Vec3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+
+Vec3 normalize(Vec3 v)
+{
+    const double len = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+    return len > 0 ? v * (1.0 / len) : v;
+}
+
+namespace {
+
+void addQuad(Mesh &m, Vec3 a, Vec3 b, Vec3 c, Vec3 d, Surface s)
+{
+    const Vec3 n = normalize(cross(b - a, c - a));
+    m.triangles.push_back({{a, b, c}, n, s});
+    m.triangles.push_back({{a, c, d}, n, s});
+}
+
+// A box along a wall: from `along0` to `along1` on the centre line, between
+// heights z0 and z1, `half` thick each side.
+void addWallBox(Mesh &m, Vec2 origin, Vec2 dir, double half, double along0, double along1, double z0, double z1,
+                Surface s = Surface::Wall)
+{
+    if (along1 - along0 < 0.5 || z1 - z0 < 0.5)
+        return;
+    const Vec2 n = dir.perpendicular() * half;
+    auto at = [&](double t, double side, double z) {
+        const Vec2 p = origin + dir * t + n * side;
+        return Vec3{p.x, p.y, z};
+    };
+    // Corners: L = left face (+n), R = right face (-n); 0/1 = along0/along1.
+    const Vec3 L0b = at(along0, 1, z0), L1b = at(along1, 1, z0), L1t = at(along1, 1, z1), L0t = at(along0, 1, z1);
+    const Vec3 R0b = at(along0, -1, z0), R1b = at(along1, -1, z0), R1t = at(along1, -1, z1), R0t = at(along0, -1, z1);
+    addQuad(m, R0b, R1b, R1t, R0t, s);  // right face
+    addQuad(m, L1b, L0b, L0t, L1t, s);  // left face
+    addQuad(m, R0t, R1t, L1t, L0t, s);  // top
+    addQuad(m, L0b, L1b, R1b, R0b, s);  // bottom
+    addQuad(m, L0b, R0b, R0t, L0t, s);  // start end
+    addQuad(m, R1b, L1b, L1t, R1t, s);  // far end
+}
+
+bool joinedAt(const Project &p, const Wall &w, Vec2 pt)
+{
+    return std::any_of(p.walls().begin(), p.walls().end(), [&](const Wall &o) {
+        return o.id != w.id && (distance(o.start, pt) < 1.0 || distance(o.end, pt) < 1.0);
+    });
+}
+
+double cross2(Vec2 a, Vec2 b, Vec2 c) { return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x); }
+
+bool insideTriangle(Vec2 p, Vec2 a, Vec2 b, Vec2 c)
+{
+    const double d1 = cross2(a, b, p), d2 = cross2(b, c, p), d3 = cross2(c, a, p);
+    return d1 >= 0 && d2 >= 0 && d3 >= 0;
+}
+
+} // namespace
+
+std::vector<std::array<int, 3>> triangulate(const Polygon &poly)
+{
+    std::vector<std::array<int, 3>> out;
+    const int n = int(poly.size());
+    if (n < 3)
+        return out;
+    std::vector<int> idx(n);
+    for (int i = 0; i < n; ++i)
+        idx[i] = i;
+    if (signedArea(poly) < 0)
+        std::reverse(idx.begin(), idx.end());  // work counter-clockwise
+
+    int guard = 0;
+    while (idx.size() > 3 && guard++ < 10000) {
+        bool clipped = false;
+        const int m = int(idx.size());
+        for (int i = 0; i < m; ++i) {
+            const int ia = idx[(i + m - 1) % m], ib = idx[i], ic = idx[(i + 1) % m];
+            const Vec2 a = poly[ia], b = poly[ib], c = poly[ic];
+            if (cross2(a, b, c) <= 1e-9)
+                continue;  // reflex or flat corner
+            bool contains = false;
+            for (int j : idx)
+                if (j != ia && j != ib && j != ic && insideTriangle(poly[j], a, b, c)) {
+                    contains = true;
+                    break;
+                }
+            if (contains)
+                continue;
+            out.push_back({ia, ib, ic});
+            idx.erase(idx.begin() + i);
+            clipped = true;
+            break;
+        }
+        if (!clipped)
+            break;  // not a simple polygon; return what we have
+    }
+    if (idx.size() == 3)
+        out.push_back({idx[0], idx[1], idx[2]});
+    return out;
+}
+
+Mesh buildMesh(const Project &p)
+{
+    Mesh mesh;
+    if (p.isLayerVisible(p.wallLayer())) {
+        for (const Wall &w : p.walls()) {
+            const double len = w.length();
+            if (len < 1.0)
+                continue;
+            const Vec2 dir = (w.end - w.start).normalized();
+            const double half = w.thickness / 2;
+            // Extend joined ends so corners close, as in the plan.
+            const double ext0 = joinedAt(p, w, w.start) ? half : 0.0;
+            const double ext1 = joinedAt(p, w, w.end) ? half : 0.0;
+
+            auto openings = p.openingsOnWall(w.id);
+            std::sort(openings.begin(), openings.end(), [](const Opening &a, const Opening &b) { return a.offset < b.offset; });
+
+            double cursor = -ext0;
+            for (const Opening &o : openings) {
+                const double a = std::max(o.offset - o.width / 2, cursor);
+                const double b = std::min(o.offset + o.width / 2, len);
+                if (b <= a)
+                    continue;
+                addWallBox(mesh, w.start, dir, half, cursor, a, 0, w.height);           // solid up to the opening
+                addWallBox(mesh, w.start, dir, half, a, b, 0, o.sill);                  // below a window
+                addWallBox(mesh, w.start, dir, half, a, b, o.sill + o.height, w.height);  // above the head
+                if (o.kind == OpeningKind::Window)
+                    addWallBox(mesh, w.start, dir, 6.0, a, b, o.sill, o.sill + o.height, Surface::Glass);
+                cursor = b;
+            }
+            addWallBox(mesh, w.start, dir, half, cursor, len + ext1, 0, w.height);
+        }
+    }
+
+    if (p.isLayerVisible(p.roomLayer())) {
+        for (const Room &r : p.rooms()) {
+            constexpr double z = 2.0;  // just above the ground so floors never flicker against wall bottoms
+            for (const auto &t : triangulate(r.boundary)) {
+                Vec3 a{r.boundary[t[0]].x, r.boundary[t[0]].y, z};
+                Vec3 b{r.boundary[t[1]].x, r.boundary[t[1]].y, z};
+                Vec3 c{r.boundary[t[2]].x, r.boundary[t[2]].y, z};
+                if (cross(b - a, c - a).z < 0)
+                    std::swap(b, c);
+                mesh.triangles.push_back({{a, b, c}, {0, 0, 1}, Surface::Floor});
+            }
+        }
+    }
+
+    if (!mesh.triangles.empty()) {
+        const double inf = std::numeric_limits<double>::infinity();
+        mesh.min = {inf, inf, inf};
+        mesh.max = {-inf, -inf, -inf};
+        for (const Triangle &t : mesh.triangles)
+            for (const Vec3 &v : t.p) {
+                mesh.min = {std::min(mesh.min.x, v.x), std::min(mesh.min.y, v.y), std::min(mesh.min.z, v.z)};
+                mesh.max = {std::max(mesh.max.x, v.x), std::max(mesh.max.y, v.y), std::max(mesh.max.z, v.z)};
+            }
+    }
+    return mesh;
+}
+
+} // namespace hewn

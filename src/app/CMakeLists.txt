@@ -7,10 +7,11 @@ qt_add_executable(HewnHome
   planview.h planview.cpp
   pdfexport.h pdfexport.cpp
   propertiespanel.h propertiespanel.cpp
+  view3d.h view3d.cpp
   mainwindow.h mainwindow.cpp
 )
 
-target_link_libraries(HewnHome PRIVATE hewn_core Qt6::Core Qt6::Gui Qt6::Widgets)
+target_link_libraries(HewnHome PRIVATE hewn_core Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets)
 
 set_target_properties(HewnHome PROPERTIES
   MACOSX_BUNDLE ON

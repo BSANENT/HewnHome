@@ -6,6 +6,7 @@
 #include "planscene.h"
 #include "planview.h"
 #include "propertiespanel.h"
+#include "view3d.h"
 
 #include <QAction>
 #include <QActionGroup>
@@ -22,7 +23,9 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QStandardPaths>
+#include <QSplitter>
 #include <QStatusBar>
+#include <QTimer>
 #include <QToolBar>
 #include <QUndoStack>
 
@@ -34,7 +37,15 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     m_autosave = new Autosave(m_doc, this);
     m_scene = new PlanScene(this);
     m_view = new PlanView(m_doc, m_scene, this);
-    setCentralWidget(m_view);
+    m_view3d = new View3D(m_doc, this);
+    // Plan and 3D side by side; the 3D side starts hidden.
+    m_split = new QSplitter(Qt::Horizontal, this);
+    m_split->addWidget(m_view);
+    m_split->addWidget(m_view3d);
+    m_split->setStretchFactor(0, 1);
+    m_split->setStretchFactor(1, 1);
+    m_view3d->hide();
+    setCentralWidget(m_split);
 
     m_hint = new QLabel(this);
     m_cursorInfo = new QLabel(this);
@@ -135,6 +146,19 @@ void MainWindow::createActions()
     buildWalls->setChecked(m_view->buildWallsForRooms());
     buildWalls->setToolTip(tr("When on, drawing a room also draws its outside walls"));
     connect(buildWalls, &QAction::toggled, m_view, &PlanView::setBuildWallsForRooms);
+
+    QAction *show3d = bar->addAction(tr("3D view"));
+    show3d->setCheckable(true);
+    show3d->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_3));
+    show3d->setToolTip(tr("Show the house in 3D beside the plan (Cmd+3)"));
+    connect(show3d, &QAction::toggled, this, [this](bool on) {
+        m_view3d->setVisible(on);
+        if (on) {
+            m_split->setSizes({m_split->width() / 2, m_split->width() / 2});
+            m_view3d->resetCamera();
+        }
+        QTimer::singleShot(0, m_view, &PlanView::zoomToFit);  // the plan just changed width
+    });
 
     QAction *snapAction = bar->addAction(tr("Snap"));
     snapAction->setCheckable(true);

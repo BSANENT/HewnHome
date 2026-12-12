@@ -1,0 +1,41 @@
+#pragma once
+// Builds a simple 3D model of the plan for the 3D view: walls with door and
+// window openings cut out, window glass, and room floors. Renderer-agnostic:
+// plain triangles in model millimetres, z up.
+#include "model.h"
+
+#include <array>
+#include <vector>
+
+namespace hewn {
+
+struct Vec3 {
+    double x = 0, y = 0, z = 0;
+    Vec3 operator+(Vec3 o) const { return {x + o.x, y + o.y, z + o.z}; }
+    Vec3 operator-(Vec3 o) const { return {x - o.x, y - o.y, z - o.z}; }
+    Vec3 operator*(double s) const { return {x * s, y * s, z * s}; }
+};
+Vec3 cross(Vec3 a, Vec3 b);
+Vec3 normalize(Vec3 v);
+
+enum class Surface { Wall, Floor, Glass };
+
+struct Triangle {
+    std::array<Vec3, 3> p;
+    Vec3 normal;
+    Surface surface = Surface::Wall;
+};
+
+struct Mesh {
+    std::vector<Triangle> triangles;
+    Vec3 min, max;  // bounding box (zero when empty)
+    bool empty() const { return triangles.empty(); }
+};
+
+Mesh buildMesh(const Project &project);
+
+// Ear-clipping triangulation of a simple polygon (either winding).
+// Returns index triples into `poly`.
+std::vector<std::array<int, 3>> triangulate(const Polygon &poly);
+
+} // namespace hewn

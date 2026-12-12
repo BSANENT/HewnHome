@@ -1,10 +1,12 @@
 #include "mainwindow.h"
+#include "view3d.h"
 
 #include <QApplication>
 #include <QTimer>
 
 int main(int argc, char *argv[])
 {
+    View3D::setDefaultSurfaceFormat();
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("HewnHome"));
     QApplication::setOrganizationName(QStringLiteral("HewnHome"));
