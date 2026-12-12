@@ -13,8 +13,8 @@ permissions:
 
 jobs:
   dmg:
-    # Intel runners are easier to get than arm64 ones; the build is universal either way.
-    runs-on: macos-15-intel
+    # The build is universal (Apple silicon and Intel) whichever runner it gets.
+    runs-on: macos-latest
     env:
       HAS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE != '' }}
     steps:
