@@ -1,4 +1,5 @@
 #include "annotations.h"
+#include "decks.h"
 #include "editing.h"
 #include "fixtures.h"
 #include "geometry.h"
@@ -142,7 +143,7 @@ private slots:
         const Wall in = p.makeWall({0, 0}, {1000, 0}, WallKind::Interior);
         QVERIFY(ext.thickness > in.thickness);
         QCOMPARE(units::formatLength(ext.height), QStringLiteral("9' 0\""));
-        QCOMPARE(p.layers().size(), size_t(9));
+        QCOMPARE(p.layers().size(), size_t(10));
     }
 
     void saveAndLoadRoundTrip()
@@ -750,6 +751,57 @@ private slots:
         // Hiding the Electrical layer hides them from picking but not the cabinets.
         p.setLayerVisible(p.electricalLayer(), false);
         QCOMPARE(hitTest(p, {6 * f, 6 * f}, 10).kind, HitKind::None);
+    }
+
+    void decksAndPorches()
+    {
+        Project p;
+        const double f = units::feet(1);
+        const Wall house = p.makeWall({0, 0}, {20 * f, 0});
+        p.addWall(house);
+        const double face = -house.thickness / 2;
+        // A 12' x 12' deck off the house wall.
+        p.addDeck(p.makeDeck({{4 * f, face}, {4 * f, face - 12 * f}, {16 * f, face - 12 * f}, {16 * f, face}}));
+        const Deck &d = p.decks().front();
+        QCOMPARE(d.layer, p.deckLayer());
+        QCOMPARE(d.name, QString("Deck"));
+        QVERIFY(d.railing);
+        int against = 0;
+        for (size_t i = 0; i < 4; ++i)
+            against += deckEdgeAgainstHouse(p, d, i);
+        QCOMPARE(against, 1);
+        const Vec2 boards = deckBoardDirection(p, d);
+        QVERIFY(std::abs(boards.y) < 1e-9);  // boards run along the house
+
+        const DeckFraming fr = deckFraming(p, d);
+        QCOMPARE(fr.joists, 10);  // 12' at 16" on centre, plus the last
+        QVERIFY(std::abs(fr.ledger - 12 * f) < 1);
+        QVERIFY(std::abs(fr.railing - 36 * f) < 1);
+        QCOMPARE(fr.beamRows, 1);
+        QCOMPARE(fr.posts, 3);
+
+        bool hasBoards = false, hasHangers = false;
+        for (const MaterialLine &l : materialsList(p)) {
+            hasBoards = hasBoards || (l.item.contains("deck boards") && l.quantity > 0);
+            hasHangers = hasHangers || (l.item == "2x8 joist hangers" && l.quantity == 10);
+        }
+        QVERIFY(hasBoards);
+        QVERIFY(hasHangers);
+
+        const Mesh mesh = buildMesh(p);
+        QVERIFY(std::any_of(mesh.triangles.begin(), mesh.triangles.end(), [](const Triangle &t) { return t.surface == Surface::Railing; }));
+
+        // Dragging a deck corner stretches it.
+        Project q = p;
+        moveCorner(q, {16 * f, face - 12 * f}, {18 * f, face - 12 * f});
+        QVERIFY(q.decks().front().area() > d.area());
+
+        // Save and load.
+        Project loaded;
+        QVERIFY(fromJson(toJson(p), loaded));
+        QCOMPARE(loaded.decks().size(), size_t(1));
+        QCOMPARE(loaded.decks().front().boundary.size(), size_t(4));
+        QCOMPARE(loaded.decks().front().height, d.height);
     }
 
     void rejectsForeignFiles()

@@ -13,8 +13,9 @@ struct Selection {
     std::vector<Room> rooms;
     std::vector<Fixture> fixtures;  // picked directly, or standing in a picked room
     std::vector<Annotation> annotations;  // notes and dimensions, picked directly
+    std::vector<Deck> decks;
 
-    bool empty() const { return walls.empty() && rooms.empty() && fixtures.empty() && annotations.empty(); }
+    bool empty() const { return walls.empty() && rooms.empty() && fixtures.empty() && annotations.empty() && decks.empty(); }
 };
 
 // What a set of selected ids means for editing. A selected room brings the

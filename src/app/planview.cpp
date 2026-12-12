@@ -76,6 +76,9 @@ QString PlanView::hintForTool() const
     case Tool::Room:
         return m_anchor ? tr("Click the opposite corner, or type a size like 12 x 14 and press Return.")
                         : tr("Click one corner of the room.");
+    case Tool::Deck:
+        return m_anchor ? tr("Click the opposite corner, or type a size like 12 x 16 and press Return. The side against the house gets a ledger, the others a railing.")
+                        : tr("Click one corner of the deck or porch, usually on the outside face of a wall.");
     case Tool::CustomRoom:
         if (m_points.size() >= 3)
             return tr("Click the next corner or type a length. Click the first corner, double-click or press Return to finish.");
@@ -106,7 +109,7 @@ QString PlanView::hintForTool() const
 
 bool PlanView::isDrawingTool() const
 {
-    return isWallTool() || m_tool == Tool::Room || m_tool == Tool::CustomRoom || m_tool == Tool::Stairs ||
+    return isWallTool() || isRectTool() || m_tool == Tool::CustomRoom || m_tool == Tool::Stairs ||
            m_tool == Tool::Dimension;
 }
 
@@ -247,7 +250,7 @@ void PlanView::updatePreview(const Vec2 &p)
         emit cursorInfo(tr("Side %1, area %2")
                             .arg(units::formatLength(distance(*m_anchor, p), proj.unitSystem),
                                  units::formatArea(area(closed), proj.unitSystem)));
-    } else if (m_tool == Tool::Room) {
+    } else if (isRectTool()) {
         const QRectF r = QRectF(toScene(*m_anchor), toScene(p)).normalized();
         path.addRect(r);
         const double wmm = std::abs(p.x - m_anchor->x);
@@ -469,13 +472,19 @@ void PlanView::commitPoint(const Vec2 &point)
         setTyped({});
         break;
     case Tool::Room:
+    case Tool::Deck:
         if (!m_anchor) {
             m_anchor = point;
         } else {
             const Vec2 a = *m_anchor, b = point;
             if (std::abs(a.x - b.x) > 1.0 && std::abs(a.y - b.y) > 1.0) {
                 const Polygon boundary{{a.x, a.y}, {b.x, a.y}, {b.x, b.y}, {a.x, b.y}};
-                m_doc->undoStack()->push(makeRoomWithWallsCommand(m_doc, boundary, m_buildWalls));
+                if (m_tool == Tool::Deck) {
+                    const Deck deck = proj.makeDeck(boundary);
+                    applyEdit(tr("Add %1").arg(deck.name.toLower()), [&](Project &p) { p.addDeck(deck); });
+                } else {
+                    m_doc->undoStack()->push(makeRoomWithWallsCommand(m_doc, boundary, m_buildWalls));
+                }
             }
             finishRoom();
             return;
@@ -816,7 +825,7 @@ std::optional<Vec2> PlanView::typedPoint() const
             dir = {1, 0};
         return a + dir * *len;
     }
-    if (m_tool == Tool::Room) {
+    if (isRectTool()) {
         const auto size = units::parseSize(m_typed, system);
         if (!size)
             return std::nullopt;
@@ -845,7 +854,7 @@ void PlanView::updateEntryLabel()
         return;
     }
     const bool ok = typedPoint().has_value();
-    const QString what = m_tool == Tool::Room ? tr("Size") : tr("Length");
+    const QString what = isRectTool() ? tr("Size") : tr("Length");
     m_entry->setText(ok ? QStringLiteral("%1: %2").arg(what, m_typed)
                         : QStringLiteral("%1: %2  <span style='color:#b91c1c'>?</span>").arg(what, m_typed.toHtmlEscaped()));
     m_entry->setTextFormat(ok ? Qt::PlainText : Qt::RichText);
@@ -1004,7 +1013,7 @@ void PlanView::keyPressEvent(QKeyEvent *event)
             if (const auto p = typedPoint())
                 commitPoint(*p);
             else
-                emit hintChanged(m_tool == Tool::Room ? tr("Type a size like 12 x 14 or 12' 6\" x 14', then Return.")
+                emit hintChanged(isRectTool() ? tr("Type a size like 12 x 14 or 12' 6\" x 14', then Return.")
                                                       : tr("Type a length like 12, 12' 6\" or 3.5m, then Return."));
             return;
         case Qt::Key_Backspace:

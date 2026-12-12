@@ -67,7 +67,7 @@ public:
     DeleteCommand(Document *doc, const std::vector<hewn::Id> &ids);
     void redo() override;
     void undo() override;
-    bool isEmpty() const { return m_walls.empty() && m_rooms.empty() && m_openings.empty() && m_stairs.empty() && m_fixtures.empty() && m_annotations.empty(); }
+    bool isEmpty() const { return m_walls.empty() && m_rooms.empty() && m_openings.empty() && m_stairs.empty() && m_fixtures.empty() && m_annotations.empty() && m_decks.empty(); }
 
 private:
     Document *m_doc;
@@ -77,6 +77,7 @@ private:
     std::vector<hewn::Stair> m_stairs;
     std::vector<hewn::Fixture> m_fixtures;
     std::vector<hewn::Annotation> m_annotations;
+    std::vector<hewn::Deck> m_decks;
 };
 
 // Records an edit that was already applied live (a drag): redo the first time

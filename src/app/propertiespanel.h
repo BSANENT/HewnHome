@@ -27,6 +27,7 @@ private:
     void showStair(const hewn::Stair &s);
     void showFixture(const hewn::Fixture &f);
     void showAnnotation(const hewn::Annotation &annotation);
+    void showDeck(const hewn::Deck &deck);
     void showMessage(const QString &text);
 
     // A text box for a length. `apply` changes the model; it is wrapped in an undo step.

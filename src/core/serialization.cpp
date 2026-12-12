@@ -91,6 +91,20 @@ QJsonObject toJson(const Project &p)
                                     {"elevation", f.elevation},
                                     {"layer", idStr(f.layer)}});
 
+    QJsonArray decks;
+    for (const Deck &d : p.decks()) {
+        QJsonArray boundary;
+        for (Vec2 pt : d.boundary)
+            boundary.append(pointToJson(pt));
+        decks.append(QJsonObject{{"id", idStr(d.id)},
+                                 {"level", idStr(d.level)},
+                                 {"name", d.name},
+                                 {"boundary", boundary},
+                                 {"height", d.height},
+                                 {"railing", d.railing},
+                                 {"layer", idStr(d.layer)}});
+    }
+
     QJsonArray annotations;
     for (const Annotation &a : p.annotations())
         annotations.append(QJsonObject{{"id", idStr(a.id)},
@@ -119,6 +133,7 @@ QJsonObject toJson(const Project &p)
         {"stairs", stairs},
         {"fixtures", fixtures},
         {"annotations", annotations},
+        {"decks", decks},
         {"activeLevel", idStr(p.activeLevel())},
         {"roof", QJsonObject{{"enabled", p.roof.enabled},
                              {"style", p.roof.style == RoofStyle::Gable ? "gable" : "hip"},
@@ -253,6 +268,22 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         annotations.push_back(a);
     }
 
+    std::vector<Deck> decks;
+    for (const QJsonValue &v : json.value("decks").toArray()) {
+        const QJsonObject o = v.toObject();
+        Deck d;
+        d.id = track(idFrom(o["id"]));
+        d.level = idFrom(o["level"]);
+        d.name = o["name"].toString();
+        for (const QJsonValue &pt : o["boundary"].toArray())
+            d.boundary.push_back(pointFromJson(pt));
+        d.height = std::max(0.0, o["height"].toDouble(units::inches(24)));
+        d.railing = o["railing"].toBool(true);
+        d.layer = idFrom(o["layer"]);
+        if (d.boundary.size() >= 3)
+            decks.push_back(d);
+    }
+
     const QJsonObject roof = json.value("roof").toObject();
     project.roof = RoofSettings{};
     project.roof.enabled = roof.value("enabled").toBool(false);
@@ -268,6 +299,10 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         if (!project.layer(a.layer))
             a.layer = a.kind == AnnotationKind::Note ? project.noteLayer() : project.dimensionLayer();
     project.setAnnotations(std::move(annotations));
+    for (Deck &d : decks)
+        if (!project.layer(d.layer))
+            d.layer = project.deckLayer();
+    project.setDecks(std::move(decks));
     return true;
 }
 

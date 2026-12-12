@@ -1,5 +1,6 @@
 #include "mesh.h"
 
+#include "decks.h"
 #include "roof.h"
 #include "stairs.h"
 
@@ -251,6 +252,10 @@ Mesh buildMesh(const Project &p, Id upToLevel)
             }
         }
     }
+
+    for (const Deck &d : p.decks())
+        if (shown(d.level) && p.isLayerVisible(d.layer))
+            addDeckToMesh(p, d, mesh);
 
     if (p.isLayerVisible(p.roofLayer()) && p.roof.enabled) {
         const Id top = roofLevel(p);

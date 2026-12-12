@@ -107,12 +107,15 @@ DeleteCommand::DeleteCommand(Document *doc, const std::vector<Id> &ids) : m_doc(
     for (const Annotation &a : p.annotations())
         if (selected(a.id))
             m_annotations.push_back(a);
+    for (const Deck &d : p.decks())
+        if (selected(d.id))
+            m_decks.push_back(d);
     for (const Opening &o : p.openings()) {
         const bool hostDeleted = std::any_of(m_walls.begin(), m_walls.end(), [&o](const Wall &w) { return w.id == o.wallId; });
         if (selected(o.id) || hostDeleted)
             m_openings.push_back(o);
     }
-    const auto count = m_walls.size() + m_rooms.size() + m_openings.size() + m_stairs.size() + m_fixtures.size() + m_annotations.size();
+    const auto count = m_walls.size() + m_rooms.size() + m_openings.size() + m_stairs.size() + m_fixtures.size() + m_annotations.size() + m_decks.size();
     setText(count == 1 ? QObject::tr("Delete item") : QObject::tr("Delete %1 items").arg(count));
 }
 
@@ -131,6 +134,8 @@ void DeleteCommand::redo()
         p.removeFixture(f.id);
     for (const Annotation &a : m_annotations)
         p.removeAnnotation(a.id);
+    for (const Deck &d : m_decks)
+        p.removeDeck(d.id);
     m_doc->notifyChanged();
 }
 
@@ -149,6 +154,8 @@ void DeleteCommand::undo()
         p.addFixture(f);
     for (const Annotation &a : m_annotations)
         p.addAnnotation(a);
+    for (const Deck &d : m_decks)
+        p.addDeck(d);
     m_doc->notifyChanged();
 }
 

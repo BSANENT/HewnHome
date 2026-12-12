@@ -146,6 +146,21 @@ struct Fixture {
     Polygon outline() const;  // back-left, back-right, front-right, front-left
 };
 
+// A deck or porch outside the house: a framed platform with a board surface.
+// Its surface sits just below the floor of its storey; `height` is how far
+// that is above the ground, which sizes posts and says whether it needs a railing.
+struct Deck {
+    Id id = 0;
+    Id level = 0;
+    QString name;
+    Polygon boundary;
+    double height = units::inches(24);  // surface above the ground
+    bool railing = true;                // on every edge that is not against the house
+    Id layer = 0;
+
+    double area() const { return hewn::area(boundary); }
+};
+
 // Things written on the plan: a note (text at a point) or a dimension line
 // the user drew themselves between two points.
 enum class AnnotationKind { Note, Dimension };
@@ -199,6 +214,14 @@ public:
     bool replaceFixture(const Fixture &f);
     const Fixture *fixture(Id id) const;
 
+    const std::vector<Deck> &decks() const { return m_decks; }
+    Deck makeDeck(const Polygon &boundary);
+    void addDeck(const Deck &d);
+    bool removeDeck(Id id);
+    bool replaceDeck(const Deck &d);
+    const Deck *deck(Id id) const;
+    void setDecks(std::vector<Deck> decks) { m_decks = std::move(decks); }
+
     const std::vector<Annotation> &annotations() const { return m_annotations; }
     Annotation makeNote(Vec2 at, const QString &text);
     Annotation makeDimension(Vec2 start, Vec2 end, double offset);
@@ -237,6 +260,7 @@ public:
     Id fixtureLayer() const { return m_layers.at(6).id; }
     Id noteLayer() const { return m_layers.at(7).id; }
     Id electricalLayer() const { return m_layers.at(8).id; }
+    Id deckLayer() const { return m_layers.at(9).id; }
 
     // Factories that apply the defaults. They do not add the object.
     Wall makeWall(Vec2 start, Vec2 end, WallKind kind = WallKind::Exterior);
@@ -288,6 +312,7 @@ private:
     std::vector<Stair> m_stairs;
     std::vector<Fixture> m_fixtures;
     std::vector<Annotation> m_annotations;
+    std::vector<Deck> m_decks;
     Id m_activeLevel = 0;
     Id m_nextId = 1;
 };

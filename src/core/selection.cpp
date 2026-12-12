@@ -45,6 +45,9 @@ Selection gather(const Project &project, const std::vector<Id> &ids)
     for (const Annotation &a : project.annotations())
         if (chosen.count(a.id))
             sel.annotations.push_back(a);
+    for (const Deck &d : project.decks())
+        if (chosen.count(d.id))
+            sel.decks.push_back(d);
     return sel;
 }
 
@@ -70,6 +73,9 @@ Bounds bounds(const Selection &sel)
         add(a.start);
         add(a.end);
     }
+    for (const Deck &d : sel.decks)
+        for (Vec2 v : d.boundary)
+            add(v);
     if (sel.empty())
         return {};
     return b;
@@ -99,6 +105,11 @@ void transformInPlace(Project &project, const Selection &sel, const PointMap &ma
         if (mirrors)
             a.offset = -a.offset;  // stays on the same side of the line
         project.replaceAnnotation(a);
+    }
+    for (Deck d : sel.decks) {
+        for (Vec2 &v : d.boundary)
+            v = map(v);
+        project.replaceDeck(d);
     }
     if (mirrors) {
         // A reflection turns a wall's left side into its right side.
@@ -149,6 +160,13 @@ std::vector<Id> insertCopy(Project &project, const Selection &sel, const PointMa
         a.end = map(a.end);
         project.addAnnotation(a);
         added.push_back(a.id);
+    }
+    for (Deck d : sel.decks) {
+        d.id = project.nextId();
+        for (Vec2 &v : d.boundary)
+            v = map(v);
+        project.addDeck(d);
+        added.push_back(d.id);
     }
     return added;
 }

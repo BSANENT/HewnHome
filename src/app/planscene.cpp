@@ -1,6 +1,7 @@
 #include "planscene.h"
 
 #include "annotations.h"
+#include "decks.h"
 #include "theme.h"
 
 #include "fixtures.h"
@@ -147,6 +148,7 @@ void PlanScene::rebuild(const Project &project)
     m_modelItems.clear();
 
     addFloorBelow(project);
+    addDecks(project);
     addRooms(project);
     addWalls(project);
     addOpenings(project);
@@ -185,6 +187,86 @@ void PlanScene::addFloorBelow(const Project &p)
     item->setZValue(-1);
     item->setAcceptedMouseButtons(Qt::NoButton);
     track(item);
+}
+
+void PlanScene::addDecks(const Project &p)
+{
+    QPen outline(theme().ink, 1.5);
+    outline.setCosmetic(true);
+    QPen boards(theme().gridMajor.darker(112), 0.8);
+    boards.setCosmetic(true);
+    QPen rail(theme().ink, 1.0);
+    rail.setCosmetic(true);
+    for (const Deck &d : p.decks()) {
+        if (d.level != p.activeLevel() || !p.isLayerVisible(d.layer) || d.boundary.size() < 3)
+            continue;
+        const QPolygonF poly = toScene(d.boundary);
+        auto *fill = new SelectablePolygon(poly, theme().deckFill, theme().selectionFill);
+        fill->setPen(outline);
+        fill->setZValue(-0.5);
+        fill->setToolTip(QObject::tr("%1, %2").arg(d.name, units::formatArea(d.area(), p.unitSystem)));
+        track(fill, d.id);
+
+        // Board lines, clipped to the deck.
+        const Vec2 u = deckBoardDirection(p, d), v = u.perpendicular();
+        double v0 = 1e18, v1 = -1e18, u0 = 1e18, u1 = -1e18;
+        for (Vec2 pt : d.boundary) {
+            v0 = std::min(v0, dot(pt, v));
+            v1 = std::max(v1, dot(pt, v));
+            u0 = std::min(u0, dot(pt, u));
+            u1 = std::max(u1, dot(pt, u));
+        }
+        QPainterPath lines;
+        for (double t = v0 + units::inches(5.75); t < v1 - 1; t += units::inches(5.75)) {
+            lines.moveTo(::toScene(u * u0 + v * t));
+            lines.lineTo(::toScene(u * u1 + v * t));
+        }
+        QPainterPath clip;
+        clip.addPolygon(poly);
+        clip.closeSubpath();
+        auto *boardItem = new QGraphicsPathItem(lines);
+        boardItem->setPen(boards);
+        boardItem->setZValue(-0.4);
+        boardItem->setAcceptedMouseButtons(Qt::NoButton);
+        // Clip by parenting to a clipping item.
+        auto *clipper = new QGraphicsPathItem(clip);
+        clipper->setPen(Qt::NoPen);
+        clipper->setFlag(QGraphicsItem::ItemClipsChildrenToShape);
+        clipper->setZValue(-0.4);
+        clipper->setAcceptedMouseButtons(Qt::NoButton);
+        boardItem->setParentItem(clipper);
+        track(clipper);
+
+        // Railing: a double line just inside each edge away from the house.
+        if (d.railing) {
+            const double sign = signedArea(d.boundary) > 0 ? 1.0 : -1.0;
+            QPainterPath r;
+            for (size_t i = 0; i < d.boundary.size(); ++i) {
+                if (deckEdgeAgainstHouse(p, d, i))
+                    continue;
+                const Vec2 a = d.boundary[i], b = d.boundary[(i + 1) % d.boundary.size()];
+                const Vec2 in = (b - a).normalized().perpendicular() * sign;
+                for (double off : {units::inches(1), units::inches(4.5)}) {
+                    r.moveTo(::toScene(a + in * off));
+                    r.lineTo(::toScene(b + in * off));
+                }
+            }
+            auto *railItem = new QGraphicsPathItem(r);
+            railItem->setPen(rail);
+            railItem->setZValue(-0.3);
+            railItem->setAcceptedMouseButtons(Qt::NoButton);
+            track(railItem);
+        }
+
+        QStringList text{d.name, units::formatArea(d.area(), p.unitSystem),
+                         QObject::tr("%1 above ground").arg(units::formatLength(d.height, p.unitSystem))};
+        if (!d.railing && d.height >= kGuardHeight)
+            text << QObject::tr("Needs a railing");
+        auto *label = new LabelItem(text);
+        label->setPos(::toScene(centroid(d.boundary)));
+        label->setZValue(25);
+        track(label);
+    }
 }
 
 void PlanScene::addRooms(const Project &p)
@@ -854,7 +936,24 @@ void PlanScene::addDimensions(const Project &p)
         double side = dot(mid - middle, n) >= 0 ? 1.0 : -1.0;  // no rooms: away from the middle of the house
         if (roomOnPlus != roomOnMinus)
             side = roomOnPlus ? -1.0 : 1.0;
-        const double offset = side * (w.thickness / 2 + units::inches(18));
+        // Clear any deck built against this side of the wall.
+        double clear = w.thickness / 2;
+        const Vec2 dir = (w.end - w.start).normalized();
+        for (const Deck &d : p.decks()) {
+            if (d.level != p.activeLevel() || !p.isLayerVisible(d.layer))
+                continue;
+            double nearest = 1e18, farthest = -1e18, lo = 1e18, hi = -1e18;
+            for (Vec2 v : d.boundary) {
+                const double across = dot(v - w.start, n) * side;
+                nearest = std::min(nearest, across);
+                farthest = std::max(farthest, across);
+                lo = std::min(lo, dot(v - w.start, dir));
+                hi = std::max(hi, dot(v - w.start, dir));
+            }
+            if (nearest <= w.thickness / 2 + units::inches(2) && farthest > 0 && hi > 1 && lo < w.length() - 1)
+                clear = std::max(clear, farthest);
+        }
+        const double offset = side * (clear + units::inches(18));
         track(makeDimension(w.start, w.end, offset, units::formatLength(w.length(), p.unitSystem)));
     }
 }

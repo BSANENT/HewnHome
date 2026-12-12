@@ -16,7 +16,7 @@ class QGraphicsPathItem;
 class QGraphicsEllipseItem;
 class QLabel;
 
-enum class Tool { Select, Wall, InsideWall, Room, CustomRoom, Door, Window, Stairs, Fixture, Note, Dimension };
+enum class Tool { Select, Wall, InsideWall, Room, CustomRoom, Door, Window, Stairs, Fixture, Note, Dimension, Deck };
 
 // The 2D plan canvas: grid, zoom and pan, and the drawing tools.
 class PlanView : public QGraphicsView {
@@ -77,6 +77,7 @@ private:
     void finishCustomRoom();
     bool isDrawingTool() const;
     bool isWallTool() const { return m_tool == Tool::Wall || m_tool == Tool::InsideWall; }
+    bool isRectTool() const { return m_tool == Tool::Room || m_tool == Tool::Deck; }
     hewn::WallKind wallKind() const;
     bool drawsLines() const;  // tools that lock to angles and take typed lengths
     void placeOpening(const hewn::Vec2 &p);

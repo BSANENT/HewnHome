@@ -160,6 +160,7 @@ bool Project::removeLevel(Id id)
     std::erase_if(m_stairs, [id](const Stair &s) { return s.level == id; });
     std::erase_if(m_fixtures, [id](const Fixture &f) { return f.level == id; });
     std::erase_if(m_annotations, [id](const Annotation &a) { return a.level == id; });
+    std::erase_if(m_decks, [id](const Deck &d) { return d.level == id; });
     std::erase_if(m_levels, [id](const Level &l) { return l.id == id; });
     if (m_activeLevel == id)
         m_activeLevel = m_levels.front().id;
@@ -195,6 +196,47 @@ Polygon Fixture::outline() const
     const Vec2 side{f.y, -f.x};  // to the right when facing the front
     const Vec2 back = position - f * (depth / 2), front = position + f * (depth / 2);
     return {back - side * (width / 2), back + side * (width / 2), front + side * (width / 2), front - side * (width / 2)};
+}
+
+Deck Project::makeDeck(const Polygon &boundary)
+{
+    Deck d;
+    d.id = nextId();
+    d.level = m_activeLevel;
+    d.name = m_decks.empty() ? QStringLiteral("Deck") : QStringLiteral("Deck %1").arg(m_decks.size() + 1);
+    d.boundary = boundary;
+    const Level *lvl = level(m_activeLevel);
+    // Upper floors get a balcony at their own height; the ground floor a typical low deck.
+    if (lvl && lvl->elevation > units::feet(4))
+        d.height = lvl->elevation;
+    d.layer = deckLayer();
+    return d;
+}
+
+void Project::addDeck(const Deck &d) { m_decks.push_back(d); }
+
+bool Project::removeDeck(Id id)
+{
+    auto it = findById(m_decks, id);
+    if (it == m_decks.end())
+        return false;
+    m_decks.erase(it);
+    return true;
+}
+
+bool Project::replaceDeck(const Deck &d)
+{
+    auto it = findById(m_decks, d.id);
+    if (it == m_decks.end())
+        return false;
+    *it = d;
+    return true;
+}
+
+const Deck *Project::deck(Id id) const
+{
+    auto it = findById(m_decks, id);
+    return it == m_decks.end() ? nullptr : &*it;
 }
 
 Annotation Project::makeNote(Vec2 at, const QString &text)
@@ -310,7 +352,7 @@ double Project::roomAreaOnLevel(Id levelId) const
 void Project::createDefaultLayers()
 {
     m_layers.clear();
-    for (const char *name : {"Walls", "Doors and windows", "Rooms", "Dimensions", "Stairs", "Roof", "Cabinets and fixtures", "Notes", "Electrical"})
+    for (const char *name : {"Walls", "Doors and windows", "Rooms", "Dimensions", "Stairs", "Roof", "Cabinets and fixtures", "Notes", "Electrical", "Decks and porches"})
         m_layers.push_back(Layer{nextId(), QString::fromLatin1(name)});
 }
 
@@ -481,6 +523,7 @@ void Project::clear()
     m_stairs.clear();
     m_fixtures.clear();
     m_annotations.clear();
+    m_decks.clear();
     m_nextId = 1;
     defaults = Defaults{};
     roof = RoofSettings{};
@@ -511,6 +554,8 @@ void Project::setContents(std::vector<Layer> layers, std::vector<Wall> walls, st
         m_layers.push_back(Layer{this->nextId(), QStringLiteral("Notes")});
     if (m_layers.size() == 8)
         m_layers.push_back(Layer{this->nextId(), QStringLiteral("Electrical")});
+    if (m_layers.size() == 9)
+        m_layers.push_back(Layer{this->nextId(), QStringLiteral("Decks and porches")});
     m_levels = std::move(levels);
     if (m_levels.empty()) {
         // Files from before storeys existed: everything is on the first floor.

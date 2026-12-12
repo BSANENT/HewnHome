@@ -34,6 +34,7 @@ Theme makeTheme()
     t.roomFill = QColor("#faf7f3");
     t.fixtureFill = QColor("#ffffff");
     t.stairFill = QColor("#fafaf9");
+    t.deckFill = QColor("#f1ede7");
     // Gold is too pale on white paper; Hewn uses brown as the accent on light pages.
     t.selection = QColor("#8a5a2b");
     t.selectionFill = QColor(0x8a, 0x5a, 0x2b, 50);

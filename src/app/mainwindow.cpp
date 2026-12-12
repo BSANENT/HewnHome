@@ -158,6 +158,7 @@ void MainWindow::createActions()
         {Tool::Stairs, tr("Stairs"), tr("Click the bottom step, then the way up; risers fit the floor height (S)"), Qt::Key_S},
         {Tool::Door, tr("Door"), tr("Click a wall to add a door (D)"), Qt::Key_D},
         {Tool::Window, tr("Window"), tr("Click a wall to add a window (N)"), Qt::Key_N},
+        {Tool::Deck, tr("Deck"), tr("Draw a deck or porch by two corners; railings go on the open sides (K)"), Qt::Key_K},
         {Tool::Dimension, tr("Dimension"), tr("Measure between any two points and show it on the plan (M)"), Qt::Key_M},
         {Tool::Note, tr("Note"), tr("Write a note on the plan, like \"New 200 A panel\" (T)"), Qt::Key_T},
     };
@@ -285,7 +286,7 @@ void MainWindow::createLayersPanel()
     auto *dock = new QDockWidget(tr("Layers"), this);
     dock->setFeatures(QDockWidget::DockWidgetMovable);
     m_layers = new QListWidget(dock);
-    m_layers->setMaximumHeight(150);  // a short list; leave the rest of the column for Details
+    m_layers->setMaximumHeight(170);  // a short list; leave the rest of the column for Details
     dock->setWidget(m_layers);
     addDockWidget(Qt::RightDockWidgetArea, dock);
 

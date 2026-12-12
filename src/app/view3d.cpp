@@ -34,6 +34,8 @@ QVector3D colourFor(Surface s)
     case Surface::Counter: return {0.82f, 0.81f, 0.78f};
     case Surface::Appliance: return {0.74f, 0.76f, 0.78f};
     case Surface::Porcelain: return {0.97f, 0.97f, 0.96f};
+    case Surface::Deck: return {0.66f, 0.50f, 0.36f};
+    case Surface::Railing: return {0.95f, 0.94f, 0.91f};
     }
     return {1, 1, 1};
 }

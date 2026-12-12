@@ -1,5 +1,7 @@
 #include "propertiespanel.h"
 
+#include "decks.h"
+
 #include "commands.h"
 #include "document.h"
 #include "editing.h"
@@ -7,6 +9,7 @@
 #include "fixtures.h"
 #include "stairs.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QFormLayout>
 #include <QLabel>
@@ -57,7 +60,7 @@ void PropertiesPanel::refresh()
     const auto ids = m_scene->selectedIds();
     const Project &p = m_doc->project();
     if (ids.size() != 1) {
-        showMessage(ids.empty() ? tr("Select a wall, room, door, window, stair, cabinet, note or dimension to see and change its details.")
+        showMessage(ids.empty() ? tr("Select a wall, room, door, window, stair, cabinet, deck, note or dimension to see and change its details.")
                                 : tr("%1 items selected. Select just one to change its details.").arg(ids.size()));
         return;
     }
@@ -73,6 +76,58 @@ void PropertiesPanel::refresh()
         showFixture(*f);
     else if (const Annotation *a = p.annotation(ids.front()))
         showAnnotation(*a);
+    else if (const Deck *d = p.deck(ids.front()))
+        showDeck(*d);
+}
+
+void PropertiesPanel::showDeck(const Deck &deck)
+{
+    const Id id = deck.id;
+    const Project &proj = m_doc->project();
+    const auto system = proj.unitSystem;
+    m_layout->addRow(new QLabel(QStringLiteral("<b>%1</b>").arg(tr("Deck or porch")), m_form));
+
+    auto *name = new QLineEdit(deck.name, m_form);
+    m_layout->addRow(tr("Name"), name);
+    connect(name, &QLineEdit::editingFinished, this, [this, id, name] {
+        const QString text = name->text().trimmed();
+        if (text.isEmpty() || text == m_doc->project().deck(id)->name)
+            return;
+        edit(tr("Rename deck"), [&](Project &p) {
+            Deck d = *p.deck(id);
+            d.name = text;
+            p.replaceDeck(d);
+        });
+    });
+    m_layout->addRow(tr("Area"), new QLabel(units::formatArea(deck.area(), system), m_form));
+    lengthField(tr("Above ground"), deck.height, tr("Change deck height"), [id](Project &p, double v) {
+        Deck d = *p.deck(id);
+        d.height = v;
+        p.replaceDeck(d);
+    }, 0.0);
+
+    auto *railing = new QCheckBox(tr("Railing on the open sides"), m_form);
+    railing->setChecked(deck.railing);
+    m_layout->addRow(tr("Railing"), railing);
+    connect(railing, &QCheckBox::toggled, this, [this, id](bool on) {
+        edit(on ? tr("Add deck railing") : tr("Remove deck railing"), [&](Project &p) {
+            Deck d = *p.deck(id);
+            d.railing = on;
+            p.replaceDeck(d);
+        });
+    });
+    if (!deck.railing && deck.height >= kGuardHeight) {
+        auto *warn = new QLabel(tr("Decks 30\" or more above the ground need a railing at least 36\" high."), m_form);
+        warn->setWordWrap(true);
+        warn->setStyleSheet(QStringLiteral("color: #fcd34d;"));
+        m_layout->addRow(QString(), warn);
+    }
+
+    const DeckFraming f = deckFraming(proj, deck);
+    m_layout->addRow(tr("Framing"), new QLabel(tr("%n joist(s) at 16\", ", nullptr, f.joists) +
+                                                  tr("%n post(s)", nullptr, f.posts), m_form));
+    m_layout->addRow(tr("Ledger"), new QLabel(f.ledger > 0 ? units::formatLength(f.ledger, system) + tr(" against the house")
+                                                           : tr("Free-standing"), m_form));
 }
 
 void PropertiesPanel::showAnnotation(const Annotation &a)

@@ -61,6 +61,7 @@ QColor fillFor(Surface s, double light)
     switch (s) {
     case Surface::Roof: base = QColor(200, 194, 188); break;
     case Surface::Glass: base = QColor(205, 222, 235); break;
+    case Surface::Deck: base = QColor(225, 218, 208); break;
     case Surface::Cabinet:
     case Surface::Counter:
     case Surface::Appliance:

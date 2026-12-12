@@ -21,6 +21,13 @@ Hit hitTest(const Project &project, Vec2 p, double tolerance)
             if (distance(p, e) <= tolerance + w.thickness / 2)
                 return {HitKind::Corner, w.id, e};
     }
+    for (const Deck &d : project.decks()) {
+        if (d.level != project.activeLevel() || !project.isLayerVisible(d.layer))
+            continue;
+        for (Vec2 v : d.boundary)
+            if (distance(p, v) <= tolerance)
+                return {HitKind::Corner, d.id, v};
+    }
     for (const Opening &o : project.openings()) {
         const Wall *w = project.wall(o.wallId);
         if (!w || !project.isLayerVisible(o.layer) || !project.onActiveLevel(*w))
@@ -86,6 +93,18 @@ void moveCorner(Project &project, Vec2 from, Vec2 to)
             }
         if (changed)
             project.replaceRoom(r);
+    }
+    for (Deck d : project.decks()) {
+        if (d.level != project.activeLevel())
+            continue;
+        bool changed = false;
+        for (Vec2 &v : d.boundary)
+            if (distance(v, from) <= kSame) {
+                v = to;
+                changed = true;
+            }
+        if (changed)
+            project.replaceDeck(d);
     }
 }
 
