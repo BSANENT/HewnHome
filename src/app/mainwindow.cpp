@@ -3942,8 +3942,9 @@ void MainWindow::createViewTabs()
             m_drawingPages.erase(it);
         }
     });
-    // Plan + 3D side by side to start; the others a click away.
-    for (const char *k : {"plan3d", "plan", "3d", "elev:S", "elev:W", "section", "layout"}) {
+    // Plan + 3D side by side to start; the others a click away. Elevations open only when asked
+    // for (the + menu or View > Elevations), so nothing is drawn that nobody looked at.
+    for (const char *k : {"plan3d", "plan", "3d", "section", "layout"}) {
         const QString kind = QString::fromLatin1(k);
         const int i = m_viewTabs->addTab(viewTabTitle(kind));
         m_viewTabs->setTabData(i, kind);
