@@ -19,6 +19,15 @@ constexpr double kSillThickness = 38.1;     // 2x6 sill, 1 1/2"
 constexpr double kFloorJoistDepth = 235.0;  // 2x10, 9 1/4"
 constexpr double kSubfloorThickness = 19.05;  // 3/4"
 
+// The framed floor's joists: "2x10", "11 7/8\" I-joist"; their depth; and how far
+// they can span at the chosen spacing (40 psf live load, L/360; the girders
+// are placed so no joist spans farther). Check the joist maker's tables.
+QString floorJoistName(FloorJoist joist);
+bool isIJoist(FloorJoist joist);
+double floorJoistDepth(FloorJoist joist);
+double maxJoistSpan(const FoundationSettings &f);
+QString subfloorName(double thickness);  // "3/4\" T&G"
+
 // Heights of the foundation and floor system, relative to the first floor's
 // finished floor (z = 0), in millimetres; below the floor is negative.
 struct FloorSystem {
@@ -67,7 +76,7 @@ std::vector<Segment> polygonChords(const Polygon &poly, double c, bool alongX);
 // Adds footings, foundation walls, slabs, sill, rim, joists, girders and
 // subfloor to a 3D mesh, and sets its ground height.
 struct Mesh;
-void addFoundationToMesh(const Project &project, Mesh &mesh);
+void addFoundationToMesh(const Project &project, Mesh &mesh, bool subfloor = true);
 
 // Empty when the lowest floor's exterior walls do not close.
 FoundationPlan foundationPlan(const Project &project);
@@ -80,7 +89,7 @@ struct MaterialLine;
 void addFoundationMaterials(const Project &project, std::vector<MaterialLine> &lines);
 
 constexpr double kPierSpacing = 2438.4;     // 8' between piers along a girder
-constexpr double kMaxJoistSpan = 4267.2;    // 14': 2x10 joists at 16" on centre
+constexpr double kMaxJoistSpan = 4267.2;    // 14': 2x10 joists at 16" on centre (see maxJoistSpan)
 constexpr double kAnchorSpacing = 1828.8;   // 6' between anchor bolts
 
 } // namespace hewn

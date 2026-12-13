@@ -320,7 +320,10 @@ QJsonObject toJson(const Project &p)
                                    {"footingDepth", p.foundation.footingDepth},
                                    {"frostDepth", p.foundation.frostDepth},
                                    {"stemHeight", p.foundation.stemHeight},
-                                   {"slabThickness", p.foundation.slabThickness}}},
+                                   {"slabThickness", p.foundation.slabThickness},
+                                   {"joist", int(p.foundation.joist)},
+                                   {"joistSpacing", p.foundation.joistSpacing},
+                                   {"subfloorThickness", p.foundation.subfloorThickness}}},
         {"site", QJsonObject{{"placed", p.site.placed},
                              {"lotWidth", p.site.lotWidth},
                              {"lotDepth", p.site.lotDepth},
@@ -663,6 +666,9 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         fs.wallThickness = len("wallThickness", fs.wallThickness, units::inches(6), units::inches(16));
         fs.basementWallHeight = len("basementWallHeight", fs.basementWallHeight, units::inches(48), units::inches(144));
         fs.slabAboveGrade = len("slabAboveGrade", fs.slabAboveGrade, units::inches(0), units::inches(36));
+        fs.joist = FloorJoist(std::clamp(f.value("joist").toInt(int(fs.joist)), 0, int(kLastFloorJoist)));
+        fs.joistSpacing = len("joistSpacing", fs.joistSpacing, units::inches(12), units::inches(24));
+        fs.subfloorThickness = len("subfloorThickness", fs.subfloorThickness, units::inches(0.625), units::inches(1.125));
     }
 
     project.site = SiteSettings{};

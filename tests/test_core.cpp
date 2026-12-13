@@ -666,6 +666,29 @@ private slots:
         for (const MaterialLine &l : materialsList(p))
             joists |= l.item.contains(QStringLiteral("floor joists"));
         QVERIFY(joists);
+
+        // 11 7/8" I-joists at 16" span the 29' in two, on one girder; the floor rises with them.
+        const double joistTop2x10 = floorSystem(p).joistBottom;
+        p.foundation.joist = FloorJoist::IJoist11_875;
+        const FoundationPlan iPlan = foundationPlan(p);
+        QCOMPARE(iPlan.girders.size(), size_t(1));
+        QVERIFY(iPlan.joistSpan <= maxJoistSpan(p.foundation));
+        QVERIFY(std::abs((joistTop2x10 - floorSystem(p).joistBottom) - units::inches(11.875 - 9.25)) < 0.5);
+        bool iJoists = false, lsl = false;
+        for (const MaterialLine &l : materialsList(p)) {
+            iJoists |= l.item.contains(QStringLiteral("I-joist x ")) && l.item.contains(QStringLiteral("floor joists"));
+            lsl |= l.item.contains(QStringLiteral("LSL rim board"));
+        }
+        QVERIFY(iJoists && lsl);
+        // Wider spacing shortens the allowed span; the settings save and load.
+        p.foundation.joistSpacing = units::inches(24);
+        p.foundation.subfloorThickness = units::inches(1.125);
+        QVERIFY(maxJoistSpan(p.foundation) < units::feet(18.5));
+        Project back;
+        QVERIFY(fromJson(toJson(p), back));
+        QVERIFY(back.foundation == p.foundation);
+        p.foundation = FoundationSettings{};
+        p.foundation.kind = FoundationKind::Crawlspace;
         // With a foundation drawn, the estimate prices it instead of a foundation allowance.
         for (const CostLine &c : estimateCost(p).lines)
             QVERIFY(c.line.item != QStringLiteral("Foundation and slab"));

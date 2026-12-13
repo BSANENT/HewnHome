@@ -197,8 +197,15 @@ enum class FixtureKind {
     DrawerBase, BlindCornerBase, LazySusanBase, WallBlindCorner, WallCorner, WallOverFridge,
     OvenCabinet, LinenCabinet, VanityDrawers, RangeHood, Microwave,
     BaseFiller, WallFiller, TallFiller,
+    // More of the bath.
+    FreestandingTub, TubShower, WalkInShower, NeoAngleShower, PedestalSink, WallSink, WallHungToilet, Bidet,
+    MedicineCabinet, TowelBar, GrabBar, PaperHolder,
 };
-constexpr FixtureKind kLastFixtureKind = FixtureKind::TallFiller;
+constexpr FixtureKind kLastFixtureKind = FixtureKind::PaperHolder;
+
+// What a plumbing fixture is plumbed as: a wall-hung toilet as a toilet, a
+// pedestal sink as a vanity, and so on. Other kinds are returned as they are.
+FixtureKind plumbingRole(FixtureKind k);
 
 // Outlets, switches, lights and alarms: drawn as symbols, not built in 3D.
 inline bool isElectrical(FixtureKind k) { return int(k) >= int(FixtureKind::Outlet) && int(k) <= int(FixtureKind::ExhaustFan); }
@@ -350,6 +357,9 @@ struct RoofSettings {
 // Slab is a monolithic slab with a thickened edge; StemWallSlab is a slab on
 // grade poured inside a separate footing and stem wall.
 enum class FoundationKind { Slab, Crawlspace, StemWallSlab, Basement };
+// Floor joists over a crawlspace or basement: sawn lumber or engineered I-joists.
+enum class FloorJoist { TwoBy8, TwoBy10, TwoBy12, IJoist9_5, IJoist11_875, IJoist14 };
+constexpr FloorJoist kLastFloorJoist = FloorJoist::IJoist14;
 constexpr FoundationKind kLastFoundationKind = FoundationKind::Basement;
 
 // What the house sits on. The foundation plan is drawn from the lowest
@@ -364,6 +374,10 @@ struct FoundationSettings {
     double wallThickness = units::inches(8);  // stem or basement wall
     double basementWallHeight = units::inches(96);  // basement: top of footing to top of wall
     double slabAboveGrade = units::inches(8);  // slab kinds: top of slab above grade
+    // The framed floor over a crawlspace or basement.
+    FloorJoist joist = FloorJoist::TwoBy10;
+    double joistSpacing = units::inches(16);
+    double subfloorThickness = units::inches(0.75);
     bool operator==(const FoundationSettings &) const = default;
 };
 

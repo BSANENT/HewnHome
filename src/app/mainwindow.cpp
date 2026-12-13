@@ -617,7 +617,7 @@ void MainWindow::createActions()
     roofAction->setToolTip(tr("Put a roof on the house and choose its style and slope"));
     connect(roofAction, &QAction::triggered, this, &MainWindow::editRoof);
     QAction *foundationAction = bar->addAction(tr("Foundation…"));
-    foundationAction->setToolTip(tr("Slab, stem wall, crawlspace or basement, with footing, wall and slab sizes"));
+    foundationAction->setToolTip(tr("Slab floor, or a framed floor (joists and subfloor) over a crawlspace or basement, with footing, wall and slab sizes"));
     connect(foundationAction, &QAction::triggered, this, &MainWindow::editFoundation);
     QAction *finishAction = bar->addAction(tr("Finishes…"));
     finishAction->setToolTip(tr("Choose siding, roofing and trim, and their colours"));
@@ -791,7 +791,10 @@ void MainWindow::createActions()
     QAction *showRoof = view3dMenu->addAction(tr("Roof"));
     QAction *showSiding = view3dMenu->addAction(tr("Siding and trim (off: sheathing)"));
     QAction *showFurniture = view3dMenu->addAction(tr("Cabinets, fixtures and furniture"));
-    for (QAction *a : {showRoof, showSiding, showFurniture}) {
+    QAction *showSubfloor = view3dMenu->addAction(tr("Subfloor (off: see the floor joists)"));
+    showSubfloor->setIconText(tr("Subfloor"));
+    showSubfloor->setToolTip(tr("Show the subfloor over a crawlspace or basement, or take it off to see the joists"));
+    for (QAction *a : {showRoof, showSiding, showFurniture, showSubfloor}) {
         a->setCheckable(true);
         a->setChecked(true);
     }
@@ -805,17 +808,18 @@ void MainWindow::createActions()
     framingView->setIconText(tr("Framing"));
     showSiding->setIconText(tr("Siding"));
     showFurniture->setIconText(tr("Furniture"));
-    auto apply3d = [this, show3d, framingView, showRoof, showSiding, showFurniture] {
+    auto apply3d = [this, show3d, framingView, showRoof, showSiding, showFurniture, showSubfloor] {
         MeshOptions o;
         o.framing = framingView->isChecked();
         o.roof = showRoof->isChecked();
         o.siding = showSiding->isChecked();
         o.furniture = showFurniture->isChecked();
+        o.subfloor = showSubfloor->isChecked();
         if (!show3d->isChecked())
             show3d->setChecked(true);
         m_view3d->setMeshOptions(o);
     };
-    for (QAction *a : {finished, framingView, showRoof, showSiding, showFurniture})
+    for (QAction *a : {finished, framingView, showRoof, showSiding, showFurniture, showSubfloor})
         connect(a, &QAction::triggered, this, apply3d);
     QAction *ground = view->addAction(tr("Show &ground in 3D"));
     ground->setIconText(tr("Ground"));
@@ -901,6 +905,7 @@ void MainWindow::createActions()
     bar3d->addAction(showRoof);
     bar3d->addAction(showSiding);
     bar3d->addAction(showFurniture);
+    bar3d->addAction(showSubfloor);
     bar3d->addAction(ground);
     bar3d->addSeparator();
     bar3d->addAction(walk);
@@ -1304,6 +1309,23 @@ void MainWindow::editFoundation()
     const Field basementHeight = length(tr("Basement wall height (footing to top)"), f.basementWallHeight, 48, 144);
     const Field slabThick = length(tr("Slab thickness"), f.slabThickness, 3, 8);
     const Field slabAbove = length(tr("Top of slab above grade"), f.slabAboveGrade, 0, 36);
+    // The framed floor: joists, their spacing and the subfloor over them.
+    auto *joists = new QComboBox(&dialog);
+    for (int i = 0; i <= int(kLastFloorJoist); ++i)
+        joists->addItem(floorJoistName(FloorJoist(i)), i);
+    joists->setCurrentIndex(joists->findData(int(f.joist)));
+    joists->setToolTip(tr("Sawn joists, or engineered I-joists for longer spans and flatter floors"));
+    form->addRow(tr("Floor joists"), joists);
+    auto *spacing = new QComboBox(&dialog);
+    for (double in : {12.0, 16.0, 19.2, 24.0})
+        spacing->addItem(in == 19.2 ? tr("19.2\" on centre") : tr("%1\" on centre").arg(in), units::inches(in));
+    spacing->setCurrentIndex(std::max(0, spacing->findData(f.joistSpacing)));
+    form->addRow(tr("Joist spacing"), spacing);
+    auto *subfloor = new QComboBox(&dialog);
+    for (double in : {0.75, 0.875, 1.125})
+        subfloor->addItem(subfloorName(units::inches(in)) + tr(" plywood or OSB"), units::inches(in));
+    subfloor->setCurrentIndex(std::max(0, subfloor->findData(f.subfloorThickness)));
+    form->addRow(tr("Subfloor"), subfloor);
     auto *summary = new QLabel(&dialog);
     summary->setWordWrap(true);
     form->addRow(summary);
@@ -1318,6 +1340,9 @@ void MainWindow::editFoundation()
         n.basementWallHeight = basementHeight.value();
         n.slabThickness = slabThick.value();
         n.slabAboveGrade = slabAbove.value();
+        n.joist = FloorJoist(joists->currentData().toInt());
+        n.joistSpacing = spacing->currentData().toDouble();
+        n.subfloorThickness = subfloor->currentData().toDouble();
         return n;
     };
     auto refresh = [&] {
@@ -1334,13 +1359,21 @@ void MainWindow::editFoundation()
         show(basementHeight, n.kind == FoundationKind::Basement);
         show(slabThick, n.kind != FoundationKind::Crawlspace);
         show(slabAbove, slabKind);
+        for (QWidget *wdg : {static_cast<QWidget *>(joists), static_cast<QWidget *>(spacing), static_cast<QWidget *>(subfloor)}) {
+            wdg->setVisible(framed);
+            if (QWidget *l = form->labelForField(wdg))
+                l->setVisible(framed);
+        }
         Project tmp;
         tmp.foundation = n;
         const FloorSystem fs = floorSystem(tmp);
         auto len = [&](double mm) { return units::formatLength(mm, p.unitSystem, 4); };
         QString text = tr("Finished floor %1 above grade.").arg(len(fs.aboveGrade()));
         if (framed)
-            text += QLatin1Char(' ') + tr("2x10 joists and 3/4\" subfloor on a 2x6 sill.");
+            text += QLatin1Char(' ') + tr("%1 joists at %2 and %3 subfloor on a 2x6 sill, rim joist around the outside. "
+                                          "Girders on piers or posts keep each joist span under %4.")
+                                           .arg(floorJoistName(n.joist), len(n.joistSpacing), subfloorName(n.subfloorThickness),
+                                                len(maxJoistSpan(n)));
         if (n.kind == FoundationKind::Crawlspace)
             text += QLatin1Char(' ') + tr("Crawlspace %1 from the ground to the joists (codes want 18\").")
                                           .arg(len(fs.joistBottom - fs.grade));
@@ -1358,6 +1391,8 @@ void MainWindow::editFoundation()
     });
     for (const Field *fl : {&footingWidth, &footingDepth, &frost, &wallThick, &stem, &basementHeight, &slabThick, &slabAbove})
         connect(fl->spin, &QDoubleSpinBox::valueChanged, &dialog, refresh);
+    for (QComboBox *c : {joists, spacing, subfloor})
+        connect(c, &QComboBox::currentIndexChanged, &dialog, refresh);
     refresh();
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);

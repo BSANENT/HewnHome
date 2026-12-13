@@ -901,7 +901,7 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
     }
 
     // The foundation and the first floor's structure; the ground sits at grade below them.
-    addFoundationToMesh(p, mesh);
+    addFoundationToMesh(p, mesh, options.subfloor);
 
     for (const Deck &d : p.decks())
         if (shown(d.level) && p.isLayerVisible(d.layer)) {

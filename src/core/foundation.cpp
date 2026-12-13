@@ -14,12 +14,67 @@ namespace hewn {
 QString foundationKindName(FoundationKind kind)
 {
     switch (kind) {
-    case FoundationKind::Slab: return QStringLiteral("Monolithic slab (thickened edge)");
-    case FoundationKind::StemWallSlab: return QStringLiteral("Slab on grade with footing and stem wall");
-    case FoundationKind::Crawlspace: return QStringLiteral("Crawlspace on stem walls");
-    case FoundationKind::Basement: return QStringLiteral("Basement");
+    case FoundationKind::Slab: return QStringLiteral("Slab floor: monolithic slab (thickened edge)");
+    case FoundationKind::StemWallSlab: return QStringLiteral("Slab floor: slab on grade inside a stem wall");
+    case FoundationKind::Crawlspace: return QStringLiteral("Framed floor: joists and subfloor over a crawlspace");
+    case FoundationKind::Basement: return QStringLiteral("Framed floor: joists and subfloor over a basement");
     }
     return {};
+}
+
+QString floorJoistName(FloorJoist joist)
+{
+    switch (joist) {
+    case FloorJoist::TwoBy8: return QStringLiteral("2x8");
+    case FloorJoist::TwoBy10: return QStringLiteral("2x10");
+    case FloorJoist::TwoBy12: return QStringLiteral("2x12");
+    case FloorJoist::IJoist9_5: return QStringLiteral("9 1/2\" I-joist");
+    case FloorJoist::IJoist11_875: return QStringLiteral("11 7/8\" I-joist");
+    case FloorJoist::IJoist14: return QStringLiteral("14\" I-joist");
+    }
+    return {};
+}
+
+bool isIJoist(FloorJoist joist) { return int(joist) >= int(FloorJoist::IJoist9_5); }
+
+double floorJoistDepth(FloorJoist joist)
+{
+    switch (joist) {
+    case FloorJoist::TwoBy8: return units::inches(7.25);
+    case FloorJoist::TwoBy10: return units::inches(9.25);
+    case FloorJoist::TwoBy12: return units::inches(11.25);
+    case FloorJoist::IJoist9_5: return units::inches(9.5);
+    case FloorJoist::IJoist11_875: return units::inches(11.875);
+    case FloorJoist::IJoist14: return units::inches(14);
+    }
+    return units::inches(9.25);
+}
+
+double maxJoistSpan(const FoundationSettings &f)
+{
+    // At 16" on centre: conservative spans for #2 lumber, and typical I-joist series.
+    double at16 = kMaxJoistSpan;
+    switch (f.joist) {
+    case FloorJoist::TwoBy8: at16 = units::feet(11); break;
+    case FloorJoist::TwoBy10: at16 = kMaxJoistSpan; break;
+    case FloorJoist::TwoBy12: at16 = units::feet(16.5); break;
+    case FloorJoist::IJoist9_5: at16 = units::feet(15.5); break;
+    case FloorJoist::IJoist11_875: at16 = units::feet(18.5); break;
+    case FloorJoist::IJoist14: at16 = units::feet(21); break;
+    }
+    const double s = f.joistSpacing / units::kMmPerInch;
+    const double k = s <= 12.5 ? 1.1 : s <= 16.5 ? 1.0 : s <= 19.5 ? 0.93 : 0.84;
+    return at16 * k;
+}
+
+QString subfloorName(double thickness)
+{
+    const double in = thickness / units::kMmPerInch;
+    if (in > 1.0)
+        return QStringLiteral("1 1/8\" T&G");
+    if (in > 0.8)
+        return QStringLiteral("7/8\" T&G");
+    return QStringLiteral("3/4\" T&G");
 }
 
 bool isSlabFoundation(FoundationKind kind)
@@ -59,8 +114,8 @@ FloorSystem floorSystem(const Project &p)
     case FoundationKind::Crawlspace:
     case FoundationKind::Basement:
         s.framed = true;
-        s.joistTop = -kSubfloorThickness;
-        s.joistBottom = s.joistTop - kFloorJoistDepth;
+        s.joistTop = -f.subfloorThickness;
+        s.joistBottom = s.joistTop - floorJoistDepth(f.joist);
         s.wallTop = s.joistBottom - kSillThickness;
         s.grade = s.wallTop - f.stemHeight;
         if (f.kind == FoundationKind::Crawlspace) {
@@ -234,7 +289,7 @@ FoundationPlan foundationPlan(const Project &p)
     }
 
     if (hasFramedFloor(f.kind)) {
-        // Girders along the long side, close enough that the joists span no more than 14'.
+        // Girders along the long side, close enough that no joist spans farther than it can.
         double minX = 1e18, maxX = -1e18, minY = 1e18, maxY = -1e18;
         for (Vec2 v : plan.wallInner) {
             minX = std::min(minX, v.x);
@@ -245,7 +300,7 @@ FoundationPlan foundationPlan(const Project &p)
         const bool alongX = (maxX - minX) >= (maxY - minY);
         const double lo = alongX ? minY : minX, hi = alongX ? maxY : maxX;
         const double span = hi - lo;
-        const int rows = std::max(0, int(std::ceil(span / kMaxJoistSpan - 1e-9)) - 1);
+        const int rows = std::max(0, int(std::ceil(span / maxJoistSpan(f) - 1e-9)) - 1);
         plan.joistSpan = span / (rows + 1);
         plan.joistDirection = alongX ? Vec2{0, 1} : Vec2{1, 0};
         for (int r = 1; r <= rows; ++r) {
@@ -303,8 +358,10 @@ QStringList foundationNotes(const Project &p, const FoundationPlan &plan)
                      .arg(f.kind == FoundationKind::Basement ? QStringLiteral("on adjustable steel columns")
                                                              : QStringLiteral("treated, on 16\" CMU piers over 24\" x 24\" x 10\" footings,"),
                           len(kPierSpacing))
-              << QStringLiteral("2x10 floor joists at 16\" on centre, longest span %1").arg(len(plan.joistSpan))
-              << QStringLiteral("3/4\" tongue-and-groove subfloor, glued and screwed; finished floor %1 above grade").arg(len(fs.aboveGrade()));
+              << QStringLiteral("%1 floor joists at %2 on centre, longest span %3")
+                     .arg(floorJoistName(f.joist), len(f.joistSpacing), len(plan.joistSpan))
+              << QStringLiteral("%1 subfloor, glued and screwed; finished floor %2 above grade")
+                     .arg(subfloorName(f.subfloorThickness), len(fs.aboveGrade()));
         if (f.kind == FoundationKind::Crawlspace)
             notes << QStringLiteral("6 mil vapor barrier over the crawlspace ground; vents of 1 sq ft per 150 sq ft");
     }
@@ -445,13 +502,28 @@ void addFoundationMaterials(const Project &p, std::vector<MaterialLine> &lines)
             maxJ = std::max(maxJ, dot(v, plan.joistDirection));
         }
         const int joistRows = std::max(1, int(std::lround((maxJ - minJ) / std::max(plan.joistSpan, 1.0))));
-        const int perRow = int(up(run * framedShare / units::inches(16))) + 2;
+        const int perRow = int(up(run * framedShare / f.joistSpacing)) + 2;
         const int joistFeet = int(up((plan.joistSpan + units::inches(6)) / ft / 2) * 2);
-        add(QStringLiteral("2x10 x %1' floor joists").arg(joistFeet), double(joistRows * perRow), QStringLiteral("pcs"),
-            QStringLiteral("16\" on centre, %1 rows").arg(joistRows));
-        add(QStringLiteral("2x10 x 16' rim board"), up(perimFt * 1.1 / 16), QStringLiteral("pcs"));
-        add(QStringLiteral("Joist hangers, 2x10"), double(2 * perRow), QStringLiteral("pcs"), QStringLiteral("Where joists frame into girders or headers"));
-        add(QStringLiteral("3/4\" T&G subfloor, 4x8"), up(plan.area * framedShare / sqft * 1.1 / 32), QStringLiteral("sheets"));
+        const QString joist = floorJoistName(f.joist);
+        const QString spacing = units::formatLength(f.joistSpacing, units::System::Imperial);
+        add(QStringLiteral("%1 x %2' floor joists").arg(joist).arg(joistFeet), double(joistRows * perRow), QStringLiteral("pcs"),
+            QStringLiteral("%1 on centre, %2 rows").arg(spacing).arg(joistRows));
+        if (isIJoist(f.joist)) {
+            add(QStringLiteral("1 1/8\" x %1 x 16' LSL rim board").arg(units::formatLength(floorJoistDepth(f.joist), units::System::Imperial)),
+                up(perimFt * 1.1 / 16), QStringLiteral("pcs"));
+            add(QStringLiteral("I-joist hangers, %1").arg(joist), double(2 * perRow), QStringLiteral("pcs"),
+                QStringLiteral("Where joists frame into girders or headers"));
+            add(QStringLiteral("Web stiffeners and squash blocks"), double(perRow), QStringLiteral("sets"),
+                QStringLiteral("At bearings and under point loads, per the joist maker"));
+        } else {
+            add(QStringLiteral("%1 x 16' rim board").arg(joist), up(perimFt * 1.1 / 16), QStringLiteral("pcs"));
+            add(QStringLiteral("Joist hangers, %1").arg(joist), double(2 * perRow), QStringLiteral("pcs"),
+                QStringLiteral("Where joists frame into girders or headers"));
+            add(QStringLiteral("%1 solid blocking").arg(joist), up(run * framedShare / units::feet(8)), QStringLiteral("pcs"),
+                QStringLiteral("A row at mid-span and over the girders"));
+        }
+        add(QStringLiteral("%1 subfloor, 4x8").arg(subfloorName(f.subfloorThickness)), up(plan.area * framedShare / sqft * 1.1 / 32),
+            QStringLiteral("sheets"));
         add(QStringLiteral("Subfloor adhesive, 28 oz tubes"), up(plan.area * framedShare / sqft / 100 * 2), QStringLiteral("tubes"));
     }
     add(QStringLiteral("Anchor bolts, 1/2\" x 10\", nuts and washers"), double(plan.anchorBolts.size()), QStringLiteral("pcs"));
@@ -548,7 +620,7 @@ void addSlab(Mesh &m, const Polygon &poly, double z0, double z1, Surface s, Surf
 
 } // namespace
 
-void addFoundationToMesh(const Project &p, Mesh &mesh)
+void addFoundationToMesh(const Project &p, Mesh &mesh, bool subfloor)
 {
     const FoundationPlan plan = foundationPlan(p);
     if (plan.empty())
@@ -625,7 +697,8 @@ void addFoundationToMesh(const Project &p, Mesh &mesh)
         if (t < fs.joistTop)
             t = -1e9;  // no rim along a slab room
     addRing(mesh, plan.outline, rimInner, fs.joistBottom, rimTops, L, Surface::Siding);
-    addSlab(mesh, plan.outline, fs.joistTop, 0.0, L, Surface::Siding, slabRooms);
+    if (subfloor)
+        addSlab(mesh, plan.outline, fs.joistTop, 0.0, L, Surface::Siding, slabRooms);
 
     const bool alongX = std::abs(plan.joistDirection.x) < 0.5;  // joists run along y: lines of constant x
     double lo = 1e18, hi = -1e18;
@@ -633,7 +706,8 @@ void addFoundationToMesh(const Project &p, Mesh &mesh)
         lo = std::min(lo, alongX ? v.x : v.y);
         hi = std::max(hi, alongX ? v.x : v.y);
     }
-    const double spacing = units::inches(16), half = units::inches(0.75);
+    const double spacing = f.joistSpacing, half = units::inches(0.75);
+    const bool iJoist = isIJoist(f.joist);
     // Axis-aligned members, less the stretches under slab rooms.
     auto outsideSlabRooms = [&](const Segment &s) {
         std::vector<Segment> out;
@@ -668,8 +742,18 @@ void addFoundationToMesh(const Project &p, Mesh &mesh)
     };
     for (double c = lo + spacing; c < hi - half; c += spacing)
         for (const Segment &s : polygonChords(rimInner, c, !alongX))
-            for (const Segment &piece : outsideSlabRooms(s))
-                addBeam(mesh, piece.a, piece.b, half, fs.joistBottom, fs.joistTop, L);
+            for (const Segment &piece : outsideSlabRooms(s)) {
+                if (!iJoist) {
+                    addBeam(mesh, piece.a, piece.b, half, fs.joistBottom, fs.joistTop, L);
+                    continue;
+                }
+                // Flanges top and bottom, a thin web between.
+                const double flangeH = units::inches(1.375), flangeHalf = units::inches(1.25);
+                addBeam(mesh, piece.a, piece.b, flangeHalf, fs.joistTop - flangeH, fs.joistTop, L);
+                addBeam(mesh, piece.a, piece.b, flangeHalf, fs.joistBottom, fs.joistBottom + flangeH, L);
+                addBeam(mesh, piece.a, piece.b, units::inches(0.1875), fs.joistBottom + flangeH, fs.joistTop - flangeH,
+                        Surface::Sheathing);
+            }
 
     // Girders under the joists, on piers (crawlspace) or steel columns (basement).
     const double girderDepth = units::inches(9.25);
