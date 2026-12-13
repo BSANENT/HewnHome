@@ -7,6 +7,8 @@
 #include "sitesurvey.h"
 #include "electricaldialog.h"
 #include "wizarddialog.h"
+#include "annotations.h"
+#include <QDate>
 #include "polebarnworkspace.h"
 
 #include "cabinets.h"
@@ -779,6 +781,13 @@ void MainWindow::createActions()
     m_snapAction->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_G));
     addAction(m_snapAction);
     connect(m_snapAction, &QAction::toggled, m_view, &PlanView::setSnappingEnabled);
+    {
+        QMenu *rev = toolMenu->addMenu(tr("Revisions"));
+        rev->addAction(tr("New revision…"), this, &MainWindow::newRevision)
+            ->setToolTip(tr("Adds the next revision with today's date to the revision table and title block"));
+        rev->addAction(tr("Cloud around the selection"), this, [this] { addRevisionCloud(std::nullopt); })
+            ->setToolTip(tr("Draws a revision cloud with the current revision's delta around what is selected"));
+    }
     toolMenu->addSeparator();
     toolMenu->addAction(m_snapAction);
     toolMenu->addAction(buildWalls);
@@ -2335,6 +2344,8 @@ void MainWindow::showPlanMenu(QPoint globalPos, Vec2 at, bool selection)
             m_view->addNote(at, text, std::nullopt);
     });
     add(tr("Detail callout"));
+    menu.addAction(m_scene->selectedIds().empty() ? tr("Revision cloud here") : tr("Revision cloud around the selection"), this,
+                   [this, at] { addRevisionCloud(at); });
     // Dormers stand on a sloped part of the automatic roof.
     if (p.roof.enabled && p.roof.style != RoofStyle::Flat && roofLevel(p) == p.activeLevel()) {
         double z = 0;
@@ -3771,4 +3782,58 @@ void MainWindow::autoElectricalPlan()
         if (m_wiringAction)
             m_wiringAction->setChecked(true);
     }
+}
+
+void MainWindow::newRevision()
+{
+    Project before = m_doc->project();
+    const QString last = currentRevision(before);
+    // The next number or letter after the last one.
+    QString next = QStringLiteral("1");
+    if (!before.info.revisions.empty()) {
+        bool numeric = false;
+        const int n = last.toInt(&numeric);
+        if (numeric)
+            next = QString::number(n + 1);
+        else if (last.size() == 1 && last[0].isLetter())
+            next = QString(QChar(last[0].unicode() + 1));
+        else
+            next = last + QStringLiteral("+");
+    }
+    bool ok = false;
+    const QString what = QInputDialog::getText(this, tr("New revision"), tr("Revision %1, %2. What changed?").arg(next, QDate::currentDate().toString(QStringLiteral("yyyy-MM-dd"))),
+                                               QLineEdit::Normal, QString(), &ok)
+                             .trimmed();
+    if (!ok)
+        return;
+    Project &p = m_doc->project();
+    p.info.revisions.push_back({next, QDate::currentDate().toString(QStringLiteral("yyyy-MM-dd")), what.isEmpty() ? tr("Revised") : what});
+    m_doc->notifyChanged();
+    m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("New revision"), std::move(before), p));
+    statusBar()->showMessage(tr("Revision %1 added. Right-click a change on the plan to cloud it.").arg(next), 8000);
+}
+
+void MainWindow::addRevisionCloud(std::optional<Vec2> at)
+{
+    QRectF box;
+    for (QGraphicsItem *item : m_scene->selectedItems())
+        box |= item->sceneBoundingRect();
+    Vec2 lo, hi;
+    const double pad = units::feet(1);
+    if (!box.isEmpty()) {
+        lo = {box.left() - pad, -box.bottom() - pad};
+        hi = {box.right() + pad, -box.top() + pad};
+    } else if (at) {
+        lo = *at - Vec2{units::feet(4), units::feet(3)};
+        hi = *at + Vec2{units::feet(4), units::feet(3)};
+    } else {
+        statusBar()->showMessage(tr("Select what changed first, or right-click where the cloud goes."), 6000);
+        return;
+    }
+    Project before = m_doc->project();
+    Project &p = m_doc->project();
+    Annotation a = makeRevisionCloud(p, lo, hi);
+    p.addAnnotation(a);
+    m_doc->notifyChanged();
+    m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Revision cloud"), std::move(before), p));
 }

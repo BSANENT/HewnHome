@@ -314,7 +314,7 @@ struct Deck {
 // the user drew themselves between two points.
 // Point: a reference point to measure to (a mark on a wall, a fixture's centre line,
 // any spot), which moves with the wall or fixture it sits on.
-enum class AnnotationKind { Note, Dimension, Point };
+enum class AnnotationKind { Note, Dimension, Point, Revision };  // Revision: a cloud from start to end (corners), text its number
 
 struct Annotation {
     Id id = 0;

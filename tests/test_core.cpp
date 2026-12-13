@@ -2648,6 +2648,27 @@ private slots:
         QVERIFY(std::abs(p.fixture(cab.id)->position.x - leftMid) < 1.0);
     }
 
+    void revisionClouds()
+    {
+        Project p = buildTemplate(starterTemplates().front().kind);
+        QCOMPARE(currentRevision(p), QStringLiteral("1"));
+        p.info.revisions.push_back({QStringLiteral("A"), QStringLiteral("2026-12-13"), QStringLiteral("Moved the island")});
+        const Annotation a = makeRevisionCloud(p, {0, 0}, {units::feet(10), units::feet(6)});
+        QCOMPARE(a.kind, AnnotationKind::Revision);
+        QCOMPARE(a.text, QStringLiteral("A"));
+        p.addAnnotation(a);
+        double r = 0;
+        const auto sc = revisionScallops(a, &r);
+        QVERIFY(sc.size() >= 8 && r > 0);
+        QVERIFY(annotationHit(a, revisionDelta(a), 1));
+        QVERIFY(annotationHit(a, Vec2{units::feet(5), -r}, 1));       // on the bottom edge's scallops
+        QVERIFY(!annotationHit(a, Vec2{units::feet(5), units::feet(3)}, 1));  // the middle stays free for what's inside
+        Project q;
+        QVERIFY(fromJson(toJson(p), q));
+        QCOMPARE(q.annotation(a.id)->kind, AnnotationKind::Revision);
+        QVERIFY(scheduleHtml(p, QStringLiteral("revisions")).contains(QStringLiteral("Moved the island")));
+    }
+
     void windowAndDoorOrder()
     {
         Project p = buildTemplate(starterTemplates().front().kind);

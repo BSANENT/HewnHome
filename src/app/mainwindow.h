@@ -106,6 +106,8 @@ private:
     QAction *m_wiringAction = nullptr;
     void autoElectricalPlan();
     void newFromBrief();
+    void newRevision();
+    void addRevisionCloud(std::optional<hewn::Vec2> at);
     PlanView *m_view;
     View3D *m_view3d;
     QSplitter *m_split;

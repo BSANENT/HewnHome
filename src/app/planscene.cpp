@@ -2318,6 +2318,55 @@ void PlanScene::addAnnotations(const Project &p)
                 text->setAcceptedMouseButtons(Qt::NoButton);
                 track(text);
             }
+        } else if (a.kind == AnnotationKind::Revision) {
+            // A cloud of scallops around the change, and a delta with its revision number.
+            double r = 0;
+            const auto scallops = revisionScallops(a, &r);
+            const Vec2 lo{std::min(a.start.x, a.end.x), std::min(a.start.y, a.end.y)};
+            const Vec2 hi{std::max(a.start.x, a.end.x), std::max(a.start.y, a.end.y)};
+            const Vec2 mid = (lo + hi) * 0.5;
+            QPainterPath cloud;
+            for (Vec2 c : scallops) {
+                // Each scallop: the half circle facing away from the middle of the cloud.
+                const bool horizontal = std::abs(c.y - lo.y) < 1 || std::abs(c.y - hi.y) < 1;
+                const QPointF sc = ::toScene(c);
+                const QRectF box(sc.x() - r, sc.y() - r, 2 * r, 2 * r);
+                double startDeg = 0;
+                if (horizontal)
+                    startDeg = c.y > mid.y ? 0 : 180;  // scene y is down: the top edge bulges up
+                else
+                    startDeg = c.x > mid.x ? 270 : 90;
+                cloud.arcMoveTo(box, startDeg);
+                cloud.arcTo(box, startDeg, 180);
+            }
+            auto *ci = new QGraphicsPathItem(cloud);
+            QPen pen(theme().ink, 1.3);
+            pen.setCosmetic(true);
+            ci->setPen(pen);
+            ci->setZValue(31);
+            ci->setAcceptedMouseButtons(Qt::NoButton);
+            track(ci);
+            const Vec2 d = revisionDelta(a);
+            const double side = kRevisionDelta;
+            QPolygonF tri = toScene(Polygon{d + Vec2{-side / 2, -side * 0.29}, d + Vec2{side / 2, -side * 0.29}, d + Vec2{0, side * 0.58}});
+            QPainterPath delta;
+            delta.addPolygon(tri);
+            delta.closeSubpath();
+            auto *di = new QGraphicsPathItem(delta);
+            di->setPen(pen);
+            di->setBrush(theme().paper);
+            di->setZValue(32);
+            di->setAcceptedMouseButtons(Qt::NoButton);
+            track(di);
+            Annotation label = a;
+            label.start = d - Vec2{0, side * 0.04};
+            auto *ti = new QGraphicsPathItem(noteText(label));
+            ti->setPen(Qt::NoPen);
+            ti->setBrush(theme().ink);
+            ti->setZValue(33);
+            ti->setAcceptedMouseButtons(Qt::NoButton);
+            track(ti);
+            area = tri;
         } else {
             if (distance(a.start, a.end) < 1.0)
                 continue;

@@ -271,7 +271,7 @@ QJsonObject toJson(const Project &p)
     for (const Annotation &a : p.annotations()) {
         QJsonObject ao{{"id", idStr(a.id)},
                        {"level", idStr(a.level)},
-                       {"kind", a.kind == AnnotationKind::Dimension ? "dimension" : a.kind == AnnotationKind::Point ? "point" : "note"},
+                       {"kind", a.kind == AnnotationKind::Dimension ? "dimension" : a.kind == AnnotationKind::Point ? "point" : a.kind == AnnotationKind::Revision ? "revision" : "note"},
                        {"start", pointToJson(a.start)},
                        {"end", pointToJson(a.end)},
                        {"offset", a.offset},
@@ -731,6 +731,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         const QString kind = o["kind"].toString();
         a.kind = kind == QLatin1String("dimension") ? AnnotationKind::Dimension
                  : kind == QLatin1String("point")   ? AnnotationKind::Point
+                 : kind == QLatin1String("revision") ? AnnotationKind::Revision
                                                     : AnnotationKind::Note;
         a.host = idFrom(o["host"]);
         a.along = o["along"].toDouble();
