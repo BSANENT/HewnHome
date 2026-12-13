@@ -48,6 +48,9 @@ void setPlanColours(Theme &t, bool dark)
         t.selectionFill = QColor(0xf2, 0xa5, 0x4a, 70);
         t.dimension = QColor("#b9ad9e");
         t.roofLines = QColor("#d39a62");
+        t.doorInk = QColor("#ffffff");
+        t.windowInk = QColor("#7cc4ee");
+        t.glassFill = QColor(0x7c, 0xc4, 0xee, 90);
         t.shade = QColor(255, 255, 255, 14);
         t.siteFill = QColor("#262a22");
         t.footprintFill = QColor("#5b544c");
@@ -70,6 +73,9 @@ void setPlanColours(Theme &t, bool dark)
     t.selectionFill = QColor(0x8a, 0x5a, 0x2b, 50);
     t.dimension = QColor("#57534e");
     t.roofLines = QColor("#8a5a2b");
+    t.doorInk = QColor("#0c0a09");
+    t.windowInk = QColor("#1f6fa8");
+    t.glassFill = QColor(0x1f, 0x6f, 0xa8, 45);
     t.shade = QColor(0, 0, 0, 12);
     t.siteFill = QColor(0xee, 0xf0, 0xe4);
     t.footprintFill = QColor(0xcf, 0xc9, 0xbf);

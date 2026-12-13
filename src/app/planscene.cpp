@@ -2335,14 +2335,55 @@ void PlanScene::addOpenings(const Project &p)
         } else if (o.phase == Phase::Existing) {
             gapItem->setToolTip(gapItem->toolTip() + QObject::tr(" (existing)"));
         }
+        const QColor ink = o.kind == OpeningKind::Window ? theme().windowInk : theme().doorInk;
         const QPainterPath symbol = openingSymbol(*w, o);
+        if (!removing) {
+            // Make the opening read at a glance: glass tinted, jambs and door leaves heavy.
+            const double half = w->thickness / 2;
+            QPainterPath strong;
+            for (const Vec2 end : {a, b}) {
+                strong.moveTo(::toScene(end + n * half));
+                strong.lineTo(::toScene(end - n * half));
+            }
+            if (o.kind == OpeningKind::Window) {
+                const double g = std::max(half * 0.35, units::inches(0.75));
+                Polygon glass{a + n * g, b + n * g, b - n * g, a - n * g};
+                auto *gl = new QGraphicsPolygonItem(toScene(glass));
+                gl->setPen(Qt::NoPen);
+                gl->setBrush(theme().glassFill);
+                gl->setZValue(13);
+                gl->setAcceptedMouseButtons(Qt::NoButton);
+                track(gl);
+            } else {
+                const Vec2 out = o.swingFlipped ? n * -1.0 : n;
+                auto leaf = [&](Vec2 hinge, double len) {
+                    strong.moveTo(::toScene(hinge));
+                    strong.lineTo(::toScene(hinge + out * len));
+                };
+                if (o.doorStyle == DoorStyle::Hinged)
+                    leaf(o.hingeAtEnd ? b : a, o.width);
+                else if (o.doorStyle == DoorStyle::Double) {
+                    leaf(a, o.width / 2);
+                    leaf(b, o.width / 2);
+                }
+            }
+            auto *st = new QGraphicsPathItem(strong);
+            QPen heavy(ink, 2.6, Qt::SolidLine, Qt::SquareCap);
+            heavy.setCosmetic(true);
+            st->setPen(heavy);
+            st->setZValue(13.5);
+            st->setAcceptedMouseButtons(Qt::NoButton);
+            track(st);
+        }
         auto *sym = new QGraphicsPathItem(symbol);
         if (removing) {
             QPen dash(theme().ink, 1.0, Qt::DashLine);
             dash.setCosmetic(true);
             sym->setPen(dash);
         } else {
-            sym->setPen(pen);
+            QPen symPen(ink, 1.6);
+            symPen.setCosmetic(true);
+            sym->setPen(symPen);
         }
         sym->setZValue(13);
         sym->setAcceptedMouseButtons(Qt::NoButton);

@@ -15,6 +15,7 @@ struct Theme {
     QColor wallFill, existingWallFill, roomFill, fixtureFill, stairFill, deckFill;
     QColor selection, selectionFill;  // selected items and tool previews
     QColor dimension, roofLines;
+    QColor doorInk, windowInk, glassFill;  // doors and windows on the plan, so they stand out from the walls
     QColor shade;                 // a faint tint for things drawn under the plan (floor below, framing faces)
     QColor siteFill, footprintFill;
     bool darkPlan = false;
