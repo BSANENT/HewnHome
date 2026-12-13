@@ -956,8 +956,9 @@ void PropertiesPanel::showWall(const Wall &wall)
         edit(tr("Change wall type"), [&](Project &p) {
             Wall w = *p.wall(id);
             w.kind = index == 0 ? WallKind::Exterior : WallKind::Interior;
-            w.thickness = index == 0 ? p.defaults.exteriorWallThickness : p.defaults.interiorWallThickness;
             p.replaceWall(w);
+            // The new thickness grows or shrinks away from the face held in place.
+            setWallThickness(p, id, index == 0 ? p.defaults.exteriorWallThickness : p.defaults.interiorWallThickness);
         });
     });
     phaseField(wall.phase, true, [id](Project &p, Phase ph) {
@@ -970,10 +971,52 @@ void PropertiesPanel::showWall(const Wall &wall)
         setWallLength(p, id, len);
     });
     lengthField(tr("Thickness"), wall.thickness, tr("Change wall thickness"), [id](Project &p, double t) {
-        Wall w = *p.wall(id);
-        w.thickness = t;
-        p.replaceWall(w);
+        setWallThickness(p, id, t);
     });
+    {
+        // Which face stays put when the thickness or type changes, named by
+        // what is on that side: a room, or inside and outside.
+        const Project &proj = m_doc->project();
+        QString names[2];
+        const double len = wall.length();
+        for (int k = 0; k < 2 && len >= 1; ++k) {
+            const Vec2 n = ((wall.end - wall.start) * (1.0 / len)).perpendicular() * (k == 0 ? 1.0 : -1.0);
+            const Vec2 at = (wall.start + wall.end) * 0.5 + n * (wall.thickness / 2 + 100);
+            const Room *room = nullptr;
+            for (const Room &r : proj.rooms())
+                if (r.level == wall.level && containsPoint(r.boundary, at)) {
+                    room = &r;
+                    break;
+                }
+            if (wall.kind == WallKind::Exterior)
+                names[k] = room ? tr("Inside face") : tr("Outside face");
+            else if (room)
+                names[k] = tr("%1 side face").arg(room->name.isEmpty() ? tr("Room") : room->name);
+            else
+                names[k] = std::abs(n.x) > std::abs(n.y) ? (n.x > 0 ? tr("Right face") : tr("Left face"))
+                                                          : (n.y > 0 ? tr("Top face") : tr("Bottom face"));
+        }
+        if (names[0] == names[1] && !names[0].isEmpty()) {
+            names[0] += tr(" (left)");
+            names[1] += tr(" (right)");
+        }
+        auto *hold = new QComboBox(m_form);
+        hold->addItem(tr("Centre line"), int(WallFace::Centre));
+        hold->addItem(names[0], int(WallFace::Left));
+        hold->addItem(names[1], int(WallFace::Right));
+        hold->setCurrentIndex(hold->findData(int(wall.hold)));
+        hold->setToolTip(tr("The line that stays where it is when the thickness or wall type changes: the centre, or one face. "
+                            "Hold the inside face of an exterior wall to keep room sizes when going from 2x4 to 2x6."));
+        m_layout->addRow(tr("Keep in place"), hold);
+        connect(hold, &QComboBox::activated, this, [this, id, hold](int index) {
+            const WallFace f = WallFace(hold->itemData(index).toInt());
+            edit(tr("Keep wall face in place"), [&](Project &p) {
+                Wall w = *p.wall(id);
+                w.hold = f;
+                p.replaceWall(w);
+            });
+        });
+    }
     lengthField(tr("Height"), wall.height, tr("Change wall height"), [id](Project &p, double h) {
         Wall w = *p.wall(id);
         w.height = h;

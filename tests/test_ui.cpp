@@ -307,6 +307,50 @@ private slots:
         VERIFY_VALID(doc->project());
     }
 
+    // Click one wall, shift-click another, drag them both; then centre them in the space.
+    void dragTwoWallsTogether()
+    {
+        Project p;
+        const Polygon box{{0, 0}, {ft(30), 0}, {ft(30), ft(12)}, {0, ft(12)}};
+        for (size_t i = 0; i < 4; ++i)
+            p.addWall(p.makeWall(box[i], box[(i + 1) % 4]));
+        const Wall a = p.makeWall({ft(10), 0}, {ft(10), ft(12)}, WallKind::Interior);
+        const Wall b = p.makeWall({ft(13), 0}, {ft(13), ft(12)}, WallKind::Interior);
+        p.addWall(a);
+        p.addWall(b);
+        doc->newProject(p);
+        QApplication::processEvents();
+        frame({0, 0}, {ft(30), ft(12)});
+        view->setTool(Tool::Select);
+        click({ft(10), ft(6)});
+        moveTo({ft(13), ft(6)});
+        QTest::mouseClick(view->viewport(), Qt::LeftButton, Qt::ShiftModifier, px({ft(13), ft(6)}));
+        QApplication::processEvents();
+        QCOMPARE(int(scene->selectedIds().size()), 2);
+
+        const Vec2 from{ft(10), ft(6)}, to{ft(12), ft(6)};
+        moveTo(from);
+        QTest::mousePress(view->viewport(), Qt::LeftButton, {}, px(from));
+        for (int k = 1; k <= 4; ++k) {
+            const Vec2 at = from + (to - from) * (k / 4.0);
+            QMouseEvent move(QEvent::MouseMove, px(at), view->viewport()->mapToGlobal(px(at)), Qt::NoButton, Qt::LeftButton, {});
+            QApplication::sendEvent(view->viewport(), &move);
+            QApplication::processEvents();
+        }
+        QTest::mouseRelease(view->viewport(), Qt::LeftButton, {}, px(to));
+        QApplication::processEvents();
+        const double movedA = doc->project().wall(a.id)->start.x - ft(10), movedB = doc->project().wall(b.id)->start.x - ft(13);
+        QVERIFY2(movedA > ft(1) && std::abs(movedA - movedB) < 0.01, "both walls should move the same");
+        QCOMPARE(doc->undoStack()->count(), 1);
+        VERIFY_VALID(doc->project());
+
+        action(QStringLiteral("Center between walls"))->trigger();
+        QApplication::processEvents();
+        const double mid = (doc->project().wall(a.id)->start.x + doc->project().wall(b.id)->start.x) / 2;
+        QVERIFY(std::abs(mid - ft(15)) < 0.01);
+        VERIFY_VALID(doc->project());
+    }
+
     // Stairs drawn with two clicks on a two-storey plan: on the plan of their
     // floor after switching floors back and forth, and cut into the floor above.
     void stairsStayOnThePlan()

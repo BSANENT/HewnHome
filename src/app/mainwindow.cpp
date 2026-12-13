@@ -360,7 +360,12 @@ void MainWindow::createActions()
     {
         QAction *centre = edit->addAction(tr("Center between walls"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_C), this,
                                           [this] { m_view->centreSelectionBetweenWalls(); });
-        centre->setToolTip(tr("Slide the selected door, window or cabinet to the middle of its wall, between the walls on either side"));
+        centre->setToolTip(tr("Slide the selected door, window or cabinet to the middle of its wall, between the walls on either side; "
+                              "or slide the selected walls to the middle of the space between the walls on either side"));
+        QAction *faces = edit->addAction(tr("Line up wall faces…"), QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_L), this,
+                                         [this] { m_view->lineUpWallFaces(); });
+        faces->setToolTip(tr("Two walls that run the same way: move the thinner one so a face is flush with the other's, "
+                             "such as a 2x4 flush with the inside of a 2x6"));
     }
     {
         QMenu *align = edit->addMenu(tr("Align and space"));
@@ -2373,6 +2378,8 @@ void MainWindow::showPlanMenu(QPoint globalPos, Vec2 at, bool selection)
         int walls = 0;
         for (Id id : m_scene->selectedIds())
             walls += p.wall(id) != nullptr;
+        if (walls == 2)
+            add(tr("Line up wall faces…"));
         if (walls == 1) {
             add(tr("Offset wall…"));
             Id wallId = 0;
@@ -2922,7 +2929,7 @@ void MainWindow::createToolbarMenus()
     };
 
     QAction *modify = dropDown(tr("Modify"), "modify", tr("Align, space, offset, mirror, rotate and move point to point"),
-                               {QStringLiteral("Align and space"), QStringLiteral("Offset wall"), QStringLiteral("Center between walls"), QStringLiteral("-"),
+                               {QStringLiteral("Align and space"), QStringLiteral("Offset wall"), QStringLiteral("Line up wall faces"), QStringLiteral("Center between walls"), QStringLiteral("-"),
                                 QStringLiteral("Move point to point"), QStringLiteral("Copy point to point"), QStringLiteral("Duplicate"), QStringLiteral("-"),
                                 QStringLiteral("Mirror left to right"), QStringLiteral("Mirror top to bottom"),
                                 QStringLiteral("Rotate 90° clockwise"), QStringLiteral("Rotate 90° counterclockwise")});
