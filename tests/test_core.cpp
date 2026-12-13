@@ -2412,6 +2412,44 @@ private slots:
         QVERIFY(!enclosedArea(open, open.activeLevel(), {10 * f, 5 * f}));
     }
 
+    void wallSpanEdit()
+    {
+        const double f = units::feet(1);
+        Project p;
+        const Vec2 c[] = {{0, 0}, {30 * f, 0}, {30 * f, 20 * f}, {0, 20 * f}};
+        std::vector<Id> ids;
+        for (int i = 0; i < 4; ++i) {
+            const Wall w = p.makeWall(c[i], c[(i + 1) % 4]);
+            ids.push_back(w.id);
+            p.addWall(w);
+        }
+        const Wall inner = p.makeWall({12 * f, 0}, {12 * f, 20 * f}, WallKind::Interior);
+        p.addWall(inner);
+        // The left wall reaches the inside wall, 12' centre to centre, along both the top and bottom walls.
+        const Id left = ids[3];
+        auto spans = wallSpans(p, left);
+        QCOMPARE(int(spans.size()), 2);
+        QCOMPARE(spans[0].other, inner.id);
+        QVERIFY(std::abs(spans[0].centre - 12 * f) < 1);
+        QVERIFY(!spans[0].exterior);
+        // ...and, being an outside wall, the whole building to the right wall.
+        QCOMPARE(spans[1].other, ids[1]);
+        QVERIFY(spans[1].exterior && std::abs(spans[1].centre - 30 * f) < 1);
+        // The inside wall reaches both outside walls, and has no building size.
+        QCOMPARE(int(wallSpans(p, inner.id).size()), 2);
+        // The bottom wall spans the 20' depth to the top wall, outside to outside.
+        spans = wallSpans(p, ids[0]);
+        QCOMPARE(int(spans.size()), 1);
+        QVERIFY(spans[0].exterior);
+        const Wall &bottom = *p.wall(ids[0]);
+        QVERIFY(std::abs(spans[0].overall - (20 * f + bottom.thickness)) < 1);
+        // Typing a bigger size moves the bottom wall out; the side walls stretch.
+        growWallSpan(p, ids[0], spans[0], 2 * f);
+        QVERIFY(std::abs(p.wall(ids[0])->start.y + 2 * f) < 1);
+        QVERIFY(std::abs(p.wall(ids[1])->length() - 22 * f) < 1);
+        QVERIFY(std::abs(wallSpans(p, ids[0])[0].centre - 22 * f) < 1);
+    }
+
     void cabinetLibrary()
     {
         const double in = units::inches(1);

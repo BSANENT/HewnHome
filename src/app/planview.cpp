@@ -27,6 +27,8 @@
 #include <QInputDialog>
 #include <QMessageBox>
 #include <QCursor>
+#include <QFontMetricsF>
+#include <QTimer>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMouseEvent>
@@ -65,6 +67,8 @@ PlanView::PlanView(Document *doc, PlanScene *scene, QWidget *parent)
         QStringLiteral("QLabel { background: white; border: 1px solid %1; border-radius: 4px; padding: 3px 6px; color: #1e1e1e; }")
             .arg(theme().selection.name()));
     m_entry->hide();
+    connect(scene, &QGraphicsScene::selectionChanged, this, &PlanView::updateSpanDims);
+    connect(doc, &Document::changed, this, [this] { QTimer::singleShot(0, this, &PlanView::updateSpanDims); });
 }
 
 void PlanView::setTool(Tool tool)
@@ -84,8 +88,9 @@ QString PlanView::hintForTool() const
 {
     switch (m_tool) {
     case Tool::Select:
-        return tr("Drag a corner to reshape, a wall to move it, a door or window to slide it. Drag empty space to "
-                  "select an area; arrows move the selection, Delete removes. Scroll to zoom, hold Space to pan.");
+        return tr("Drag a corner to reshape, a wall to move it, a door or window to slide it. Click a selected wall's orange "
+                  "size to type a new one. Double-click a room to set its type. Drag empty space to select an area; "
+                  "Delete removes. Scroll to zoom, hold Space to pan.");
     case Tool::Wall:
     case Tool::InsideWall:
         return (m_tool == Tool::Wall ? wallTypes().at(size_t(m_wallType)).name + QStringLiteral(": ") : QString()) +
@@ -701,6 +706,8 @@ void PlanView::mousePressEvent(QMouseEvent *event)
     }
     if (m_scene->mode() != PlanMode::Floor)
         return;  // the foundation and framing plans are worked out from the floor plan, not drawn
+    if (m_tool == Tool::Select && event->button() == Qt::LeftButton && editSpanAt(event->pos()))
+        return;
     if (m_tool == Tool::Select && event->button() == Qt::LeftButton && beginDrag(event))
         return;
     if (event->button() != Qt::LeftButton || m_tool == Tool::Select) {
@@ -1759,4 +1766,133 @@ void PlanView::keyReleaseEvent(QKeyEvent *event)
         return;
     }
     QGraphicsView::keyReleaseEvent(event);
+}
+
+namespace {
+
+// The size on a temporary dimension: a filled tag that reads as something to click.
+class SpanTag : public QGraphicsItem {
+public:
+    explicit SpanTag(const QString &text) : m_text(text) { setFlag(ItemIgnoresTransformations); }
+    QRectF boundingRect() const override { return {-46, -10, 92, 20}; }
+    void paint(QPainter *p, const QStyleOptionGraphicsItem *, QWidget *) override
+    {
+        p->setRenderHint(QPainter::Antialiasing);
+        p->setPen(Qt::NoPen);
+        p->setBrush(theme().selection);
+        QFont f = p->font();
+        f.setPointSizeF(10.5);
+        f.setBold(true);
+        p->setFont(f);
+        const double w = std::min(90.0, QFontMetricsF(f).horizontalAdvance(m_text) + 14);
+        const QRectF r(-w / 2, -9, w, 18);
+        p->drawRoundedRect(r, 4, 4);
+        p->setPen(theme().paper);
+        p->drawText(r, Qt::AlignCenter, m_text);
+    }
+
+private:
+    QString m_text;
+};
+
+} // namespace
+
+void PlanView::updateSpanDims()
+{
+    for (QGraphicsItem *item : m_spanItems) {
+        m_scene->removeItem(item);
+        delete item;
+    }
+    m_spanItems.clear();
+    m_spanDims.clear();
+    m_spanWall = 0;
+    if (m_tool != Tool::Select || m_scene->mode() != PlanMode::Floor)
+        return;
+    const auto ids = m_scene->selectedIds();
+    if (ids.size() != 1)
+        return;
+    const Project &proj = m_doc->project();
+    const Wall *wall = proj.wall(ids.front());
+    if (!wall)
+        return;
+    m_spanWall = wall->id;
+    const Vec2 ds = (wall->end - wall->start).normalized();
+    const Vec2 mid = (wall->start + wall->end) * 0.5;
+    QPen pen(theme().selection, 1.2);
+    pen.setCosmetic(true);
+    const std::vector<WallSpan> spans = wallSpans(proj, wall->id);
+    for (const WallSpan &span : spans) {
+        const Wall *across = proj.wall(span.across);
+        const Wall *other = proj.wall(span.other);
+        if (!across || !other)
+            continue;
+        const Vec2 n = (span.to - span.from).normalized();
+        // Inside sizes go on the side of the crossing wall toward the middle of the
+        // selected wall; outside sizes go on the far side.
+        Vec2 side = ds * (dot(mid - span.from, ds) >= 0 ? 1.0 : -1.0);
+        if (dot(mid - span.from, ds) == 0)
+            side = ds;
+        auto add = [&](Vec2 a, Vec2 b, double off, double value, const QString &what) {
+            const Vec2 shift = side * off;
+            const Vec2 a2 = a + shift, b2 = b + shift;
+            QPainterPath path;
+            path.moveTo(toScene(a2));
+            path.lineTo(toScene(b2));
+            const Vec2 tick = (n + n.perpendicular()).normalized() * 60.0;
+            for (Vec2 e : {a2, b2}) {
+                path.moveTo(toScene(e - tick));
+                path.lineTo(toScene(e + tick));
+            }
+            auto *line = m_scene->addPath(path, pen);
+            line->setZValue(60);
+            line->setAcceptedMouseButtons(Qt::NoButton);
+            m_spanItems.push_back(line);
+            auto *tag = new SpanTag(units::formatLength(value, proj.unitSystem));
+            const Vec2 at = (a2 + b2) * 0.5;
+            tag->setPos(toScene(at));
+            tag->setZValue(61);
+            tag->setAcceptedMouseButtons(Qt::NoButton);
+            tag->setToolTip(what);
+            m_scene->addItem(tag);
+            m_spanItems.push_back(tag);
+            m_spanDims.push_back({span, value, at, what});
+        };
+        const double inset = across->thickness / 2 + units::inches(20);
+        // Across the building past an inside wall, only the outside size means much.
+        const bool pastInside = span.exterior && std::any_of(spans.begin(), spans.end(), [&](const WallSpan &x) {
+            return x.across == span.across && x.centre < span.centre && dot(x.to - x.from, n) > 0;
+        });
+        if (!pastInside)
+            add(span.from + n * (wall->thickness / 2), span.to - n * (other->thickness / 2), inset, span.clear,
+            tr("Inside, face to face"));
+        if (span.exterior) {
+            side = side * -1.0;
+            add(span.from - n * (wall->thickness / 2), span.to + n * (other->thickness / 2),
+                across->thickness / 2 + units::inches(12), span.overall, tr("Outside to outside"));
+        }
+    }
+}
+
+bool PlanView::editSpanAt(QPoint viewPos)
+{
+    for (const SpanDim &d : m_spanDims) {
+        const QPoint at = mapFromScene(toScene(d.label));
+        if (std::abs(at.x() - viewPos.x()) > 46 || std::abs(at.y() - viewPos.y()) > 11)
+            continue;
+        const Id wallId = m_spanWall;
+        const SpanDim dim = d;
+        const units::System system = m_doc->project().unitSystem;
+        bool ok = false;
+        const QString text = QInputDialog::getText(this, tr("Change size"),
+                                                   tr("%1. The selected wall moves to make this size:").arg(dim.what),
+                                                   QLineEdit::Normal, units::formatLength(dim.value, system), &ok);
+        if (!ok)
+            return true;
+        const auto value = units::parseLength(text, system);
+        if (!value || *value <= 0 || std::abs(*value - dim.value) < 0.5)
+            return true;
+        applyEdit(tr("Resize"), [&](Project &p) { growWallSpan(p, wallId, dim.span, *value - dim.value); });
+        return true;
+    }
+    return false;
 }

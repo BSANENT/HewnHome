@@ -80,4 +80,20 @@ std::optional<Vec2> squaredClosingCorner(Vec2 prevStart, Vec2 prevEnd, Vec2 clos
 // `at`, counter-clockwise; nothing if the walls there don't close.
 std::optional<Polygon> enclosedArea(const Project &project, Id level, Vec2 at);
 
+// The distance from a wall to the next parallel wall, measured along a wall
+// that runs into it: the room or building size that moving the wall changes.
+struct WallSpan {
+    Id across = 0;     // the wall the span runs along
+    Id other = 0;      // the parallel wall it reaches
+    Vec2 from, to;     // centre line to centre line, along `across`
+    double centre = 0; // centre to centre
+    double clear = 0;  // face to face, inside
+    double overall = 0;// outside face to outside face
+    bool exterior = false;  // both walls are exterior walls
+};
+std::vector<WallSpan> wallSpans(const Project &project, Id wallId);
+
+// Moves a wall sideways so its span grows by `delta` (negative shrinks it).
+void growWallSpan(Project &project, Id wallId, const WallSpan &span, double delta);
+
 } // namespace hewn

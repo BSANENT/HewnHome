@@ -116,6 +116,9 @@ private:
     void finishRoom();
     void finishCustomRoom();
     bool editRoomAt(hewn::Vec2 at);
+    // Sizes along the walls that run into the selected wall; click one to type a new size.
+    void updateSpanDims();
+    bool editSpanAt(QPoint viewPos);
     bool isDrawingTool() const;
     bool isWallTool() const { return m_tool == Tool::Wall || m_tool == Tool::InsideWall; }
     bool isRectTool() const { return m_tool == Tool::Room || m_tool == Tool::Deck; }
@@ -151,6 +154,15 @@ private:
     QString hintForTool() const;
 
     Document *m_doc;
+    struct SpanDim {
+        hewn::WallSpan span;
+        double value = 0;
+        hewn::Vec2 label;
+        QString what;
+    };
+    std::vector<SpanDim> m_spanDims;
+    std::vector<QGraphicsItem *> m_spanItems;
+    hewn::Id m_spanWall = 0;
     PlanScene *m_scene;
     Tool m_tool = Tool::Select;
     hewn::FixtureKind m_fixtureKind = hewn::FixtureKind::BaseCabinet;

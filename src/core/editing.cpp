@@ -492,3 +492,94 @@ std::optional<Polygon> enclosedArea(const Project &p, Id level, Vec2 at)
 }
 
 } // namespace hewn
+
+namespace hewn {
+
+std::vector<WallSpan> wallSpans(const Project &project, Id wallId)
+{
+    std::vector<WallSpan> spans;
+    const Wall *s = project.wall(wallId);
+    if (!s || s->length() < 1.0)
+        return spans;
+    const Vec2 ds = (s->end - s->start).normalized();
+    auto distToSeg = [](Vec2 p, Vec2 a, Vec2 b) {
+        const Vec2 ab = b - a;
+        const double t = std::clamp(dot(p - a, ab) / std::max(1e-9, dot(ab, ab)), 0.0, 1.0);
+        return distance(p, a + ab * t);
+    };
+    for (const Wall &w : project.walls()) {
+        if (w.id == s->id || w.level != s->level || w.length() < 1.0)
+            continue;
+        const Vec2 dw = (w.end - w.start).normalized();
+        if (std::abs(dot(dw, ds)) > 0.2)
+            continue;  // only walls running across this one
+        // Where the two centre lines cross: on both walls, give or take their thickness.
+        const double den = dw.x * ds.y - dw.y * ds.x;
+        const double tw = ((s->start.x - w.start.x) * ds.y - (s->start.y - w.start.y) * ds.x) / den;
+        const Vec2 x = w.start + dw * tw;
+        if (distToSeg(x, s->start, s->end) > s->thickness / 2 + 1.0 || distToSeg(x, w.start, w.end) > w.thickness / 2 + 1.0)
+            continue;
+        for (const Vec2 q : {w.start, w.end}) {
+            const Vec2 p = x;
+            if (distance(p, q) < s->thickness / 2 + 1.0)
+                continue;
+            const Vec2 dir = (q - p).normalized();
+            Vec2 n = ds.perpendicular();
+            if (dot(n, dir) < 0)
+                n = n * -1.0;
+            const Vec2 base = s->start + ds * dot(p - s->start, ds);  // on this wall's centre line
+            const double len = distance(p, q);
+            // The nearest parallel wall that the crossing wall reaches and, from an
+            // outside wall, the outside wall across the building too.
+            for (const bool outsideOnly : {false, true}) {
+                if (outsideOnly && s->kind != WallKind::Exterior)
+                    break;
+                const Wall *best = nullptr;
+                double bestDist = 0;
+                for (const Wall &t : project.walls()) {
+                    if (t.id == s->id || t.id == w.id || t.level != s->level || t.length() < 1.0)
+                        continue;
+                    if (outsideOnly && t.kind != WallKind::Exterior)
+                        continue;
+                    const Vec2 dt = (t.end - t.start).normalized();
+                    if (std::abs(dt.x * ds.y - dt.y * ds.x) > 0.01)
+                        continue;
+                    const double d = dot(t.start - base, n);  // centre line to centre line
+                    if (d < 1.0 || d > len + t.thickness / 2 + 1.0)
+                        continue;
+                    // The crossing wall's line must meet this wall's segment.
+                    const Vec2 hit = p + dir * (d / std::max(1e-9, dot(dir, n)));
+                    if (distToSeg(hit, t.start, t.end) > t.thickness / 2 + 1.0)
+                        continue;
+                    if (!best || d < bestDist)
+                        best = &t, bestDist = d;
+                }
+                if (!best || std::any_of(spans.begin(), spans.end(), [&](const WallSpan &x) { return x.other == best->id; }))
+                    continue;
+                WallSpan span;
+                span.across = w.id;
+                span.other = best->id;
+                span.from = base;
+                span.to = base + n * bestDist;
+                span.centre = bestDist;
+                span.clear = bestDist - s->thickness / 2 - best->thickness / 2;
+                span.overall = bestDist + s->thickness / 2 + best->thickness / 2;
+                span.exterior = s->kind == WallKind::Exterior && best->kind == WallKind::Exterior;
+                spans.push_back(span);
+            }
+        }
+    }
+    return spans;
+}
+
+void growWallSpan(Project &project, Id wallId, const WallSpan &span, double delta)
+{
+    const Wall *s = project.wall(wallId);
+    if (!s || span.centre <= 0)
+        return;
+    const Vec2 toward = (span.to - span.from).normalized();
+    const Vec2 perp = (s->end - s->start).normalized().perpendicular();
+    pushWall(project, wallId, -delta * dot(toward, perp));
+}
+
+} // namespace hewn
