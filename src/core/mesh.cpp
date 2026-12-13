@@ -309,24 +309,41 @@ void addRoofFramingToMesh(const Project &p, const RoofModel &roof, Mesh &mesh)
     // sit on the plate at a birdsmouth, trusses on their bottom chord.
     const double depth = roof.memberDepth > 0 ? roof.memberDepth : units::inches(rafters ? 7.25 : 3.5);
     const double chordH = units::inches(3.5);
-    const std::vector<RoofRake> rakes = roofRakes(roof);
+    const std::vector<RoofRake> rakes = roofRakes(roof), stepRakes = roofStepRakes(roof);
     const double flat = units::inches(1.5);  // a lookout laid flat
+    // The end member of a gable: in line with the wall face under a rake (or
+    // a step's overhang over a lower roof) and running along it, even where
+    // that wall is under a lower roof and has no overhang beside it.
     auto onGable = [&](const RoofMember &mb) {
-        const Vec2 mid = (mb.a + mb.b) * 0.5;
-        for (const RoofRake &r : rakes)
-            if (distance(closestPointOnSegment(mid, r.lowIn, r.highIn), mid) < units::inches(2))
-                return true;
+        const Vec2 u = (mb.a - mb.b).normalized();
+        const double m0 = std::min(dot(mb.a, u), dot(mb.b, u)), m1 = std::max(dot(mb.a, u), dot(mb.b, u));
+        for (const std::vector<RoofRake> *list : {&rakes, &stepRakes})
+            for (const RoofRake &r : *list) {
+                const Vec2 n = u.perpendicular();
+                if (std::abs(dot(r.lowIn - mb.a, n)) > units::inches(2) || std::abs(dot(r.highIn - mb.a, n)) > units::inches(2))
+                    continue;
+                const double r0 = std::min(dot(r.lowIn, u), dot(r.highIn, u)), r1 = std::max(dot(r.lowIn, u), dot(r.highIn, u));
+                if (std::max(m0, r0) - std::min(m1, r1) < units::inches(2))
+                    return true;
+            }
         return false;
     };
+    // The roof over a member, from its own face: over a step the highest
+    // roof is the higher block's overhang, above a lower block's truss.
+    auto zOn = [&](const RoofMember &mb, Vec2 v) { return mb.zAt(v) - sheathing; };
     // A bonus room: room-in-attic trusses over its length.
     const BonusRoomLayout bonus = !rafters && bonusRoomLevel(p) ? bonusRoomLayout(p) : BonusRoomLayout{};
     std::vector<const RoofMember *> common;  // trusses to web below
+    std::vector<const RoofMember *> gables;  // gable-end trusses
     for (const RoofMember &mb : members) {
         const Vec2 d = (mb.b - mb.a).normalized();
         const Vec2 a = mb.a + d * 1.0, b = mb.b - d * 1.0;
         // Trusses: the gable-end truss is dropped so lookouts run over it.
-        const double drop = !rafters && onGable(mb) ? flat : 0.0;
-        addSlopedBeam(mesh, {a.x, a.y, topAt(a) - drop}, {b.x, b.y, topAt(b) - drop}, t / 2, depth, L);
+        const bool gable = onGable(mb);
+        const double drop = !rafters && gable ? flat : 0.0;
+        addSlopedBeam(mesh, {a.x, a.y, zOn(mb, a) - drop}, {b.x, b.y, zOn(mb, b) - drop}, t / 2, depth, L);
+        if (gable)
+            gables.push_back(&mb);
         if (rafters)
             continue;
         const double alongAt = dot(mb.a, bonus.along);
@@ -340,18 +357,18 @@ void addRoofFramingToMesh(const Project &p, const RoofModel &roof, Mesh &mesh)
             const double offB = std::abs(dot(b, bonus.across) - bonus.centre), offA = std::abs(dot(a, bonus.across) - bonus.centre);
             auto pointAtOffset = [&](double off) { return a + (b - a) * ((off - offA) / std::max(1.0, offB - offA)); };
             const Vec2 knee = pointAtOffset(bonus.width / 2 + kKneeWallThickness / 2);
-            const double kneeTop = topAt(knee) - depth;
+            const double kneeTop = zOn(mb, knee) - depth;
             if (kneeTop > chordTop + 10)
                 addBeam(mesh, knee - d * (t / 2), knee + d * (t / 2), t / 2, chordTop, kneeTop, L);
             const double collar = bonus.floorZ + bonus.ceiling;
-            const double za = topAt(a) - depth, zb = topAt(b) - depth;
+            const double za = zOn(mb, a) - depth, zb = zOn(mb, b) - depth;
             if (za > collar + chordH && za > zb) {
                 const Vec2 end = a + (b - a) * std::clamp((za - collar - chordH) / (za - zb), 0.0, 1.0);
                 addSlopedBeam(mesh, {a.x, a.y, collar + chordH}, {end.x, end.y, collar + chordH}, t / 2, chordH, L);
             }
             // A web from the knee post's foot out to the top chord, beyond the room.
             const Vec2 outer = pointAtOffset(bonus.width / 2 + units::feet(2.5));
-            const double outerTop = topAt(outer) - depth;
+            const double outerTop = zOn(mb, outer) - depth;
             if (outerTop > chordTop + chordH && distance(outer, S) > units::inches(12))
                 addSlopedBeam(mesh, {knee.x, knee.y, chordTop + chordH}, {outer.x, outer.y, outerTop}, t / 2, chordH, L);
             continue;
@@ -366,8 +383,8 @@ void addRoofFramingToMesh(const Project &p, const RoofModel &roof, Mesh &mesh)
     auto seat = [&](const RoofMember &mb) {
         return mb.b + (mb.a - mb.b).normalized() * std::min(roof.overhang, distance(mb.a, mb.b));
     };
-    auto web = [&](Vec2 from, Vec2 to) {
-        const double zBot = roof.wallTop + chordH, zTop = topAt(to) - depth;
+    auto web = [&](const RoofMember &chord, Vec2 from, Vec2 to) {
+        const double zBot = roof.wallTop + chordH, zTop = zOn(chord, to) - depth;
         if (zTop > zBot + chordH)
             addSlopedBeam(mesh, {from.x, from.y, zBot + chordH / 2}, {to.x, to.y, zTop + chordH / 2}, t / 2, chordH, L);
     };
@@ -388,42 +405,124 @@ void addRoofFramingToMesh(const Project &p, const RoofModel &roof, Mesh &mesh)
             const RoofMember &m2 = *common[partner];
             const Vec2 S1 = seat(m1), S2 = seat(m2), apex = (m1.a + m2.a) * 0.5;
             addSlopedBeam(mesh, {S1.x, S1.y, chord + chordH}, {S2.x, S2.y, chord + chordH}, t / 2, chordH, L);
-            const double rise = topAt(apex) - depth - (chord + chordH);
+            const double rise = zOn(m1, apex) - depth - (chord + chordH);
             if (rise < units::inches(12))
                 continue;
             const double span = distance(S1, S2);
             if (span < units::feet(8)) {  // a king post truss
-                addBeam(mesh, apex - d1 * (t / 2), apex + d1 * (t / 2), t / 2, chord + chordH, topAt(apex) - depth, L);
+                addBeam(mesh, apex - d1 * (t / 2), apex + d1 * (t / 2), t / 2, chord + chordH, zOn(m1, apex) - depth, L);
                 continue;
             }
             // Fink: from the bottom chord's third points to the peak and to the
             // middle of each top chord.
             const Vec2 p1 = S1 + (S2 - S1) * (1.0 / 3.0), p2 = S1 + (S2 - S1) * (2.0 / 3.0);
-            web(p1, (S1 + apex) * 0.5);
-            web(p1, apex - (apex - S1).normalized() * t);
-            web(p2, apex - (apex - S2).normalized() * t);
-            web(p2, (S2 + apex) * 0.5);
+            web(m1, p1, (S1 + apex) * 0.5);
+            web(m1, p1, apex - (apex - S1).normalized() * t);
+            web(m2, p2, apex - (apex - S2).normalized() * t);
+            web(m2, p2, (S2 + apex) * 0.5);
             continue;
         }
         // A mono (half) truss: bottom chord from the wall's outside face to the
         // high end, a post there, and webs between.
         const Vec2 S = seat(m1), a = m1.a + d1 * 1.0;
         addSlopedBeam(mesh, {S.x, S.y, chord + chordH}, {a.x, a.y, chord + chordH}, t / 2, chordH, L);
-        const double rise = topAt(a) - depth - (chord + chordH);
+        const double rise = zOn(m1, a) - depth - (chord + chordH);
         if (rise > units::inches(6))
-            addBeam(mesh, a - d1 * (t / 2), a + d1 * (t / 2), t / 2, chord + chordH, topAt(a) - depth, L);
+            addBeam(mesh, a - d1 * (t / 2), a + d1 * (t / 2), t / 2, chord + chordH, zOn(m1, a) - depth, L);
         if (rise > units::inches(18) && distance(S, a) > units::feet(4)) {
             const Vec2 p1 = S + (a - S) * (1.0 / 3.0), p2 = S + (a - S) * (2.0 / 3.0), tc = S + (a - S) * 0.5;
-            web(p1, tc);
-            web(p2, tc);
-            web(p2, a - (a - S).normalized() * t);
+            web(m1, p1, tc);
+            web(m1, p2, tc);
+            web(m1, p2, a - (a - S).normalized() * t);
         }
     }
+    // Gable ends, from the end members, the whole width of the block, also
+    // where a lower block's roof runs up against it; the two halves that meet
+    // at the ridge make one. With trusses, a gable-end truss stands on the
+    // wall: a bottom chord on edge from wall face to wall face and flat
+    // verticals at 24" up to its top chord. With rafters, a framed gable wall
+    // on the wall below: bottom plate, studs at 16" and a raked top plate
+    // under the end rafter.
+    std::vector<bool> gableUsed(gables.size(), false);
+    for (size_t i = 0; i < gables.size(); ++i) {
+        if (gableUsed[i])
+            continue;
+        const RoofMember &g1 = *gables[i];
+        const Vec2 d1 = (g1.b - g1.a).normalized();
+        std::vector<const RoofMember *> halves{&g1};
+        for (size_t j = i + 1; j < gables.size(); ++j)
+            if (!gableUsed[j] && distance(g1.a, gables[j]->a) < 30.0 && dot(d1, (gables[j]->b - gables[j]->a).normalized()) < -0.99) {
+                gableUsed[j] = true;
+                halves.push_back(gables[j]);
+                break;
+            }
+        const Vec2 S1 = seat(*halves.front()), S2 = halves.size() > 1 ? seat(*halves.back()) : g1.a;
+        const Vec2 u = (S2 - S1).normalized();
+        const double span = distance(S1, S2);
+        auto overAt = [&](Vec2 at) -> const RoofMember & {
+            return halves.size() > 1 && dot(at - g1.a, d1) < 0 ? *halves.back() : g1;
+        };
+        if (rafters) {
+            // On the centre of the wall under the end rafter, as thick as its studs.
+            Vec2 shift{0, 0};
+            double half = units::inches(3.5) / 2;
+            const Vec2 n = u.perpendicular();
+            for (const Wall &w : p.walls()) {
+                if (w.level != roof.level || std::abs(dot((w.end - w.start).normalized(), n)) > 0.01 ||
+                    std::abs(dot(w.start - S1, n)) > w.thickness / 2 + units::inches(1))
+                    continue;
+                shift = n * dot(w.start - S1, n);
+                half = std::max(half, (w.thickness >= units::inches(6) ? units::inches(5.5) : units::inches(3.5)) / 2);
+            }
+            const Vec2 A = S1 + shift, B = S2 + shift;
+            addSlopedBeam(mesh, {A.x, A.y, roof.wallTop + t}, {B.x, B.y, roof.wallTop + t}, half, t, L);  // bottom plate
+            for (double c = t / 2; c < span; c += kStudSpacing) {
+                const Vec2 at = S1 + u * c;
+                const double top = zOn(overAt(at), at) - depth - t;
+                if (top > roof.wallTop + t + 10)
+                    addBeam(mesh, at + shift - u * (t / 2), at + shift + u * (t / 2), half, roof.wallTop + t, top, L);
+            }
+            // The raked top plate, in pieces where the roof is above the wall.
+            const double step = units::inches(8);
+            for (double c = 0; c < span - 1; c += step) {
+                const double c1 = std::min(span, c + step);
+                const Vec2 a = S1 + u * c, b = S1 + u * c1;
+                const double za = zOn(overAt(a), a) - depth, zb = zOn(overAt(b), b) - depth;
+                if (std::min(za, zb) > roof.wallTop + 2 * t + 10)
+                    addSlopedBeam(mesh, {a.x + shift.x, a.y + shift.y, za}, {b.x + shift.x, b.y + shift.y, zb}, half, t, L);
+            }
+            continue;
+        }
+        const double chordTop = roof.wallTop + chordH;
+        addSlopedBeam(mesh, {S1.x, S1.y, chordTop}, {S2.x, S2.y, chordTop}, t / 2, chordH, L);
+        const double vertical = units::inches(3.5);
+        for (double c = units::inches(24); c < span - vertical / 2; c += units::inches(24)) {
+            const Vec2 at = S1 + u * c;
+            const double top = zOn(overAt(at), at) - flat - depth;
+            if (top > chordTop + 10)
+                addBeam(mesh, at - u * (vertical / 2), at + u * (vertical / 2), t / 2, chordTop, top, L);
+        }
+    }
+    auto gableTrussOver = [&](const Wall &w) {
+        const Vec2 u = (w.end - w.start).normalized(), n = u.perpendicular();
+        const double w0 = std::min(dot(w.start, u), dot(w.end, u)), w1 = std::max(dot(w.start, u), dot(w.end, u));
+        for (const RoofMember *g : gables) {
+            if (std::abs(dot(g->a - w.start, n)) > w.thickness / 2 + units::inches(1) ||
+                std::abs(dot(g->b - w.start, n)) > w.thickness / 2 + units::inches(1))
+                continue;
+            const double m0 = std::min(dot(g->a, u), dot(g->b, u)), m1 = std::max(dot(g->a, u), dot(g->b, u));
+            if (std::min(m1, w1) - std::max(m0, w0) > units::inches(12))
+                return true;
+        }
+        return false;
+    };
     // Gable overhangs: a barge rafter along the rake carried on lookouts every
     // 24". With trusses the lookouts lie flat over the dropped gable truss
     // and run back to the next truss; with rafters they are blocks nailed to
     // the gable rafter.
-    for (const RoofRake &r : rakes) {
+    std::vector<RoofRake> allRakes = rakes;
+    allRakes.insert(allRakes.end(), stepRakes.begin(), stepRakes.end());
+    for (const RoofRake &r : allRakes) {
         const Vec2 along = (r.highOut - r.lowOut);
         const double len = along.length();
         if (len < 300)
@@ -465,18 +564,32 @@ void addRoofFramingToMesh(const Project &p, const RoofModel &roof, Mesh &mesh)
                 addSlopedBeam(mesh, pc.a, pc.b, pc.halfWidth, pc.depth, L);
     if (rafters) {
         // Ridge, hip and valley boards, a size deeper than the rafters. A
-        // level ridge stops at the walls (it does not run out over the rake).
+        // level ridge stops at the walls (it does not run out over the rake,
+        // nor over a step's overhang above a lower roof), and the edge of a
+        // step is not a hip.
         const Polygon walls = roof.wallOutline;
+        auto overStep = [&](Vec2 q) {
+            for (const RoofRake &r : stepRakes) {
+                const Vec2 u = (r.highOut - r.lowOut).normalized(), out = (r.lowOut - r.lowIn).normalized();
+                const double s = dot(q - r.lowIn, out), al = dot(q - r.lowOut, u);
+                if (s > 1.0 && s < distance(r.lowIn, r.lowOut) + 2.0 && al > -2.0 && al < distance(r.lowOut, r.highOut) + 2.0)
+                    return true;
+            }
+            return false;
+        };
+        auto inside = [&](Vec2 q) { return containsPoint(walls, q) && !overStep(q); };
         for (auto [a, b] : roof.lines) {
+            if (overStep((a + b) * 0.5))
+                continue;
             const Vec2 dir = (b - a).normalized();
             const double za = topAt(a + dir * 5.0), zb = topAt(b - dir * 5.0);
             if (std::abs(za - zb) < 25.0 && walls.size() >= 3) {
                 double t0 = 0, t1 = 1;
                 const double len = distance(a, b);
                 const int n = std::max(2, int(len / 25.0));
-                while (t0 < 1 && !containsPoint(walls, a + (b - a) * t0))
+                while (t0 < 1 && !inside(a + (b - a) * t0))
                     t0 += 1.0 / n;
-                while (t1 > t0 && !containsPoint(walls, a + (b - a) * t1))
+                while (t1 > t0 && !inside(a + (b - a) * t1))
                     t1 -= 1.0 / n;
                 if (t1 <= t0)
                     continue;
@@ -490,13 +603,11 @@ void addRoofFramingToMesh(const Project &p, const RoofModel &roof, Mesh &mesh)
                           depth + units::inches(2), L);
         }
     }
-    // Gable ends. With trusses, a gable-end truss stands on the wall: a bottom chord
-    // on edge and flat verticals at 24" up to its top chord, no wall framed above the
-    // plate. With rafters, a framed gable wall: bottom plate, studs at 16" and a raked
-    // top plate under the end rafter.
+    // Other walls the roof rises above, like a shed's high side: with trusses
+    // a chord and verticals at 24", with rafters a framed wall as at a gable.
     for (const RoofModel::GableWall &g : roof.gableWalls) {
         const Wall *w = p.wall(g.wall);
-        if (!w)
+        if (!w || gableTrussOver(*w))
             continue;
         const Vec2 dir = (w->end - w->start).normalized();
         const double len = w->length();
