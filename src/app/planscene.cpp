@@ -3045,9 +3045,14 @@ void PlanScene::addDimensions(const Project &p)
             if (nearest <= w.thickness / 2 + units::inches(2) && farthest > 0 && hi > 1 && lo < w.length() - 1)
                 clear = std::max(clear, farthest);
         }
-        const double offset = side * (clear + units::inches(18));
-        QGraphicsItemGroup *g = makeDimension(w.start, w.end, offset, units::formatLength(w.length(), p.unitSystem));
-        makeDimensionSelectable(g, w.start, w.end, offset, QStringLiteral("wall:%1").arg(w.id));
+        // Measured along the wall's face on that side, to the faces of the walls at
+        // its ends: stud face to stud face, or finish to finish (never the centre line).
+        const FaceSpan f = wallFaceSpan(p, w, side);
+        if (f.length < 1.0)
+            continue;
+        const double offset = side * (clear - dimensionFaceOffset(p, w) + units::inches(18));
+        QGraphicsItemGroup *g = makeDimension(f.a, f.b, offset, units::formatLength(f.length, p.unitSystem));
+        makeDimensionSelectable(g, f.a, f.b, offset, QStringLiteral("wall:%1").arg(w.id));
         track(g);
     }
 }

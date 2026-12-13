@@ -67,13 +67,18 @@ QString headerFor(const Project &p, const Opening &o)
     return autoHeaderFor(p, o);
 }
 
+double studDepthFor(const Wall &w)
+{
+    return units::inches(w.thickness >= units::inches(6) ? 5.5 : 3.5);
+}
+
 WallFraming wallFraming(const Project &p, const Wall &w)
 {
     WallFraming f;
     f.wall = w.id;
     const bool six = w.thickness >= units::inches(6);
     f.stud = six ? QStringLiteral("2x6") : QStringLiteral("2x4");
-    f.studDepth = units::inches(six ? 5.5 : 3.5);
+    f.studDepth = studDepthFor(w);
     const double len = w.length();
     if (len < kStudThickness)
         return f;
