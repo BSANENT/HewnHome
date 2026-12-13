@@ -92,7 +92,7 @@ DeleteCommand::DeleteCommand(Document *doc, const std::vector<Id> &ids) : m_doc(
 {
     const Project &p = doc->project();
     auto selected = [&ids](Id id) { return std::find(ids.begin(), ids.end(), id) != ids.end(); };
-    for (const Wall &w : p.walls())
+    for (const Wall &w : p.allWalls())
         if (selected(w.id))
             m_walls.push_back(w);
     for (const Room &r : p.rooms())

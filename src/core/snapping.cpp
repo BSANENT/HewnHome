@@ -160,7 +160,7 @@ SnapResult snapPointFree(const Project &project, Vec2 raw, const SnapSettings &s
     if (s.endpoints) {
         double best = s.tolerance;
         std::optional<Vec2> hit;
-        for (const Wall &w : project.walls()) {
+        for (const Wall &w : project.allWalls()) {
             if (!usableEnd(w))
                 continue;
             for (Vec2 e : {w.start, w.end}) {
@@ -186,7 +186,7 @@ SnapResult snapPointFree(const Project &project, Vec2 raw, const SnapSettings &s
                 hit = SnapResult{c, kind};
             }
         };
-        for (const Wall &w : project.walls()) {
+        for (const Wall &w : project.allWalls()) {
             if (ignored(w) || w.length() < 1)
                 continue;
             if (s.midpoints)
@@ -209,7 +209,7 @@ SnapResult snapPointFree(const Project &project, Vec2 raw, const SnapSettings &s
         const Vec2 u = (lockedPoint - *anchor).normalized();
         double best = s.tolerance;
         std::optional<Vec2> hit;
-        for (const Wall &w : project.walls()) {
+        for (const Wall &w : project.allWalls()) {
             if (ignored(w))
                 continue;
             const Vec2 v = w.end - w.start;
@@ -239,7 +239,7 @@ SnapResult snapPointFree(const Project &project, Vec2 raw, const SnapSettings &s
             return std::nullopt;
         double best = s.tolerance;
         std::optional<Vec2> hit;
-        for (const Wall &w : project.walls()) {
+        for (const Wall &w : project.allWalls()) {
             if (ignored(w))
                 continue;
             const Vec2 c = closestPointOnSegment(raw, w.start, w.end);

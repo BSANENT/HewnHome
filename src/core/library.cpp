@@ -46,7 +46,7 @@ void mirrorWholePlan(Project &project, bool leftRight)
     const PointMap map = leftRight ? mirrorLeftRight(c) : mirrorTopBottom(c);
 
     Selection all;
-    all.walls = project.walls();
+    all.walls = project.allWalls();
     all.openings = project.openings();
     all.rooms = project.rooms();
     all.fixtures = project.fixtures();

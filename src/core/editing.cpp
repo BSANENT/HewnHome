@@ -28,7 +28,7 @@ Hit hitTest(const Project &project, Vec2 p, double tolerance)
         if (onTip || onWords)
             return {HitKind::Annotation, it->id, {}};
     }
-    for (const Wall &w : project.walls()) {
+    for (const Wall &w : project.allWalls()) {
         if (!project.isLayerVisible(w.layer) || !project.onActiveLevel(w))
             continue;
         for (Vec2 e : {w.start, w.end})
@@ -79,7 +79,7 @@ Hit hitTest(const Project &project, Vec2 p, double tolerance)
                 if (containsPoint(step.footprint, p))
                     return {HitKind::Stair, s.id, {}};
         }
-    for (const Wall &w : project.walls()) {
+    for (const Wall &w : project.allWalls()) {
         if (!project.isLayerVisible(w.layer) || !project.onActiveLevel(w))
             continue;
         if (distance(p, closestPointOnSegment(p, w.start, w.end)) <= w.thickness / 2 + tolerance)
@@ -150,7 +150,7 @@ bool resizeDeckRect(Project &project, Id id, double width, double depth)
 std::vector<WallEnd> wallEndsAt(const Project &project, Vec2 p, double tolerance)
 {
     std::vector<WallEnd> ends;
-    for (const Wall &w : project.walls()) {
+    for (const Wall &w : project.allWalls()) {
         if (!project.onActiveLevel(w))
             continue;  // corners on other floors stay put
         if (distance(w.start, p) <= tolerance)
@@ -274,7 +274,7 @@ std::vector<std::pair<Vec2, Vec2>> uncoveredStretches(const Project &project, Ve
     const Vec2 dir = (b - a) * (1.0 / len);
     const Vec2 n = dir.perpendicular();
     std::vector<std::pair<double, double>> covered;
-    for (const Wall &w : project.walls()) {
+    for (const Wall &w : project.allWalls()) {
         if (!project.onActiveLevel(w))
             continue;
         if (std::abs(dot(w.start - a, n)) > tol || std::abs(dot(w.end - a, n)) > tol)
@@ -424,7 +424,7 @@ std::optional<Polygon> enclosedArea(const Project &p, Id level, Vec2 at)
 {
     constexpr double tol = 5.0;
     std::vector<std::pair<Vec2, Vec2>> segs;
-    for (const Wall &w : p.walls())
+    for (const Wall &w : p.allWalls())
         if (w.level == level && distance(w.start, w.end) > tol)
             segs.push_back({w.start, w.end});
     if (segs.size() < 3)

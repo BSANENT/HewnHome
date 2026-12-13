@@ -33,6 +33,7 @@
 #include "mesh.h"
 #include "selection.h"
 #include "model.h"
+#include "layersets.h"
 #include "serialization.h"
 #include "snapping.h"
 #include "roof.h"
@@ -187,7 +188,7 @@ private slots:
         const Wall in = p.makeWall({0, 0}, {1000, 0}, WallKind::Interior);
         QVERIFY(ext.thickness > in.thickness);
         QCOMPARE(units::formatLength(ext.height), QStringLiteral("9' 0\""));
-        QCOMPARE(p.layers().size(), size_t(14));
+        QCOMPARE(p.layers().size(), size_t(15));
     }
 
     void saveAndLoadRoundTrip()
@@ -1235,7 +1236,7 @@ private slots:
         QVERIFY(isFurniture(FixtureKind::Sofa) && !isElectrical(FixtureKind::Sofa));
         QVERIFY(isElectrical(FixtureKind::ExhaustFan) && !isFurniture(FixtureKind::ExhaustFan));
         Project p;
-        QCOMPARE(p.layers().size(), size_t(14));
+        QCOMPARE(p.layers().size(), size_t(15));
         QCOMPARE(p.makeFixture(FixtureKind::QueenBed, {0, 0}, {0, -1}).layer, p.furnitureLayer());
 
         const double f = units::feet(1);
@@ -2430,6 +2431,72 @@ private slots:
         QVERIFY(distance(gaps[0].first, {-6 * f, 0}) < 0.01 && distance(gaps[0].second, {0, 0}) < 0.01);
         QVERIFY(distance(gaps[1].first, {34 * f, 0}) < 0.01 && distance(gaps[1].second, {40 * f, 0}) < 0.01);
         QCOMPARE(uncoveredStretches(p, {0, f}, {10 * f, f}).size(), size_t(1));  // a parallel line is not covered
+    }
+
+    void roomDividers()
+    {
+        // An open kitchen and living room: a 30 x 14 box with a divider across it.
+        Project p;
+        const double f = units::feet(1);
+        const Polygon box{{0, 0}, {30 * f, 0}, {30 * f, 14 * f}, {0, 14 * f}};
+        for (size_t i = 0; i < 4; ++i)
+            p.addWall(p.makeWall(box[i], box[(i + 1) % 4]));
+        p.addRoom(p.makeRoom(box, "Great room"));
+        const auto before = materialsList(p);
+        const size_t triangles = buildMesh(p).triangles.size();
+
+        const Wall d = p.makeDivider({12 * f, 0}, {12 * f, 14 * f});
+        QVERIFY(d.divider);
+        QCOMPARE(d.layer, p.dividerLayer());
+        QCOMPARE(d.thickness, 0.0);
+        p.addWall(d);
+        // Built things never see it; the plan and editing do.
+        QCOMPARE(p.walls().size(), size_t(4));
+        QCOMPARE(p.allWalls().size(), size_t(5));
+        QVERIFY(p.wall(d.id));
+        QCOMPARE(buildMesh(p).triangles.size(), triangles);
+        const auto after = materialsList(p);
+        QCOMPARE(after.size(), before.size());
+        for (size_t i = 0; i < after.size(); ++i) {
+            QCOMPARE(after[i].item, before[i].item);
+            QCOMPARE(after[i].quantity, before[i].quantity);
+        }
+        QCOMPARE(hitTest(p, {12 * f, 7 * f}, 50).kind, HitKind::Wall);
+        QCOMPARE(hitTest(p, {12 * f, 7 * f}, 50).id, d.id);
+
+        // It splits the room, and closes off an area for a new room.
+        QCOMPARE(splitRoomsAlong(p, d.start, d.end, units::inches(4)), 1);
+        QCOMPARE(p.rooms().size(), size_t(2));
+        QVERIFY(std::abs(p.rooms()[0].area() - 18 * 14 * f * f) < 1);
+        QVERIFY(std::abs(p.rooms()[1].area() - 12 * 14 * f * f) < 1);
+        const auto area = enclosedArea(p, p.activeLevel(), {6 * f, 7 * f});
+        QVERIFY(area);
+        QVERIFY(std::abs(std::abs(hewn::area(*area)) - 12 * 14 * f * f) < f * f);
+
+        // Saved and opened again, it is still a divider.
+        Project loaded;
+        QVERIFY(fromJson(toJson(p), loaded));
+        QCOMPARE(loaded.walls().size(), size_t(4));
+        QCOMPARE(loaded.allWalls().size(), size_t(5));
+        QVERIFY(loaded.wall(d.id)->divider);
+        QCOMPARE(loaded.wall(d.id)->layer, loaded.dividerLayer());
+
+        // Turning it into a wall builds it; back again hides it; deleting removes it.
+        Wall w = *p.wall(d.id);
+        w.divider = false;
+        p.replaceWall(w);
+        QCOMPARE(p.walls().size(), size_t(5));
+        w.divider = true;
+        p.replaceWall(w);
+        QCOMPARE(p.walls().size(), size_t(4));
+        QVERIFY(p.removeWall(d.id));
+        QCOMPARE(p.allWalls().size(), size_t(4));
+
+        // Permit and framing plans leave dividers off.
+        const auto permit = layerSetHidden(p, QStringLiteral("*permit"));
+        QVERIFY(permit && std::count(permit->begin(), permit->end(), p.dividerLayer()) == 1);
+        const auto client = layerSetHidden(p, QStringLiteral("*client"));
+        QVERIFY(client && std::count(client->begin(), client->end(), p.dividerLayer()) == 0);
     }
 
     void wallAcrossRoomSplitsIt()
@@ -3663,7 +3730,7 @@ private slots:
     void tradeLayersAndSectionCut()
     {
         Project p;
-        QCOMPARE(p.layers().size(), size_t(14));
+        QCOMPARE(p.layers().size(), size_t(15));
         QCOMPARE(p.layerForFixture(FixtureKind::Toilet), p.plumbingLayer());
         QCOMPARE(p.layerForFixture(FixtureKind::Vanity), p.fixtureLayer());
         QCOMPARE(p.layerForFixture(FixtureKind::Outlet), p.electricalLayer());
@@ -3681,7 +3748,7 @@ private slots:
         QVERIFY(loaded.sectionCutSet);
         QCOMPARE(defaultSectionCut(loaded).b.y, 9000.0);
         QVERIFY(loaded.walls().front().hideDimension);
-        QCOMPARE(loaded.layers().size(), size_t(14));
+        QCOMPARE(loaded.layers().size(), size_t(15));
     }
 
     void eaveReturnFramingAndLayout()
