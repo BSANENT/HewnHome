@@ -85,6 +85,20 @@ Hit hitTest(const Project &project, Vec2 p, double tolerance)
         if (distance(p, closestPointOnSegment(p, w.start, w.end)) <= w.thickness / 2 + tolerance)
             return {HitKind::Wall, w.id, {}};
     }
+    // Beams over this floor: a free end (on a post) stretches, the rest moves it.
+    if (project.isLayerVisible(project.wallLayer()))
+        for (auto it = project.floorBeams.rbegin(); it != project.floorBeams.rend(); ++it) {
+            if (it->level != project.activeLevel())
+                continue;
+            for (int e = 0; e < 2; ++e)
+                if (distance(p, e ? it->b : it->a) <= tolerance * 1.2) {
+                    Hit h{HitKind::FloorBeamEnd, it->id, e ? it->b : it->a};
+                    h.edge = e;
+                    return h;
+                }
+            if (distance(p, closestPointOnSegment(p, it->a, it->b)) <= units::inches(3) + tolerance)
+                return {HitKind::FloorBeam, it->id, {}};
+        }
     for (auto it = project.decks().rbegin(); it != project.decks().rend(); ++it)
         if (it->level == project.activeLevel() && project.isLayerVisible(it->layer) && it->boundary.size() >= 3 &&
             containsPoint(it->boundary, p))

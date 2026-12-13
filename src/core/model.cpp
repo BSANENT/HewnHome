@@ -192,6 +192,7 @@ bool Project::removeLevel(Id id)
     std::erase_if(m_fixtures, [id](const Fixture &f) { return f.level == id; });
     std::erase_if(m_annotations, [id](const Annotation &a) { return a.level == id; });
     std::erase_if(m_decks, [id](const Deck &d) { return d.level == id; });
+    std::erase_if(floorBeams, [id](const FloorBeam &b) { return b.level == id; });
     std::erase_if(m_levels, [id](const Level &l) { return l.id == id; });
     if (m_activeLevel == id)
         m_activeLevel = m_levels.front().id;

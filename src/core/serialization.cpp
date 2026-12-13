@@ -526,6 +526,17 @@ QJsonObject toJson(const Project &p)
                                         {"windowHeight", d.windowHeight}});
              return out;
          }()},
+        {"floorBeams", [&] {
+             QJsonArray out;
+             for (const FloorBeam &b : p.floorBeams) {
+                 QJsonArray posts;
+                 for (double d : b.posts)
+                     posts.append(d);
+                 out.append(QJsonObject{{"level", idStr(b.level)}, {"a", pointToJson(b.a)}, {"b", pointToJson(b.b)},
+                                        {"size", b.size}, {"flush", b.flush}, {"posts", posts}, {"postKind", int(b.postKind)}});
+             }
+             return out;
+         }()},
         {"chimneys", [&] {
              QJsonArray out;
              for (const Chimney &c : p.chimneys)
@@ -1123,6 +1134,23 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         c.width = std::clamp(o["width"].toDouble(c.width), units::inches(12), units::feet(12));
         c.depth = std::clamp(o["depth"].toDouble(c.depth), units::inches(12), units::feet(12));
         project.chimneys.push_back(c);
+    }
+    project.floorBeams.clear();
+    for (const QJsonValue &v : json.value("floorBeams").toArray()) {
+        const QJsonObject o = v.toObject();
+        FloorBeam b;
+        b.id = project.nextId();
+        b.level = idFrom(o["level"]);
+        b.a = pointFromJson(o["a"]), b.b = pointFromJson(o["b"]);
+        b.size = o["size"].toString();
+        b.flush = o["flush"].toBool(false);
+        b.postKind = BeamPostKind(std::clamp(o["postKind"].toInt(0), 0, int(kLastBeamPostKind)));
+        const double len = distance(b.a, b.b);
+        for (const QJsonValue &d : o["posts"].toArray())
+            if (const double at = d.toDouble(-1); at >= 0 && at <= len)
+                b.posts.push_back(at);
+        if (project.level(b.level) && len > 1)
+            project.floorBeams.push_back(b);
     }
     project.roofPlanes.clear();
     for (const QJsonValue &v : json.value("roofPlanes").toArray()) {

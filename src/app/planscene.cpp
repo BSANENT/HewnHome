@@ -12,6 +12,7 @@
 #include <QGraphicsPixmapItem>
 
 #include "annotations.h"
+#include "beams.h"
 #include "decks.h"
 #include "theme.h"
 
@@ -263,6 +264,8 @@ void PlanScene::rebuild(const Project &project)
     addRooms(project);
     layer("A-WALL");
     addWalls(project);
+    layer("S-BEAM");
+    addFloorBeams(project, false);
     layer("A-DOOR");
     addOpenings(project);
     addFixtures(project);
@@ -2106,6 +2109,77 @@ void PlanScene::addSite(const Project &p)
                  (theme().darkPlan ? QColor(0xf0, 0x7a, 0x6a) : QColor(0xa3, 0x2a, 0x1e)), 8);
 }
 
+void PlanScene::addFloorBeams(const Project &p, bool framing)
+{
+    const Id level = p.activeLevel();
+    if (!p.isLayerVisible(p.wallLayer()))
+        return;
+    QPen edge(theme().ink, framing ? 1.6 : 1.1, framing ? Qt::SolidLine : Qt::DashLine);
+    edge.setCosmetic(true);
+    QPen postPen(theme().ink, 1.2);
+    postPen.setCosmetic(true);
+    for (const FloorBeam &b : p.floorBeams) {
+        if (b.level != level || distance(b.a, b.b) < 1)
+            continue;
+        const BeamDesign d = designBeam(p, b);
+        const Vec2 u = d.direction, n = u.perpendicular();
+        const double hw = d.width / 2;
+        const QPolygonF poly{::toScene(b.a + n * hw), ::toScene(b.b + n * hw), ::toScene(b.b - n * hw), ::toScene(b.a - n * hw)};
+        auto *item = new SelectablePolygon(poly, framing ? QBrush(theme().wallFill) : QBrush(Qt::transparent), theme().selectionFill);
+        item->setPen(edge);
+        item->setZValue(framing ? 5 : 22);  // overhead: over the rooms and fixtures
+        item->setToolTip(QObject::tr("Beam %1: %2, %3").arg(d.mark, d.sizeName, b.flush ? QObject::tr("flush") : QObject::tr("dropped")));
+        track(item, b.id);
+        // Posts: a square with a cross, solid (they stand on this floor).
+        QPainterPath posts;
+        for (const BeamSupport &s : d.supports) {
+            if (s.wall)
+                continue;
+            const double h = b.postKind == BeamPostKind::SteelColumn ? units::inches(2) : units::inches(2.75);
+            const Vec2 c = s.at;
+            const QPolygonF sq{::toScene(c + (u + n) * h), ::toScene(c + (u - n) * h), ::toScene(c - (u + n) * h), ::toScene(c - (u - n) * h)};
+            if (b.postKind == BeamPostKind::SteelColumn) {
+                posts.addEllipse(::toScene(c), h, h);
+            } else {
+                posts.addPolygon(sq);
+                posts.closeSubpath();
+            }
+            posts.moveTo(sq[0]);
+            posts.lineTo(sq[2]);
+            posts.moveTo(sq[1]);
+            posts.lineTo(sq[3]);
+        }
+        if (!posts.isEmpty()) {
+            auto *pi = new QGraphicsPathItem(posts);
+            pi->setPen(postPen);
+            pi->setBrush(theme().wallFill);
+            pi->setZValue(23);
+            pi->setAcceptedMouseButtons(Qt::NoButton);
+            track(pi);
+        }
+        // The mark and size along it, on one side, reading left to right.
+        Vec2 along = u;
+        if (along.x < -1e-6 || (std::abs(along.x) < 1e-6 && along.y < 0))
+            along = along * -1.0;
+        QPainterPath text = modelText({QStringLiteral("%1  %2%3").arg(d.mark, d.sizeName, b.flush ? QObject::tr(" FLUSH") : QObject::tr(" DROPPED"))},
+                                      QPointF(0, 0), units::inches(7));
+        const QRectF r = text.boundingRect();
+        text.translate(-r.center().x(), -r.bottom() - units::inches(3));
+        QTransform tr;
+        const Vec2 mid = (b.a + b.b) * 0.5;
+        tr.translate(::toScene(mid).x(), ::toScene(mid).y());
+        const QPointF dirScene = ::toScene(mid + along) - ::toScene(mid);
+        tr.rotateRadians(std::atan2(dirScene.y(), dirScene.x()));
+        tr.translate(0, -hw);
+        auto *ti = new QGraphicsPathItem(tr.map(text));
+        ti->setPen(Qt::NoPen);
+        ti->setBrush(theme().ink);
+        ti->setZValue(23);
+        ti->setAcceptedMouseButtons(Qt::NoButton);
+        track(ti);
+    }
+}
+
 void PlanScene::addFraming(const Project &p)
 {
     const Id level = p.activeLevel();
@@ -2250,6 +2324,7 @@ void PlanScene::addFraming(const Project &p)
         arrowPen.setCosmetic(true);
         pathItem(arrow, arrowPen, Qt::NoBrush, 6);
     }
+    addFloorBeams(p, true);
     // Stair openings in this floor: doubled headers and trimmers around them.
     QPainterPath wells, wellText;
     for (const StairOpening &o : floorOpenings(p, level))
@@ -2276,6 +2351,8 @@ void PlanScene::addFraming(const Project &p)
         notes << (roofShown ? QObject::tr("•  Overhead: %1") : QObject::tr("•  Overhead (arrow): %1")).arg(over.text);
     if (!floorOpenings(p, level).empty())
         notes << QObject::tr("•  Stair opening framed with doubled headers and trimmers");
+    for (const QString &n : beamNotes(p, level))
+        notes << QStringLiteral("•  ") + n;
     for (const QString &n : framingNotes(p, level))
         notes << QStringLiteral("•  ") + n;
     notes << QObject::tr("•  Black: studs and king studs.  Brown: jack studs under headers.  Dashed: headers");

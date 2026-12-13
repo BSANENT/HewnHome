@@ -87,6 +87,9 @@ void mirrorWholePlan(Project &project, bool leftRight)
         ch.at = map(ch.at);
     for (FoundationPost &fp : project.foundation.posts)
         fp.at = map(fp.at);
+    for (FloorBeam &b : project.floorBeams) {
+        b.a = map(b.a), b.b = map(b.b);
+    }
     for (FoundationBeam &b : project.foundation.beams)
         b.a = map(b.a), b.b = map(b.b);
 }

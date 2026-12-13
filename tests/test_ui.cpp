@@ -232,6 +232,67 @@ private slots:
         checkNoDialogs();
     }
 
+    // The Beam tool: B, click two ends on the floor below the open upstairs; the beam
+    // is sized, drawn, selectable with its Details, deleted and undone.
+    void drawBeamWithMouse()
+    {
+        Project p;
+        const Id first = p.levels().front().id;
+        const Polygon box{{0, 0}, {ft(36), 0}, {ft(36), ft(26)}, {0, ft(26)}};
+        for (Id level : {first, p.addLevelAbove()})
+            for (size_t i = 0; i < box.size(); ++i) {
+                Wall wl = p.makeWall(box[i], box[(i + 1) % box.size()]);
+                wl.level = level;
+                p.addWall(wl);
+            }
+        p.setActiveLevel(first);
+        doc->newProject(p);
+        QApplication::processEvents();
+        frame({0, 0}, {ft(36), ft(26)});
+        QAction *beam = action(QStringLiteral("Beam"));
+        QVERIFY(beam);
+        beam->trigger();
+        QCOMPARE(view->tool(), Tool::Beam);
+        click({0, ft(13)});
+        click({ft(14), ft(13)});
+        QApplication::processEvents();
+        const Project &now = doc->project();
+        QCOMPARE(now.floorBeams.size(), size_t(1));
+        const FloorBeam b = now.floorBeams[0];
+        QCOMPARE(b.level, first);
+        QVERIFY(std::abs(b.b.x - ft(14)) < units::inches(6) && std::abs(b.b.y - ft(13)) < units::inches(6));
+        QCOMPARE(b.posts.size(), size_t(1));  // the free end
+        QCOMPARE(doc->undoStack()->count(), 1);
+        QVERIFY(idsInPlan().count(b.id));
+        // Selected with its Details: the size it was given from its load.
+        QCOMPARE(scene->selectedIds(), std::vector<Id>{b.id});
+        QApplication::processEvents();
+        QComboBox *size = nullptr;
+        for (QComboBox *c : w->findChildren<QComboBox *>())
+            if (c->count() && c->itemText(0).startsWith(QStringLiteral("Sized from its load")))
+                size = c;
+        QVERIFY(size);
+        // Escape the tool, click it with Select, delete it, and bring it back.
+        key(Qt::Key_Escape);
+        view->setTool(Tool::Select);
+        scene->clearSelection();
+        click({ft(7), ft(13)});
+        QCOMPARE(scene->selectedIds(), std::vector<Id>{b.id});
+        key(Qt::Key_Delete);
+        QApplication::processEvents();
+        QVERIFY(doc->project().floorBeams.empty());
+        doc->undoStack()->undo();
+        QCOMPARE(doc->project().floorBeams.size(), size_t(1));
+        // The framing plan draws it too.
+        loadTemplate(StarterTemplate::TwoStory);
+        doc->project().setActiveLevel(doc->project().levels().front().id);
+        scene->setMode(PlanMode::Framing);
+        scene->rebuild(doc->project());
+        QVERIFY(idsInPlan().count(doc->project().floorBeams.at(0).id));
+        scene->setMode(PlanMode::Floor);
+        scene->rebuild(doc->project());
+    }
+
     // Curved walls with the Wall tool: by two ends and a point on the curve, and
     // from a centre with a typed radius and turn; then a window clicked onto one.
     void drawCurvedWallsWithMouse()

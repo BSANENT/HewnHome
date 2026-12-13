@@ -14,6 +14,7 @@ add_library(hewn_ui STATIC
   layouttab_presets.cpp
   planscene_overlays.cpp
   planviewassist.cpp
+  planviewbeams.cpp
   planviewcurves.cpp
   planviewsite.cpp
   planviewquick.cpp

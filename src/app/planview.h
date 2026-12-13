@@ -22,7 +22,8 @@ class QFrame;
 
 enum class Tool { Select, Wall, InsideWall, Room, CustomRoom, Door, Window, Stairs, Fixture, Note, Dimension, Deck, Preset, TraceScale, TraceMove, RoofPlane, OutdoorShape, Point, MovePoints, ElevationCamera,
                   SplitRoom, ConnectRooms,  // see planviewdrafting.cpp
-                  BumpOut };                // see planviewassist.cpp
+                  BumpOut,                  // see planviewassist.cpp
+                  Beam };                   // see planviewbeams.cpp
 
 // The 2D plan canvas: grid, zoom and pan, and the drawing tools.
 class PlanView : public QGraphicsView {
@@ -231,6 +232,15 @@ private:
     Tool m_lastTool = Tool::Wall;
     // Bump-outs and plumbing walls (planviewassist.cpp).
     QString bumpHint() const;
+    // Beam tool (planviewbeams.cpp): click its two ends; dropped or flush.
+    QString beamHint() const;
+    QPainterPath beamPreview(hewn::Vec2 a, hewn::Vec2 b);
+    bool commitBeamPoint(hewn::Vec2 point);  // true when the tool is done with the click
+    bool m_beamFlush = false;
+public:
+    void setBeamFlush(bool flush);
+    bool beamFlush() const { return m_beamFlush; }
+private:
     const hewn::Wall *wallUnder(hewn::Vec2 p) const;
     void bumpClick(hewn::Vec2 p);
     void updateBumpPreview(hewn::Vec2 p);
@@ -328,6 +338,7 @@ private:
     int m_siteTool = 0;
     bool sitePress(QMouseEvent *event);
     bool siteDrag(const Drag &d, hewn::Project &proj, hewn::Vec2 raw);
+    void beamDrag(const Drag &d, hewn::Project &proj, hewn::Vec2 raw);  // planviewbeams.cpp
 
     hewn::Selection m_clipboard;
     std::optional<hewn::Opening> m_openingClip;      // a door or window copied on its own
