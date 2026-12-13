@@ -31,6 +31,7 @@ struct SectionCallout {
     Vec2 target;
     QString text;
     bool left = false;  // the column on the outside of the wall
+    QString detail;     // a library detail that shows this part ("FD-10"), for a "see" reference
 };
 
 // A dimension in the drawing: a to b, with the line `offset` to the left of a->b.

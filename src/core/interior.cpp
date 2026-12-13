@@ -1,6 +1,7 @@
 #include "interior.h"
 
 #include "cabinets.h"
+#include "ceiling.h"
 #include "finishes.h"
 #include "fixtures.h"
 #include "units.h"
@@ -180,16 +181,18 @@ std::vector<InteriorElevation> interiorElevations(const Project &p)
         for (const Room &room : p.rooms()) {
             if (room.level != level.id || room.boundary.size() < 3)
                 continue;
+            // Every room inside the house gets its walls drawn; a porch is outside, and a
+            // closet too small to stand in is left to the plan.
+            const RoomType type = roomTypeOf(room);
+            if (type == RoomType::Porch || (type == RoomType::Closet && room.area() < units::feet(5) * units::feet(5)))
+                continue;
             std::vector<const Fixture *> inside;
-            bool any = false;
             for (const Fixture &f : p.fixtures())
                 if (f.level == level.id && containsPoint(room.boundary, f.position) && !isCeilingMounted(f.kind) && !isFurniture(f.kind) &&
-                    f.kind != K::Island) {
+                    f.kind != K::Island)
                     inside.push_back(&f);
-                    any |= worthDrawing(f.kind);
-                }
-            if (!any)
-                continue;
+            const CeilingShape ceiling = roomCeiling(p, room);
+            const QString ceilingText = ceilingNote(p, room);
             Polygon b = room.boundary;
             if (signedArea(b) < 0)
                 std::reverse(b.begin(), b.end());
@@ -197,14 +200,38 @@ std::vector<InteriorElevation> interiorElevations(const Project &p)
             for (size_t i = 0; i < b.size(); ++i) {
                 const Vec2 a = b[i], q = b[(i + 1) % b.size()];
                 const double len = distance(a, q);
-                if (len < units::feet(1))
+                if (len < units::feet(2))
                     continue;
                 const Vec2 d = (q - a) * (1.0 / len), inward = d.perpendicular();
+                // A side open to the next room (no wall along it) has nothing to draw.
+                {
+                    std::vector<std::pair<double, double>> spans;
+                    for (const Wall &w : p.walls()) {
+                        if (w.level != level.id)
+                            continue;
+                        const Vec2 wd = (w.end - w.start).normalized();
+                        if (std::abs(cross(wd, d)) > 0.05 || std::abs(dot(w.start - a, inward)) > w.thickness)
+                            continue;
+                        double s0 = dot(w.start - a, d), s1 = dot(w.end - a, d);
+                        if (s0 > s1)
+                            std::swap(s0, s1);
+                        s0 = std::max(s0, 0.0), s1 = std::min(s1, len);
+                        if (s1 > s0)
+                            spans.push_back({s0, s1});
+                    }
+                    std::sort(spans.begin(), spans.end());
+                    double covered = 0, reach = 0;
+                    for (const auto &[s0, s1] : spans) {
+                        covered += std::max(0.0, s1 - std::max(s0, reach));
+                        reach = std::max(reach, s1);
+                    }
+                    if (covered < len * 0.5)
+                        continue;
+                }
                 auto xOf = [&](Vec2 pt) { return len - dot(pt - a, d); };  // seen from inside, left to right
 
                 // What stands against this wall.
                 std::vector<const Fixture *> on;
-                bool worth = false;
                 for (const Fixture *f : inside) {
                     if (dot(f->facing, inward) < 0.9)
                         continue;
@@ -214,10 +241,9 @@ std::vector<InteriorElevation> interiorElevations(const Project &p)
                     if (off < -in(2) || off > df.exteriorWallThickness / 2 + in(8) || s < -f->width / 2 || s > len + f->width / 2)
                         continue;
                     on.push_back(f);
-                    worth |= worthDrawing(f->kind);
                 }
-                if (!worth)
-                    continue;
+                if (len < units::feet(3) && on.empty())
+                    continue;  // a sliver of wall at a jog
 
                 InteriorElevation e;
                 e.room = room.id;
@@ -233,6 +259,8 @@ std::vector<InteriorElevation> interiorElevations(const Project &p)
                 // Doors and windows in the walls along this edge.
                 const Vec2 mid = (a + q) * 0.5;
                 QString wallNote;
+                std::vector<std::pair<double, double>> baseGaps;  // no baseboard: doors, cabinets, tubs
+                std::vector<double> windowHeights;                // sills and heads, dimensioned at the side
                 for (const Wall &w : p.walls()) {
                     if (w.level != level.id)
                         continue;
@@ -260,16 +288,80 @@ std::vector<InteriorElevation> interiorElevations(const Project &p)
                         const double x0 = std::max(0.0, x - o.width / 2), x1 = std::min(len, x + o.width / 2);
                         if (x1 - x0 < in(2))
                             continue;
+                        const double cs = in(3.5);  // casing
+                        auto outline = [&](double l, double b, double r, double t) {
+                            l = std::max(l, 0.0), r = std::min(r, len), t = std::min(t, e.height);
+                            dr.line(l, b, l, t);
+                            dr.line(l, t, r, t);
+                            dr.line(r, t, r, b);
+                        };
                         if (o.kind == OpeningKind::Window) {
                             dr.rect(ElevPart::Glass, x0, o.sill, x1, o.sill + o.height);
                             dr.line((x0 + x1) / 2, o.sill, (x0 + x1) / 2, o.sill + o.height);
+                            outline(x0 - cs, o.sill, x1 + cs, o.sill + o.height + cs);
+                            dr.rect(ElevPart::Cabinet, std::max(0.0, x0 - cs - in(1)), o.sill - in(1), std::min(len, x1 + cs + in(1)), o.sill);  // stool
+                            dr.line(x0 - cs, o.sill - in(1) - in(3.5), x1 + cs, o.sill - in(1) - in(3.5));          // apron
+                            dr.line(x0 - cs, o.sill - in(1), x0 - cs, o.sill - in(4.5));
+                            dr.line(x1 + cs, o.sill - in(1), x1 + cs, o.sill - in(4.5));
+                            windowHeights.push_back(o.sill);
+                            windowHeights.push_back(o.sill + o.height);
                         } else {
                             dr.rect(ElevPart::Opening, x0, 0, x1, o.height);
-                            dr.circle(x1 - in(3), in(36), in(1.2));
+                            if (o.doorStyle != DoorStyle::Garage)
+                                outline(x0 - cs, 0, x1 + cs, o.height + cs);
+                            if (o.doorStyle == DoorStyle::Hinged || o.doorStyle == DoorStyle::Double)
+                                dr.circle(x1 - in(3), in(36), in(1.2));
+                            baseGaps.push_back({x0 - cs, x1 + cs});
+                            windowHeights.push_back(o.height);
                         }
                     }
                 }
-                e.shapes.front().shape = {{0, 0}, {len, 0}, {len, e.height}, {0, e.height}};
+                // The ceiling along this wall: level, or sloped and peaked under a vault.
+                {
+                    Polygon wall{{0, 0}, {len, 0}};
+                    double top = e.height;
+                    const int samples = 24;
+                    const bool sloped = room.ceiling == CeilingKind::Vaulted && !ceiling.triangles.empty();
+                    for (int k = samples; k >= 0; --k) {
+                        const double t = len * k / samples;
+                        double h = -1;
+                        if (sloped) {
+                            const Vec2 at = a + d * (len - t) + inward * in(1);
+                            for (const auto &tri : ceiling.triangles) {
+                                const Vec2 p0{tri[0].x, tri[0].y}, p1{tri[1].x, tri[1].y}, p2{tri[2].x, tri[2].y};
+                                const double den = cross(p1 - p0, p2 - p0);
+                                if (std::abs(den) < 1e-6)
+                                    continue;
+                                const double u = cross(at - p0, p2 - p0) / den, v = cross(p1 - p0, at - p0) / den;
+                                if (u < -1e-6 || v < -1e-6 || u + v > 1 + 1e-6)
+                                    continue;
+                                h = std::max(h, tri[0].z + (tri[1].z - tri[0].z) * u + (tri[2].z - tri[0].z) * v - level.elevation);
+                            }
+                        }
+                        if (h < in(60))
+                            h = e.height;
+                        top = std::max(top, h);
+                        wall.push_back({t, h});
+                    }
+                    // Keep the outline simple where the ceiling is level.
+                    Polygon simple;
+                    for (size_t k = 0; k < wall.size(); ++k) {
+                        if (k >= 3 && k + 1 < wall.size()) {
+                            const Vec2 prev = simple.back(), next = wall[k + 1];
+                            if (std::abs(cross(wall[k] - prev, next - wall[k])) < 1.0)
+                                continue;
+                        }
+                        simple.push_back(wall[k]);
+                    }
+                    e.shapes.front().shape = simple;
+                    if (room.ceiling == CeilingKind::Flat && ceiling.low > in(60))
+                        e.height = ceiling.low;
+                    e.top = top;
+                }
+                if (room.ceiling == CeilingKind::Flat && std::abs(e.top - e.height) > 1.0) {
+                    e.shapes.front().shape = {{0, 0}, {len, 0}, {len, e.height}, {0, e.height}};
+                    e.top = e.height;
+                }
 
                 // Wall cabinet spans, to know whether a range has cabinets over it.
                 auto upperOver = [&](double x0, double x1) {
@@ -514,6 +606,29 @@ std::vector<InteriorElevation> interiorElevations(const Project &p)
                     default: break;
                     }
                 }
+                // Baseboard wherever the wall meets the floor uncovered.
+                for (const Fixture *f : on)
+                    if (f->elevation < in(1) && !isElectrical(f->kind)) {
+                        const double c = xOf(f->position);
+                        baseGaps.push_back({c - f->width / 2, c + f->width / 2});
+                    }
+                std::sort(baseGaps.begin(), baseGaps.end());
+                {
+                    double from = 0;
+                    auto run = [&](double x0, double x1) {
+                        if (x1 - x0 > in(2))
+                            dr.line(x0, in(4.25), x1, in(4.25));
+                    };
+                    for (const auto &[g0, g1] : baseGaps) {
+                        run(from, std::min(g0, len));
+                        from = std::max(from, g1);
+                    }
+                    run(from, len);
+                }
+                if (windowHeights.size() && !anyBase && !anyUpper)
+                    for (double h : windowHeights)
+                        if (h < e.height - in(2))
+                            e.heights.push_back(h);
                 std::sort(breaks.begin(), breaks.end());
                 for (double x : breaks)
                     if (x > -0.5 && x < len + 0.5 && (e.breaks.empty() || x - e.breaks.back() > in(0.5)))
@@ -530,6 +645,8 @@ std::vector<InteriorElevation> interiorElevations(const Project &p)
                                 e.heights.end());
                 e.notes << QStringLiteral("Walls: %1").arg(wallNote.isEmpty() ? wallPaintName(room.wallColor) : wallNote);
                 e.notes << QStringLiteral("Floor: %1").arg(floorFinishName(room.floor));
+                if (!ceilingText.isEmpty())
+                    e.notes << ceilingText;
                 out.push_back(std::move(e));
             }
         }

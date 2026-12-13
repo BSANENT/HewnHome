@@ -455,6 +455,24 @@ struct Chimney {
     bool operator==(const Chimney &) const = default;
 };
 
+// A beam in the floor (or ceiling) over a storey: it carries the joists
+// where they would otherwise span too far, and stands on walls or posts on
+// that storey. Posts take its load down through the floors below to a footing
+// (see beams.h). Dropped: the joists sit on top of it and it shows below the
+// ceiling. Flush: its top is level with the joists', which hang on it in hangers.
+enum class BeamPostKind { Post6x6, BuiltUp2x6, SteelColumn };
+constexpr BeamPostKind kLastBeamPostKind = BeamPostKind::SteelColumn;
+struct FloorBeam {
+    Id id = 0;
+    Id level = 0;                 // the storey it is over: its posts stand on this floor
+    Vec2 a, b;                    // ends, on the plan
+    QString size;                 // a BeamSize key (foundation.h); empty: sized from its load
+    bool flush = false;
+    std::vector<double> posts;    // posts along it, as distances from end a (ends over no wall get one too)
+    BeamPostKind postKind = BeamPostKind::Post6x6;
+    bool operator==(const FloorBeam &) const = default;
+};
+
 // The automatic roof. It is built from the exterior walls of the top floor,
 // so it follows the plan as walls change. Pitch is rise in inches per 12" run.
 // Where a gable's rake overhang meets the level eave: the eave soffit runs out
@@ -634,6 +652,7 @@ struct PlanSheet {
     bool include = true;
     int scale = -1;     // plan sheets: an index into the standard scales, or -1 for the largest that fits
     QString title;      // empty: the usual name
+    QString layerSet;   // plan sheets: the layer set it shows (layersets.h); empty: the layers showing on screen
     bool operator==(const PlanSheet &) const = default;
 };
 struct PlanSetSettings {
@@ -683,6 +702,7 @@ struct LayoutView {
     double panX = 0, panY = 0;  // the drawing moved within its frame, paper inches (cropping)
     QString title;       // empty: the usual name
     bool showTitle = true;
+    QString layerSet;    // plans: the layer set it shows (layersets.h); empty: the layers showing on screen
     bool operator==(const LayoutView &) const = default;
 };
 struct LayoutSheet {
@@ -804,6 +824,7 @@ public:
     std::vector<CustomRoofPlane> roofPlanes;  // at most one per floor
     std::vector<Dormer> dormers;               // on the automatic roof
     std::vector<Chimney> chimneys;             // through the automatic roof
+    std::vector<FloorBeam> floorBeams;         // beams in the floors and ceilings (beams.h)
     PlanSetSettings planSet;
     ProjectInfo info;
     ContractData contract;  // energy, bid, contract plan and job folder (contractdata.h)
@@ -812,6 +833,9 @@ public:
     PlanDimensionSettings planDims;
     // Saved layer sets: a name and the layers it hides (layers added later show).
     std::map<QString, std::vector<Id>> layerSets;
+    // The layer set each plan view switches to ("framing" -> "*trade:framing",
+    // see layersets.h). A view not listed uses its usual set; "" keeps your own layers.
+    std::map<QString, QString> viewLayerSets;
     // The building section's cut line when moved by hand (otherwise worked out from the house).
     bool sectionCutSet = false;
     Vec2 sectionCutA, sectionCutB;

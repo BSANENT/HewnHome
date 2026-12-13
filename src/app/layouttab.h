@@ -83,6 +83,7 @@ private:
     QCheckBox *m_showTitle = nullptr;
     QComboBox *m_scale = nullptr;
     QComboBox *m_level = nullptr;
+    QComboBox *m_layerSet = nullptr;  // plans: which layers the view shows
     LayoutCanvas *m_canvas = nullptr;
     friend class LayoutCanvas;
 };
