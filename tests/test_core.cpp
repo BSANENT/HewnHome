@@ -2528,6 +2528,16 @@ private slots:
         QVERIFY(std::abs(p.fixture(cab.id)->position.x - leftMid) < 1.0);
     }
 
+    void layerSetsSaved()
+    {
+        Project p;
+        p.layerSets[QStringLiteral("Electrical")] = {p.furnitureLayer(), p.deckLayer()};
+        Project q;
+        QVERIFY(fromJson(toJson(p), q));
+        QCOMPARE(q.layerSets.size(), size_t(1));
+        QCOMPARE(q.layerSets[QStringLiteral("Electrical")], (std::vector<Id>{p.furnitureLayer(), p.deckLayer()}));
+    }
+
     void alignAndSpace()
     {
         Project p;

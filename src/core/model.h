@@ -535,6 +535,8 @@ public:
     PlanSetSettings planSet;
     StoryPoleSettings storyPole;
     PlanDimensionSettings planDims;
+    // Saved layer sets: a name and the layers it hides (layers added later show).
+    std::map<QString, std::vector<Id>> layerSets;
 
     const std::vector<Layer> &layers() const { return m_layers; }
     const std::vector<Wall> &walls() const { return m_walls; }

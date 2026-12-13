@@ -36,6 +36,7 @@
 #include "theme.h"
 
 #include <QAction>
+#include <QUndoView>
 #include <QActionGroup>
 #include <QApplication>
 #include <QCloseEvent>
@@ -1261,10 +1262,99 @@ void MainWindow::createLayersPanel()
 {
     auto *dock = new QDockWidget(tr("Layers"), this);
     dock->setFeatures(QDockWidget::DockWidgetMovable);
-    m_layers = new QListWidget(dock);
+    auto *box = new QWidget(dock);
+    auto *column = new QVBoxLayout(box);
+    column->setContentsMargins(0, 0, 0, 0);
+    column->setSpacing(4);
+    auto *setRow = new QHBoxLayout;
+    m_layerSets = new QComboBox(box);
+    m_layerSets->setToolTip(tr("Show a saved set of layers in one click"));
+    setRow->addWidget(m_layerSets, 1);
+    auto *saveSet = new QToolButton(box);
+    saveSet->setText(tr("Save…"));
+    saveSet->setToolTip(tr("Save the layers shown now as a set"));
+    auto *dropSet = new QToolButton(box);
+    dropSet->setText(tr("Delete"));
+    dropSet->setToolTip(tr("Delete the chosen saved set"));
+    setRow->addWidget(saveSet);
+    setRow->addWidget(dropSet);
+    column->addLayout(setRow);
+    m_layers = new QListWidget(box);
+    m_layers->setMinimumHeight(170);
     m_layers->setMaximumHeight(170);  // a short list; leave the rest of the column for Details
-    dock->setWidget(m_layers);
+    column->addWidget(m_layers);
+    box->setMaximumHeight(210);
+    dock->setWidget(box);
     addDockWidget(Qt::RightDockWidgetArea, dock);
+
+    connect(m_layerSets, &QComboBox::activated, this, [this](int index) {
+        const QVariant data = m_layerSets->itemData(index);
+        if (!data.isValid())
+            return;  // the "Layer set" heading
+        Project &p = m_doc->project();
+        std::vector<Id> hidden;
+        const QString name = data.toString();
+        if (name.startsWith(QLatin1Char('*'))) {
+            const QString which = name.mid(1);
+            if (which == QLatin1String("permit"))
+                hidden = {p.furnitureLayer()};
+            else if (which == QLatin1String("electrical"))
+                hidden = {p.furnitureLayer(), p.deckLayer()};
+            else if (which == QLatin1String("furniture"))
+                hidden = {p.dimensionLayer(), p.electricalLayer(), p.noteLayer()};
+            else if (which == QLatin1String("walls"))
+                for (const Layer &l : p.layers())
+                    if (l.id != p.wallLayer() && l.id != p.openingLayer() && l.id != p.dimensionLayer())
+                        hidden.push_back(l.id);
+        } else if (auto it = p.layerSets.find(name); it != p.layerSets.end())
+            hidden = it->second;
+        for (const Layer &l : std::vector<Layer>(p.layers()))
+            p.setLayerVisible(l.id, std::find(hidden.begin(), hidden.end(), l.id) == hidden.end());
+        refresh();
+        m_layerSets->setCurrentIndex(index);
+    });
+    connect(saveSet, &QToolButton::clicked, this, [this] {
+        bool ok = false;
+        const QString name = QInputDialog::getText(this, tr("Save layer set"), tr("Name, such as Electrical or Client copy"),
+                                                   QLineEdit::Normal, QString(), &ok).trimmed();
+        if (!ok || name.isEmpty())
+            return;
+        Project before = m_doc->project();
+        std::vector<Id> hidden;
+        for (const Layer &l : m_doc->project().layers())
+            if (!l.visible)
+                hidden.push_back(l.id);
+        m_doc->project().layerSets[name.startsWith(QLatin1Char('*')) ? name.mid(1) : name] = hidden;
+        m_doc->notifyChanged();
+        m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Save layer set"), std::move(before), m_doc->project()));
+        m_layerSets->setCurrentIndex(m_layerSets->findData(name));
+    });
+    connect(dropSet, &QToolButton::clicked, this, [this] {
+        const QString name = m_layerSets->currentData().toString();
+        if (name.isEmpty() || name.startsWith(QLatin1Char('*')) || !m_doc->project().layerSets.count(name)) {
+            statusBar()->showMessage(tr("Pick one of your saved sets to delete. The built-in ones stay."), 6000);
+            return;
+        }
+        Project before = m_doc->project();
+        m_doc->project().layerSets.erase(name);
+        m_doc->notifyChanged();
+        m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Delete layer set"), std::move(before), m_doc->project()));
+    });
+
+    auto *history = new QDockWidget(tr("Undo history"), this);
+    history->setObjectName(QStringLiteral("undoHistory"));
+    auto *undoView = new QUndoView(m_doc->undoStack(), history);
+    undoView->setEmptyLabel(tr("Opened"));
+    undoView->setToolTip(tr("Click any step to go back to it; click a later one to redo"));
+    history->setWidget(undoView);
+    addDockWidget(Qt::RightDockWidgetArea, history);
+    history->hide();
+    m_undoHistory = history;
+    QAction *showHistory = history->toggleViewAction();
+    showHistory->setText(tr("&Undo history"));
+    showHistory->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_Z));
+    showHistory->setToolTip(tr("Every change since the plan was opened; click one to go back to it"));
+    m_viewMenu->insertAction(m_viewMenu->actions().value(3), showHistory);
 
     auto *props = new QDockWidget(tr("Details"), this);
     props->setFeatures(QDockWidget::DockWidgetMovable);
@@ -2488,6 +2578,25 @@ void MainWindow::refresh()
         item->setData(Qt::UserRole, QVariant::fromValue<qulonglong>(l.id));
     }
     m_updatingLayers = false;
+
+    // Layer sets: built-in ones, then the plan's own; keep the choice if it still matches.
+    {
+        const QString was = m_layerSets->currentData().toString();
+        const QSignalBlocker block(m_layerSets);
+        m_layerSets->clear();
+        m_layerSets->addItem(tr("Layer set…"));
+        m_layerSets->addItem(tr("Everything"), QStringLiteral("*all"));
+        m_layerSets->addItem(tr("Permit plan (no furniture)"), QStringLiteral("*permit"));
+        m_layerSets->addItem(tr("Electrical"), QStringLiteral("*electrical"));
+        m_layerSets->addItem(tr("Furniture layout"), QStringLiteral("*furniture"));
+        m_layerSets->addItem(tr("Walls and openings"), QStringLiteral("*walls"));
+        if (!p.layerSets.empty())
+            m_layerSets->insertSeparator(m_layerSets->count());
+        for (const auto &[name, hidden] : p.layerSets)
+            m_layerSets->addItem(name, name);
+        const int keep = m_layerSets->findData(was);
+        m_layerSets->setCurrentIndex(keep >= 0 ? keep : 0);
+    }
 
     if (p.levels().size() > 1)
         m_totals->setText(tr("This floor %1, whole house %2")

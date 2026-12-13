@@ -76,6 +76,8 @@ private:
     QAction *m_eyedropper = nullptr, *m_paint = nullptr;
     std::optional<unsigned> m_pickedColour;
     QListWidget *m_layers = nullptr;
+    QComboBox *m_layerSets = nullptr;
+    QDockWidget *m_undoHistory = nullptr;
     QDockWidget *m_fixtureDock = nullptr;
     QToolBar *m_toolsBar = nullptr;
     QToolBar *m_optionsBar = nullptr;

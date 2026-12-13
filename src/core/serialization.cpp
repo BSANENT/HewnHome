@@ -413,6 +413,16 @@ QJsonObject toJson(const Project &p)
              }
              return planes;
          }()},
+        {"layerSets", [&] {
+             QJsonArray sets;
+             for (const auto &[name, hidden] : p.layerSets) {
+                 QJsonArray ids;
+                 for (Id id : hidden)
+                     ids.append(idStr(id));
+                 sets.append(QJsonObject{{"name", name}, {"hidden", ids}});
+             }
+             return sets;
+         }()},
         {"planDims", QJsonObject{{"on", p.planDims.on}, {"openings", p.planDims.openings}, {"walls", p.planDims.walls},
                                  {"overall", p.planDims.overall}}},
         {"storyPole", [&] {
@@ -840,6 +850,15 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
             c.baseEdge = std::clamp(c.baseEdge, 0, int(c.outline.size()) - 1);
             project.roofPlanes.push_back(c);
         }
+    }
+    project.layerSets.clear();
+    for (const QJsonValue &v : json.value("layerSets").toArray()) {
+        const QJsonObject o = v.toObject();
+        std::vector<Id> hidden;
+        for (const QJsonValue &h : o["hidden"].toArray())
+            hidden.push_back(idFrom(h));
+        if (!o["name"].toString().trimmed().isEmpty())
+            project.layerSets[o["name"].toString()] = hidden;
     }
     project.planDims = PlanDimensionSettings{};
     if (const QJsonObject o = json.value("planDims").toObject(); !o.isEmpty()) {
