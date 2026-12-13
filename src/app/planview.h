@@ -233,6 +233,8 @@ private:
     std::optional<Drag> m_drag;
 
     hewn::Selection m_clipboard;
+    std::optional<hewn::Opening> m_openingClip;      // a door or window copied on its own
+    std::optional<hewn::Opening> m_openingTemplate;  // the Door or Window tool places copies of this
     int m_pasteCount = 0;
 
     // Panning with the middle button or space + drag.

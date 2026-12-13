@@ -78,6 +78,7 @@ void PlanView::setTool(Tool tool)
     emit cursorInfo({});
     if (tool != Tool::Note)
         m_pendingDetail.clear();
+    m_openingTemplate.reset();
     m_tool = tool;
     setDragMode(tool == Tool::Select ? QGraphicsView::RubberBandDrag : QGraphicsView::NoDrag);
     viewport()->setCursor(tool == Tool::Select ? Qt::ArrowCursor : Qt::CrossCursor);
@@ -632,6 +633,7 @@ void PlanView::setWallType(int index)
 
 void PlanView::setDoorStyle(DoorStyle s)
 {
+    m_openingTemplate.reset();
     m_doorStyle = s;
     if (m_tool != Tool::Door)
         setTool(Tool::Door);
@@ -639,6 +641,7 @@ void PlanView::setDoorStyle(DoorStyle s)
 
 void PlanView::setWindowStyle(WindowStyle s)
 {
+    m_openingTemplate.reset();
     m_windowStyle = s;
     if (m_tool != Tool::Window)
         setTool(Tool::Window);
@@ -664,9 +667,16 @@ std::optional<Opening> PlanView::openingAt(const Vec2 &p, QString *problem)
             *problem = tr("Doors and windows go in a wall. Click on a wall.");
         return std::nullopt;
     }
-    const OpeningKind kind = m_tool == Tool::Door ? OpeningKind::Door : OpeningKind::Window;
+    const OpeningKind kind = m_openingTemplate ? m_openingTemplate->kind : m_tool == Tool::Door ? OpeningKind::Door : OpeningKind::Window;
     Opening o = proj.makeOpening(best->id, kind, 0);
-    if (kind == OpeningKind::Door) {
+    if (m_openingTemplate) {
+        // A copied door or window: the same style, size, sill, header and finish.
+        const Id id = o.id;
+        o = *m_openingTemplate;
+        o.id = id;
+        o.wallId = best->id;
+        o.offset = 0;
+    } else if (kind == OpeningKind::Door) {
         o.doorStyle = m_doorStyle;
         o.width = typicalWidth(m_doorStyle);
         if (m_doorStyle == DoorStyle::Garage)
@@ -1318,6 +1328,20 @@ void PlanView::applyEdit(const QString &undoText, const std::function<void(Proje
 void PlanView::copySelection()
 {
     const Selection sel = gather(m_doc->project(), m_scene->selectedIds());
+    // Doors and windows picked on their own (not with their walls) copy as openings to place on any wall.
+    std::vector<Opening> openings;
+    for (Id id : m_scene->selectedIds())
+        if (const Opening *o = m_doc->project().opening(id))
+            if (std::none_of(sel.walls.begin(), sel.walls.end(), [&](const Wall &w) { return w.id == o->wallId; }))
+                openings.push_back(*o);
+    if (sel.empty() && !openings.empty()) {
+        m_openingClip = openings.front();
+        m_clipboard = {};
+        emit hintChanged(tr("Copied the %1. Paste, then click a wall to put copies in.")
+                             .arg(openings.front().kind == OpeningKind::Door ? tr("door") : tr("window")));
+        return;
+    }
+    m_openingClip.reset();
     if (sel.empty()) {
         emit hintChanged(tr("Select rooms or walls to copy. A room brings its walls, doors and windows."));
         return;
@@ -1329,6 +1353,23 @@ void PlanView::copySelection()
 
 void PlanView::paste()
 {
+    if (m_openingClip) {
+        const Opening clip = *m_openingClip;
+        setTool(clip.kind == OpeningKind::Door ? Tool::Door : Tool::Window);
+        m_openingTemplate = clip;
+        emit hintChanged(tr("Click a wall to put in a copy of the %1 (same style and size). Each click adds another; Esc or Space stops.")
+                             .arg(clip.kind == OpeningKind::Door ? tr("door") : tr("window")));
+        // If the mouse is already on a wall, the first copy goes right there.
+        const QPoint at = viewport()->mapFromGlobal(QCursor::pos());
+        if (viewport()->rect().contains(at)) {
+            const Vec2 p = toModel(mapToScene(at));
+            if (openingAt(p))
+                placeOpening(p);
+            else
+                showOpeningPreview(p);
+        }
+        return;
+    }
     if (m_clipboard.empty())
         return;
     // Each paste lands one step further to the right, with a 3' gap.
@@ -1365,8 +1406,12 @@ void PlanView::paste()
 void PlanView::duplicateSelection()
 {
     const Selection sel = gather(m_doc->project(), m_scene->selectedIds());
-    if (sel.empty())
+    if (sel.empty()) {
+        copySelection();
+        if (m_openingClip)
+            paste();
         return;
+    }
     m_clipboard = sel;
     m_pasteCount = 0;
     paste();
