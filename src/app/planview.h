@@ -127,6 +127,7 @@ protected:
     void keyReleaseEvent(QKeyEvent *event) override;
 
 private:
+    QPoint m_lastPressPos;
     const hewn::Vec2 *angleAnchor() const;
     hewn::SnapResult snap(QPointF viewPos, const hewn::Vec2 *anchor = nullptr) const;
     void updatePreview(const hewn::Vec2 &p);

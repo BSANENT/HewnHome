@@ -792,6 +792,7 @@ void PlanView::contextMenuEvent(QContextMenuEvent *event)
 
 void PlanView::mousePressEvent(QMouseEvent *event)
 {
+    m_lastPressPos = event->pos();
     if (event->button() == Qt::MiddleButton || (event->button() == Qt::LeftButton && m_spaceDown)) {
         m_spacePanned = m_spaceDown;
         m_panning = true;
@@ -1708,6 +1709,13 @@ void PlanView::mouseMoveEvent(QMouseEvent *event)
 
 void PlanView::mouseReleaseEvent(QMouseEvent *event)
 {
+    // Stairs can also be dragged out: press where the bottom step starts, let go
+    // in the direction it climbs.
+    if (m_tool == Tool::Stairs && m_anchor && event->button() == Qt::LeftButton &&
+        (event->pos() - m_lastPressPos).manhattanLength() > 12) {
+        mousePressEvent(event);
+        return;
+    }
     if (m_drag && event->button() == Qt::LeftButton) {
         endDrag();
         return;
@@ -1735,6 +1743,12 @@ void PlanView::mouseDoubleClickEvent(QMouseEvent *event)
         const Vec2 at = toModel(mapToScene(event->position().toPoint()));
         if (editRoomAt(at))
             return;
+    }
+    // A quick second click on a two-click tool (stairs, rooms, dimensions...)
+    // comes as a double click: treat it as the click it is, not swallow it.
+    if (m_tool != Tool::Select && event->button() == Qt::LeftButton) {
+        mousePressEvent(event);
+        return;
     }
     QGraphicsView::mouseDoubleClickEvent(event);
 }
