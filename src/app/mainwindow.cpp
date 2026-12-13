@@ -47,6 +47,7 @@
 #include "templates.h"
 #include "presets.h"
 #include "foundation.h"
+#include "newprojectdialog.h"
 #include "terrain.h"
 #include "sketchimport.h"
 #include "trace.h"
@@ -226,7 +227,9 @@ void MainWindow::createActions()
 {
     // ---- File
     QMenu *file = menuBar()->addMenu(tr("&File"));
-    file->addAction(tr("&New plan"), QKeySequence::New, this, &MainWindow::newPlan);
+    file->addAction(tr("&New project…"), QKeySequence::New, this, [this] { newProject(); })
+        ->setToolTip(tr("Start a house plan or a pole barn: pick a starting point, size, floors and foundation"));
+    file->addAction(tr("New &blank plan"), this, &MainWindow::newPlan);
     file->addAction(tr("New house from a &brief…"), this, &MainWindow::newFromBrief)
         ->setToolTip(tr("Size, floors, bedrooms, baths and garage in; a whole first plan out"));
     file->addAction(tr("New from &template…"), this, &MainWindow::newFromTemplate)
@@ -3461,6 +3464,54 @@ void MainWindow::newFromTemplate()
     m_view->zoomToFit();
 }
 
+bool MainWindow::newProject(bool atStartup)
+{
+    NewProjectDialog dialog(this, atStartup);
+    if (dialog.exec() != QDialog::Accepted)
+        return false;
+    if (dialog.type() == ProjectType::PoleBarn)
+        return startNewBarn(dialog.barnOptions());
+    NewHouseOptions options = dialog.houseOptions();
+    HouseBrief brief;
+    if (options.start == HouseStart::Brief) {
+        // The rooms come next, with the size and floors already filled in.
+        brief.width = options.width / units::feet(1);
+        brief.depth = options.depth / units::feet(1);
+        brief.stories = std::clamp(options.stories, 1, 2);
+        const auto asked = askHouseBrief(this, brief);
+        if (!asked)
+            return false;
+        brief = *asked;
+        options.width = units::feet(brief.width);
+        options.depth = units::feet(brief.depth);
+        options.stories = brief.stories;
+    }
+    return startNewHouse(options, brief);
+}
+
+bool MainWindow::startNewHouse(const NewHouseOptions &options, const HouseBrief &brief)
+{
+    if (m_barnMode ? !switchProjectType(false) : !confirmDiscard())
+        return false;
+    QStringList notes;
+    m_doc->newProject(buildNewHouse(options, brief, &notes));
+    setMetric(QSettings().value(QStringLiteral("metric"), false).toBool(), false);
+    m_view->zoomToFit();
+    if (!notes.isEmpty())
+        statusBar()->showMessage(notes.join(QLatin1Char(' ')), 15000);
+    else if (options.start == HouseStart::Blank && options.drawOutline)
+        statusBar()->showMessage(tr("The outside walls are up. Draw rooms inside them with the Room tool (R)."), 10000);
+    return true;
+}
+
+bool MainWindow::startNewBarn(const barn::NewBarnOptions &options)
+{
+    if (m_barnMode ? !m_barn->maybeSave() : !switchProjectType(true))
+        return false;
+    m_barn->clearToNew(barn::buildNewBarn(options));
+    return true;
+}
+
 void MainWindow::setMetric(bool on, bool undoable)
 {
     const auto system = on ? units::System::Metric : units::System::Imperial;
@@ -3556,7 +3607,7 @@ void MainWindow::exportPdf()
         statusBar()->showMessage(tr("Saved %1").arg(QFileInfo(path).fileName()), 4000);
 }
 
-void MainWindow::offerRecovery()
+bool MainWindow::offerRecovery()
 {
     for (const RecoverableAutosave &entry : Autosave::findRecoverable()) {
         const QString name = entry.originalPath.isEmpty() ? tr("your new plan")
@@ -3574,20 +3625,21 @@ void MainWindow::offerRecovery()
             QString error;
             if (!m_doc->recover(entry.autosavePath, entry.originalPath, &error)) {
                 QMessageBox::warning(this, tr("Could not recover plan"), error);
-                return;
+                return false;
             }
             m_autosave->writeNow();  // keep a copy under this session before removing the old one
             Autosave::discard(entry);
             m_view->zoomToFit();
             statusBar()->showMessage(tr("Recovered. Save the plan to keep it."), 8000);
-            return;  // one plan per window; any others are offered next time
+            return true;  // one plan per window; any others are offered next time
         }
         if (box.clickedButton() == discard) {
             Autosave::discard(entry);
             continue;
         }
-        return;  // Not now: keep them all for next time
+        return false;  // Not now: keep them all for next time
     }
+    return false;
 }
 
 void MainWindow::closeEvent(QCloseEvent *event)
@@ -3732,6 +3784,7 @@ void MainWindow::setPoleBarnMode(bool on)
         m_barn = new PoleBarnWorkspace(this);
         m_barn->hide();
         connect(m_barn, &PoleBarnWorkspace::houseRequested, this, [this] { switchProjectType(false); });
+        connect(m_barn, &PoleBarnWorkspace::newProjectRequested, this, [this] { newProject(); });
         connect(m_barn, &PoleBarnWorkspace::houseFileRequested, this, [this](const QString &path) { openFile(path); });
         connect(m_barn, &PoleBarnWorkspace::titleChanged, this, [this] {
             if (m_barnMode) {

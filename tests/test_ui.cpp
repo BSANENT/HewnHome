@@ -12,6 +12,7 @@
 #include "drafting.h"
 #include "layouttab.h"
 #include "mainwindow.h"
+#include "newprojectdialog.h"
 #include "pdfexport.h"
 #include "plandims.h"
 #include "planscene.h"
@@ -773,6 +774,96 @@ private slots:
     // Pole Barn mode: a window is a house plan or a pole barn, never both.
     // Starting a barn closes the house plan; place doors, undo, draw every
     // drawing, export the plan set; going back closes the barn.
+    // The guided start: the dialog's three steps for a house and a barn, and the
+    // window becoming what was picked.
+    void guidedStart()
+    {
+        {
+            NewProjectDialog dialog(w);
+            dialog.show();  // not modal, so it can be driven here
+            dialog.setType(ProjectType::House);
+            QCOMPARE(dialog.step(), 0);
+            const QString shots = qEnvironmentVariable("HEWN_SHOTS");
+            if (!shots.isEmpty())
+                dialog.grab().save(shots + QStringLiteral("/guided-step1.png"));
+            dialog.next();
+            dialog.setHouseStart(HouseStart::Blank);
+            if (!shots.isEmpty())
+                dialog.grab().save(shots + QStringLiteral("/guided-step2.png"));
+            dialog.next();
+            QCOMPARE(dialog.step(), 2);
+            auto *width = dialog.findChild<LengthEdit *>(QStringLiteral("houseWidth"));
+            auto *depth = dialog.findChild<LengthEdit *>(QStringLiteral("houseDepth"));
+            auto *stories = dialog.findChild<QComboBox *>(QStringLiteral("stories"));
+            auto *kind = dialog.findChild<QComboBox *>(QStringLiteral("foundationKind"));
+            QVERIFY(width && depth && stories && kind);
+            width->setText(QStringLiteral("44'"));  // typed, not yet committed
+            depth->setValue(units::feet(30));
+            stories->setCurrentIndex(1);
+            kind->setCurrentIndex(kind->findData(int(FoundationKind::Crawlspace)));
+            if (!qEnvironmentVariableIsEmpty("HEWN_SHOTS"))
+                dialog.grab().save(qEnvironmentVariable("HEWN_SHOTS") + QStringLiteral("/guided-house.png"));
+            const NewHouseOptions o = dialog.houseOptions();
+            QCOMPARE(o.width, units::feet(44));
+            QCOMPARE(o.depth, units::feet(30));
+            QCOMPARE(o.stories, 2);
+            QCOMPARE(o.foundation.kind, FoundationKind::Crawlspace);
+            QCOMPARE(o.foundation.wallHeight, units::inches(48));
+            QCOMPARE(o.foundation.stemHeight, units::inches(6));
+            // A template brings its own size: the footprint boxes give way to its size.
+            dialog.back();
+            dialog.setHouseStart(HouseStart::Template, StarterTemplate::Ranch);
+            dialog.next();
+            if (!shots.isEmpty())
+                dialog.grab().save(shots + QStringLiteral("/guided-template.png"));
+            QVERIFY(!width->isVisibleTo(&dialog));
+            QCOMPARE(dialog.houseOptions().starter, StarterTemplate::Ranch);
+            dialog.reject();
+            QVERIFY(w->startNewHouse(o));
+        }
+        QApplication::processEvents();
+        QCOMPARE(int(doc->project().levels().size()), 2);
+        QCOMPARE(int(doc->project().walls().size()), 8);
+        QCOMPARE(doc->project().foundation.kind, FoundationKind::Crawlspace);
+        QVERIFY(!doc->isModified());
+
+        // A pole barn: the house plan closes and the barn takes the size picked.
+        {
+            NewProjectDialog dialog(w);
+            dialog.show();
+            dialog.setType(ProjectType::PoleBarn);
+            dialog.next();
+            dialog.setBarnStart(barn::BarnStart::EquipmentShed);
+            dialog.next();
+            dialog.findChild<LengthEdit *>(QStringLiteral("barnWidth"))->setValue(units::feet(36));
+            dialog.findChild<LengthEdit *>(QStringLiteral("barnLength"))->setValue(units::feet(48));
+            if (!qEnvironmentVariableIsEmpty("HEWN_SHOTS"))
+                dialog.grab().save(qEnvironmentVariable("HEWN_SHOTS") + QStringLiteral("/guided-barn.png"));
+            const barn::NewBarnOptions b = dialog.barnOptions();
+            dialog.accept();
+            QCOMPARE(dialog.result(), int(QDialog::Accepted));
+            QVERIFY(w->startNewBarn(b));
+        }
+        QApplication::processEvents();
+        QVERIFY(w->isPoleBarnMode());
+        QVERIFY(doc->project().walls().empty());
+        auto *ws = w->findChild<PoleBarnWorkspace *>();
+        QCOMPARE(ws->barn().width, units::feet(36));
+        QCOMPARE(ws->barn().length, units::feet(48));
+        QCOMPARE(int(ws->barn().addOns.size()), 1);
+        QVERIFY(!ws->isModified());
+        if (!qEnvironmentVariableIsEmpty("HEWN_SHOTS"))
+            w->grab().save(qEnvironmentVariable("HEWN_SHOTS") + QStringLiteral("/guided-barn-window.png"));
+        // And back to a house from the barn.
+        NewHouseOptions ranch;
+        ranch.start = HouseStart::Template;
+        QVERIFY(w->startNewHouse(ranch));
+        QApplication::processEvents();
+        QVERIFY(!w->isPoleBarnMode());
+        QCOMPARE(doc->project().walls().size(), buildTemplate(StarterTemplate::Ranch).walls().size());
+        QCOMPARE(doc->project().foundation.kind, FoundationKind::Crawlspace);
+    }
+
     void poleBarn()
     {
         loadTemplate(StarterTemplate::Garage);
@@ -809,7 +900,8 @@ private slots:
         // Back to a house: the unsaved barn asks first (the guard answers Discard), then is closed.
         QVERIFY(w->switchProjectType(false));
         QApplication::processEvents();
-        QVERIFY(guard->seen.join(QLatin1Char(' ')).contains(QStringLiteral("Start a house plan?")));
+        // Matched on the question, not the title: a macOS message box has no window title.
+        QVERIFY(guard->seen.join(QLatin1Char(' ')).contains(QStringLiteral("starting a house plan closes the pole barn")));
         guard->seen.clear();
         QVERIFY(!w->isPoleBarnMode());
         QVERIFY(view->isVisible());
