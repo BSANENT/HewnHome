@@ -511,6 +511,19 @@ struct Easement {
     bool operator==(const Easement &) const = default;
 };
 
+// Planting and landscape lights on the site plan (see landscape.h).
+enum class LandscapeKind { ShadeTree, OrnamentalTree, Evergreen, Shrub, Perennial, Groundcover, PathLight, Uplight, PostLight };
+constexpr LandscapeKind kLastLandscapeKind = LandscapeKind::PostLight;
+struct LandscapeItem {
+    Id id = 0;
+    LandscapeKind kind = LandscapeKind::Shrub;
+    Vec2 at;
+    double spread = 0;  // mature spread across (plants); 0: the kind's usual
+    QString name;       // "Serviceberry (Amelanchier x grandiflora)"; empty: the kind's usual
+    bool autoPlaced = false;  // placed by automatic planting or lighting, which replace their own
+    bool operator==(const LandscapeItem &) const = default;
+};
+
 struct SiteSettings {
     bool placed = false;
     double lotWidth = units::feet(70);
@@ -543,6 +556,7 @@ struct SiteSettings {
     bool showDrainage = false;
     std::vector<Polygon> swales;
     double maxDrivewaySlope = 12.0;  // percent
+    std::vector<LandscapeItem> landscape;
     bool operator==(const SiteSettings &) const = default;
 };
 

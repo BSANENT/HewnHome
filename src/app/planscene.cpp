@@ -19,6 +19,7 @@
 #include "site.h"
 #include "survey.h"
 #include "grading.h"
+#include "landscape.h"
 #include "electrical.h"
 #include "section.h"
 #include "dxf.h"
@@ -1842,6 +1843,80 @@ void PlanScene::addSite(const Project &p)
             const Vec2 a = sw[li], b = sw[li + 1];
             label({QObject::tr("SWALE")}, (a + b) * 0.5 + (b - a).normalized().perpendicular() * units::feet(1.5), b - a, text * 0.75, true, 7);
         }
+    }
+
+    // Planting and landscape lights: selectable, with their key tags.
+    for (const LandscapeItem &it : s.landscape) {
+        const double r = landscapeSpread(it) / 2;
+        const QPointF c = ::toScene(it.at);
+        QPainterPath sym;
+        QColor fill = theme().darkPlan ? QColor(0x5f, 0x8a, 0x55, 90) : QColor(0x8a, 0xb8, 0x7a, 110);
+        if (isLandscapeLight(it.kind)) {
+            // A small circle with rays.
+            sym.addEllipse(c, r * 0.45, r * 0.45);
+            for (int k = 0; k < 8; ++k) {
+                const double a = k * std::numbers::pi / 4;
+                sym.moveTo(c + QPointF(std::cos(a), std::sin(a)) * r * 0.6);
+                sym.lineTo(c + QPointF(std::cos(a), std::sin(a)) * r);
+            }
+            if (it.kind == LandscapeKind::PostLight)
+                sym.addRect(QRectF(c - QPointF(r * 0.2, r * 0.2), QSizeF(r * 0.4, r * 0.4)));
+            fill = QColor(0xf2, 0xc1, 0x4e);
+        } else if (it.kind == LandscapeKind::Evergreen) {
+            // A star of needles.
+            const int points = 14;
+            for (int k = 0; k <= points * 2; ++k) {
+                const double a = k * std::numbers::pi / points;
+                const double rr = k % 2 ? r * 0.72 : r;
+                const QPointF q = c + QPointF(std::cos(a), std::sin(a)) * rr;
+                k ? sym.lineTo(q) : sym.moveTo(q);
+            }
+            sym.moveTo(c + QPointF(r * 0.08, 0));
+            sym.addEllipse(c, r * 0.08, r * 0.08);
+            fill = theme().darkPlan ? QColor(0x3f, 0x6e, 0x4a, 110) : QColor(0x5e, 0x91, 0x6a, 120);
+        } else if (isTree(it.kind)) {
+            // A scalloped canopy with a trunk dot and branches.
+            const int lobes = it.kind == LandscapeKind::ShadeTree ? 14 : 10;
+            for (int k = 0; k <= lobes; ++k) {
+                const double a = k * 2 * std::numbers::pi / lobes;
+                const QPointF q = c + QPointF(std::cos(a), std::sin(a)) * (r * 0.9);
+                if (k == 0) {
+                    sym.moveTo(q);
+                    continue;
+                }
+                const double m = a - std::numbers::pi / lobes;
+                sym.quadTo(c + QPointF(std::cos(m), std::sin(m)) * (r * 1.12), q);
+            }
+            sym.closeSubpath();
+            for (int k = 0; k < 5; ++k) {
+                const double a = k * 2 * std::numbers::pi / 5 + 0.3;
+                sym.moveTo(c);
+                sym.lineTo(c + QPointF(std::cos(a), std::sin(a)) * r * 0.55);
+            }
+            sym.addEllipse(c, r * 0.06, r * 0.06);
+        } else {
+            // Shrubs and perennials: a circle (dotted for perennials and groundcover).
+            sym.addEllipse(c, r, r);
+            if (it.kind == LandscapeKind::Shrub)
+                sym.addEllipse(c, r * 0.15, r * 0.15);
+        }
+        auto *item = new SupportItem(sym);
+        QPen pen(theme().darkPlan ? QColor(0xb9, 0xd8, 0xa8) : QColor(0x2f, 0x5d, 0x2a), 1.0,
+                 it.kind == LandscapeKind::Perennial || it.kind == LandscapeKind::Groundcover ? Qt::DotLine : Qt::SolidLine);
+        if (isLandscapeLight(it.kind))
+            pen.setColor(theme().ink);
+        pen.setCosmetic(true);
+        item->setPen(pen);
+        item->setBrush(fill);
+        item->setZValue(isTree(it.kind) ? 9.5 : 9.6);
+        item->setFlag(QGraphicsItem::ItemIsSelectable);
+        item->setAcceptedMouseButtons(Qt::LeftButton);
+        item->setData(kKindRole, QStringLiteral("landscape"));
+        item->setToolTip(landscapeName(it));
+        track(item, it.id);
+        if (!isLandscapeLight(it.kind) || it.kind == LandscapeKind::PostLight)
+            label({landscapeKey(it)}, it.at + Vec2{r * 0.7 + units::inches(10), r * 0.7 + units::inches(6)}, {1, 0},
+                  text * (isTree(it.kind) ? 0.8 : 0.6), true, 9.7);
     }
 
     // Every lot line: its bearing (for surveyed lots) and length, outside the lot.

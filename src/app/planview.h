@@ -28,6 +28,9 @@ public:
     // Foundation plan: place posts (1) or girders (2) with clicks; 0 stops.
     void startFoundationTool(int kind);
     int foundationTool() const { return m_foundationTool; }
+    // Site plan: place trees, shrubs and landscape lights (LandscapeKind + 1) with clicks; 0 stops. See planviewsite.cpp.
+    void startSiteTool(int kind);
+    int siteTool() const { return m_siteTool; }
     PlanView(Document *doc, PlanScene *scene, QWidget *parent = nullptr);
 
     Tool tool() const { return m_tool; }
@@ -291,6 +294,9 @@ private:
     QGraphicsLineItem *m_beamPreview = nullptr;
     bool foundationPress(QMouseEvent *event);
     void stopFoundationTool();
+    int m_siteTool = 0;
+    bool sitePress(QMouseEvent *event);
+    bool siteDrag(const Drag &d, hewn::Project &proj, hewn::Vec2 raw);
 
     hewn::Selection m_clipboard;
     std::optional<hewn::Opening> m_openingClip;      // a door or window copied on its own

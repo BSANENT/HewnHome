@@ -1,4 +1,5 @@
 #include "propertiespanel.h"
+#include "landscape.h"
 #include "planassist.h"
 #include "electrical.h"
 #include "schedule.h"
@@ -95,6 +96,60 @@ void PropertiesPanel::refresh()
         showFoundationBeam(*b);
     else if (const FoundationPost *q = foundationPost(p, ids.front()))
         showFoundationPost(*q);
+    else if (const LandscapeItem *it = landscapeItem(p, ids.front()))
+        showLandscape(*it);
+}
+
+void PropertiesPanel::showLandscape(const LandscapeItem &item)
+{
+    const Id id = item.id;
+    m_layout->addRow(new QLabel(QStringLiteral("<b>%1</b>").arg(landscapeKindName(item.kind)), m_form));
+    auto *kind = new QComboBox(m_form);
+    for (int k = 0; k <= int(kLastLandscapeKind); ++k)
+        kind->addItem(landscapeKindName(LandscapeKind(k)), k);
+    kind->setCurrentIndex(int(item.kind));
+    m_layout->addRow(tr("Kind"), kind);
+    connect(kind, &QComboBox::activated, this, [this, id, kind] {
+        const auto k = LandscapeKind(kind->currentData().toInt());
+        edit(tr("Change planting"), [&](Project &p) {
+            if (LandscapeItem *it = landscapeItem(p, id)) {
+                it->kind = k;
+                it->name.clear();
+                it->spread = 0;
+            }
+        });
+    });
+    // The plant: pick from the list for its kind, or type any name.
+    auto *name = new QComboBox(m_form);
+    name->setEditable(true);
+    for (const PlantChoice &c : plantChoices(item.kind))
+        name->addItem(c.name, c.name);
+    name->setCurrentText(landscapeName(item));
+    name->setToolTip(tr("Common and botanical name. Pick one or type your own."));
+    m_layout->addRow(isLandscapeLight(item.kind) ? tr("Fixture") : tr("Plant"), name);
+    auto applyName = [this, id, name] {
+        const QString text = name->currentText().trimmed();
+        edit(tr("Change plant"), [&](Project &p) {
+            if (LandscapeItem *it = landscapeItem(p, id)) {
+                it->name = text;
+                it->spread = 0;  // the new plant's own spread
+            }
+        });
+    };
+    connect(name, &QComboBox::activated, this, applyName);
+    connect(name->lineEdit(), &QLineEdit::editingFinished, this, [applyName, name, item] {
+        if (name->currentText().trimmed() != landscapeName(item))
+            applyName();
+    });
+    if (!isLandscapeLight(item.kind)) {
+        lengthField(tr("Mature spread"), landscapeSpread(item), tr("Change spread"), [id](Project &p, double v) {
+            if (LandscapeItem *it = landscapeItem(p, id))
+                it->spread = std::clamp(v, units::inches(6), units::feet(100));
+        }, units::inches(6));
+        if (const PlantChoice *c = plantChoice(item.kind, landscapeName(item)); c && !c->size.isEmpty())
+            m_layout->addRow(tr("Size to buy"), new QLabel(c->size, m_form));
+    }
+    m_layout->addRow(tr("Tag"), new QLabel(landscapeKey(item), m_form));
 }
 
 void PropertiesPanel::showFoundationBeam(const FoundationBeam &beam)

@@ -1,4 +1,5 @@
 #include "materials.h"
+#include "landscape.h"
 #include "trussorder.h"
 #include "bonusroom.h"
 
@@ -107,6 +108,7 @@ std::vector<MaterialLine> materialsList(const Project &p)
         addSiteMaterials(p, out);  // the driveway's length depends on the real lot
     addFlatworkMaterials(p, out);
     addPorchMaterials(p, out);
+    addLandscapeMaterials(p, out);
 
     // ---- Walls
     std::map<QString, double> studs;  // label -> count

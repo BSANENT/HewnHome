@@ -9,6 +9,7 @@
 #include "wizarddialog.h"
 #include "annotations.h"
 #include "grading.h"
+#include "landscape.h"
 #include <QDate>
 #include "polebarnworkspace.h"
 
@@ -1515,6 +1516,8 @@ void MainWindow::setPlanMode(PlanMode mode)
         m_view->setTool(Tool::Select);
     if (mode != PlanMode::Foundation && m_view->foundationTool())
         m_view->startFoundationTool(0);
+    if (mode != PlanMode::Site && m_view->siteTool())
+        m_view->startSiteTool(0);
     m_scene->setMode(mode);
     m_scene->rebuild(m_doc->project());
     if (m_planMode)
@@ -2725,6 +2728,36 @@ void MainWindow::createFloorControls()
         });
     })->setToolTip(tr("Swales about 10' out from the walls where the ground runs toward the house, carrying water around it"));
     menu->addAction(tr("Clear swales"), this, [siteEdit] { siteEdit(tr("Clear swales"), [](Project &p) { p.site.swales.clear(); }); });
+    // Planting and exterior lighting on the site plan.
+    QMenu *land = menu->addMenu(tr("Landscape"));
+    for (int k = 0; k <= int(kLastLandscapeKind); ++k) {
+        land->addAction(tr("Place %1").arg(landscapeKindName(LandscapeKind(k)).toLower()), this, [this, k] {
+            setPlanMode(PlanMode::Site);
+            m_view->startSiteTool(k + 1);
+        });
+        if (LandscapeKind(k) == LandscapeKind::Groundcover)
+            land->addSeparator();
+    }
+    land->addSeparator();
+    land->addAction(tr("Plant the front of the house"), this, [this, siteEdit] {
+        int n = 0;
+        siteEdit(tr("Plant the front"), [&n](Project &p) { n = autoPlanting(p); });
+        statusBar()->showMessage(n ? tr("%n plant(s) placed along the front. Click one to change the plant; drag to move.", nullptr, n)
+                                   : tr("Nothing placed: draw the house's outside walls first."),
+                                 8000);
+    })->setToolTip(tr("Foundation shrubs along the walls facing the street, ornamental trees off the front corners and a shade tree in the yard"));
+    land->addAction(tr("Exterior lighting"), this, [this, siteEdit] {
+        ExteriorLighting n;
+        siteEdit(tr("Exterior lighting"), [&n](Project &p) { n = autoExteriorLighting(p); });
+        statusBar()->showMessage(tr("%1 wall lights by the doors, %2 path lights, %3 post light(s), and uplights under the trees.")
+                                     .arg(n.wallLights)
+                                     .arg(n.pathLights)
+                                     .arg(n.postLights),
+                                 8000);
+    })->setToolTip(tr("Wall lights by the outside doors and garage, path lights along walks, a post light at the street, uplights under trees"));
+    land->addAction(tr("Clear landscaping"), this, [siteEdit] {
+        siteEdit(tr("Clear landscaping"), [](Project &p) { p.site.landscape.clear(); });
+    });
     menu->addAction(tr("Foundation…"), this, &MainWindow::editFoundation)
         ->setToolTip(tr("Slab or crawlspace, footing sizes and frost depth"));
     menu->addAction(tr("Show foundation plan"), this, [this] { setPlanMode(PlanMode::Foundation); });
