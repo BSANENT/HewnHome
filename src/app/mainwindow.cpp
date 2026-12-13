@@ -72,6 +72,7 @@
 #include <QMenu>
 #include <QPixmap>
 #include <QIcon>
+#include "icons.h"
 #include <QHBoxLayout>
 #include <QTextBrowser>
 #include <QTabWidget>
@@ -401,7 +402,7 @@ void MainWindow::createActions()
         if (now == Tool::CustomRoom) anyRoom->setChecked(true);
         if (now == Tool::Preset) presets->setChecked(true);
     });
-    mainTool(tr("Room"), tr("Draw rooms; walls go up around them (R). Other shapes and ready-made rooms are on the bar below."),
+    QAction *roomTool = mainTool(tr("Room"), tr("Draw rooms; walls go up around them (R). Other shapes and ready-made rooms are on the bar below."),
              [this, roomKinds] {
                  if (QAction *a = roomKinds->checkedAction()) a->trigger();
                  else m_view->setTool(Tool::Room);
@@ -558,7 +559,7 @@ void MainWindow::createActions()
         if (now == Tool::Note) note->setChecked(true);
         if (now == Tool::Point) point->setChecked(true);
     });
-    mainTool(tr("Annotate"), tr("Dimensions (M), reference points (Shift+M) and notes (T)"),
+    QAction *annotateTool = mainTool(tr("Annotate"), tr("Dimensions (M), reference points (Shift+M) and notes (T)"),
              [this, annotateKinds] { annotateKinds->checkedAction()->trigger(); }, {Tool::Dimension, Tool::Note, Tool::Point});
     toolMenu->addAction(stairs);
     toolMenu->addAction(fixtures);
@@ -595,6 +596,44 @@ void MainWindow::createActions()
     toolMenu->addAction(finishAction);
     materials->setIconText(tr("Costs"));
     bar->addAction(materials);
+
+    // Lay the bar out in groups, each tool with an icon and its name under it.
+    roofAction->setIconText(tr("Roof"));
+    foundationAction->setIconText(tr("Foundation"));
+    finishAction->setIconText(tr("Finishes"));
+    fixtures->setIconText(tr("Cabinets && Fixtures"));
+    roofPlane->setIconText(tr("Roof Plane"));
+    const std::vector<std::pair<QAction *, const char *>> icons = {
+        {selectTool, "select"}, {wallTool, "wall"},         {roomTool, "room"},         {doorTool, "door"},
+        {windowTool, "window"}, {stairs, "stairs"},         {fixtures, "cabinets"},     {roofAction, "roof"},
+        {roofPlane, "roofplane"}, {foundationAction, "foundation"}, {deck, "outdoor"}, {annotateTool, "annotate"},
+        {finishAction, "finishes"}, {materials, "costs"},  {show3d, "view3d"}};
+    for (const auto &[a, name] : icons)
+        a->setIcon(toolIcon(QLatin1String(name)));
+    // Tooltips name the hotkey, so the icon alone is enough to learn the tool.
+    for (QAction *a : bar->actions())
+        if (!a->shortcut().isEmpty() && !a->toolTip().contains(QLatin1Char('(')))
+            a->setToolTip(a->toolTip() + QStringLiteral(" (%1)").arg(a->shortcut().toString(QKeySequence::NativeText)));
+    bar->clear();
+    const std::vector<std::vector<QAction *>> groups = {
+        {selectTool},
+        {wallTool, roomTool},                     // walls and rooms
+        {doorTool, windowTool},                   // openings
+        {stairs},                                 // levels
+        {fixtures},                               // kitchen and bath
+        {roofAction, roofPlane},                  // roof
+        {foundationAction, deck},                 // foundation and site
+        {annotateTool},                           // dimensions and notes
+        {finishAction, materials},                // finishes and costs
+        {show3d}};
+    for (size_t g = 0; g < groups.size(); ++g) {
+        if (g > 0)
+            bar->addSeparator();
+        for (QAction *a : groups[g])
+            bar->addAction(a);
+    }
+    bar->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+    bar->setIconSize(QSize(24, 24));
 
     // The options bar: the active tool's versions, and Snap.
     addToolBarBreak();
