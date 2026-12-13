@@ -36,6 +36,8 @@ QString dimensionText(const Annotation &dim, units::System system)
 
 bool annotationHit(const Annotation &a, Vec2 p, double tolerance)
 {
+    if (a.kind == AnnotationKind::Point)
+        return distance(p, a.start) <= tolerance + kNoteTextHeight * 0.5;
     if (a.kind == AnnotationKind::Note) {
         const auto [lo, hi] = noteBox(a);
         return p.x >= lo.x - tolerance && p.x <= hi.x + tolerance && p.y >= lo.y - tolerance && p.y <= hi.y + tolerance;

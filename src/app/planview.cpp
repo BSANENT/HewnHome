@@ -1,4 +1,5 @@
 #include "planview.h"
+#include "refpoints.h"
 #include "theme.h"
 
 #include "commands.h"
@@ -116,6 +117,9 @@ QString PlanView::hintForTool() const
                    ? tr("Click to place the %1. Near a wall it backs up against it; turn or resize it in Details.")
                          .arg(fixtureSpec(m_fixtureKind).name.toLower())
                    : tr("Click to place the %1. Turn or resize it in Details.").arg(fixtureSpec(m_fixtureKind).name.toLower());
+    case Tool::Point:
+        return tr("Click to place a reference point to measure to. On a wall or cabinet it moves with it; "
+                  "give it a height in Details to put it on the story pole.");
     case Tool::Note:
         return tr("Click where the note goes, then type it. Drag a note to move it; change its words in Details.");
     case Tool::Dimension:
@@ -170,7 +174,32 @@ SnapResult PlanView::snap(QPointF viewPos, const Vec2 *anchor) const
     // A custom room closes when you come back to its first corner.
     if (isPolygonTool() && m_points.size() >= 3 && distance(raw, m_points.front()) <= s.tolerance)
         return {m_points.front(), SnapKind::Endpoint};
-    return snapPoint(m_doc->project(), raw, s, anchor);
+    const Project &proj = m_doc->project();
+    if (m_tool == Tool::Dimension || m_tool == Tool::Point) {
+        // Reference points first, then the centre of a fixture.
+        if (const Id pt = pointAt(proj, raw, s.tolerance * 1.5))
+            return {proj.annotation(pt)->start, SnapKind::Endpoint};
+        for (const Fixture &f : proj.fixtures())
+            if (f.level == proj.activeLevel() && distance(f.position, raw) <= s.tolerance)
+                return {f.position, SnapKind::Endpoint};
+    }
+    if (m_tool == Tool::Point) {
+        // On a wall: its nearer face, at the spot clicked (to the nearest inch).
+        for (const Wall &w : proj.walls()) {
+            if (!proj.onActiveLevel(w) || w.length() < 1)
+                continue;
+            const Vec2 d = (w.end - w.start).normalized();
+            const double along = dot(raw - w.start, d), across = dot(raw - w.start, d.perpendicular());
+            if (along >= 0 && along <= w.length() && std::abs(across) <= w.thickness / 2 + s.tolerance * 0.5) {
+                const double a = std::round(along / units::inches(1)) * units::inches(1);
+                return {w.start + d * a + d.perpendicular() * (across < 0 ? -w.thickness / 2 : w.thickness / 2), SnapKind::OnWall};
+            }
+        }
+        if (const SnapResult r = snapPoint(proj, raw, s, nullptr); r.kind == SnapKind::Endpoint)
+            return r;
+        return {snapToGrid(raw, units::inches(1)), SnapKind::Grid};
+    }
+    return snapPoint(proj, raw, s, anchor);
 }
 
 // ----------------------------------------------------------------- drawing
@@ -653,6 +682,16 @@ void PlanView::mousePressEvent(QMouseEvent *event)
         placeOpening(toModel(mapToScene(event->pos())));
         return;
     }
+    if (m_tool == Tool::Point) {
+        const Vec2 at = snap(event->position(), nullptr).point;
+        Project &proj = m_doc->project();
+        if (pointAt(proj, at, 1.0))
+            return;  // one already here
+        Annotation pt = proj.makePoint(at, nextPointName(proj));
+        attachPoint(proj, pt);
+        applyEdit(tr("Add reference point %1").arg(pt.text), [&](Project &p) { p.addAnnotation(pt); });
+        return;
+    }
     if (m_tool == Tool::Note) {
         const Vec2 at = snap(event->position(), nullptr).point;
         bool ok = false;
@@ -719,11 +758,16 @@ void PlanView::commitPoint(const Vec2 &point)
     case Tool::Dimension:
         if (!m_anchor) {
             m_anchor = point;
+            m_dimStartRef = pointAt(proj, point, 1.0);
         } else if (!m_dimEnd) {
-            if (distance(*m_anchor, point) > 1.0)
+            if (distance(*m_anchor, point) > 1.0) {
                 m_dimEnd = point;
+                m_dimEndRef = pointAt(proj, point, 1.0);
+            }
         } else {
-            const Annotation dim = proj.makeDimension(*m_anchor, *m_dimEnd, dimensionOffset(point));
+            Annotation dim = proj.makeDimension(*m_anchor, *m_dimEnd, dimensionOffset(point));
+            dim.startPoint = m_dimStartRef;
+            dim.endPoint = m_dimEndRef;
             applyEdit(tr("Add dimension"), [&](Project &p) { p.addAnnotation(dim); });
             cancelTool();
             return;
@@ -860,7 +904,12 @@ void PlanView::updateDrag(QMouseEvent *event)
     case HitKind::Annotation: {
         Annotation a = *proj.annotation(d.hit.id);
         Vec2 delta = raw - d.pressModel;
-        if (a.kind == AnnotationKind::Note) {
+        if (a.kind == AnnotationKind::Point) {
+            // Moving a point re-seats it on whatever wall or fixture it lands on.
+            a.start = a.end = m_snapOn ? snapToGrid(a.start + delta, units::inches(1)) : a.start + delta;
+            attachPoint(proj, a);
+            emit cursorInfo(tr("Moved point %1").arg(a.text));
+        } else if (a.kind == AnnotationKind::Note) {
             if (m_snapOn)
                 delta = snapToGrid(delta, proj.defaults.gridSpacing / 2);
             a.start = a.start + delta;
@@ -921,7 +970,11 @@ void PlanView::endDrag()
     case HitKind::Wall: text = tr("Move wall"); break;
     case HitKind::Stair: text = tr("Move stairs"); break;
     case HitKind::Annotation:
-        text = m_doc->project().annotation(d.hit.id)->kind == AnnotationKind::Note ? tr("Move note") : tr("Move dimension");
+        switch (m_doc->project().annotation(d.hit.id)->kind) {
+        case AnnotationKind::Note: text = tr("Move note"); break;
+        case AnnotationKind::Point: text = tr("Move point"); break;
+        case AnnotationKind::Dimension: text = tr("Move dimension"); break;
+        }
         break;
     case HitKind::Fixture: text = tr("Move %1").arg(fixtureSpec(m_doc->project().fixture(d.hit.id)->kind).name.toLower()); break;
     case HitKind::Opening: text = tr("Slide %1").arg(m_doc->project().opening(d.hit.id)->kind == OpeningKind::Door ? tr("door") : tr("window")); break;
@@ -1344,7 +1397,7 @@ void PlanView::keyPressEvent(QKeyEvent *event)
     case Qt::Key_Escape:
         if (m_anchor)
             cancelTool();
-        else if (m_tool == Tool::Fixture || m_tool == Tool::Note || m_tool == Tool::Dimension ||
+        else if (m_tool == Tool::Fixture || m_tool == Tool::Note || m_tool == Tool::Dimension || m_tool == Tool::Point ||
                  m_tool == Tool::TraceScale || m_tool == Tool::TraceMove)
             setTool(Tool::Select);
         else if (m_anchor)

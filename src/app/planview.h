@@ -16,7 +16,7 @@ class QGraphicsPathItem;
 class QGraphicsEllipseItem;
 class QLabel;
 
-enum class Tool { Select, Wall, InsideWall, Room, CustomRoom, Door, Window, Stairs, Fixture, Note, Dimension, Deck, Preset, TraceScale, TraceMove, RoofPlane, OutdoorShape };
+enum class Tool { Select, Wall, InsideWall, Room, CustomRoom, Door, Window, Stairs, Fixture, Note, Dimension, Deck, Preset, TraceScale, TraceMove, RoofPlane, OutdoorShape, Point };
 
 // The 2D plan canvas: grid, zoom and pan, and the drawing tools.
 class PlanView : public QGraphicsView {
@@ -158,6 +158,7 @@ private:
 
     // In-progress drawing state.
     std::optional<hewn::Vec2> m_dimEnd;  // a dimension's second point, while its offset is chosen
+    hewn::Id m_dimStartRef = 0, m_dimEndRef = 0;  // reference points the dimension's ends sit on
     std::optional<hewn::Vec2> m_anchor;  // wall start, room first corner, or last custom-room corner
     hewn::Polygon m_points;              // custom-room corners placed so far
     QGraphicsPathItem *m_preview = nullptr;

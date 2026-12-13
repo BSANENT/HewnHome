@@ -211,15 +211,28 @@ QJsonObject toJson(const Project &p)
     }
 
     QJsonArray annotations;
-    for (const Annotation &a : p.annotations())
-        annotations.append(QJsonObject{{"id", idStr(a.id)},
-                                       {"level", idStr(a.level)},
-                                       {"kind", a.kind == AnnotationKind::Dimension ? "dimension" : "note"},
-                                       {"start", pointToJson(a.start)},
-                                       {"end", pointToJson(a.end)},
-                                       {"offset", a.offset},
-                                       {"text", a.text},
-                                       {"layer", idStr(a.layer)}});
+    for (const Annotation &a : p.annotations()) {
+        QJsonObject ao{{"id", idStr(a.id)},
+                       {"level", idStr(a.level)},
+                       {"kind", a.kind == AnnotationKind::Dimension ? "dimension" : a.kind == AnnotationKind::Point ? "point" : "note"},
+                       {"start", pointToJson(a.start)},
+                       {"end", pointToJson(a.end)},
+                       {"offset", a.offset},
+                       {"text", a.text},
+                       {"layer", idStr(a.layer)}};
+        if (a.host) {
+            ao.insert("host", idStr(a.host));
+            ao.insert("along", a.along);
+            ao.insert("across", a.across);
+        }
+        if (a.kind == AnnotationKind::Point && a.height >= 0)
+            ao.insert("height", a.height);
+        if (a.startPoint)
+            ao.insert("startPoint", idStr(a.startPoint));
+        if (a.endPoint)
+            ao.insert("endPoint", idStr(a.endPoint));
+        annotations.append(ao);
+    }
 
     QJsonArray levels;
     for (const Level &l : p.levels())
@@ -348,7 +361,7 @@ QJsonObject toJson(const Project &p)
          }()},
         {"storyPole", [&] {
              const StoryPoleSettings &sp = p.storyPole;
-             return QJsonObject{{"show", sp.show}, {"footing", sp.footing}, {"grade", sp.grade}, {"foundation", sp.foundation}, {"subfloor", sp.subfloor}, {"floors", sp.floors}, {"heads", sp.heads}, {"plates", sp.plates}, {"ceilings", sp.ceilings}, {"ridge", sp.ridge}};
+             return QJsonObject{{"points", sp.points}, {"show", sp.show}, {"footing", sp.footing}, {"grade", sp.grade}, {"foundation", sp.foundation}, {"subfloor", sp.subfloor}, {"floors", sp.floors}, {"heads", sp.heads}, {"plates", sp.plates}, {"ceilings", sp.ceilings}, {"ridge", sp.ridge}};
          }()},
         {"planSet", [&] {
              const PlanSetSettings &ps = p.planSet;
@@ -545,7 +558,16 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         Annotation a;
         a.id = track(idFrom(o["id"]));
         a.level = idFrom(o["level"]);
-        a.kind = o["kind"].toString() == QLatin1String("dimension") ? AnnotationKind::Dimension : AnnotationKind::Note;
+        const QString kind = o["kind"].toString();
+        a.kind = kind == QLatin1String("dimension") ? AnnotationKind::Dimension
+                 : kind == QLatin1String("point")   ? AnnotationKind::Point
+                                                    : AnnotationKind::Note;
+        a.host = idFrom(o["host"]);
+        a.along = o["along"].toDouble();
+        a.across = o["across"].toDouble();
+        a.height = o.contains("height") ? std::clamp(o["height"].toDouble(), 0.0, units::feet(60)) : -1.0;
+        a.startPoint = idFrom(o["startPoint"]);
+        a.endPoint = idFrom(o["endPoint"]);
         a.start = pointFromJson(o["start"]);
         a.end = pointFromJson(o["end"]);
         a.offset = o["offset"].toDouble();
@@ -741,6 +763,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         sp.plates = o["plates"].toBool(sp.plates);
         sp.ceilings = o["ceilings"].toBool(sp.ceilings);
         sp.ridge = o["ridge"].toBool(sp.ridge);
+        sp.points = o["points"].toBool(sp.points);
     }
     project.planSet = PlanSetSettings{};
     if (const QJsonObject o = json.value("planSet").toObject(); !o.isEmpty()) {

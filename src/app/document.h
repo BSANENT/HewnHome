@@ -1,5 +1,6 @@
 #pragma once
 #include "model.h"
+#include "refpoints.h"
 
 #include <QObject>
 #include <QUndoStack>
@@ -28,7 +29,12 @@ public:
     bool save(const QString &path, QString *error);
 
     // Called by undo commands after every model edit.
-    void notifyChanged() { emit changed(); }
+    // Reference points follow their walls and fixtures, and dimensions their points.
+    void notifyChanged()
+    {
+        hewn::resolveReferences(m_project);
+        emit changed();
+    }
 
 signals:
     void changed();

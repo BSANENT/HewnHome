@@ -16,6 +16,7 @@
 #include "fixtures.h"
 #include "geometry.h"
 #include "materials.h"
+#include "refpoints.h"
 #include "storypole.h"
 #include "mesh.h"
 #include "selection.h"
@@ -2285,6 +2286,69 @@ private slots:
         Project back;
         QVERIFY(fromJson(toJson(p), back));
         QVERIFY(!back.storyPole.ridge && back.storyPole.show);
+    }
+
+    void referencePoints()
+    {
+        Project p;
+        const double f = units::feet(1);
+        addLoop(p, {{0, 0}, {20 * f, 0}, {20 * f, 12 * f}, {0, 12 * f}});
+        Wall south;
+        for (const Wall &w : p.walls())
+            if (std::abs(w.start.y) < 1 && std::abs(w.end.y) < 1)
+                south = w;
+        // A point on the inside face of the south wall, 5' along; another on a sink base.
+        Annotation a = p.makePoint({5 * f, south.thickness / 2}, nextPointName(p));
+        attachPoint(p, a);
+        QCOMPARE(a.host, south.id);
+        QCOMPARE(a.text, QStringLiteral("A"));
+        p.addAnnotation(a);
+        Fixture sink = p.makeFixture(FixtureKind::SinkBase, {14 * f, 11 * f}, {0, -1});
+        p.addFixture(sink);
+        Annotation b = p.makePoint(sink.position, nextPointName(p));
+        attachPoint(p, b);
+        QCOMPARE(b.host, sink.id);
+        QCOMPARE(b.text, QStringLiteral("B"));
+        b.height = units::inches(36);
+        p.addAnnotation(b);
+        Annotation dim = p.makeDimension(a.start, b.start, units::feet(1));
+        dim.startPoint = a.id;
+        dim.endPoint = b.id;
+        p.addAnnotation(dim);
+        QVERIFY(!resolveReferences(p));  // nothing moved yet
+
+        // Move the wall 2' south and the sink 3' east: the points and the dimension follow.
+        south.start.y -= 2 * f;
+        south.end.y -= 2 * f;
+        p.replaceWall(south);
+        sink.position.x += 3 * f;
+        p.replaceFixture(sink);
+        QVERIFY(resolveReferences(p));
+        QVERIFY(std::abs(p.annotation(a.id)->start.y - (-2 * f + south.thickness / 2)) < 0.1);
+        QVERIFY(std::abs(p.annotation(a.id)->start.x - 5 * f) < 0.1);
+        QVERIFY(std::abs(p.annotation(b.id)->start.x - 17 * f) < 0.1);
+        QCOMPARE(p.annotation(dim.id)->start, p.annotation(a.id)->start);
+        QCOMPARE(p.annotation(dim.id)->end, p.annotation(b.id)->start);
+        QCOMPARE(pointAt(p, p.annotation(b.id)->start + Vec2{20, 0}, 50), b.id);
+
+        // A point with a height shows on the story pole.
+        const auto pole = storyPole(p);
+        QVERIFY(std::any_of(pole.begin(), pole.end(), [](const StoryMark &m) {
+            return m.kind == StoryMarkKind::Point && m.label.contains(QStringLiteral("B")) && std::abs(m.z - units::inches(36)) < 1;
+        }));
+
+        Project back;
+        QVERIFY(fromJson(toJson(p), back));
+        QCOMPARE(back.annotation(a.id)->kind, AnnotationKind::Point);
+        QCOMPARE(back.annotation(a.id)->host, south.id);
+        QCOMPARE(back.annotation(b.id)->height, units::inches(36));
+        QCOMPARE(back.annotation(dim.id)->endPoint, b.id);
+
+        // The sink goes: its point stays where it was and lets go.
+        p.removeFixture(sink.id);
+        resolveReferences(p);
+        QCOMPARE(p.annotation(b.id)->host, Id(0));
+        QVERIFY(std::abs(p.annotation(b.id)->start.x - 17 * f) < 0.1);
     }
 };
 

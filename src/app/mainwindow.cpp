@@ -511,15 +511,21 @@ void MainWindow::createActions()
                                 QKeySequence(Qt::Key_M), [this] { m_view->setTool(Tool::Dimension); });
     QAction *note = option(annotateKinds, tr("Note"), tr("Write a note on the plan, like \"New 200 A panel\" (T)"),
                            QKeySequence(Qt::Key_T), [this] { m_view->setTool(Tool::Note); });
+    QAction *point = option(annotateKinds, tr("Reference point"),
+                            tr("Place a point to measure to: a mark on a wall, a cabinet's centre line, any spot. "
+                               "Dimensions to it follow it when things move (Shift+M)"),
+                            QKeySequence(Qt::SHIFT | Qt::Key_M), [this] { m_view->setTool(Tool::Point); });
     dimension->setChecked(true);
-    m_options[Tool::Dimension] = {dimension, note};
+    m_options[Tool::Dimension] = {dimension, point, note};
     m_options[Tool::Note] = m_options[Tool::Dimension];
-    connect(m_view, &PlanView::toolChanged, this, [dimension, note](Tool now) {
+    m_options[Tool::Point] = m_options[Tool::Dimension];
+    connect(m_view, &PlanView::toolChanged, this, [dimension, note, point](Tool now) {
         if (now == Tool::Dimension) dimension->setChecked(true);
         if (now == Tool::Note) note->setChecked(true);
+        if (now == Tool::Point) point->setChecked(true);
     });
-    mainTool(tr("Annotate"), tr("Dimensions (M) and notes (T)"),
-             [this, annotateKinds] { annotateKinds->checkedAction()->trigger(); }, {Tool::Dimension, Tool::Note});
+    mainTool(tr("Annotate"), tr("Dimensions (M), reference points (Shift+M) and notes (T)"),
+             [this, annotateKinds] { annotateKinds->checkedAction()->trigger(); }, {Tool::Dimension, Tool::Note, Tool::Point});
     toolMenu->addAction(stairs);
     toolMenu->addAction(fixtures);
     toolMenu->addAction(deck);
@@ -1741,7 +1747,7 @@ void MainWindow::updateOptionsBar(Tool tool)
         {Tool::Door, QT_TR_NOOP("Door style")},  {Tool::Window, QT_TR_NOOP("Window style")},
         {Tool::Stairs, QT_TR_NOOP("Stairs")},    {Tool::Fixture, QT_TR_NOOP("Cabinets and fixtures")},
         {Tool::Deck, QT_TR_NOOP("Outdoor")},     {Tool::OutdoorShape, QT_TR_NOOP("Outdoor")},        {Tool::Dimension, QT_TR_NOOP("Annotate")},
-        {Tool::Note, QT_TR_NOOP("Annotate")},    {Tool::RoofPlane, QT_TR_NOOP("Roof plane slope")},
+        {Tool::Note, QT_TR_NOOP("Annotate")},    {Tool::Point, QT_TR_NOOP("Annotate")},    {Tool::RoofPlane, QT_TR_NOOP("Roof plane slope")},
     };
     auto label = [bar](const QString &text, bool strong) {
         auto *l = new QLabel(text, bar);
@@ -2394,7 +2400,7 @@ void MainWindow::editStoryPole()
         {tr("Top of foundation or slab"), &StoryPoleSettings::foundation}, {tr("Top of sill (framed floors)"), &StoryPoleSettings::subfloor},
         {tr("Finished floors"), &StoryPoleSettings::floors},      {tr("Window and door heads"), &StoryPoleSettings::heads},
         {tr("Top plates"), &StoryPoleSettings::plates},           {tr("Ceilings, vaults and trays"), &StoryPoleSettings::ceilings},
-        {tr("Ridge"), &StoryPoleSettings::ridge},
+        {tr("Ridge"), &StoryPoleSettings::ridge},             {tr("Reference points with a height"), &StoryPoleSettings::points},
     };
     std::vector<QCheckBox *> boxes;
     for (size_t i = 0; i < items.size(); ++i) {

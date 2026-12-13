@@ -230,7 +230,9 @@ struct Deck {
 
 // Things written on the plan: a note (text at a point) or a dimension line
 // the user drew themselves between two points.
-enum class AnnotationKind { Note, Dimension };
+// Point: a reference point to measure to (a mark on a wall, a fixture's centre line,
+// any spot), which moves with the wall or fixture it sits on.
+enum class AnnotationKind { Note, Dimension, Point };
 
 struct Annotation {
     Id id = 0;
@@ -239,8 +241,17 @@ struct Annotation {
     Vec2 start;           // a note's anchor; a dimension's first point
     Vec2 end;             // a dimension's second point
     double offset = 0.0;  // a dimension's distance from the measured line, to its left
-    QString text;         // a note's words; a dimension's label (empty shows the length)
+    QString text;         // a note's words; a dimension's label (empty shows the length); a point's name
     Id layer = 0;
+    // Points: what they sit on (a wall or fixture, 0 for none), and where on it: along a
+    // wall's centre line from its start and across to its left, or in a fixture's own
+    // frame (across its width, then toward its front). `height` above the floor puts the
+    // point on the story pole; negative leaves it off.
+    Id host = 0;
+    double along = 0.0, across = 0.0;
+    double height = -1.0;
+    // Dimensions: the reference points their ends are tied to (0 for none).
+    Id startPoint = 0, endPoint = 0;
 };
 
 // What the outside of the house is covered with, and its colours (0xRRGGBB).
@@ -417,6 +428,7 @@ struct StoryPoleSettings {
     bool plates = true;      // top plate of each storey
     bool ceilings = true;    // ceilings below the plate and vault high points
     bool ridge = true;
+    bool points = true;      // reference points given a height
     bool operator==(const StoryPoleSettings &) const = default;
 };
 
@@ -466,6 +478,7 @@ public:
 
     const std::vector<Annotation> &annotations() const { return m_annotations; }
     Annotation makeNote(Vec2 at, const QString &text);
+    Annotation makePoint(Vec2 at, const QString &name = {});
     Annotation makeDimension(Vec2 start, Vec2 end, double offset);
     void addAnnotation(const Annotation &a);
     bool removeAnnotation(Id id);

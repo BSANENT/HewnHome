@@ -1858,7 +1858,42 @@ void PlanScene::addAnnotations(const Project &p)
             continue;
         m_cadLayer = a.kind == AnnotationKind::Note ? QStringLiteral("A-ANNO-NOTE") : QStringLiteral("A-ANNO-DIMS");
         QPolygonF area;
-        if (a.kind == AnnotationKind::Note) {
+        if (a.kind == AnnotationKind::Point) {
+            // A reference point: a circled cross and its name, solid when it rides on a wall or fixture.
+            const double r = kNoteTextHeight * 0.45;
+            QPainterPath mark;
+            const QPointF c = ::toScene(a.start);
+            mark.addEllipse(c, r, r);
+            mark.moveTo(c + QPointF(-r * 1.6, 0));
+            mark.lineTo(c + QPointF(r * 1.6, 0));
+            mark.moveTo(c + QPointF(0, -r * 1.6));
+            mark.lineTo(c + QPointF(0, r * 1.6));
+            auto *item = new QGraphicsPathItem(mark);
+            QPen pen(theme().dimension, 1.4);
+            pen.setCosmetic(true);
+            item->setPen(pen);
+            item->setBrush(a.host ? QBrush(QColor(theme().dimension.red(), theme().dimension.green(), theme().dimension.blue(), 70)) : QBrush());
+            item->setZValue(31);
+            item->setAcceptedMouseButtons(Qt::NoButton);
+            QString tip = a.text.isEmpty() ? QObject::tr("Reference point") : QObject::tr("Point %1").arg(a.text);
+            if (a.height >= 0)
+                tip += QObject::tr(", %1 up").arg(units::formatLength(a.height, p.unitSystem));
+            item->setToolTip(tip);
+            track(item);
+            Annotation label;
+            label.start = a.start + Vec2{r * 2.6, r * 2.2};
+            label.text = a.height >= 0 ? QStringLiteral("%1 @ %2").arg(a.text, units::formatLength(a.height, p.unitSystem)) : a.text;
+            if (!label.text.isEmpty()) {
+                auto *text = new QGraphicsPathItem(noteText(label));
+                text->setPen(Qt::NoPen);
+                text->setBrush(theme().dimension);
+                text->setZValue(31);
+                text->setAcceptedMouseButtons(Qt::NoButton);
+                track(text);
+            }
+            area = toScene(Polygon{a.start + Vec2{-r * 2, -r * 2}, a.start + Vec2{r * 2, -r * 2}, a.start + Vec2{r * 2, r * 2},
+                                   a.start + Vec2{-r * 2, r * 2}});
+        } else if (a.kind == AnnotationKind::Note) {
             const auto [lo, hi] = noteBox(a);
             area = toScene(Polygon{lo, {hi.x, lo.y}, hi, {lo.x, hi.y}});
             auto *text = new QGraphicsPathItem(noteText(a));

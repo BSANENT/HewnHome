@@ -96,6 +96,13 @@ std::vector<StoryMark> storyPole(const Project &p, const StoryPoleSettings &s)
             }
         }
     }
+    if (s.points)
+        for (const Annotation &a : p.annotations())
+            if (a.kind == AnnotationKind::Point && a.height >= 0) {
+                const Level *l = p.level(a.level);
+                add((l ? l->elevation : 0.0) + a.height,
+                    QStringLiteral("POINT %1").arg(a.text.isEmpty() ? QStringLiteral("?") : a.text.toUpper()), StoryMarkKind::Point);
+            }
     if (s.ridge && (p.roof.enabled || !p.roofPlanes.empty())) {
         const RoofModel roof = buildRoof(p);
         if (roof.valid())

@@ -194,6 +194,58 @@ void PropertiesPanel::showAnnotation(const Annotation &a)
         });
         return;
     }
+    if (a.kind == AnnotationKind::Point) {
+        m_layout->addRow(new QLabel(QStringLiteral("<b>%1</b>").arg(tr("Reference point")), m_form));
+        auto *name = new QLineEdit(a.text, m_form);
+        name->setToolTip(tr("A short name, like A or CL sink"));
+        m_layout->addRow(tr("Name"), name);
+        connect(name, &QLineEdit::editingFinished, this, [this, id, name] {
+            const QString words = name->text().trimmed();
+            if (words == m_doc->project().annotation(id)->text)
+                return;
+            edit(tr("Rename point"), [&](Project &p) {
+                Annotation n = *p.annotation(id);
+                n.text = words;
+                p.replaceAnnotation(n);
+            });
+        });
+        const Project &proj = m_doc->project();
+        QString on = tr("Nothing: stays where it is");
+        if (const Wall *w = proj.wall(a.host))
+            on = w->kind == WallKind::Exterior ? tr("An exterior wall, moves with it") : tr("An interior wall, moves with it");
+        else if (const Fixture *f = proj.fixture(a.host))
+            on = tr("%1, moves with it").arg(fixtureSpec(f->kind).name);
+        auto *onLabel = new QLabel(on, m_form);
+        onLabel->setWordWrap(true);
+        m_layout->addRow(tr("Sits on"), onLabel);
+        auto *height = new QLineEdit(a.height >= 0 ? units::formatLength(a.height, system) : QString(), m_form);
+        height->setPlaceholderText(tr("not on the story pole"));
+        height->setToolTip(tr("Height above this floor, such as 3' 6\" for an outlet or a mark. "
+                              "With a height, the point shows on the story pole beside elevations and sections."));
+        m_layout->addRow(tr("Height"), height);
+        connect(height, &QLineEdit::editingFinished, this, [this, id, height, system] {
+            const QString text = height->text().trimmed();
+            double v = -1;
+            if (!text.isEmpty()) {
+                const auto parsed = units::parseLength(text, system);
+                if (!parsed)
+                    return;
+                v = std::clamp(*parsed, 0.0, units::feet(60));
+            }
+            if (std::abs(v - m_doc->project().annotation(id)->height) < 0.5)
+                return;
+            edit(tr("Change point height"), [&](Project &p) {
+                Annotation n = *p.annotation(id);
+                n.height = v;
+                p.replaceAnnotation(n);
+            });
+        });
+        int tied = 0;
+        for (const Annotation &d : proj.annotations())
+            tied += d.kind == AnnotationKind::Dimension && (d.startPoint == id || d.endPoint == id);
+        m_layout->addRow(tr("Dimensions"), new QLabel(tied ? tr("%n tied to it", nullptr, tied) : tr("None yet"), m_form));
+        return;
+    }
     m_layout->addRow(new QLabel(QStringLiteral("<b>%1</b>").arg(tr("Dimension")), m_form));
     m_layout->addRow(tr("Measures"), new QLabel(units::formatLength(distance(a.start, a.end), system), m_form));
     auto *label = new QLineEdit(a.text, m_form);

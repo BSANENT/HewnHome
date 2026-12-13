@@ -277,6 +277,18 @@ Annotation Project::makeNote(Vec2 at, const QString &text)
     return a;
 }
 
+Annotation Project::makePoint(Vec2 at, const QString &name)
+{
+    Annotation a;
+    a.id = nextId();
+    a.level = m_activeLevel;
+    a.kind = AnnotationKind::Point;
+    a.start = a.end = at;
+    a.text = name;
+    a.layer = dimensionLayer();
+    return a;
+}
+
 Annotation Project::makeDimension(Vec2 start, Vec2 end, double offset)
 {
     Annotation a;
