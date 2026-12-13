@@ -22,6 +22,7 @@ add_library(hewn_core STATIC
   cabinets.h cabinets.cpp
   annotations.h annotations.cpp
   decks.h decks.cpp
+  deckplan.h deckplan.cpp
   finishes.h finishes.cpp
   catalog.h catalog.cpp
   schedule.h schedule.cpp
@@ -38,6 +39,7 @@ add_library(hewn_core STATIC
   projectinfo.h projectinfo.cpp
   survey.h survey.cpp
   grading.h grading.cpp
+  terrain.h terrain.cpp
   landscape.h landscape.cpp
   presentation.h presentation.cpp
   electrical.h electrical.cpp
