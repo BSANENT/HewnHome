@@ -847,7 +847,7 @@ void MainWindow::createActions()
     sections->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E));
     sections->setToolTip(tr("A cut through the house, and a wall from footing to roof"));
     // Dimension strings around the plan, each tier on or off.
-    QMenu *strings = view->addMenu(tr("Plan &dimension strings"));
+    QMenu *strings = view->addMenu(tr("Plan &dimensions"));
     struct DimItem {
         QString text;
         bool PlanDimensionSettings::*field;
@@ -870,6 +870,30 @@ void MainWindow::createActions()
         if (field == &PlanDimensionSettings::on)
             strings->addSeparator();
     }
+    // What every automatic dimension measures to: never a wall's centre line.
+    strings->addSeparator();
+    for (const auto &[text, face, tip] :
+         std::vector<std::tuple<QString, DimensionFace, QString>>{
+             {tr("Measure to framing (stud faces)"), DimensionFace::Framing,
+              tr("Outside of the studs on exterior walls, one stud face on interior walls: the sizes a framer lays out")},
+             {tr("Measure to finished faces"), DimensionFace::Finish,
+              tr("Outside of the sheathing on exterior walls, drywall face on interior walls")}}) {
+        QAction *a = strings->addAction(text);
+        a->setCheckable(true);
+        a->setToolTip(tip);
+        a->setObjectName(face == DimensionFace::Framing ? QStringLiteral("dimFaceFraming") : QStringLiteral("dimFaceFinish"));
+        const DimensionFace f = face;
+        connect(strings, &QMenu::aboutToShow, a, [this, a, f] { a->setChecked(m_doc->project().planDims.face == f); });
+        connect(a, &QAction::triggered, this, [this, f, text] {
+            if (m_doc->project().planDims.face == f)
+                return;
+            Project before = m_doc->project();
+            m_doc->project().planDims.face = f;
+            m_doc->notifyChanged();
+            m_doc->undoStack()->push(new SnapshotCommand(m_doc, text, std::move(before), m_doc->project()));
+        });
+    }
+    strings->setToolTipsVisible(true);
     strings->addSeparator();
     strings->addAction(tr("Place on this floor as dimension lines"), this, [this] { placeExteriorDims(true); })
         ->setToolTip(tr("Turns this floor's outside strings into dimension lines you can move, relabel or delete"));
@@ -2956,7 +2980,7 @@ void MainWindow::createToolbarMenus()
     QAction *drawings = dropDown(tr("Drawings"), "drawings", tr("Elevations, sections, construction details, schedules and the story pole"),
                                  {QStringLiteral("Elevations"), QStringLiteral("Sections"), QStringLiteral("Construction details"),
                                   QStringLiteral("Kitchen and bath elevations"), QStringLiteral("Door and window schedules"),
-                                  QStringLiteral("Story pole"), QStringLiteral("-"), QStringLiteral("Plan dimension strings")});
+                                  QStringLiteral("Story pole"), QStringLiteral("-"), QStringLiteral("Plan dimensions")});
     QAction *planSet = dropDown(tr("Plan Set"), "planset", tr("Put the drawings on sheets and export them: PDF, DXF for CAD, plot plan"),
                                 {QStringLiteral("Layout sheets"), QStringLiteral("Project information"), QStringLiteral("Plan set"), QStringLiteral("Export plan as PDF"), QStringLiteral("Export for CAD (DXF)"),
                                  QStringLiteral("Export plot plan"), QStringLiteral("-"), QStringLiteral("Materials and costs")});
