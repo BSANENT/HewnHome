@@ -77,6 +77,10 @@ public:
     void setAutoPlumbingWalls(bool on) { m_autoPlumbingWalls = on; }
     bool snappingEnabled() const { return m_snapOn; }
     void setSnappingEnabled(bool on) { m_snapOn = on; }
+    // What snaps (grid, ends, midpoints, faces, openings, angles) and the ortho lock.
+    const hewn::SnapSettings &snapOptions() const { return m_snapOptions; }
+    void setSnapOptions(const hewn::SnapSettings &options);
+    bool orthoOn() const { return m_snapOptions.ortho; }
 
     void zoomToFit();
     void zoomBy(double factor);
@@ -153,6 +157,7 @@ private:
     QPoint m_lastPressPos;
     const hewn::Vec2 *angleAnchor() const;
     hewn::SnapResult snap(QPointF viewPos, const hewn::Vec2 *anchor = nullptr) const;
+    hewn::SnapResult snapUnlocked(QPointF viewPos, const hewn::Vec2 *anchor) const;  // snap() before the ortho lock
     void updatePreview(const hewn::Vec2 &p);
     void clearPreview();
     void cancelTool();
@@ -258,6 +263,9 @@ private:
     hewn::StairShape m_stairShape = hewn::StairShape::Straight;  // quarter turns clockwise for the next fixture (R)
     bool m_furnish = true;
     bool m_snapOn = true;
+    hewn::SnapSettings m_snapOptions;  // the user's choices; gridSpacing and tolerance are filled in per use
+    bool gridSnapOn() const { return m_snapOn && m_snapOptions.grid; }
+    hewn::SnapSettings baseSnap() const;  // the user's choices at this zoom and grid, no ortho
     bool m_shown = false;
 
     // In-progress drawing state.

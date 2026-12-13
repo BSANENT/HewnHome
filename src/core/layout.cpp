@@ -266,6 +266,8 @@ QJsonObject viewToJson(const LayoutView &v)
         o.insert("title", v.title);
     if (!v.showTitle)
         o.insert("showTitle", false);
+    if (!v.layerSet.isEmpty())
+        o.insert("layerSet", v.layerSet);
     return o;
 }
 LayoutView viewFromJson(const QJsonObject &o)
@@ -281,6 +283,7 @@ LayoutView viewFromJson(const QJsonObject &o)
         v.panX = pan[0].toDouble(), v.panY = pan[1].toDouble();
     v.title = o["title"].toString();
     v.showTitle = o["showTitle"].toBool(true);
+    v.layerSet = o["layerSet"].toString();
     return v;
 }
 } // namespace

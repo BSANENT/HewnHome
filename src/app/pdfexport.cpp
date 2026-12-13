@@ -1,4 +1,5 @@
 #include "pdfexport.h"
+#include "layersets.h"
 #include "details.h"
 #include "sectionview.h"
 #include "site.h"
@@ -511,10 +512,15 @@ bool exportPlanSet(PlanScene *scene, hewn::Project &project, const QString &titl
         scene->setMode(m);
         if (level)
             project.setActiveLevel(level);
+        // The sheet's own layer set, put back after so the screen keeps its layers.
+        const std::vector<hewn::Id> shown = hewn::hiddenLayers(project);
+        const bool ownSet = hewn::applyLayerSet(project, n.sheet.layerSet);
         scene->rebuild(project);
         g_forcedScale = n.sheet.scale;
         paintPlanSheet(painter, printable, scene, project, title, n.number, n.name);
         g_forcedScale = -1;
+        if (ownSet)
+            hewn::restoreHiddenLayers(project, shown);
     };
     for (const hewn::NumberedSheet &n : sheets) {
         if (!first)

@@ -259,13 +259,24 @@ QString printPresetDescription(PrintPreset p)
     switch (p) {
     case PrintPreset::Permit:
         return QObject::tr("For the building department: cover, site plan, floor plans, foundation, framing, elevations, "
-                           "sections, schedules and details");
+                           "sections, schedules and details. Floor plans print without furniture");
     case PrintPreset::Framing:
-        return QObject::tr("For the crew: floor plans, foundation, framing, sections, details, elevations and the materials list");
+        return QObject::tr("For the crew: floor plans, foundation, framing, sections, details, elevations and the materials list. Floor plans show walls, openings, stairs and dimensions");
     case PrintPreset::Client:
-        return QObject::tr("For the owner: cover, floor plans, elevations, kitchen and bath elevations, a 3D picture and the site plan");
+        return QObject::tr("For the owner: cover, floor plans, elevations, kitchen and bath elevations, a 3D picture and the site plan. Floor plans show furniture, without wiring or notes");
     case PrintPreset::Everything:
         return QObject::tr("Every sheet with something on it");
+    }
+    return {};
+}
+
+QString printPresetLayerSet(PrintPreset p)
+{
+    switch (p) {
+    case PrintPreset::Permit: return QStringLiteral("*permit");
+    case PrintPreset::Framing: return QStringLiteral("*trade:framing");
+    case PrintPreset::Client: return QStringLiteral("*client");
+    case PrintPreset::Everything: return QStringLiteral("*all");
     }
     return {};
 }
@@ -289,8 +300,11 @@ std::vector<PlanSheet> presetSheets(const Project &project, PrintPreset preset)
         }
         return true;
     };
-    for (PlanSheet &s : sheets)
+    for (PlanSheet &s : sheets) {
         s.include = wanted(s.kind);
+        if (s.kind == SheetKind::Floor)
+            s.layerSet = printPresetLayerSet(preset);
+    }
     // The ones in the set first, in the usual order; the rest after, unticked.
     std::stable_partition(sheets.begin(), sheets.end(), [](const PlanSheet &s) { return s.include; });
     return sheets;
@@ -317,6 +331,10 @@ std::vector<LayoutSheet> presetLayoutSheets(const Project &project, const Layout
     for (LayoutSheet sh : defaultLayoutSheets(project, settings)) {
         if (std::none_of(sh.views.begin(), sh.views.end(), [&](const LayoutView &v) { return wanted(v.kind); }))
             continue;
+        // Floor plans show what the purpose needs (no furniture for the permit, no wiring for the owner).
+        for (LayoutView &v : sh.views)
+            if (v.kind == K::Plan)
+                v.layerSet = printPresetLayerSet(preset);
         out.push_back(std::move(sh));
     }
     // Renumber within each discipline letter: A1, A2... with the template's digits.
