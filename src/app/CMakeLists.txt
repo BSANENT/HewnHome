@@ -34,6 +34,7 @@ add_library(hewn_ui STATIC
   interiorview.h interiorview.cpp
   wallframingview.h wallframingview.cpp
   trussorderdialog.h trussorderdialog.cpp
+  takeoffdialogs.h takeoffdialogs.cpp
   dxfexport.h dxfexport.cpp
   plansetdialog.h plansetdialog.cpp
   polebarndraw.h polebarndraw.cpp

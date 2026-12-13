@@ -5,6 +5,8 @@
 // exported to PDF. Needs a display (on Linux CI, xvfb-run); the 3D view is
 // checked only where OpenGL is available.
 #include "contractordialogs.h"
+#include "costs.h"
+#include "takeoffdialogs.h"
 #include "document.h"
 #include "energy.h"
 #include "jobfolder.h"
@@ -24,6 +26,7 @@
 
 #include <QAbstractButton>
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDoubleSpinBox>
@@ -38,6 +41,8 @@
 #include <QMessageBox>
 #include <QStandardPaths>
 #include <QTabBar>
+#include <QTableWidget>
+#include <QTextBrowser>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QToolButton>
@@ -824,6 +829,59 @@ private slots:
         const ContractData saved = doc->project().contract;
         QVERIFY(w->openFile(plan));
         QVERIFY(doc->project().contract == saved);
+    }
+
+    // Stud packs, the takeoff by phase and a supplier price sheet, from the File menu and Costs.
+    void orderingDialogs()
+    {
+        loadTemplate(StarterTemplate::Ranch);
+        for (const char *name : {"Stud packs and cut lists", "Takeoff by phase", "Materials and costs"})
+            QVERIFY2(action(QString::fromUtf8(name)), name);
+        {
+            StudPacksDialog d(doc->project(), QStringLiteral("Ranch"));
+            auto *browser = d.findChild<QTextBrowser *>();
+            auto *panel = d.findChild<QDoubleSpinBox *>();
+            QVERIFY(browser && panel);
+            QVERIFY(browser->toPlainText().contains(QStringLiteral("Cutting plan")));
+            panel->setValue(24);
+            QVERIFY(browser->toPlainText().contains(QStringLiteral("up to 24'")));
+            panel->setValue(16);
+        }
+        {
+            PhasedTakeoffDialog d(doc, QStringLiteral("Ranch"));
+            auto *table = d.findChild<QTableWidget *>();
+            QVERIFY(table && table->rowCount() > 20);
+            const int steps = doc->undoStack()->index();
+            auto *phase = qobject_cast<QComboBox *>(table->cellWidget(0, table->columnCount() - 1));
+            QVERIFY(phase);
+            phase->setCurrentIndex((phase->currentIndex() + 1) % phase->count());
+            QApplication::processEvents();
+            d.done(QDialog::Rejected);
+            QCOMPARE(int(doc->project().costs.phases.size()), 1);
+            QCOMPARE(doc->undoStack()->index(), steps + 1);
+            doc->undoStack()->undo();
+            QVERIFY(doc->project().costs.phases.empty());
+        }
+        {
+            const std::vector<MaterialLine> items = materialsList(doc->project());
+            std::map<QString, double> current;
+            for (const CostLine &c : estimateCost(doc->project()).lines)
+                current[c.line.item] = c.unitPrice;
+            PriceSheet sheet = parseDelimited(QStringLiteral("Item #,Description,UOM,Price\n1,2X6X16 #2 SPF,LF,0.81\n"
+                                                             "2,7/16 OSB 4X8 SHEATHING,EA,13.95\n3,Shop broom,EA,19.99\n"));
+            sheet.name = QStringLiteral("test.csv");
+            PriceSheetDialog d(sheet, items, current);
+            auto *table = d.findChild<QTableWidget *>();
+            QVERIFY(table);
+            QCOMPARE(table->rowCount(), 2);  // the broom matches nothing and is hidden
+            QCOMPARE(int(d.prices().size()), 2);
+            table->item(1, 0)->setCheckState(Qt::Unchecked);
+            QApplication::processEvents();
+            QCOMPARE(int(d.prices().size()), 1);
+            d.findChild<QCheckBox *>()->setChecked(true);  // show rows with no match
+            QApplication::processEvents();
+            QCOMPARE(table->rowCount(), 3);
+        }
     }
 
     // Big two-storey plan: redraws, hovering, drawing and dragging stay quick.
