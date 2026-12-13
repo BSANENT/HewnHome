@@ -98,6 +98,21 @@ inline std::vector<RoofCase> roofCases()
     add(QStringLiteral("L-mansard"), RoofStyle::Mansard, L);
     add(QStringLiteral("L-gambrel"), RoofStyle::Gambrel, L);
     add(QStringLiteral("L-shed"), RoofStyle::Gable, L, {R::LowShed});
+    // Mixed pitches: steep ends on a hip, a shallow front slope on a gable L.
+    {
+        Project *p = add(QStringLiteral("rect-hip-steep-ends"), RoofStyle::Hip, {{0, 0}, {40, 0}, {40, 28}, {0, 28}});
+        for (Wall w : std::vector<Wall>(p->walls().begin(), p->walls().end()))
+            if (std::abs(w.start.x - w.end.x) < 1) {
+                w.roofPitch = 12;
+                p->replaceWall(w);
+            }
+    }
+    {
+        Project *p = add(QStringLiteral("L-gable-shallow-front"), RoofStyle::Gable, L);
+        Wall w = p->walls().front();
+        w.roofPitch = 3;
+        p->replaceWall(w);
+    }
     return out;
 }
 
