@@ -364,6 +364,74 @@ private slots:
         VERIFY_VALID(doc->project());
     }
 
+    // Door and window sizes: a list of standard sizes in the quick tools, a typed
+    // size like 3050, and dragging a jamb to make it wider.
+    void doorAndWindowSizes()
+    {
+        frame({0, 0}, {ft(30), ft(20)});
+        view->setTool(Tool::Wall);
+        for (Vec2 p : {Vec2{0, 0}, Vec2{ft(30), 0}, Vec2{ft(30), ft(20)}, Vec2{0, ft(20)}, Vec2{0, 0}})
+            click(p);
+        key(Qt::Key_Escape);
+        view->setTool(Tool::Window);
+        click({ft(15), 0});
+        QApplication::processEvents();
+        QCOMPARE(int(doc->project().openings().size()), 1);
+        const Id id = doc->project().openings().front().id;
+        view->setTool(Tool::Select);
+        click({ft(15), 0});
+        QApplication::processEvents();
+        QApplication::processEvents();
+        QCOMPARE(scene->selectedIds(), std::vector<Id>{id});
+
+        // Pick 3050 from the list: 3' 0" x 5' 0", same centre and head height.
+        const Opening before = *doc->project().opening(id);
+        auto *size = view->findChild<QComboBox *>(QStringLiteral("quickSize"));
+        QVERIFY(size && size->isVisible());
+        const int at = size->findText(QStringLiteral("3050"), Qt::MatchStartsWith);
+        QVERIFY(at >= 0);
+        size->setCurrentIndex(at);
+        emit size->activated(at);
+        QApplication::processEvents();
+        QApplication::processEvents();
+        Opening now = *doc->project().opening(id);
+        QCOMPARE(now.width, units::inches(36));
+        QCOMPARE(now.height, units::inches(60));
+        QCOMPARE(now.offset, before.offset);
+        QVERIFY(std::abs(now.sill + now.height - (before.sill + before.height)) < 0.5);
+
+        // Type 4040 and press Return.
+        size = view->findChild<QComboBox *>(QStringLiteral("quickSize"));
+        QVERIFY(size);
+        size->setEditText(QStringLiteral("4040"));
+        QTest::keyClick(size->lineEdit(), Qt::Key_Return);
+        QApplication::processEvents();
+        QApplication::processEvents();
+        now = *doc->project().opening(id);
+        QCOMPARE(now.width, units::inches(48));
+        QCOMPARE(now.height, units::inches(48));
+
+        // Drag the right jamb 1' out: the left jamb stays put.
+        const Wall *wall = doc->project().wall(now.wallId);
+        const Vec2 dir = (wall->end - wall->start).normalized();
+        const Vec2 jamb = wall->start + dir * (now.offset + now.width / 2 - 20);
+        const double left = now.offset - now.width / 2;
+        moveTo(jamb);
+        QTest::mousePress(view->viewport(), Qt::LeftButton, {}, px(jamb));
+        const Vec2 to = jamb + dir * ft(1);
+        for (int k = 1; k <= 4; ++k) {
+            const Vec2 at = jamb + dir * (ft(1) * k / 4.0);
+            QMouseEvent move(QEvent::MouseMove, px(at), view->viewport()->mapToGlobal(px(at)), Qt::NoButton, Qt::LeftButton, {});
+            QApplication::sendEvent(view->viewport(), &move);
+        }
+        QTest::mouseRelease(view->viewport(), Qt::LeftButton, {}, px(to));
+        QApplication::processEvents();
+        now = *doc->project().opening(id);
+        QVERIFY2(std::abs(now.width - units::inches(60)) < units::inches(1.5), qPrintable(units::formatLength(now.width)));
+        QVERIFY(std::abs((now.offset - now.width / 2) - left) < 0.5);
+        VERIFY_VALID(doc->project());
+    }
+
     // Stairs drawn with two clicks on a two-storey plan: on the plan of their
     // floor after switching floors back and forth, and cut into the floor above.
     void stairsStayOnThePlan()
@@ -616,6 +684,127 @@ private slots:
         QCOMPARE(jsonBytes(doc->project()), house);
         w->setPoleBarnMode(true);
         QCOMPARE(ws->barn().openings.size(), openings + 1);  // each mode keeps its own work
+        w->setPoleBarnMode(false);
+    }
+
+    // Pole barn editing on the drawings: drag a wall to resize the building, a
+    // post for the bay spacing, type into a temporary dimension, pick a door
+    // size from the quick tools, draw an inside wall, and pick things in 3D.
+    void poleBarnEditing()
+    {
+        w->setPoleBarnMode(true);
+        QApplication::processEvents();
+        auto *ws = w->findChild<PoleBarnWorkspace *>();
+        QVERIFY(ws);
+        ws->setBarn(barn::defaultBarn());
+        BarnCanvas *c = ws->canvas();
+        QTabBar *tabs = nullptr;
+        for (QTabBar *t : ws->findChildren<QTabBar *>())
+            tabs = t;
+        tabs->setCurrentIndex(0);
+        QApplication::processEvents();
+        c->update();
+        QApplication::processEvents();
+        const double W = ws->barn().width;
+
+        auto drag = [&](QPointF from, QPointF to) {
+            QTest::mouseMove(c, from.toPoint());
+            QTest::mousePress(c, Qt::LeftButton, {}, from.toPoint());
+            QTest::mouseMove(c, (from + (to - from) * 0.3).toPoint());
+            QTest::mouseMove(c, to.toPoint());
+            QTest::mouseRelease(c, Qt::LeftButton, {}, to.toPoint());
+            QApplication::processEvents();
+        };
+        // The back wall, away from its window, 4' out.
+        drag(c->toWidget({ft(6), W - 30}), c->toWidget({ft(6), W + ft(4)}));
+        QCOMPARE(ws->barn().width, W + ft(4));
+        QCOMPARE(ws->selection().part, barnview::Part::Wall);
+        QVERIFY(c->quickTools() && c->quickTools()->isVisible());
+        QKeySequence undo(QKeySequence::Undo);
+        for (QAction *a : ws->findChildren<QAction *>())
+            if (a->shortcuts().contains(undo)) {
+                a->trigger();
+                break;
+            }
+        QCOMPARE(ws->barn().width, W);
+
+        // A sidewall post: drag the first one from 8' to about 10' for 4 bays of 10'.
+        c->update();
+        QApplication::processEvents();
+        const barn::BarnLayout l = barn::layout(ws->barn());
+        int post = -1;
+        for (int i = 0; i < int(l.posts.size()); ++i)
+            if (l.posts[size_t(i)].wall == barn::Wall::Front && !l.posts[size_t(i)].corner && std::abs(l.posts[size_t(i)].center.x - ft(8)) < 10)
+                post = i;
+        QVERIFY(post >= 0);
+        const QPointF pc{l.posts[size_t(post)].center.x, l.posts[size_t(post)].center.y};
+        drag(c->toWidget(pc), c->toWidget(pc + QPointF(ft(2), 0)));
+        QCOMPARE(ws->barn().baySpacing, ft(10));
+
+        // Select the walk door, pick 3070 in the quick tools.
+        int walk = -1;
+        for (int i = 0; i < int(ws->barn().openings.size()); ++i)
+            if (ws->barn().openings[size_t(i)].kind == barn::OpeningKind::WalkDoor)
+                walk = i;
+        QVERIFY(walk >= 0);
+        ws->select(walk);
+        QApplication::processEvents();
+        auto *size = c->findChild<QComboBox *>(QStringLiteral("barnQuickSize"));
+        QVERIFY(size);
+        const int at = size->findText(QStringLiteral("3070"), Qt::MatchStartsWith);
+        QVERIFY(at >= 0);
+        emit size->activated(at);
+        QApplication::processEvents();
+        QApplication::processEvents();
+        QCOMPARE(ws->barn().openings[size_t(walk)].height, units::inches(84));
+
+        // Type into the temporary dimension for its width.
+        c->update();
+        QApplication::processEvents();
+        // Corner to the door, the door's width, the door to the far corner.
+        QCOMPARE(int(c->tempDims().size()), 3);
+        const int widthDim = 1;
+        QCOMPARE(c->tempDims()[1].value, units::inches(36));
+        c->editDimension(widthDim);
+        auto *edit = c->findChild<QLineEdit *>(QStringLiteral("barnDimEdit"));
+        QVERIFY(edit);
+        edit->setText(QStringLiteral("4'"));
+        QTest::keyClick(edit, Qt::Key_Return);
+        QApplication::processEvents();
+        QCOMPARE(ws->barn().openings[size_t(walk)].width, ft(4));
+
+        // Draw an inside wall with two clicks.
+        ws->setTool(BarnTool::Partition);
+        const size_t parts = ws->barn().partitions.size();
+        for (QPointF p : {QPointF(ft(20), 0), QPointF(ft(20), ft(12))}) {
+            const QPoint at2 = c->toWidget(p).toPoint();
+            QTest::mouseMove(c, at2);
+            QTest::mouseClick(c, Qt::LeftButton, {}, at2);
+        }
+        QTest::keyClick(c, Qt::Key_Escape);
+        ws->setTool(BarnTool::Select);
+        QCOMPARE(ws->barn().partitions.size(), parts + 1);
+        const barn::Partition q = ws->barn().partitions.back();
+        QVERIFY(std::abs(q.a.x - ft(20)) < 1 && std::abs(q.b.x - ft(20)) < 1);
+        QVERIFY(std::abs(distance(q.a, q.b) - ft(12)) < 1);
+
+        // Picking in 3D: the front wall by the walk door, and the roof.
+        const barn::Opening door = ws->barn().openings[size_t(walk)];
+        const Vec2 mid = barn::wallPoint(ws->barn(), door.wall, door.offset + door.width / 2);
+        QCOMPARE(ws->pick3d({mid.x, mid.y - 20, units::inches(40)}, false).part, barnview::Part::Opening);
+        QCOMPARE(ws->pick3d({ft(2), -20, ft(6)}, false).part, barnview::Part::Wall);
+        QCOMPARE(ws->pick3d({ft(10), ft(10), ft(15)}, true).part, barnview::Part::Roof);
+
+        // Elevations: drag the front eave up 2'.
+        tabs->setCurrentIndex(1);
+        QApplication::processEvents();
+        c->update();
+        QApplication::processEvents();
+        const double eave = ws->barn().eaveHeight;
+        const QPointF org = barnview::wallOrigin(barnview::Drawing::Elevations, ws->barn(), barn::Wall::Front);
+        drag(c->toWidget(org + QPointF(ft(3), eave)), c->toWidget(org + QPointF(ft(3), eave + ft(2))));
+        QCOMPARE(ws->barn().eaveHeight, eave + ft(2));
+        tabs->setCurrentIndex(0);
         w->setPoleBarnMode(false);
     }
 

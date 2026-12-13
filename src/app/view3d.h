@@ -118,6 +118,8 @@ signals:
     void walkingChanged(bool on);
     // A click without dragging: the right button (a menu), or the left with a colour tool on.
     void surfaceClicked(const View3D::Pick &pick, QPoint globalPos, bool menu);
+    // A left click without dragging, with no colour tool on (the Pole Barn section selects with it).
+    void clicked(const View3D::Pick &pick, QPoint globalPos);
     void colorToolChanged(View3D::ColorTool tool);
 
 protected:

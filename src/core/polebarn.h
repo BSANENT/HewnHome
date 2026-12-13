@@ -86,6 +86,22 @@ struct AddOn {
     bool slab = true;
 };
 
+// An inside wall: a stud partition standing on the slab, for an office, a
+// tack room or a shop corner. Plan line a-b is its centre line.
+enum class PartitionFinish { None, Osb, Drywall, SteelLiner };  // on both faces
+constexpr PartitionFinish kLastPartitionFinish = PartitionFinish::SteelLiner;
+QString partitionFinishName(PartitionFinish f);
+
+struct Partition {
+    Vec2 a, b;
+    double height = 0;          // slab to the top plate; 0: up to the bottom of the trusses (the eave)
+    bool twoBySix = false;      // 2x6 studs instead of 2x4
+    PartitionFinish finish = PartitionFinish::Osb;
+    double doorWidth = 0;       // 0: no door
+    double doorAt = 0;          // from end a to the door's near edge
+};
+double partitionThickness(const Partition &p);  // studs plus the finish on both faces
+
 // Insulation and liner.
 enum class WallInsulation { None, Batts, SprayFoam };
 enum class CeilingInsulation { None, BlownOnLiner, BattsOnLiner };
@@ -149,7 +165,25 @@ struct PoleBarn {
     Colors colors;
     std::vector<Opening> openings;
     std::vector<AddOn> addOns;
+    std::vector<Partition> partitions;
 };
+
+double partitionHeight(const PoleBarn &barn, const Partition &p);
+
+// Steel colours most post-frame suppliers stock (names vary a little by mill).
+struct SteelColor {
+    QString name;
+    unsigned rgb = 0;
+};
+std::vector<SteelColor> steelColors();
+// The palette name of a colour, or empty if it is a custom one.
+QString steelColorName(unsigned rgb);
+
+// Moves one wall of the building in or out so the width (Front, Back) or the
+// length (Left, Right) becomes `size`. The opposite wall stays where it is, and
+// everything on the other walls (doors, windows, lean-tos, inside walls) keeps
+// its place on the ground.
+void resizeBarn(PoleBarn &barn, Wall moved, double size);
 
 // The two usual roof systems.
 // A: trusses 4' apart on doubled carriers, 2x4 purlins flat at 24" (8' bays).

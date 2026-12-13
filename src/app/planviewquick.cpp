@@ -6,12 +6,33 @@
 #include "planscene.h"
 #include "theme.h"
 
+#include "openingsizes.h"
+
+#include <QComboBox>
 #include <QFrame>
+#include <QKeyEvent>
+#include <QLineEdit>
 #include <QGraphicsItem>
 #include <QHBoxLayout>
 #include <QToolButton>
 
 using namespace hewn;
+
+namespace {
+// Keeps Return and Escape typed into the quick tools' size box from reaching the plan, where they would start a tool.
+class KeySink : public QObject {
+public:
+    using QObject::QObject;
+    bool eventFilter(QObject *, QEvent *e) override
+    {
+        if (e->type() == QEvent::KeyPress) {
+            const int k = static_cast<QKeyEvent *>(e)->key();
+            return k == Qt::Key_Return || k == Qt::Key_Enter || k == Qt::Key_Escape;
+        }
+        return false;
+    }
+};
+} // namespace
 
 void PlanView::updateQuickTools()
 {
@@ -74,9 +95,46 @@ void PlanView::updateQuickTools()
                                           "QToolButton { color: %3; border: none; padding: 3px 7px; border-radius: 4px; }"
                                           "QToolButton:hover { background: %2; color: %1; }")
                                .arg(theme().paper.name(), theme().selection.name(), theme().ink.name()));
+    m_quick->installEventFilter(new KeySink(m_quick));
     auto *row = new QHBoxLayout(m_quick);
     row->setContentsMargins(3, 3, 3, 3);
     row->setSpacing(2);
+    if (const Opening *o = proj.opening(id)) {
+        // Standard sizes for this kind of door or window, or a typed one (3050, 3068, 16x7, 36 x 80).
+        auto *size = new QComboBox(m_quick);
+        size->setObjectName(QStringLiteral("quickSize"));
+        size->setToolTip(tr("Pick a standard size or type one (3050, 3068, 16x7, 36 x 80) and press Return"));
+        size->setEditable(true);
+        size->setInsertPolicy(QComboBox::NoInsert);
+        size->setMinimumContentsLength(12);
+        size->setFocusPolicy(Qt::ClickFocus);
+        const auto sizes = standardSizes(sizeFamily(*o));
+        int at = -1;
+        for (size_t k = 0; k < sizes.size(); ++k) {
+            size->addItem(sizes[k].label);
+            if (std::abs(sizes[k].width - o->width) < 1 && std::abs(sizes[k].height - o->height) < 1)
+                at = int(k);
+        }
+        size->setCurrentIndex(at);
+        if (at < 0)
+            size->setEditText(sizeName(o->width, o->height, usesSizeCode(sizeFamily(*o))));
+        const bool door = o->kind == OpeningKind::Door;
+        auto apply = [this, editOpening, door](double w, double h) {
+            QMetaObject::invokeMethod(this, [editOpening, door, w, h] {
+                editOpening(door ? tr("Change door size") : tr("Change window size"), [w, h](Opening &x) { setOpeningSize(x, w, h); });
+            }, Qt::QueuedConnection);
+        };
+        connect(size, &QComboBox::activated, this, [sizes, apply](int k) {
+            if (k >= 0 && k < int(sizes.size()))
+                apply(sizes[size_t(k)].width, sizes[size_t(k)].height);
+        });
+        const units::System system = m_doc->project().unitSystem;
+        connect(size->lineEdit(), &QLineEdit::returnPressed, this, [size, apply, system] {
+            if (const auto s = parseOpeningSize(size->currentText(), system))
+                apply(s->first, s->second);
+        });
+        row->addWidget(size);
+    }
     for (const Action &a : actions) {
         auto *b = new QToolButton(m_quick);
         b->setObjectName(a.name);

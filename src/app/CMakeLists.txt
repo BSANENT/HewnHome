@@ -39,6 +39,7 @@ add_library(hewn_ui STATIC
   plansetdialog.h plansetdialog.cpp
   polebarndraw.h polebarndraw.cpp
   polebarnworkspace.h polebarnworkspace.cpp
+  polebarncanvas.cpp polebarnedit.cpp polebarnhelpers.h
   drawingtab.h drawingtab.cpp
   layoutpaint.h layoutpaint.cpp
   layouttab.h layouttab.cpp

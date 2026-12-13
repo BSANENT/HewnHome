@@ -23,7 +23,8 @@ struct Hit {
     HitKind kind = HitKind::None;
     Id id = 0;              // opening or wall id
     Vec2 point;             // the corner position for HitKind::Corner
-    int edge = -1;          // DeckEdge: which side of the deck or slab (from boundary[edge])
+    int edge = -1;          // DeckEdge: which side of the deck or slab (from boundary[edge]);
+                            // Opening: 0 or 1 when on the jamb at the wall's start or end side, else -1
 };
 
 // Slides one side of a deck, patio, walk or driveway out (positive) or in

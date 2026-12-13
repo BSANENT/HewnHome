@@ -30,10 +30,33 @@ struct Mapping {
     QPointF toModel(QPointF pt) const { return {(pt.x() - ox) / s, (oy - pt.y()) / s}; }
 };
 
+// What can be picked, selected and dragged on the drawings.
+enum class Part {
+    None,
+    Opening,    // index: barn.openings
+    AddOn,      // index: barn.addOns
+    Partition,  // index: barn.partitions (inside walls)
+    Wall,       // index: int(Wall); plan: drag it in or out to change the width or length
+    Roof,       // index: int(Wall) of the edge; plan: drag the eave or gable edge to change the overhang
+    Post,       // index: layout().posts; plan: drag a sidewall post to change the bay spacing
+    Truss,      // index: layout().trusses; roof framing: drag to change the truss spacing
+    Purlin,     // index: the row up the slope; roof framing: drag to change the purlin spacing
+    Girt,       // index: the row up the wall, wall framing: drag to change the girt spacing
+    Eave,       // index: int(Wall); elevations: drag the eave up or down
+    Ridge,      // index: int(Wall); elevations: drag the peak to change the pitch
+    Wainscot,   // index: int(Wall); elevations: drag the top of the wainscot
+};
+struct Selection {
+    Part part = Part::None;
+    int index = -1;
+    bool operator==(const Selection &o) const { return part == o.part && index == o.index; }
+    bool operator!=(const Selection &o) const { return !(*this == o); }
+};
+
 // Paints `d` into `area`. `ptPerMm` 0 fits the drawing to the area; otherwise
-// the given scale is used (centred). `selected` outlines that opening.
+// the given scale is used (centred). `selected` is outlined, with its grips.
 Mapping paintDrawing(QPainter &p, const QRectF &area, Drawing d, const hewn::barn::PoleBarn &barn, const Style &style,
-                     double ptPerMm = 0, int selected = -1);
+                     double ptPerMm = 0, Selection selected = {});
 
 // ---- Picking, in the drawing's model coordinates (Mapping::toModel)
 
@@ -48,14 +71,30 @@ struct WallSpot {
 };
 WallSpot wallSpotAt(Drawing d, const hewn::barn::PoleBarn &barn, QPointF model);
 
-enum class Grip { None, Body, Left, Right };
+enum class Grip { None, Body, Left, Right, Outer, EndA, EndB };
 struct OpeningHit {
     int index = -1;
     Grip grip = Grip::None;
 };
 // The door or window under a point; `tol` in model millimetres.
 OpeningHit openingAt(Drawing d, const hewn::barn::PoleBarn &barn, QPointF model, double tol);
-bool isEditable(Drawing d);  // plan and elevation views take clicks
+bool isEditable(Drawing d);  // plan, elevation and framing views take clicks
+
+// Anything under a point: doors and windows first, then inside walls, posts,
+// walls, lean-tos and porches, and the roof edge (plan); the eave, peak,
+// wainscot and walls (elevations); trusses and purlins (roof framing); girts
+// (wall framing). `tol` in model millimetres.
+struct PartHit {
+    Part part = Part::None;
+    int index = -1;
+    Grip grip = Grip::None;
+    double along = 0, height = 0;  // where on the wall (elevations), for Girt the row's height
+};
+PartHit partAt(Drawing d, const hewn::barn::PoleBarn &barn, QPointF model, double tol);
+
+// Elevations and wall framing: where wall `w`'s left corner at slab level is
+// drawn, in model millimetres (along runs +x, height +y). Plan: (0, 0).
+QPointF wallOrigin(Drawing d, const hewn::barn::PoleBarn &barn, hewn::barn::Wall w);
 // The drawing's size in model millimetres (with room for its dimensions and labels).
 QSizeF drawingExtent(Drawing d, const hewn::barn::PoleBarn &barn);
 

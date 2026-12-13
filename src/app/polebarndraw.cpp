@@ -297,6 +297,51 @@ void drawAddOnsPlan(Canvas &c, const PoleBarn &b)
     }
 }
 
+// Inside walls: both faces with the studs between hatched, a gap and a swing at a door.
+void drawPartitionsPlan(Canvas &c, const PoleBarn &b)
+{
+    const Style &st = c.st;
+    for (const Partition &p : b.partitions) {
+        const double L = distance(p.a, p.b);
+        if (L < 1)
+            continue;
+        const Vec2 d = (p.b - p.a).normalized(), n = d.perpendicular();
+        const double h = partitionThickness(p) / 2;
+        auto band = [&](double u0, double u1) {
+            if (u1 - u0 < 1)
+                return;
+            const Vec2 a0 = p.a + d * u0 + n * h, a1 = p.a + d * u1 + n * h, b1 = p.a + d * u1 - n * h, b0 = p.a + d * u0 - n * h;
+            c.poly({{a0.x, a0.y}, {a1.x, a1.y}, {b1.x, b1.y}, {b0.x, b0.y}}, c.pen(0.7, st.ink),
+                   QBrush(st.ink, Qt::BDiagPattern));
+        };
+        const bool door = p.doorWidth > inches(12);
+        const double da = std::clamp(p.doorAt, 0.0, L), dz = std::clamp(p.doorAt + p.doorWidth, da, L);
+        if (door) {
+            band(0, da);
+            band(dz, L);
+            // Leaf hinged at the far jamb, swung 90 degrees to the left side of a->b.
+            const Vec2 hinge = p.a + d * dz, tip = hinge + n * (dz - da);
+            c.line(hinge.x, hinge.y, tip.x, tip.y, c.pen(1.0, st.ink));
+            QPainterPath arc;
+            const QPointF hc = c.m(hinge.x, hinge.y);
+            const double r = (dz - da) * c.s;
+            const Vec2 closed = p.a + d * da;
+            const double a0 = std::atan2(-(tip.y - hinge.y), tip.x - hinge.x) * 180 / M_PI;
+            const double a1 = std::atan2(-(closed.y - hinge.y), closed.x - hinge.x) * 180 / M_PI;
+            double sweep = a1 - a0;
+            while (sweep > 180) sweep -= 360;
+            while (sweep < -180) sweep += 360;
+            arc.arcMoveTo(QRectF(hc.x() - r, hc.y() - r, 2 * r, 2 * r), -a0);
+            arc.arcTo(QRectF(hc.x() - r, hc.y() - r, 2 * r, 2 * r), -a0, -sweep);
+            c.p.setPen(c.pen(0.5, st.ink));
+            c.p.setBrush(Qt::NoBrush);
+            c.p.drawPath(arc);
+        } else {
+            band(0, L);
+        }
+    }
+}
+
 void drawPlan(Canvas &c, const PoleBarn &b, const BarnLayout &l)
 {
     const double W = b.width, L = b.length, t = steelThickness(b);
@@ -392,6 +437,8 @@ void drawPlan(Canvas &c, const PoleBarn &b, const BarnLayout &l)
             c.text(tagAt.x, tagAt.y, openingTag(o), 6, Qt::AlignCenter, st.ink, false, ang);
         }
     }
+
+    drawPartitionsPlan(c, b);
 
     // Posts
     const double pw = postWidth(b.postSize), pd = postDepth(b.postSize);
@@ -1278,6 +1325,14 @@ void drawSection(Canvas &c, const PoleBarn &b, const BarnLayout &l)
 
 // ---------------------------------------------------------------- Selection
 
+void grip(Canvas &c, double x, double y)
+{
+    const QPointF at = c.m(x, y);
+    c.p.setBrush(c.st.accent);
+    c.p.setPen(QPen(c.st.paper, 1.2));
+    c.p.drawEllipse(at, 4.5, 4.5);
+}
+
 void drawSelection(Canvas &c, Drawing d, const PoleBarn &b, const Opening &o)
 {
     const QPen pen = c.pen(2.0, c.st.accent);
@@ -1287,12 +1342,8 @@ void drawSelection(Canvas &c, Drawing d, const PoleBarn &b, const Opening &o)
         const double out = feet(1), inn = feet(1.2);
         const Vec2 p0 = a - in * out, p1 = z - in * out, p2 = z + in * inn, p3 = a + in * inn;
         c.poly({{p0.x, p0.y}, {p1.x, p1.y}, {p2.x, p2.y}, {p3.x, p3.y}}, pen);
-        for (Vec2 g : {a, z}) {
-            const QPointF at = c.m(g.x, g.y);
-            c.p.setBrush(c.st.accent);
-            c.p.setPen(Qt::NoPen);
-            c.p.drawEllipse(at, 4, 4);
-        }
+        for (Vec2 g : {a, z})
+            grip(c, g.x, g.y);
         return;
     }
     if (d != Drawing::Elevations && d != Drawing::WallFraming)
@@ -1302,14 +1353,91 @@ void drawSelection(Canvas &c, Drawing d, const PoleBarn &b, const Opening &o)
             c.dx = f.ox;
             c.dy = f.oy;
             c.rect(o.offset - inches(4), openingBottom(o) - inches(4), o.width + inches(8), o.height + inches(8), pen);
-            for (double u : {o.offset, o.offset + o.width}) {
-                const QPointF at = c.m(u, openingBottom(o) + o.height / 2);
-                c.p.setBrush(c.st.accent);
-                c.p.setPen(Qt::NoPen);
-                c.p.drawEllipse(at, 4, 4);
-            }
+            for (double u : {o.offset, o.offset + o.width})
+                grip(c, u, openingBottom(o) + o.height / 2);
+            grip(c, o.offset + o.width / 2, openingBottom(o) + o.height);
             c.dx = c.dy = 0;
         }
+}
+
+void drawHighlight(Canvas &c, Drawing d, const PoleBarn &b, Selection sel)
+{
+    const QPen pen = c.pen(2.0, c.st.accent);
+    const bool plan = d == Drawing::Plan;
+    switch (sel.part) {
+    case Part::Opening:
+        if (sel.index >= 0 && sel.index < int(b.openings.size()))
+            drawSelection(c, d, b, b.openings[size_t(sel.index)]);
+        return;
+    case Part::AddOn: {
+        const auto gs = addOnGeometry(b);
+        if (!plan || sel.index < 0 || sel.index >= int(gs.size()))
+            return;
+        const AddOnGeometry &g = gs[size_t(sel.index)];
+        const Vec2 dir = (g.b - g.a).normalized();
+        auto Q = [&](double u, double dd) {
+            const Vec2 v = g.a + dir * u + g.out * dd;
+            return QPointF(v.x, v.y);
+        };
+        c.poly({Q(0, 0), Q(g.length, 0), Q(g.length, g.depth), Q(0, g.depth)}, pen);
+        const QPointF outer = Q(g.length / 2, g.depth);
+        grip(c, outer.x(), outer.y());
+        if (g.kind == AddOnKind::LeanTo)
+            for (double u : {0.0, g.length}) {
+                const QPointF e = Q(u, g.depth / 2);
+                grip(c, e.x(), e.y());
+            }
+        return;
+    }
+    case Part::Partition: {
+        if (!plan || sel.index < 0 || sel.index >= int(b.partitions.size()))
+            return;
+        const Partition &p = b.partitions[size_t(sel.index)];
+        const Vec2 dd = (p.b - p.a).normalized(), n = dd.perpendicular() * (partitionThickness(p) / 2 + inches(3));
+        const Vec2 a0 = p.a + n, a1 = p.b + n, b1 = p.b - n, b0 = p.a - n;
+        c.poly({{a0.x, a0.y}, {a1.x, a1.y}, {b1.x, b1.y}, {b0.x, b0.y}}, pen);
+        grip(c, p.a.x, p.a.y);
+        grip(c, p.b.x, p.b.y);
+        return;
+    }
+    case Part::Wall: {
+        const Wall w = Wall(std::clamp(sel.index, 0, 3));
+        const double wl = wallLength(b, w);
+        if (plan) {
+            const Vec2 a = wallPoint(b, w, 0), z = wallPoint(b, w, wl), m = wallPoint(b, w, wl / 2);
+            const Vec2 o = inward(w) * -feet(0.6);
+            c.line(a.x + o.x, a.y + o.y, z.x + o.x, z.y + o.y, c.pen(3.0, c.st.accent));
+            grip(c, m.x + o.x, m.y + o.y);
+            return;
+        }
+        if (d != Drawing::Elevations && d != Drawing::WallFraming)
+            return;
+        for (const WallFrame &f : wallArrangement(b, d == Drawing::WallFraming, nullptr))
+            if (f.w == w) {
+                c.dx = f.ox;
+                c.dy = f.oy;
+                std::vector<QPointF> pts{{0, 0}, {wl, 0}, {wl, b.eaveHeight}};
+                if (isEndwall(w))
+                    pts.push_back({wl / 2, wallTop(b, w, wl / 2)});
+                pts.push_back({0, b.eaveHeight});
+                c.poly(pts, pen);
+                c.dx = c.dy = 0;
+            }
+        return;
+    }
+    case Part::Roof: {
+        if (!plan && d != Drawing::RoofFraming)
+            return;
+        const double runL = roofRunLeft(b), runR = roofRunRight(b), W = b.width, L = b.length;
+        c.rect(-runL, -b.eaveOverhang, L + runL + runR, W + 2 * b.eaveOverhang, pen);
+        grip(c, L / 2, -b.eaveOverhang);
+        grip(c, L / 2, W + b.eaveOverhang);
+        grip(c, -runL, W / 2);
+        grip(c, L + runR, W / 2);
+        return;
+    }
+    default: return;
+    }
 }
 
 // ---------------------------------------------------------------- Extents
@@ -1382,7 +1510,7 @@ QSizeF drawingExtent(Drawing d, const PoleBarn &b)
     return {f.x1 - f.x0, f.y1 - f.y0};
 }
 
-Mapping paintDrawing(QPainter &p, const QRectF &area, Drawing d, const PoleBarn &b, const Style &style, double ptPerMm, int selected)
+Mapping paintDrawing(QPainter &p, const QRectF &area, Drawing d, const PoleBarn &b, const Style &style, double ptPerMm, Selection selected)
 {
     const Frame f = frameOf(d, b);
     const double fw = f.x1 - f.x0, fh = f.y1 - f.y0;
@@ -1400,13 +1528,12 @@ Mapping paintDrawing(QPainter &p, const QRectF &area, Drawing d, const PoleBarn 
     case Drawing::RoofFraming: drawRoofFraming(c, b, l); break;
     case Drawing::Section: drawSection(c, b, l); break;
     }
-    if (selected >= 0 && selected < int(b.openings.size()))
-        drawSelection(c, d, b, b.openings[size_t(selected)]);
+    drawHighlight(c, d, b, selected);
     p.restore();
     return {s, ox, oy};
 }
 
-bool isEditable(Drawing d) { return d == Drawing::Plan || d == Drawing::Elevations || d == Drawing::WallFraming; }
+bool isEditable(Drawing d) { return d == Drawing::Plan || d == Drawing::Elevations || d == Drawing::WallFraming || d == Drawing::RoofFraming; }
 
 WallSpot wallSpotAt(Drawing d, const PoleBarn &b, QPointF m)
 {
@@ -1463,8 +1590,182 @@ OpeningHit openingAt(Drawing d, const PoleBarn &b, QPointF m, double tol)
         const double edge = std::min(tol, o.width / 4);
         best.grip = std::abs(spot.along - o.offset) < edge ? Grip::Left
                     : std::abs(spot.along - (o.offset + o.width)) < edge ? Grip::Right : Grip::Body;
+        // Elevations: the head of a door or window drags its height.
+        if (!plan && best.grip == Grip::Body && std::abs(spot.height - (openingBottom(o) + o.height)) < std::min(tol, o.height / 4))
+            best.grip = Grip::Outer;
     }
     return best;
+}
+
+QPointF wallOrigin(Drawing d, const PoleBarn &b, Wall w)
+{
+    if (d != Drawing::Elevations && d != Drawing::WallFraming)
+        return {};
+    for (const WallFrame &f : wallArrangement(b, d == Drawing::WallFraming, nullptr))
+        if (f.w == w)
+            return {f.ox, f.oy};
+    return {};
+}
+
+PartHit partAt(Drawing d, const PoleBarn &b, QPointF m, double tol)
+{
+    PartHit hit;
+    const Vec2 p{m.x(), m.y()};
+    const double W = b.width, L = b.length;
+    if (d == Drawing::Plan || d == Drawing::Elevations || d == Drawing::WallFraming) {
+        const OpeningHit o = openingAt(d, b, m, tol);
+        if (o.index >= 0) {
+            hit.part = Part::Opening;
+            hit.index = o.index;
+            hit.grip = o.grip;
+            return hit;
+        }
+    }
+    if (d == Drawing::Plan) {
+        // Inside walls: their ends, then along them.
+        for (int i = int(b.partitions.size()) - 1; i >= 0; --i) {
+            const Partition &q = b.partitions[size_t(i)];
+            if (distance(p, q.a) <= tol * 1.3)
+                return {Part::Partition, i, Grip::EndA};
+            if (distance(p, q.b) <= tol * 1.3)
+                return {Part::Partition, i, Grip::EndB};
+        }
+        for (int i = int(b.partitions.size()) - 1; i >= 0; --i) {
+            const Partition &q = b.partitions[size_t(i)];
+            if (distance(p, closestPointOnSegment(p, q.a, q.b)) <= tol + partitionThickness(q) / 2)
+                return {Part::Partition, i, Grip::Body};
+        }
+        // Sidewall posts between the corners: drag one to change the bay spacing.
+        const BarnLayout l = layout(b);
+        const double pw = postWidth(b.postSize), pd = postDepth(b.postSize);
+        for (int i = 0; i < int(l.posts.size()); ++i) {
+            const Post &q = l.posts[size_t(i)];
+            if (isEndwall(q.wall) || q.corner || q.jamb)
+                continue;
+            if (std::abs(p.x - q.center.x) <= pw / 2 + tol && std::abs(p.y - q.center.y) <= pd / 2 + tol)
+                return {Part::Post, i, Grip::Body};
+        }
+        // The walls themselves: drag one in or out.
+        const double t = steelThickness(b);
+        for (Wall w : kWalls) {
+            const double wl = wallLength(b, w);
+            const Vec2 a = wallPoint(b, w, 0), z = wallPoint(b, w, wl);
+            const Vec2 c = closestPointOnSegment(p, a, z);
+            const Vec2 mid = c - inward(w) * (t / 2);
+            if (distance(p, mid) <= tol + t / 2)
+                return {Part::Wall, int(w), Grip::Body};
+        }
+        // Lean-tos and porches: the outer edge, the ends, or anywhere on them.
+        const auto gs = addOnGeometry(b);
+        for (int i = int(gs.size()) - 1; i >= 0; --i) {
+            const AddOnGeometry &g = gs[size_t(i)];
+            const Vec2 dir = (g.b - g.a).normalized();
+            const double u = dot(p - g.a, dir), v = dot(p - g.a, g.out);
+            if (u < -tol || u > g.length + tol || v < -tol || v > g.depth + tol)
+                continue;
+            if (std::abs(v - g.depth) <= tol)
+                return {Part::AddOn, i, Grip::Outer};
+            if (g.kind == AddOnKind::LeanTo && std::abs(u) <= tol)
+                return {Part::AddOn, i, Grip::Left};
+            if (g.kind == AddOnKind::LeanTo && std::abs(u - g.length) <= tol)
+                return {Part::AddOn, i, Grip::Right};
+            return {Part::AddOn, i, Grip::Body};
+        }
+        // The roof edge: eaves along the sidewalls, rakes past the endwalls.
+        const double runL = roofRunLeft(b), runR = roofRunRight(b);
+        const bool alongX = p.x >= -runL - tol && p.x <= L + runR + tol;
+        const bool alongY = p.y >= -b.eaveOverhang - tol && p.y <= W + b.eaveOverhang + tol;
+        if (alongX && std::abs(p.y + b.eaveOverhang) <= tol)
+            return {Part::Roof, int(Wall::Front), Grip::Outer};
+        if (alongX && std::abs(p.y - W - b.eaveOverhang) <= tol)
+            return {Part::Roof, int(Wall::Back), Grip::Outer};
+        if (alongY && std::abs(p.x + runL) <= tol)
+            return {Part::Roof, int(Wall::Left), Grip::Outer};
+        if (alongY && std::abs(p.x - L - runR) <= tol)
+            return {Part::Roof, int(Wall::Right), Grip::Outer};
+        if (p.x > 0 && p.x < L && p.y > 0 && p.y < W)
+            return {};  // the floor: nothing to pick
+        if (alongX && alongY)
+            return {Part::Roof, -1, Grip::Body};
+        return {};
+    }
+    if (d == Drawing::RoofFraming) {
+        const BarnLayout l = layout(b);
+        if (p.y >= -b.eaveOverhang - tol && p.y <= W + b.eaveOverhang + tol)
+            for (int i = 1; i + 1 < int(l.trusses.size()); ++i)
+                if (std::abs(p.x - l.trusses[size_t(i)]) <= tol)
+                    return {Part::Truss, i, Grip::Body};
+        const double cosT = std::cos(std::atan(slope(b)));
+        const double sp = b.purlinSpacing * cosT;
+        if (p.x >= -roofRunLeft(b) && p.x <= L + roofRunRight(b))
+            for (int side = 0; side < 2; ++side)
+                for (int i = 1; i < l.purlinRows; ++i) {
+                    const double off = -b.eaveOverhang + inches(1) + i * sp;
+                    if (off > W / 2 - inches(3))
+                        break;
+                    const double y = side == 0 ? off : W - off;
+                    if (std::abs(p.y - y) <= tol)
+                        return {Part::Purlin, i, Grip::Body};
+                }
+        if (p.x >= -roofRunLeft(b) && p.x <= L + roofRunRight(b) && p.y >= -b.eaveOverhang && p.y <= W + b.eaveOverhang)
+            return {Part::Roof, -1, Grip::Body};
+        return {};
+    }
+    if (d != Drawing::Elevations && d != Drawing::WallFraming)
+        return {};
+    const WallSpot spot = wallSpotAt(d, b, m);
+    if (!spot.valid)
+        return {};
+    const Wall w = spot.wall;
+    const double wl = wallLength(b, w);
+    const QPointF o = wallOrigin(d, b, w);
+    const double u = m.x() - o.x(), v = m.y() - o.y();
+    hit.index = int(w);
+    hit.along = std::clamp(u, 0.0, wl);
+    hit.height = v;
+    hit.grip = Grip::Body;
+    if (u < -tol || u > wl + tol)
+        return {};
+    if (isEndwall(w) && std::abs(u - wl / 2) <= std::max(tol, wl * 0.08) && std::abs(v - wallTop(b, w, wl / 2)) <= tol * 1.5) {
+        hit.part = Part::Ridge;
+        return hit;
+    }
+    const bool atEave = std::abs(v - b.eaveHeight) <= tol && (!isEndwall(w) || u <= tol * 2 || u >= wl - tol * 2);
+    if (atEave) {
+        hit.part = Part::Eave;
+        return hit;
+    }
+    if (d == Drawing::WallFraming) {
+        // Girt rows below the eave; the top girt stays under the eave.
+        const BarnLayout l = layout(b);
+        std::vector<double> rows;
+        for (const Girt &g : l.girts)
+            if (g.wall == w && g.height < b.eaveHeight - inches(8))
+                rows.push_back(g.height);
+        std::sort(rows.begin(), rows.end());
+        rows.erase(std::unique(rows.begin(), rows.end(), [](double x, double y) { return std::abs(x - y) < 1; }), rows.end());
+        const double depth = b.girtSize == GirtSize::TwoByFour ? inches(3.5) : inches(5.5);
+        auto spans = [&](double h) {
+            return std::any_of(l.girts.begin(), l.girts.end(),
+                               [&](const Girt &g) { return g.wall == w && std::abs(g.height - h) < 1 && u >= g.from && u <= g.to; });
+        };
+        for (size_t i = 1; i < rows.size(); ++i)
+            if (v >= rows[i] - tol && v <= rows[i] + depth + tol && spans(rows[i])) {
+                hit.part = Part::Girt;
+                hit.index = int(i);
+                hit.height = rows[0];  // the first row, which the spacing is counted from
+                return hit;
+            }
+    }
+    if (d == Drawing::Elevations && b.wainscotHeight > 0 && std::abs(v - b.wainscotHeight) <= tol) {
+        hit.part = Part::Wainscot;
+        return hit;
+    }
+    if (v >= -tol && v <= wallTop(b, w, hit.along) + tol) {
+        hit.part = Part::Wall;
+        return hit;
+    }
+    return {};
 }
 
 QStringList generalNotes(const PoleBarn &b)

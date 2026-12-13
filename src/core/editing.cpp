@@ -60,8 +60,16 @@ Hit hitTest(const Project &project, Vec2 p, double tolerance)
         const Vec2 dir = (w->end - w->start).normalized();
         const double along = dot(p - w->start, dir);
         const double across = std::abs(dot(p - w->start, dir.perpendicular()));
-        if (std::abs(along - o.offset) <= o.width / 2 && across <= w->thickness / 2 + tolerance)
-            return {HitKind::Opening, o.id, {}};
+        if (std::abs(along - o.offset) <= o.width / 2 && across <= w->thickness / 2 + tolerance) {
+            // Near a jamb: edge 0 (the start side) or 1 (the end side), to drag it wider or narrower.
+            Hit h{HitKind::Opening, o.id, {}};
+            const double grip = std::min(tolerance, o.width / 4);
+            if (std::abs(along - (o.offset - o.width / 2)) <= grip)
+                h.edge = 0;
+            else if (std::abs(along - (o.offset + o.width / 2)) <= grip)
+                h.edge = 1;
+            return h;
+        }
     }
     for (auto it = project.annotations().rbegin(); it != project.annotations().rend(); ++it)
         if (it->level == project.activeLevel() && project.isLayerVisible(it->layer) && annotationHit(*it, p, tolerance))
