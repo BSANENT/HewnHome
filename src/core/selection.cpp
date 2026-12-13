@@ -373,6 +373,17 @@ bool matchProperties(Project &project, Id source, Id target)
         w.kind = s.kind;
         w.height = s.height;
         w.hold = s.hold;
+        if (w.curve) {
+            // A curved wall's facets all change together, about their centre line.
+            for (Wall f : std::vector<Wall>(project.walls().begin(), project.walls().end()))
+                if (f.curve == w.curve) {
+                    f.kind = s.kind;
+                    f.height = s.height;
+                    f.thickness = s.thickness;
+                    project.replaceWall(f);
+                }
+            return true;
+        }
         project.replaceWall(w);
         setWallThickness(project, target, s.thickness);
         return true;
