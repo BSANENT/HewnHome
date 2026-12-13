@@ -8,6 +8,7 @@
 #include "electricaldialog.h"
 #include "wizarddialog.h"
 #include "annotations.h"
+#include "grading.h"
 #include <QDate>
 #include "polebarnworkspace.h"
 
@@ -2694,6 +2695,36 @@ void MainWindow::createFloorControls()
     menu->addAction(tr("Grades and floor height…"), this, [this] { editSiteGrades(m_doc, this); })
         ->setToolTip(tr("Ground at the house corners, a benchmark, and a suggested finished floor elevation"));
     menu->addAction(tr("Clear survey"), this, [this] { clearSurvey(m_doc, this); });
+    auto siteEdit = [this](const QString &undoText, const std::function<void(Project &)> &change) {
+        Project before = m_doc->project();
+        change(m_doc->project());
+        m_doc->notifyChanged();
+        m_doc->undoStack()->push(new SnapshotCommand(m_doc, undoText, std::move(before), m_doc->project()));
+        setPlanMode(PlanMode::Site);
+    };
+    auto *drainage = menu->addAction(tr("Show drainage and driveway slope"));
+    drainage->setCheckable(true);
+    drainage->setToolTip(tr("Arrows falling 5% away from the house on the site plan, checked against the grades, and the driveway's slope"));
+    connect(menu, &QMenu::aboutToShow, drainage, [this, drainage] { drainage->setChecked(m_doc->project().site.showDrainage); });
+    connect(drainage, &QAction::triggered, this, [siteEdit](bool on) {
+        siteEdit(on ? tr("Show drainage") : tr("Hide drainage"), [on](Project &p) { p.site.showDrainage = on; });
+    });
+    menu->addAction(tr("Add swales on the uphill side"), this, [this, siteEdit] {
+        const SitePlan plan = sitePlan(m_doc->project());
+        const std::vector<Polygon> sw = suggestSwales(m_doc->project(), plan);
+        if (sw.empty()) {
+            QMessageBox::information(this, tr("Swales"),
+                                     siteGround(plan, plan.empty() ? Vec2{} : centroid(plan.footprint))
+                                         ? tr("The ground falls away from the house on every side, so no swale is needed.")
+                                         : tr("Swales follow the ground: enter lot corner grades under Site and lot…, or import a survey, first."));
+            return;
+        }
+        siteEdit(tr("Add swales"), [sw](Project &p) {
+            p.site.swales = sw;
+            p.site.showDrainage = true;
+        });
+    })->setToolTip(tr("Swales about 10' out from the walls where the ground runs toward the house, carrying water around it"));
+    menu->addAction(tr("Clear swales"), this, [siteEdit] { siteEdit(tr("Clear swales"), [](Project &p) { p.site.swales.clear(); }); });
     menu->addAction(tr("Foundation…"), this, &MainWindow::editFoundation)
         ->setToolTip(tr("Slab or crawlspace, footing sizes and frost depth"));
     menu->addAction(tr("Show foundation plan"), this, [this] { setPlanMode(PlanMode::Foundation); });

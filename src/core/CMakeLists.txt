@@ -36,6 +36,7 @@ add_library(hewn_core STATIC
   foundation.h foundation.cpp
   projectinfo.h projectinfo.cpp
   survey.h survey.cpp
+  grading.h grading.cpp
   electrical.h electrical.cpp
   wizard.h wizard.cpp
   framing.h framing.cpp

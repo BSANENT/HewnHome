@@ -45,6 +45,7 @@
 #include "trace.h"
 #include "site.h"
 #include "survey.h"
+#include "grading.h"
 #include "section.h"
 #include "layout.h"
 #include "interior.h"
@@ -2993,6 +2994,82 @@ private slots:
         QVERIFY(rooms.front().ceilingHeight > 0);
         QVERIFY(scheduleHtml(p, QStringLiteral("rooms")).contains(QStringLiteral("Room finishes")));
         QVERIFY(scheduleHtml(p, QStringLiteral("doors")).contains(QStringLiteral("D1")));
+    }
+
+    void gradingAndSwales()
+    {
+        Project p = buildTemplate(starterTemplates().front().kind);
+        p.site.placed = false;  // the lot centred on the house
+        SitePlan plan = sitePlan(p);
+        QVERIFY(!plan.empty());
+        // No grades: arrows but nothing checked, and no swales.
+        GradingPlan g = gradingPlan(p, plan);
+        QVERIFY(!g.hasGround);
+        QVERIFY(g.arrows.size() >= 4);
+        QVERIFY(g.problems.isEmpty());
+        QVERIFY(suggestSwales(p, plan).empty());
+        // The rear of the lot 10' higher than the street: the ground runs toward the back wall.
+        QCOMPARE(int(plan.lot.size()), 4);
+        p.site.cornerElevations = {units::feet(100), units::feet(100), units::feet(110), units::feet(110)};
+        plan = sitePlan(p);
+        const Vec2 front = (plan.lot[0] + plan.lot[1]) * 0.5, back = (plan.lot[2] + plan.lot[3]) * 0.5;
+        QVERIFY(std::abs(*siteGround(plan, front) - units::feet(100)) < 1);
+        QVERIFY(std::abs(*siteGround(plan, back) - units::feet(110)) < 1);
+        QVERIFY(std::abs(*siteGround(plan, (front + back) * 0.5) - units::feet(105)) < 1);
+        g = gradingPlan(p, plan);
+        QVERIFY(g.hasGround);
+        bool rearWrong = false, frontOk = false;
+        for (const DrainageArrow &ar : g.arrows) {
+            if (ar.side == QStringLiteral("rear"))
+                rearWrong = rearWrong || (ar.known && !ar.ok && ar.existingFall < 0);
+            if (ar.side == QStringLiteral("front"))
+                frontOk = frontOk || (ar.known && ar.ok);
+        }
+        QVERIFY(rearWrong);
+        QVERIFY(frontOk);
+        QVERIFY(g.problems.join(' ').contains(QStringLiteral("toward the house")));
+        // Behind the house, about 10' off the back wall: level along the wall, so it splits
+        // in the middle and runs off both ends, each with a tail running downhill.
+        const auto sw = suggestSwales(p, plan);
+        QCOMPARE(int(sw.size()), 2);
+        QVERIFY(sw[1].size() >= 3);
+        QVERIFY(sw[0].size() >= 3);
+        double backWall = -1e18;
+        for (Vec2 v : plan.footprint)
+            backWall = std::max(backWall, v.y);
+        QVERIFY(std::abs(sw[0][1].y - (backWall + units::feet(10))) < units::inches(1) ||
+                std::abs(sw[0][0].y - (backWall + units::feet(10))) < units::inches(1));
+        QVERIFY(*siteGround(plan, sw[0].back()) < *siteGround(plan, sw[0].front()));
+        // A drawn driveway from the house to the street: it falls toward the street.
+        double frontWall = 1e18, x0 = 1e18;
+        for (Vec2 v : plan.footprint)
+            frontWall = std::min(frontWall, v.y), x0 = std::min(x0, v.x);
+        Deck d;
+        d.kind = OutdoorKind::Driveway;
+        d.name = QStringLiteral("Driveway");
+        d.level = p.levels().front().id;
+        d.boundary = {{x0, plan.lot[0].y}, {x0 + units::feet(12), plan.lot[0].y}, {x0 + units::feet(12), frontWall}, {x0, frontWall}};
+        p.addDeck(d);
+        plan = sitePlan(p);
+        g = gradingPlan(p, plan);
+        QCOMPARE(int(g.driveways.size()), 1);
+        QVERIFY(g.driveways[0].known);
+        QVERIFY(g.driveways[0].percent > 5 && g.driveways[0].percent < 12);
+        QVERIFY(g.driveways[0].problem.isEmpty());
+        // A steep lot: the driveway is flagged.
+        p.site.cornerElevations = {units::feet(100), units::feet(100), units::feet(140), units::feet(140)};
+        plan = sitePlan(p);
+        g = gradingPlan(p, plan);
+        QVERIFY(g.driveways[0].percent > 12);
+        QVERIFY(!g.driveways[0].problem.isEmpty());
+        // Saved and read back.
+        p.site.swales = sw;
+        p.site.showDrainage = true;
+        Project q;
+        QVERIFY(fromJson(toJson(p), q));
+        QCOMPARE(q.site.swales.size(), sw.size());
+        QVERIFY(q.site.showDrainage);
+        QVERIFY(siteNotes(q, sitePlan(q)).join(' ').contains(QStringLiteral("IRC R401.3")));
     }
 
     void surveyPointsAndGrades()

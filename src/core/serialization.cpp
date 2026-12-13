@@ -419,7 +419,19 @@ QJsonObject toJson(const Project &p)
                              {"contourInterval", p.site.contourInterval},
                              {"floorElevation", p.site.floorElevation},
                              {"services", QJsonObject{{"water", p.site.showWater}, {"sewer", p.site.showSewer},
-                                                      {"gas", p.site.showGas}, {"electric", p.site.showElectric}}}}},
+                                                      {"gas", p.site.showGas}, {"electric", p.site.showElectric}}},
+                             {"showDrainage", p.site.showDrainage},
+                             {"maxDrivewaySlope", p.site.maxDrivewaySlope},
+                             {"swales", [&] {
+                                  QJsonArray a;
+                                  for (const Polygon &sw : p.site.swales) {
+                                      QJsonArray pts;
+                                      for (Vec2 v : sw)
+                                          pts.append(QJsonArray{v.x, v.y});
+                                      a.append(pts);
+                                  }
+                                  return a;
+                              }()}}},
         {"remodel", QJsonObject{{"keepFoundation", p.remodel.keepFoundation},
                                 {"keepRoof", p.remodel.keepRoof},
                                 {"keepSiding", p.remodel.keepSiding}}},
@@ -867,6 +879,16 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         st.showSewer = services.value("sewer").toBool();
         st.showGas = services.value("gas").toBool();
         st.showElectric = services.value("electric").toBool();
+        st.showDrainage = o.value("showDrainage").toBool();
+        st.maxDrivewaySlope = std::clamp(o.value("maxDrivewaySlope").toDouble(12.0), 1.0, 40.0);
+        for (const QJsonValue &v : o.value("swales").toArray()) {
+            Polygon sw;
+            for (const QJsonValue &q : v.toArray())
+                if (const QJsonArray a = q.toArray(); a.size() == 2)
+                    sw.push_back({a[0].toDouble(), a[1].toDouble()});
+            if (sw.size() >= 2)
+                st.swales.push_back(sw);
+        }
     }
     if (const QJsonObject o = json.value("remodel").toObject(); !o.isEmpty()) {
         project.remodel.keepFoundation = o.value("keepFoundation").toBool(true);

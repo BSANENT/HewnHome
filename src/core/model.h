@@ -538,6 +538,11 @@ struct SiteSettings {
     double benchmarkElevation = 0;
     bool benchmarkSet = false;
     bool showWater = false, showSewer = false, showGas = false, showElectric = false;  // service lines from the street
+    // Grading: drainage arrows away from the house and the driveway's slope on the site plan,
+    // and swales (drawn paths, highest end first) that carry water around the house.
+    bool showDrainage = false;
+    std::vector<Polygon> swales;
+    double maxDrivewaySlope = 12.0;  // percent
     bool operator==(const SiteSettings &) const = default;
 };
 
