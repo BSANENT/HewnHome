@@ -37,7 +37,12 @@ protected:
     void closeEvent(QCloseEvent *event) override;
 
 public:
-    // Pole Barn mode: the window shows the Pole Barn workspace instead of the house.
+    // A window holds one project at a time, a house plan or a pole barn.
+    // switchProjectType closes the one showing (asking to save unsaved changes;
+    // false if cancelled) and starts a fresh one of the other kind.
+    bool switchProjectType(bool poleBarn);
+    // Pole Barn mode: the window shows the Pole Barn workspace instead of the house
+    // (the low-level switch; switchProjectType is the one that closes the other).
     void setPoleBarnMode(bool on);
     bool isPoleBarnMode() const { return m_barnMode; }
 

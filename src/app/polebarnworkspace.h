@@ -110,7 +110,11 @@ public:
     bool isModified() const { return !m_undo.isClean(); }
     QString displayName() const;
     bool maybeSave();
+    bool save();  // Save as when it has no file yet; false if cancelled
     void newBarn();
+    // A fresh barn with no file and nothing to undo, without asking (the window
+    // has already asked about unsaved changes).
+    void clearToNew();
     void openDialog();
     bool openFile(const QString &path);
 
@@ -118,7 +122,8 @@ public:
     static bool exportPdf(const hewn::barn::PoleBarn &barn, const QString &path, QString *error);
 
 signals:
-    void houseRequested();     // back to House mode
+    void houseRequested();     // close the barn and start a house plan
+    void houseFileRequested(const QString &path);  // a .hewn picked in Open: open it as a house plan
     void titleChanged();       // name or modified state changed
 
 protected:
@@ -132,7 +137,6 @@ private:
     void refreshAddOns();
     void refreshDetails();
     void refreshMaterials();
-    bool save();
     bool saveAs();
     void exportPdfDialog();
     void exportCsv();

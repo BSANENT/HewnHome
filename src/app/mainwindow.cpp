@@ -231,15 +231,9 @@ void MainWindow::createActions()
         ->setToolTip(tr("Size, floors, bedrooms, baths and garage in; a whole first plan out"));
     file->addAction(tr("New from &template…"), this, &MainWindow::newFromTemplate)
         ->setToolTip(tr("Start from a finished ranch, two-story, garage or backyard cottage"));
-    // Pole barns (post-frame) are their own section, in their own window.
-    file->addAction(tr("New &pole barn"), this, [this] {
-        setPoleBarnMode(true);
-        m_barn->newBarn();
-    })->setToolTip(tr("Post-frame building: posts, girts, trusses, purlins and steel, with its own plans, 3D and materials"));
-    file->addAction(tr("Open pole &barn…"), this, [this] {
-        setPoleBarnMode(true);
-        m_barn->openDialog();
-    });
+    // Pole barns (post-frame) are their own kind of project: starting one closes the house plan.
+    file->addAction(tr("New &pole barn"), this, [this] { switchProjectType(true); })
+        ->setToolTip(tr("Close this house plan and start a post-frame building: posts, girts, trusses, purlins and steel, with its own plans, 3D and materials"));
     file->addAction(tr("&Open…"), QKeySequence::Open, this, &MainWindow::open);
     file->addAction(tr("&Save"), QKeySequence::Save, this, &MainWindow::save);
     file->addAction(tr("Save &as…"), QKeySequence::SaveAs, this, &MainWindow::saveAs);
@@ -765,8 +759,8 @@ void MainWindow::createActions()
     finishAction->setIconText(tr("Finishes"));
     fixtures->setIconText(tr("Cabinets"));
     QAction *poleBarn = new QAction(tr("Pole Barn"), this);
-    poleBarn->setToolTip(tr("Switch to Pole Barn mode: post-frame buildings with their own plans, 3D and materials"));
-    connect(poleBarn, &QAction::triggered, this, [this] { setPoleBarnMode(true); });
+    poleBarn->setToolTip(tr("Close this house plan and start a pole barn (a window holds one or the other)"));
+    connect(poleBarn, &QAction::triggered, this, [this] { switchProjectType(true); });
     roofPlane->setIconText(tr("Roof Plane"));
     const std::vector<std::pair<QAction *, const char *>> icons = {
         {selectTool, "select"}, {wallTool, "wall"},         {roomTool, "room"},         {doorTool, "door"},
@@ -3483,17 +3477,25 @@ void MainWindow::setMetric(bool on, bool undoable)
 
 void MainWindow::open()
 {
-    if (!confirmDiscard())
-        return;
     const QString path = QFileDialog::getOpenFileName(
         this, tr("Open plan"), QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation),
-        tr("HewnHome plans (*.hewn)"));
-    if (!path.isEmpty())
-        openFile(path);
+        tr("HewnHome plans and pole barns (*.hewn *.hewnbarn);;HewnHome plans (*.hewn)"));
+    if (path.isEmpty())
+        return;
+    // A pole barn asks about this plan's changes as it switches over.
+    if (!path.endsWith(QLatin1String(".hewnbarn"), Qt::CaseInsensitive) && !confirmDiscard())
+        return;
+    openFile(path);
 }
 
 bool MainWindow::openFile(const QString &path)
 {
+    // A pole barn file makes this a pole barn window, and a plan a house window.
+    const bool barnFile = path.endsWith(QLatin1String(".hewnbarn"), Qt::CaseInsensitive);
+    if (barnFile != m_barnMode && !switchProjectType(barnFile))
+        return false;
+    if (barnFile)
+        return m_barn->openFile(path);
     QString error;
     if (!m_doc->load(path, &error)) {
         QMessageBox::warning(this, tr("Could not open plan"), error);
@@ -3683,6 +3685,42 @@ bool insideOf(QObject *o, QObject *ancestor)
 }
 } // namespace
 
+bool MainWindow::switchProjectType(bool poleBarn)
+{
+    if (poleBarn == m_barnMode)
+        return true;
+    if (poleBarn) {
+        if (m_doc->isModified()) {
+            const auto answer = QMessageBox::question(
+                this, tr("Start a pole barn?"),
+                tr("A window holds one project at a time, so starting a pole barn closes the house plan “%1”. Save your changes to it first?")
+                    .arg(displayName()),
+                QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Save);
+            if (answer == QMessageBox::Cancel || (answer == QMessageBox::Save && !save()))
+                return false;
+        }
+        m_doc->newProject();  // the house plan is closed, not kept behind the barn
+        setMetric(QSettings().value(QStringLiteral("metric"), false).toBool(), false);
+        setPoleBarnMode(true);
+        m_barn->clearToNew();
+    } else {
+        if (m_barn->isModified()) {
+            const auto answer = QMessageBox::question(
+                this, tr("Start a house plan?"),
+                tr("A window holds one project at a time, so starting a house plan closes the pole barn “%1”. Save your changes to it first?")
+                    .arg(m_barn->displayName()),
+                QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Save);
+            if (answer == QMessageBox::Cancel)
+                return false;
+            if (answer == QMessageBox::Save && !m_barn->save())
+                return false;
+        }
+        m_barn->clearToNew();
+        setPoleBarnMode(false);
+    }
+    return true;
+}
+
 void MainWindow::setPoleBarnMode(bool on)
 {
     if (on == m_barnMode)
@@ -3690,7 +3728,8 @@ void MainWindow::setPoleBarnMode(bool on)
     if (!m_barn) {
         m_barn = new PoleBarnWorkspace(this);
         m_barn->hide();
-        connect(m_barn, &PoleBarnWorkspace::houseRequested, this, [this] { setPoleBarnMode(false); });
+        connect(m_barn, &PoleBarnWorkspace::houseRequested, this, [this] { switchProjectType(false); });
+        connect(m_barn, &PoleBarnWorkspace::houseFileRequested, this, [this](const QString &path) { openFile(path); });
         connect(m_barn, &PoleBarnWorkspace::titleChanged, this, [this] {
             if (m_barnMode) {
                 setWindowTitle(tr("%1[*] — Pole Barn — HewnHome").arg(m_barn->displayName()));
