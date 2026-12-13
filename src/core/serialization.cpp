@@ -1,4 +1,5 @@
 #include "serialization.h"
+#include "projectinfo.h"
 #include "layout.h"
 #include "planset.h"
 
@@ -457,6 +458,7 @@ QJsonObject toJson(const Project &p)
              const StoryPoleSettings &sp = p.storyPole;
              return QJsonObject{{"points", sp.points}, {"show", sp.show}, {"footing", sp.footing}, {"grade", sp.grade}, {"foundation", sp.foundation}, {"subfloor", sp.subfloor}, {"floors", sp.floors}, {"heads", sp.heads}, {"plates", sp.plates}, {"ceilings", sp.ceilings}, {"ridge", sp.ridge}};
          }()},
+        {"info", projectInfoToJson(p.info)},
         {"planSet", [&] {
              const PlanSetSettings &ps = p.planSet;
              QJsonObject o{{"paper", paperKey(ps.paper)}};
@@ -959,6 +961,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         sp.ridge = o["ridge"].toBool(sp.ridge);
         sp.points = o["points"].toBool(sp.points);
     }
+    project.info = projectInfoFromJson(json.value("info").toObject());
     project.planSet = PlanSetSettings{};
     if (const QJsonObject o = json.value("planSet").toObject(); !o.isEmpty()) {
         PlanSetSettings &ps = project.planSet;
