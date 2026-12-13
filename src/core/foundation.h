@@ -16,6 +16,7 @@ bool isSlabFoundation(FoundationKind kind);  // the first floor is a concrete sl
 bool hasFramedFloor(FoundationKind kind);    // joists and subfloor over a crawlspace or basement
 
 constexpr double kSillThickness = 38.1;     // 2x6 sill, 1 1/2"
+constexpr double kCrawlHeadroom = 609.6;    // 24": the usual crawlspace height under the joists
 constexpr double kFloorJoistDepth = 235.0;  // 2x10, 9 1/4"
 constexpr double kSubfloorThickness = 19.05;  // 3/4"
 
@@ -36,6 +37,7 @@ struct FloorSystem {
     double footingTop = 0, footingBottom = 0;
     double slabTop = 0, slabBottom = 0;  // the slab: the floor itself, or the basement floor
     double joistTop = 0, joistBottom = 0;  // framed floors
+    double crawlFloor = 0;     // the ground inside a crawlspace, dug down for headroom under the joists
     bool framed = false;
     bool slab = false;         // a concrete floor slab (the first floor or the basement)
     double aboveGrade() const { return -grade; }
