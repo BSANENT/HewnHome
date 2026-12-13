@@ -388,13 +388,22 @@ QJsonObject toJson(const Project &p)
              QJsonObject prices;
              for (const auto &[item, price] : p.costs.prices)
                  prices.insert(item, price);
-             return QJsonObject{{"region", p.costs.region},
+             QJsonObject costs{{"region", p.costs.region},
                                 {"regionFactor", p.costs.regionFactor},
                                 {"includeLabor", p.costs.includeLabor},
                                 {"overheadProfit", p.costs.overheadProfit},
                                 {"contingency", p.costs.contingency},
                                 {"salesTax", p.costs.salesTax},
                                 {"prices", prices}};
+             if (!p.costs.phases.empty()) {
+                 QJsonObject phases;
+                 for (const auto &[item, phase] : p.costs.phases)
+                     phases.insert(item, phase);
+                 costs.insert("phases", phases);
+             }
+             if (!p.costs.priceSource.isEmpty())
+                 costs.insert("priceSource", p.costs.priceSource);
+             return costs;
          }()},
         {"foundation", QJsonObject{{"kind", foundationKindKey(p.foundation.kind)},
                                    {"wallThickness", p.foundation.wallThickness},
@@ -1031,6 +1040,11 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         for (auto it = prices.begin(); it != prices.end(); ++it)
             if (it.value().toDouble(-1) >= 0)
                 c.prices[it.key()] = it.value().toDouble();
+        const QJsonObject phases = costs.value("phases").toObject();
+        for (auto it = phases.begin(); it != phases.end(); ++it)
+            if (const int ph = it.value().toInt(-1); ph >= 0 && ph <= 3)
+                c.phases[it.key()] = ph;
+        c.priceSource = costs.value("priceSource").toString();
     }
 
     const QJsonObject ext = json.value("exterior").toObject();

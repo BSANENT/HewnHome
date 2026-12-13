@@ -10,6 +10,7 @@
 #include <set>
 #include "planset.h"
 #include "templates.h"
+#include "newproject.h"
 #include "annotations.h"
 #include "costs.h"
 #include "decks.h"
@@ -2011,6 +2012,118 @@ private slots:
         Project loaded;
         QVERIFY(fromJson(toJson(p), loaded));
         QVERIFY(loaded.foundation == p.foundation);
+    }
+
+    // The guided start: a blank house with its outside walls on each floor, one from
+    // a brief and one from a template, all on the foundation picked up front.
+    void guidedStartHouse()
+    {
+        NewHouseOptions o;
+        QCOMPARE(o.foundation.kind, FoundationKind::Crawlspace);
+        QCOMPARE(o.foundation.wallHeight, units::inches(48));
+        QCOMPARE(o.foundation.stemHeight, units::inches(6));
+        QCOMPARE(o.foundation.footingWidth, units::inches(24));
+        QCOMPARE(o.foundation.footingDepth, units::inches(8));
+
+        o.name = QStringLiteral("  Smith residence ");
+        o.width = units::feet(36);
+        o.depth = units::feet(24);
+        o.stories = 2;
+        o.wallHeight = units::feet(8);
+        o.foundation = NewHouseOptions::guidedFoundation(FoundationKind::Basement);
+        Project p = buildNewHouse(o);
+        QCOMPARE(p.info.projectName, QStringLiteral("Smith residence"));
+        QCOMPARE(int(p.levels().size()), 2);
+        QCOMPARE(p.activeLevel(), p.levels().front().id);
+        QCOMPARE(int(p.walls().size()), 8);
+        for (const Wall &w : p.walls()) {
+            QCOMPARE(w.kind, WallKind::Exterior);
+            QCOMPARE(w.height, units::feet(8));
+        }
+        QCOMPARE(p.levels()[1].elevation, units::feet(8) + p.defaults.floorStructure);
+        QCOMPARE(p.foundation.kind, FoundationKind::Basement);
+        QVERIFY(!foundationPlan(p).empty());
+        // The footprint is to the outside of the walls, like the templates.
+        double minX = 1e9, maxX = -1e9;
+        for (const Wall &w : p.walls()) {
+            minX = std::min({minX, w.start.x - dimensionFaceOffset(p, w), w.end.x - dimensionFaceOffset(p, w)});
+            maxX = std::max({maxX, w.start.x + dimensionFaceOffset(p, w), w.end.x + dimensionFaceOffset(p, w)});
+        }
+        QVERIFY(std::abs(maxX - minX - units::feet(36)) < 1);
+        QVERIFY(std::abs(foundationPlan(p).area - units::feet(36) * units::feet(24)) < units::feet(1) * units::feet(1) * 40);
+
+        o.drawOutline = false;
+        o.stories = 3;
+        p = buildNewHouse(o);
+        QVERIFY(p.walls().empty());
+        QCOMPARE(int(p.levels().size()), 3);
+
+        // From a brief: the size and floors picked first; three floors are two.
+        o.start = HouseStart::Brief;
+        o.width = units::feet(60);
+        o.depth = units::feet(30);
+        o.stories = 3;
+        HouseBrief brief;
+        brief.bedrooms = 4;
+        QStringList notes;
+        p = buildNewHouse(o, brief, &notes);
+        QCOMPARE(int(p.levels().size()), 2);
+        QVERIFY(notes.join(QLatin1Char(' ')).contains(QStringLiteral("two floors")));
+        QVERIFY(p.rooms().size() > 6);
+        QCOMPARE(p.foundation.kind, FoundationKind::Basement);
+
+        // From a template: its own size and floors, the chosen foundation.
+        o.start = HouseStart::Template;
+        o.starter = StarterTemplate::TwoStory;
+        o.foundation = NewHouseOptions::guidedFoundation(FoundationKind::StemWallSlab);
+        p = buildNewHouse(o);
+        const Project templ = buildTemplate(StarterTemplate::TwoStory);
+        QCOMPARE(p.walls().size(), templ.walls().size());
+        QCOMPARE(p.foundation.kind, FoundationKind::StemWallSlab);
+        QCOMPARE(p.foundation.wallHeight, units::inches(48));
+
+        const TemplateSize ranch = templateSize(StarterTemplate::Ranch);
+        QCOMPARE(ranch.stories, 1);
+        QVERIFY(std::abs(ranch.width - units::feet(56)) < 1 && std::abs(ranch.depth - units::feet(28)) < 1);
+        QCOMPARE(templateSize(StarterTemplate::TwoStory).stories, 2);
+    }
+
+    void guidedStartBarn()
+    {
+        using namespace barn;
+        NewBarnOptions o;
+        o.name = QStringLiteral("Shop");
+        o.width = units::feet(40);
+        o.length = units::feet(60);
+        o.eaveHeight = units::feet(16);
+        o.pitch = 3;
+        o.slab = false;
+        o.start = BarnStart::EmptyShell;
+        barn::PoleBarn b = buildNewBarn(o);
+        QCOMPARE(b.name, QStringLiteral("Shop"));
+        QCOMPARE(b.width, units::feet(40));
+        QCOMPARE(b.length, units::feet(60));
+        QCOMPARE(b.eaveHeight, units::feet(16));
+        QCOMPARE(b.pitch, 3.0);
+        QVERIFY(!b.slab);
+        QVERIFY(b.openings.empty() && b.addOns.empty());
+
+        // Doors and windows fit the walls whatever the size, from a 12' shed to a 60' building.
+        for (BarnStart start : {BarnStart::Shop, BarnStart::EquipmentShed})
+            for (double size : {12.0, 24.0, 40.0, 60.0}) {
+                o.start = start;
+                o.width = o.length = units::feet(size);
+                o.eaveHeight = units::feet(size < 20 ? 8 : 14);
+                b = buildNewBarn(o);
+                QVERIFY(!b.openings.empty());
+                for (const barn::Opening &op : b.openings) {
+                    QVERIFY2(op.offset >= 0 && op.offset + op.width <= wallLength(b, op.wall) + 0.5,
+                             qPrintable(QStringLiteral("%1 %2").arg(int(start)).arg(size)));
+                    QVERIFY(op.sill + op.height < b.eaveHeight);
+                }
+                QCOMPARE(b.addOns.size(), size_t(start == BarnStart::EquipmentShed ? 1 : 0));
+            }
+        QVERIFY(buildNewBarn({}).openings.size() == 4);  // the usual shop
     }
 
     void foundationDefaults()
