@@ -1703,6 +1703,102 @@ private slots:
         }
     }
 
+    // Brandon's plan: a wide block with a narrower one beside it sharing its
+    // front wall, so the wide block's gable end stands over the narrow
+    // block's lower roof. The wide block ends in a gable truss flush with its
+    // wall, eave to eave; the narrow block's first truss is right beside it;
+    // nothing stands out in the wide roof's rake overhang over the low roof.
+    void steppedGableTrussesAtTheJunction()
+    {
+        const double f = units::feet(1), in = units::inches(1);
+        auto loop = [&](Project &p, const std::vector<Vec2> &pts) {
+            Polygon poly;
+            for (Vec2 v : pts)
+                poly.push_back(v * f);
+            addLoop(p, poly);
+        };
+        for (int drawn = 0; drawn < 2; ++drawn) {
+            Project p;
+            p.roof.enabled = true;
+            p.roof.style = RoofStyle::Gable;
+            if (drawn == 0) {  // one outline, and the wall between as an interior wall
+                loop(p, {{0, 0}, {43, 0}, {43, 13.5}, {25, 13.5}, {25, 23.5}, {0, 23.5}});
+                p.addWall(p.makeWall(Vec2{25, 0} * f, Vec2{25, 13.5} * f, WallKind::Interior));
+            } else {  // two boxes of exterior walls
+                loop(p, {{0, 0}, {25, 0}, {25, 23.5}, {0, 23.5}});
+                loop(p, {{25, 0}, {43, 0}, {43, 13.5}, {25, 13.5}});
+            }
+            const RoofModel r = buildRoof(p);
+            QVERIFY(r.valid());
+            QVERIFY(!roofStepRakes(r).empty());
+            const double wallFace = 25 * f + units::inches(6.5) / 2;  // outside face of the wide block's end wall
+            const auto members = roofMembers(r, RoofFraming::Trusses);
+            std::vector<const RoofMember *> end, first;
+            for (const RoofMember &m : members) {
+                QVERIFY(std::abs(m.a.x - m.b.x) < 1.0);  // every truss runs across the ridges
+                const double x = m.a.x;
+                QVERIFY2(x < wallFace - 1.0 || x > wallFace + 1.5 * in + 1.0 ||
+                             std::abs(x - (wallFace - 0.75 * in)) < 1.0 || std::abs(x - (wallFace + 0.75 * in)) < 1.0,
+                         qPrintable(QStringLiteral("a truss in the overhang at %1 ft").arg(x / f)));
+                if (std::abs(x - (wallFace - 0.75 * in)) < 1.0)
+                    end.push_back(&m);
+                if (std::abs(x - (wallFace + 0.75 * in)) < 1.0)
+                    first.push_back(&m);
+                // Each half meets the other half of its truss at the ridge.
+                bool paired = false;
+                for (const RoofMember &o : members)
+                    paired = paired || (&o != &m && distance(o.a, m.a) < 30.0 && dot(o.b - o.a, m.b - m.a) < 0);
+                QVERIFY2(paired, qPrintable(QStringLiteral("a half truss on its own at %1 ft").arg(x / f)));
+            }
+            // The wide block's end truss: both halves, eave to eave across its 23' 6".
+            QCOMPARE(end.size(), size_t(2));
+            double y0 = 1e18, y1 = -1e18;
+            for (const RoofMember *m : end)
+                y0 = std::min({y0, m->a.y, m->b.y}), y1 = std::max({y1, m->a.y, m->b.y});
+            QVERIFY(y0 < 0 && y1 > 23.5 * f);
+            // The narrow block's first truss: its own 13' 6" span and its own lower
+            // roof, not the wide roof's overhang above it.
+            QCOMPARE(first.size(), size_t(2));
+            for (const RoofMember *m : first) {
+                QVERIFY(m->a.y > 0 && m->a.y < 13.5 * f && std::abs(m->a.y - 6.75 * f) < 0.5 * f);
+                if (m->b.y < m->a.y)
+                    continue;  // in front, the two roofs are one plane
+                // Behind the low ridge the wide roof's overhang stands well above it.
+                const Vec2 mid = (m->a + m->b) * 0.5;
+                double zWide = 0;
+                QVERIFY(roofHeightAt(r, mid, zWide));
+                QVERIFY(m->zAt(mid) < zWide - 300);
+            }
+            // The 3D framing builds with the trusses in place.
+            MeshOptions o;
+            o.framing = true;
+            QVERIFY(!buildMesh(p, 0, o).triangles.empty());
+        }
+    }
+
+    // The two halves of every truss line up at the ridge on gable roofs of
+    // more than one block: a face split by a valley or a step on the other
+    // side is laid out on the same grid as the rest of its roof plane.
+    void trussHalvesMeetAtTheRidge()
+    {
+        for (const RoofCase &c : roofCases()) {
+            if (c.project.roof.style != RoofStyle::Gable || !c.project.dormers.empty() || c.name.contains(QLatin1String("angled")) ||
+                c.name.contains(QLatin1String("hip")) || c.name.contains(QLatin1String("shed")) || c.name.contains(QLatin1String("shallow")) ||
+                c.name.contains(QLatin1String("chimney")))
+                continue;
+            const RoofModel r = buildRoof(c.project);
+            const auto members = roofMembers(r, RoofFraming::Trusses);
+            int alone = 0;
+            for (const RoofMember &m : members) {
+                bool paired = false;
+                for (const RoofMember &o : members)
+                    paired = paired || (&o != &m && distance(o.a, m.a) < 30.0 && dot(o.b - o.a, m.b - m.a) < 0);
+                alone += paired ? 0 : 1;
+            }
+            QVERIFY2(alone == 0, qPrintable(QStringLiteral("%1: %2 half trusses on their own").arg(c.name).arg(alone)));
+        }
+    }
+
     void roofFramingRaftersOrTrusses()
     {
         Project p;
@@ -2484,6 +2580,7 @@ private slots:
         const double f = units::feet(1);
         const Wall house = p.makeWall({0, 0}, {20 * f, 0});
         p.addWall(house);
+        p.foundation.kind = FoundationKind::Basement;  // the floor well up, room to frame under the deck
         const double face = -house.thickness / 2;
         // A 12' x 12' deck off the house wall.
         p.addDeck(p.makeDeck({{4 * f, face}, {4 * f, face - 12 * f}, {16 * f, face - 12 * f}, {16 * f, face}}));

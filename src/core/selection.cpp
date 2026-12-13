@@ -1,6 +1,8 @@
 #include "selection.h"
 #include "editing.h"
 
+#include "curvedwalls.h"
+
 #include <optional>
 
 #include <set>
@@ -28,8 +30,13 @@ Selection gather(const Project &project, const std::vector<Id> &ids)
             sel.rooms.push_back(r);
 
     std::unordered_set<Id> wallIds;
+    // A curved wall goes as a whole: picking one of its flat sections picks them all.
+    std::unordered_set<Id> curves;
+    for (const Wall &w : project.walls())
+        if (w.curve && chosen.count(w.id))
+            curves.insert(w.curve);
     for (const Wall &w : project.walls()) {
-        bool take = chosen.count(w.id) > 0;
+        bool take = chosen.count(w.id) > 0 || (w.curve && curves.count(w.curve));
         for (const Room &r : sel.rooms)
             take = take || (w.level == r.level && onBoundary(r, w.start) && onBoundary(r, w.end));
         if (take) {
@@ -93,6 +100,7 @@ void transformInPlace(Project &project, const Selection &sel, const PointMap &ma
         w.end = map(w.end);
         if (mirrors && w.hold != WallFace::Centre)  // the held face is now on the other hand
             w.hold = w.hold == WallFace::Left ? WallFace::Right : WallFace::Left;
+        w.curveCentre = map(w.curveCentre);
         project.replaceWall(w);
     }
     for (Room r : sel.rooms) {
@@ -130,13 +138,20 @@ void transformInPlace(Project &project, const Selection &sel, const PointMap &ma
 std::vector<Id> insertCopy(Project &project, const Selection &sel, const PointMap &map)
 {
     std::vector<Id> added;
-    std::unordered_map<Id, Id> newWallId;
+    std::unordered_map<Id, Id> newWallId, newCurve;
     for (Wall w : sel.walls) {
         const Id fresh = project.nextId();
         newWallId[w.id] = fresh;
         w.id = fresh;
         w.start = map(w.start);
         w.end = map(w.end);
+        if (w.curve) {
+            // The copy is a curve of its own.
+            if (!newCurve.count(w.curve))
+                newCurve[w.curve] = project.nextId();
+            w.curve = newCurve[w.curve];
+            w.curveCentre = map(w.curveCentre);
+        }
         project.addWall(w);
         added.push_back(fresh);
     }
@@ -319,6 +334,21 @@ Id offsetWall(Project &p, Id wallId, double clear, bool left)
     Wall w = *src;
     const Vec2 n = (w.end - w.start).normalized().perpendicular() * (left ? 1.0 : -1.0);
     const double shift = clear + w.thickness;  // face to face, same thickness
+    if (w.curve) {
+        // A curved wall: a curve of its own round the same centre, nearer or further out.
+        const auto arc = curveArc(p, w.curve);
+        if (!arc)
+            return 0;
+        const double out = dot(n, ((w.start + w.end) * 0.5 - arc->centre).normalized()) >= 0 ? 1.0 : -1.0;
+        Arc copy = *arc;
+        copy.radius += out * shift;
+        if (copy.radius < w.thickness)
+            return 0;
+        Wall like = w;
+        like.roofRole = RoofRole::Auto;
+        const auto ids = addCurvedWall(p, copy, like, w.curveSegments);
+        return ids.empty() ? 0 : ids.front();
+    }
     w.id = p.nextId();
     w.start = w.start + n * shift;
     w.end = w.end + n * shift;

@@ -28,10 +28,33 @@ struct Triangle {
     int finish = -1;     // Floor triangles: the room's FloorFinish, for its texture
 };
 
+// The ground when it isn't level (a walkout basement or split level): flat at z0
+// uphill of s0, falling evenly to z1 at s1, and flat again past it; s is the
+// distance along `down`.
+struct GroundSlope {
+    bool on = false;
+    Vec2 down{0, -1};
+    double s0 = 0, s1 = 0;
+    double z0 = 0, z1 = 0;
+    double at(Vec2 p) const
+    {
+        const double s = p.x * down.x + p.y * down.y;
+        if (s <= s0 || s1 - s0 < 1)
+            return z0;
+        if (s >= s1)
+            return z1;
+        return z0 + (z1 - z0) * (s - s0) / (s1 - s0);
+    }
+    double lowest() const { return z1 < z0 ? z1 : z0; }
+};
+
 struct Mesh {
     std::vector<Triangle> triangles;
     Vec3 min, max;  // bounding box (zero when empty)
-    double groundZ = 0;  // height of the ground outside, below the first floor
+    double groundZ = 0;  // height of the ground outside, below the first floor (the uphill side on a slope)
+    GroundSlope slope;   // on a slope: the ground falls away from groundZ
+    double groundAt(Vec2 p) const { return slope.on ? slope.at(p) : groundZ; }
+    double lowestGround() const { return slope.on ? slope.lowest() : groundZ; }
     bool empty() const { return triangles.empty(); }
 };
 

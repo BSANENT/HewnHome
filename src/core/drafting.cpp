@@ -1,6 +1,8 @@
 #include "drafting.h"
 #include "plandims.h"
 
+#include "curvedwalls.h"
+
 #include "editing.h"
 #include "finishes.h"
 #include "fixtures.h"
@@ -273,6 +275,13 @@ bool insetClosedRun(Project &project, const std::vector<Id> &run)
         o.offset = std::clamp(along, o.width / 2, std::max(o.width / 2, w->length() - o.width / 2));
         project.replaceOpening(o);
     }
+    // Curved walls in the run moved in to a smaller (or out to a larger) radius.
+    std::set<Id> curves;
+    for (const Wall &w : walls)
+        if (w.curve)
+            curves.insert(w.curve);
+    for (Id c : curves)
+        refitCurve(project, c);
     return true;
 }
 
@@ -393,7 +402,9 @@ void moveEnd(Project &p, Id wallId, bool atStart, Vec2 to)
 
 bool cleanupPass(Project &p, Id level, double gap, std::vector<JoinEvent> *log, JoinReport &rep)
 {
-    const std::vector<const Wall *> ws = wallsOn(p, level);
+    // Curved walls' flat sections are short on purpose and meet at angles: leave them be.
+    std::vector<const Wall *> ws = wallsOn(p, level);
+    std::erase_if(ws, [](const Wall *w) { return w->curve != 0; });
     // 1. Walls shorter than the gap: their ends become one corner and the wall goes.
     for (const Wall *w : ws) {
         if (w->length() < gap) {
