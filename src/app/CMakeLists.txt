@@ -21,6 +21,8 @@ qt_add_executable(HewnHome
   interiorview.h interiorview.cpp
   dxfexport.h dxfexport.cpp
   plansetdialog.h plansetdialog.cpp
+  polebarndraw.h polebarndraw.cpp
+  polebarnwindow.h polebarnwindow.cpp
 )
 
 # The app icon is made from packaging/macos/icon-1024.png by make-icns.sh (macOS only).

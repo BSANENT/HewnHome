@@ -1,0 +1,882 @@
+#include "polebarn.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QObject>
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+
+namespace hewn::barn {
+
+using units::feet;
+using units::inches;
+
+namespace {
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kPanelCoverage = 914.4;  // 36" steel panel coverage
+constexpr double kTrimPiece = 3200.4;     // 10'6" trim pieces
+constexpr double kEps = 0.5;
+
+QString tr(const char *s) { return QObject::tr(s); }
+QString len(double mm) { return units::formatLength(mm); }
+
+// Standard lumber lengths in feet.
+const int kStock[] = {8, 10, 12, 14, 16, 18, 20};
+
+// A stock length that spans `span` and splices on a post or truss: two spans if
+// that is no more than 20', otherwise one.
+int stockFor(double span)
+{
+    const double ft = span / units::kMmPerFoot;
+    for (double want : {ft * 2, ft})
+        for (int s : kStock)
+            if (s + 1e-6 >= want)
+                return s;
+    return 20;
+}
+
+int roundUpEvenFeet(double mm)
+{
+    int ft = int(std::ceil(mm / units::kMmPerFoot - 1e-6));
+    if (ft % 2)
+        ++ft;
+    return ft;
+}
+
+double girtFace(const PoleBarn &b)  // the girt's height on the wall
+{
+    if (b.girtMount == GirtMount::Bookshelf)
+        return inches(1.5);
+    return b.girtSize == GirtSize::TwoByFour ? inches(3.5) : inches(5.5);
+}
+QString girtName(const PoleBarn &b) { return b.girtSize == GirtSize::TwoByFour ? QStringLiteral("2x4") : QStringLiteral("2x6"); }
+double splashTop(const PoleBarn &b) { return b.doubleSplash ? inches(14.5) : inches(7.25); }
+
+struct Ply {
+    int plies;
+    QString lumber;
+    double depth;
+};
+Ply carrierFor(double span)
+{
+    if (span <= feet(8) + kEps)
+        return {2, QStringLiteral("2x10"), inches(9.25)};
+    if (span <= feet(12) + kEps)
+        return {2, QStringLiteral("2x12"), inches(11.25)};
+    return {3, QStringLiteral("2x12"), inches(11.25)};
+}
+Ply headerFor(double span)
+{
+    if (span <= feet(6) + kEps)
+        return {2, QStringLiteral("2x8"), inches(7.25)};
+    if (span <= feet(9) + kEps)
+        return {2, QStringLiteral("2x10"), inches(9.25)};
+    if (span <= feet(12) + kEps)
+        return {2, QStringLiteral("2x12"), inches(11.25)};
+    if (span <= feet(16) + kEps)
+        return {3, QStringLiteral("2x12"), inches(11.25)};
+    return {3, QStringLiteral("1 3/4\" x 14\" LVL"), inches(14)};
+}
+QString plyName(const Ply &p) { return QStringLiteral("%1-ply %2").arg(p.plies).arg(p.lumber); }
+
+bool coversHeight(const Opening &o, double bottom, double top)
+{
+    const double ob = o.kind == OpeningKind::Window ? o.sill : 0.0;
+    return bottom < ob + o.height - kEps && top > ob + kEps;
+}
+bool isDoorway(const Opening &o) { return o.kind == OpeningKind::Overhead || o.kind == OpeningKind::Sliding; }
+double openingTop(const Opening &o) { return (o.kind == OpeningKind::Window ? o.sill : 0.0) + o.height; }
+
+const Wall kWalls[] = {Wall::Front, Wall::Back, Wall::Left, Wall::Right};
+} // namespace
+
+QString postSizeName(PostSize s)
+{
+    switch (s) {
+    case PostSize::Solid4x6: return tr("4x6 treated");
+    case PostSize::Solid6x6: return tr("6x6 treated");
+    case PostSize::Laminated3x2x6: return tr("3-ply 2x6 laminated");
+    case PostSize::Laminated3x2x8: return tr("3-ply 2x8 laminated");
+    case PostSize::Laminated4x2x8: return tr("4-ply 2x8 laminated");
+    }
+    return {};
+}
+double postWidth(PostSize s)
+{
+    switch (s) {
+    case PostSize::Solid4x6: return inches(3.5);
+    case PostSize::Solid6x6: return inches(5.5);
+    case PostSize::Laminated3x2x6:
+    case PostSize::Laminated3x2x8: return inches(4.5);
+    case PostSize::Laminated4x2x8: return inches(6);
+    }
+    return inches(5.5);
+}
+double postDepth(PostSize s)
+{
+    switch (s) {
+    case PostSize::Solid4x6:
+    case PostSize::Solid6x6:
+    case PostSize::Laminated3x2x6: return inches(5.5);
+    case PostSize::Laminated3x2x8:
+    case PostSize::Laminated4x2x8: return inches(7.25);
+    }
+    return inches(5.5);
+}
+
+QString wallName(Wall w)
+{
+    switch (w) {
+    case Wall::Front: return tr("Front sidewall");
+    case Wall::Back: return tr("Back sidewall");
+    case Wall::Left: return tr("Left endwall");
+    case Wall::Right: return tr("Right endwall");
+    }
+    return {};
+}
+bool isEndwall(Wall w) { return w == Wall::Left || w == Wall::Right; }
+
+QString openingKindName(OpeningKind k)
+{
+    switch (k) {
+    case OpeningKind::Overhead: return tr("Overhead door");
+    case OpeningKind::Sliding: return tr("Sliding door");
+    case OpeningKind::WalkDoor: return tr("Walk door");
+    case OpeningKind::Window: return tr("Window");
+    }
+    return {};
+}
+
+void applyRoofSystemA(PoleBarn &b)
+{
+    b.bearing = TrussBearing::OnCarriers;
+    b.baySpacing = feet(8);
+    b.trussSpacing = feet(4);
+    b.purlinMount = PurlinMount::Flat;
+    b.purlinSize = PurlinSize::TwoByFour;
+    b.purlinSpacing = inches(24);
+}
+void applyRoofSystemB(PoleBarn &b)
+{
+    b.bearing = TrussBearing::AtPosts;
+    if (b.baySpacing < feet(8))
+        b.baySpacing = feet(8);
+    b.purlinMount = PurlinMount::OnEdge;
+    b.purlinSize = PurlinSize::Auto;
+    b.purlinSpacing = inches(24);
+}
+
+PoleBarn defaultBarn()
+{
+    PoleBarn b;
+    b.openings.push_back({OpeningKind::Overhead, Wall::Right, feet(9), feet(12), feet(10), 0});
+    b.openings.push_back({OpeningKind::WalkDoor, Wall::Front, feet(34), inches(36), inches(80), 0});
+    b.openings.push_back({OpeningKind::Window, Wall::Front, feet(10), inches(36), inches(36), inches(48)});
+    b.openings.push_back({OpeningKind::Window, Wall::Back, feet(18), inches(36), inches(36), inches(48)});
+    return b;
+}
+
+double wallLength(const PoleBarn &b, Wall w) { return isEndwall(w) ? b.width : b.length; }
+
+Vec2 wallPoint(const PoleBarn &b, Wall w, double along)
+{
+    switch (w) {
+    case Wall::Front: return {along, 0};
+    case Wall::Back: return {b.length - along, b.width};
+    case Wall::Left: return {0, b.width - along};
+    case Wall::Right: return {b.length, along};
+    }
+    return {};
+}
+
+double roofRise(const PoleBarn &b) { return b.width / 2 * b.pitch / 12.0; }
+
+double wallTop(const PoleBarn &b, Wall w, double along)
+{
+    if (!isEndwall(w))
+        return b.eaveHeight;
+    const double d = std::clamp(std::min(along, b.width - along), 0.0, b.width / 2);
+    return b.eaveHeight + d * b.pitch / 12.0;
+}
+
+namespace {
+double trussSpacingActual(const PoleBarn &b, const BarnLayout &l)
+{
+    return b.bearing == TrussBearing::AtPosts ? l.sidewallPostSpacing : l.trussSpacing;
+}
+QString purlinSizeFor(const PoleBarn &b, double trussSpacing)
+{
+    switch (b.purlinSize) {
+    case PurlinSize::TwoByFour: return QStringLiteral("2x4");
+    case PurlinSize::TwoBySix: return QStringLiteral("2x6");
+    case PurlinSize::TwoByEight: return QStringLiteral("2x8");
+    case PurlinSize::Auto: break;
+    }
+    if (b.purlinMount == PurlinMount::Flat || trussSpacing <= feet(4) + kEps)
+        return QStringLiteral("2x4");
+    if (trussSpacing <= feet(9) + kEps)
+        return QStringLiteral("2x6");
+    return QStringLiteral("2x8");
+}
+double lumberDepth(const QString &size)
+{
+    if (size == QLatin1String("2x4")) return inches(3.5);
+    if (size == QLatin1String("2x6")) return inches(5.5);
+    if (size == QLatin1String("2x8")) return inches(7.25);
+    return inches(5.5);
+}
+} // namespace
+
+double purlinDepth(const PoleBarn &b)
+{
+    if (b.purlinMount == PurlinMount::Flat)
+        return inches(1.5);
+    BarnLayout tmp;
+    tmp.sidewallPostSpacing = b.length / std::max(1.0, std::ceil(b.length / std::max(b.baySpacing, feet(2)) - 1e-6));
+    tmp.trussSpacing = b.length / std::max(1.0, std::ceil(b.length / std::max(b.trussSpacing, feet(1)) - 1e-6));
+    return lumberDepth(purlinSizeFor(b, trussSpacingActual(b, tmp)));
+}
+
+BarnLayout layout(const PoleBarn &b)
+{
+    BarnLayout l;
+    const double W = b.width, L = b.length;
+    const double pw = postWidth(b.postSize), pd = postDepth(b.postSize);
+    const double theta = std::atan(b.pitch / 12.0);
+    l.heelHeight = inches(5.5) / std::cos(theta);
+    l.rafterLength = (W / 2) / std::cos(theta);
+    l.roofSlopeLength = (W / 2 + b.eaveOverhang) / std::cos(theta);
+
+    if (W < feet(8) || L < feet(8))
+        l.warnings << tr("A pole barn should be at least 8' each way.");
+    if (b.eaveHeight < feet(7))
+        l.warnings << tr("Eave height is under 7'.");
+    if (b.pitch < 3 - 1e-6)
+        l.warnings << tr("Through-fastened steel roofing needs at least a 3/12 slope.");
+    if (b.mount == PostMount::Embedded && b.holeDepth < b.frostDepth)
+        l.warnings << tr("The post holes (%1) are not below the frost depth (%2).").arg(len(b.holeDepth), len(b.frostDepth));
+
+    // ---- Sidewall posts
+    const int bays = std::max(1, int(std::ceil(L / std::max(b.baySpacing, feet(2)) - 1e-6)));
+    l.sidewallPostSpacing = L / bays;
+    // posts per wall, keyed by `along`
+    std::map<Wall, std::vector<Post>> byWall;
+    auto addPost = [&](Wall w, double along, bool corner, bool jamb) {
+        const double half = pw / 2;
+        along = std::clamp(along, half, wallLength(b, w) - half);
+        Vec2 p = wallPoint(b, w, along);
+        // Move the centre inside the building line by half the depth.
+        switch (w) {
+        case Wall::Front: p.y += pd / 2; break;
+        case Wall::Back: p.y -= pd / 2; break;
+        case Wall::Left: p.x += pd / 2; break;
+        case Wall::Right: p.x -= pd / 2; break;
+        }
+        byWall[w].push_back({p, w, corner, jamb, 0});
+    };
+    for (Wall w : {Wall::Front, Wall::Back})
+        for (int i = 0; i <= bays; ++i)
+            addPost(w, i * l.sidewallPostSpacing, i == 0 || i == bays, false);
+    // Endwall posts between the corners.
+    const int endBays = std::max(1, int(std::ceil(W / std::max(b.endwallPostSpacing, feet(2)) - 1e-6)));
+    for (Wall w : {Wall::Left, Wall::Right})
+        for (int j = 1; j < endBays; ++j)
+            addPost(w, j * W / endBays, false, false);
+
+    auto alongOf = [&](Wall w, Vec2 c) {
+        switch (w) {
+        case Wall::Front: return c.x;
+        case Wall::Back: return L - c.x;
+        case Wall::Left: return W - c.y;
+        case Wall::Right: return c.y;
+        }
+        return 0.0;
+    };
+    // Corner posts belong to the sidewalls, but an endwall opening must not run into them.
+    auto cornerAlongs = [&](Wall w) {
+        std::vector<double> out;
+        if (isEndwall(w))
+            out = {pd / 2, W - pd / 2};
+        return out;
+    };
+
+    // ---- Openings: take out posts in the way, add jamb posts, and a header over them.
+    for (const Opening &o : b.openings) {
+        const double wl = wallLength(b, o.wall);
+        const double a = o.offset, z = o.offset + o.width;
+        if (o.width <= 0 || o.height <= 0)
+            continue;
+        if (a < -kEps || z > wl + kEps) {
+            l.warnings << tr("%1 on the %2 runs past the corner.").arg(openingKindName(o.kind), wallName(o.wall).toLower());
+            continue;
+        }
+        if (isDoorway(o) && openingTop(o) > b.eaveHeight - inches(12) + kEps)
+            l.warnings << tr("%1 on the %2 needs 12\" or more of headroom under a %3 eave.")
+                              .arg(openingKindName(o.kind), wallName(o.wall).toLower(), len(b.eaveHeight));
+        auto &posts = byWall[o.wall];
+        const double clear = isEndwall(o.wall) ? pd / 2 : pw / 2;  // corner posts: half their face along this wall
+        Q_UNUSED(clear);
+        bool removed = false;
+        for (auto it = posts.begin(); it != posts.end();) {
+            const double c = alongOf(o.wall, it->center);
+            if (c + pw / 2 > a + kEps && c - pw / 2 < z - kEps) {
+                if (it->corner) {
+                    l.warnings << tr("%1 on the %2 runs into a corner post.").arg(openingKindName(o.kind), wallName(o.wall).toLower());
+                    ++it;
+                    continue;
+                }
+                it = posts.erase(it);
+                removed = true;
+            } else {
+                ++it;
+            }
+        }
+        for (double c : cornerAlongs(o.wall))
+            if (c + pd / 2 > a + kEps && c - pd / 2 < z - kEps)
+                l.warnings << tr("%1 on the %2 runs into a corner post.").arg(openingKindName(o.kind), wallName(o.wall).toLower());
+        const bool wide = isDoorway(o) || removed;
+        if (!wide)
+            continue;
+        // Jamb posts tight to each side, unless a post is already within 8".
+        // Plain wall posts crowding a jamb (closer than 2') come out.
+        for (double edge : {a - pw / 2, z + pw / 2})
+            posts.erase(std::remove_if(posts.begin(), posts.end(), [&](const Post &p) {
+                            const double d = std::abs(alongOf(o.wall, p.center) - edge);
+                            return !p.corner && !p.jamb && d >= inches(8) && d < feet(2);
+                        }),
+                        posts.end());
+        for (double edge : {a - pw / 2, z + pw / 2}) {
+            bool near = false;
+            for (const Post &p : posts)
+                if (std::abs(alongOf(o.wall, p.center) - edge) < inches(8))
+                    near = true;
+            for (double c : cornerAlongs(o.wall))
+                if (std::abs(c - edge) < inches(8))
+                    near = true;
+            if (!near && edge > pw / 2 - kEps && edge < wl - pw / 2 + kEps)
+                addPost(o.wall, edge, false, true);
+        }
+        const Ply h = headerFor(o.width);
+        l.headers.push_back({o.wall, a, z, openingTop(o), plyName(h)});
+        if (removed && !isEndwall(o.wall) && b.bearing == TrussBearing::AtPosts)
+            l.warnings << tr("A truss over the %1 on the %2 bears on its header; have the header sized for it.")
+                              .arg(openingKindName(o.kind).toLower(), wallName(o.wall).toLower());
+        if (o.width > feet(16) + kEps)
+            l.warnings << tr("The %1' opening needs an engineered header.").arg(int(std::round(o.width / units::kMmPerFoot)));
+    }
+
+    // ---- Trusses
+    if (b.bearing == TrussBearing::AtPosts) {
+        l.trussSpacing = l.sidewallPostSpacing;
+        for (int i = 0; i <= bays; ++i)
+            l.trusses.push_back(std::clamp(i * l.sidewallPostSpacing, inches(0.75), L - inches(0.75)));
+    } else {
+        const int n = std::max(1, int(std::ceil(L / std::max(b.trussSpacing, feet(1)) - 1e-6)));
+        l.trussSpacing = L / n;
+        for (int i = 0; i <= n; ++i)
+            l.trusses.push_back(std::clamp(i * l.trussSpacing, inches(0.75), L - inches(0.75)));
+        const Ply c = carrierFor(l.sidewallPostSpacing);
+        l.carrierSize = plyName(c);
+        if (l.sidewallPostSpacing > feet(12) + kEps)
+            l.warnings << tr("Bays over 12' need an engineered truss carrier.");
+    }
+    l.trussCount = int(l.trusses.size());
+    l.purlinSize = purlinSizeFor(b, l.trussSpacing);
+    if (b.purlinMount == PurlinMount::Flat && l.trussSpacing > feet(4) + kEps)
+        l.warnings << tr("Flat purlins need trusses no more than 4' apart; set the purlins on edge.");
+    l.purlinRows = int(std::ceil(l.roofSlopeLength / std::max(b.purlinSpacing, inches(6)) - 1e-6)) + 1;
+    const double pDepth = b.purlinMount == PurlinMount::Flat ? inches(1.5) : lumberDepth(l.purlinSize);
+    l.ridgeHeight = b.eaveHeight + l.heelHeight + roofRise(b) + pDepth;
+
+    // ---- Post heights
+    for (Wall w : kWalls)
+        for (Post p : byWall[w]) {
+            if (!isEndwall(w))
+                p.height = b.bearing == TrussBearing::AtPosts ? b.eaveHeight + l.heelHeight : b.eaveHeight;
+            else
+                p.height = b.eaveHeight;
+            l.posts.push_back(p);
+        }
+
+    // ---- Girts: rows up each wall, broken at openings.
+    const double face = girtFace(b);
+    std::vector<double> rows;
+    const double carrierDepth = l.carrierSize.isEmpty() ? 0.0 : carrierFor(l.sidewallPostSpacing).depth;
+    for (Wall w : kWalls) {
+        const double wl = wallLength(b, w);
+        const double top = isEndwall(w) ? b.eaveHeight : b.eaveHeight - carrierDepth;
+        rows.clear();
+        for (double h = splashTop(b) + b.girtSpacing - face; h + face < top - inches(4); h += b.girtSpacing)
+            rows.push_back(h);
+        rows.push_back(top - face);  // top girt (under the carrier, or at the eave)
+        if (isEndwall(w))  // gable girts on the end truss's verticals
+            for (double h = rows.back() + b.girtSpacing; h + face < b.eaveHeight + roofRise(b) - inches(6); h += b.girtSpacing)
+                rows.push_back(h);
+        for (double h : rows) {
+            double from = 0, to = wl;
+            if (h + face > b.eaveHeight + kEps) {  // in the gable: the run where the gable is tall enough
+                const double d = (h + face - b.eaveHeight) * 12.0 / b.pitch;
+                from = d;
+                to = wl - d;
+                if (to - from < inches(12))
+                    continue;
+            }
+            std::vector<std::pair<double, double>> cuts;
+            for (const Opening &o : b.openings)
+                if (o.wall == w && coversHeight(o, h, h + face))
+                    cuts.push_back({o.offset, o.offset + o.width});
+            std::sort(cuts.begin(), cuts.end());
+            double at = from;
+            for (auto [ca, cz] : cuts) {
+                if (ca > at + kEps)
+                    l.girts.push_back({w, h, at, std::min(ca, to)});
+                at = std::max(at, cz);
+            }
+            if (to > at + kEps)
+                l.girts.push_back({w, h, at, to});
+        }
+    }
+    return l;
+}
+
+// ---- Materials
+
+namespace {
+struct Takeoff {
+    std::vector<MaterialLine> lines;
+    void add(const QString &section, const QString &item, double qty, const QString &unit, const QString &note = {})
+    {
+        if (qty > 1e-9)
+            lines.push_back({section, item, qty, unit, note});
+    }
+};
+
+// Steel panel columns across a wall: their lengths, with doors cut out.
+struct PanelRun {
+    std::map<int, int> upper;  // length in whole inches -> count
+    std::map<int, int> wainscot;
+};
+void panelColumns(const PoleBarn &b, Wall w, PanelRun &run)
+{
+    const double wl = wallLength(b, w);
+    const int cols = int(std::ceil(wl / kPanelCoverage - 1e-6));
+    const double wains = b.wainscotHeight;
+    for (int i = 0; i < cols; ++i) {
+        const double a = i * kPanelCoverage, z = std::min(wl, a + kPanelCoverage);
+        const double top = std::max(wallTop(b, w, a), wallTop(b, w, z));
+        double bottom = 0;
+        bool underDoor = false;
+        for (const Opening &o : b.openings)
+            if (o.wall == w && isDoorway(o) && a > o.offset - inches(6) && z < o.offset + o.width + inches(6)) {
+                bottom = std::max(bottom, openingTop(o));
+                underDoor = true;
+            }
+        const double upperBottom = underDoor ? bottom : wains;
+        const double upper = top - upperBottom;
+        if (upper > inches(3))
+            run.upper[int(std::ceil(upper / units::kMmPerInch))]++;
+        if (!underDoor && wains > 0)
+            run.wainscot[int(std::ceil(wains / units::kMmPerInch))]++;
+    }
+}
+QString inchesName(int in)
+{
+    return units::formatLength(in * units::kMmPerInch);
+}
+} // namespace
+
+std::vector<MaterialLine> materials(const PoleBarn &b)
+{
+    const BarnLayout l = layout(b);
+    Takeoff t;
+    const QString posts = tr("Posts and footings"), framing = tr("Wall and roof framing"), trusses = tr("Trusses"),
+                  roof = tr("Roof steel and trim"), walls = tr("Wall steel and trim"), doors = tr("Doors and windows"),
+                  floor = tr("Floor"), hardware = tr("Hardware");
+    const double W = b.width, L = b.length;
+    const double pw = postWidth(b.postSize), pd = postDepth(b.postSize);
+
+    // ---- Posts
+    std::map<int, int> postLengths;
+    double embed = 0;
+    if (b.mount == PostMount::Embedded)
+        embed = b.holeDepth - (b.footing == Footing::PrecastPad ? inches(4) : b.footingThickness);
+    for (const Post &p : l.posts)
+        postLengths[roundUpEvenFeet(p.height + embed)]++;
+    for (auto [ft, n] : postLengths)
+        t.add(posts, QStringLiteral("%1, %2'").arg(postSizeName(b.postSize)).arg(ft), n, tr("ea"),
+              b.mount == PostMount::Embedded ? tr("ground-contact treated below grade") : QString());
+    const int nPosts = int(l.posts.size());
+    const double r = b.holeDiameter / 2;
+    const double cuFt = std::pow(units::kMmPerFoot, 3);
+    if (b.mount == PostMount::Embedded) {
+        double concrete = 0;
+        if (b.footing == Footing::PouredFooting)
+            concrete += kPi * r * r * b.footingThickness;
+        else
+            t.add(posts, tr("Precast footing pad, %1 round").arg(units::formatInches(b.holeDiameter)), nPosts, tr("ea"));
+        if (b.collarHeight > 0)
+            concrete += (kPi * r * r - pw * pd) * b.collarHeight;
+        concrete *= nPosts;
+        t.add(posts, tr("Post holes, %1 x %2 deep").arg(units::formatInches(b.holeDiameter), len(b.holeDepth)), nPosts, tr("ea"));
+        if (concrete > 0) {
+            const double ft3 = concrete / cuFt * 1.1;
+            t.add(posts, tr("Concrete mix, 80 lb bags (footings and collars)"), std::ceil(ft3 / 0.6), tr("bags"),
+                  tr("%1 cu ft with 10% extra").arg(ft3, 0, 'f', 1));
+        }
+        t.add(posts, tr("Uplift cleats, 2x6 treated x 18\" (two per post)"), nPosts * 2, tr("ea"));
+    } else {
+        const double pr = b.pierDiameter / 2;
+        const double ft3 = kPi * pr * pr * b.holeDepth * nPosts / cuFt * 1.1;
+        t.add(posts, tr("Concrete piers, %1 x %2 deep").arg(units::formatInches(b.pierDiameter), len(b.holeDepth)), nPosts, tr("ea"));
+        t.add(posts, tr("Concrete for piers"), ft3 / 27.0, tr("cu yd"), tr("%1 cu ft with 10% extra").arg(ft3, 0, 'f', 1));
+        t.add(posts, tr("Pier forms (tube), %1").arg(units::formatInches(b.pierDiameter)), nPosts, tr("ea"));
+        t.add(posts, tr("Wet-set post brackets for %1").arg(postSizeName(b.postSize)), nPosts, tr("ea"));
+    }
+
+    // ---- Framing
+    const double perim = 2 * (W + L);
+    double doorWidths = 0;
+    for (const Opening &o : b.openings)
+        if (o.kind != OpeningKind::Window)
+            doorWidths += o.width;
+    const double splashLf = (perim - doorWidths) * (b.doubleSplash ? 2 : 1);
+    t.add(framing, tr("Splash (skirt) board, 2x8 treated, 16'"), std::ceil(splashLf / feet(16) * 1.05), tr("ea"),
+          tr("%1 lin ft").arg(int(std::ceil(splashLf / units::kMmPerFoot))));
+    {
+        double sideLf = 0, endLf = 0;
+        for (const Girt &g : l.girts)
+            (isEndwall(g.wall) ? endLf : sideLf) += g.to - g.from;
+        const int sideStock = stockFor(l.sidewallPostSpacing), endStock = stockFor(W / std::max(1.0, std::ceil(W / std::max(b.endwallPostSpacing, feet(2)) - 1e-6)));
+        const QString kind = b.girtMount == GirtMount::Flat ? tr("flat") : tr("bookshelf");
+        t.add(framing, tr("Sidewall girts, %1 %2, %3'").arg(girtName(b), kind).arg(sideStock),
+              std::ceil(sideLf / feet(sideStock) * 1.1), tr("ea"), tr("%1 lin ft").arg(int(std::ceil(sideLf / units::kMmPerFoot))));
+        t.add(framing, tr("Endwall and gable girts, %1 %2, %3'").arg(girtName(b), kind).arg(endStock),
+              std::ceil(endLf / feet(endStock) * 1.1), tr("ea"), tr("%1 lin ft").arg(int(std::ceil(endLf / units::kMmPerFoot))));
+        if (b.girtMount == GirtMount::Bookshelf)
+            t.add(hardware, tr("Girt hangers / clips"), double(l.girts.size()) * 2, tr("ea"));
+    }
+    if (!l.carrierSize.isEmpty()) {
+        const Ply c = carrierFor(l.sidewallPostSpacing);
+        const int stock = stockFor(l.sidewallPostSpacing);
+        const double lf = 2 * L * c.plies;
+        t.add(framing, tr("Truss carrier, %1, %2'").arg(c.lumber).arg(stock), std::ceil(lf / feet(stock)), tr("ea"),
+              tr("%1 each sidewall, splices on posts").arg(plyName(c)));
+    }
+    for (const Header &h : l.headers) {
+        const Ply p = headerFor(h.to - h.from);
+        const int ft = roundUpEvenFeet(h.to - h.from + pw * 2);
+        t.add(framing, tr("Door header, %1 %2, %3' (%4)").arg(p.lumber).arg(p.plies).arg(ft).arg(wallName(h.wall).toLower()),
+              p.plies, tr("ea"), tr("%1-ply").arg(p.plies));
+    }
+    if (b.kneeBraces) {
+        int braces = 0;
+        for (const Post &p : l.posts)
+            if (!isEndwall(p.wall))
+                ++braces;
+        t.add(framing, tr("Knee braces, 2x6, 4'"), braces * (b.bearing == TrussBearing::AtPosts ? 1 : 2), tr("ea"));
+    }
+    {
+        const double runLf = L + 2 * b.gableOverhang;
+        const int stock = b.purlinMount == PurlinMount::OnEdge && b.bearing == TrussBearing::AtPosts ? stockFor(l.trussSpacing) : 16;
+        const double lf = runLf * l.purlinRows * 2;
+        t.add(framing, tr("Purlins, %1 %2, %3'").arg(l.purlinSize, b.purlinMount == PurlinMount::OnEdge ? tr("on edge") : tr("flat")).arg(stock),
+              std::ceil(lf / feet(stock) * 1.05), tr("ea"),
+              tr("%1 rows each side at %2").arg(l.purlinRows).arg(units::formatInches(b.purlinSpacing)));
+        if (b.purlinMount == PurlinMount::OnEdge)
+            t.add(hardware, tr("Purlin hangers or clips"), double(l.purlinRows) * 2 * l.trussCount, tr("ea"));
+    }
+
+    // ---- Trusses
+    {
+        const QString span = len(W);
+        t.add(trusses, tr("Common trusses, %1 span, %2/12, %3 heel").arg(span).arg(b.pitch, 0, 'g', 3).arg(units::formatInches(l.heelHeight)),
+              std::max(0, l.trussCount - 2), tr("ea"), tr("at %1 o.c.").arg(len(l.trussSpacing)));
+        t.add(trusses, tr("Gable end trusses, %1 span, with girt verticals").arg(span), 2, tr("ea"));
+        t.add(trusses, tr("Truss bracing (2x4 lateral and diagonal), 16'"), std::ceil(L / feet(16) + 0.01) * 4 + 4, tr("ea"),
+              tr("per the truss drawings"));
+    }
+
+    // ---- Roof
+    {
+        const double run = L + 2 * b.gableOverhang;
+        const int perSide = int(std::ceil(run / kPanelCoverage - 1e-6));
+        const double panelLen = l.roofSlopeLength + inches(1.5);
+        const int panelIn = int(std::ceil(panelLen / units::kMmPerInch));
+        const QString drip = b.condensation == Condensation::DripStop ? tr(", drip stop") : QString();
+        t.add(roof, tr("Roof panels, 29 ga, 36\" coverage, %1%2").arg(inchesName(panelIn), drip), perSide * 2, tr("ea"));
+        const double area = run * l.roofSlopeLength * 2;
+        t.add(roof, tr("Roof area"), area / std::pow(units::kMmPerFoot, 2) / 100.0, tr("squares"));
+        t.add(roof, tr("Ridge cap, 10'6\""), std::ceil(run / feet(10)), tr("ea"));
+        t.add(roof, tr("Eave trim, 10'6\""), std::ceil(2 * run / feet(10)), tr("ea"));
+        t.add(roof, tr("Rake (gable) trim, 10'6\""), std::ceil(4 * l.roofSlopeLength / feet(10)), tr("ea"));
+        t.add(roof, tr("Inside closures (eave)"), std::ceil(2 * run / kPanelCoverage), tr("ea"));
+        t.add(roof, tr("Outside closures (ridge)"), std::ceil(2 * run / kPanelCoverage), tr("ea"));
+        const double screws = perSide * 2.0 * l.purlinRows * 4 * 1.1;
+        t.add(roof, tr("Roof screws, #10 x 1 1/2\" wood-grip"), std::ceil(screws / 250.0), tr("bags of 250"));
+        t.add(roof, tr("Stitch screws (trim and laps)"), 1, tr("bag of 250"));
+        if (b.condensation == Condensation::Blanket)
+            t.add(roof, tr("Roof insulation blanket, faced"), area / std::pow(units::kMmPerFoot, 2) * 1.05, tr("sq ft"));
+        if (b.eaveOverhang > 0) {
+            t.add(roof, tr("Vented soffit (eaves)"), 2 * L * b.eaveOverhang / std::pow(units::kMmPerFoot, 2), tr("sq ft"));
+            t.add(roof, tr("Soffit F-channel / J-channel, 10'6\""), std::ceil(4 * run / feet(10)), tr("ea"));
+        }
+        if (b.gableOverhang > 0)
+            t.add(roof, tr("Gable soffit"), 4 * l.roofSlopeLength * b.gableOverhang / std::pow(units::kMmPerFoot, 2), tr("sq ft"));
+    }
+
+    // ---- Walls
+    {
+        PanelRun run;
+        for (Wall w : kWalls)
+            panelColumns(b, w, run);
+        for (auto it = run.upper.rbegin(); it != run.upper.rend(); ++it)
+            t.add(walls, tr("Wall panels, 29 ga, 36\" coverage, %1").arg(inchesName(it->first)), it->second, tr("ea"));
+        for (auto [in, n] : run.wainscot)
+            t.add(walls, tr("Wainscot panels, %1").arg(inchesName(in)), n, tr("ea"));
+        const double cornerH = b.eaveHeight;
+        t.add(walls, tr("Outside corner trim, 10'6\""), 4 * std::ceil(cornerH / feet(10)), tr("ea"));
+        const double baseLf = perim - doorWidths;
+        t.add(walls, b.wainscotHeight > 0 ? tr("Base trim, 10'6\"") : tr("Base trim, 10'6\""), std::ceil(baseLf / feet(10)), tr("ea"));
+        if (b.wainscotHeight > 0)
+            t.add(walls, tr("Wainscot transition trim, 10'6\""), std::ceil(baseLf / feet(10)), tr("ea"));
+        double jLf = 0;
+        for (const Opening &o : b.openings)
+            jLf += o.kind == OpeningKind::Window ? 2 * (o.width + o.height) : 2 * o.height + o.width;
+        t.add(walls, tr("Door and window J-trim, 10'6\""), std::ceil(jLf / feet(10)), tr("ea"));
+        t.add(walls, tr("Inside closures (base)"), std::ceil(baseLf / kPanelCoverage), tr("ea"));
+        int wallPanels = 0;
+        for (auto [in, n] : run.upper)
+            wallPanels += n;
+        for (auto [in, n] : run.wainscot)
+            wallPanels += n;
+        const int girtRows = int(std::ceil((b.eaveHeight - splashTop(b)) / b.girtSpacing)) + 2;
+        t.add(walls, tr("Wall screws, #10 x 1\" wood-grip"), std::ceil(wallPanels * girtRows * 3 * 1.1 / 250.0), tr("bags of 250"));
+    }
+
+    // ---- Doors and windows
+    {
+        std::map<QString, int> counts;
+        for (const Opening &o : b.openings) {
+            const QString size = QStringLiteral("%1 x %2").arg(len(o.width), len(o.height));
+            QString item;
+            switch (o.kind) {
+            case OpeningKind::Overhead: item = tr("Overhead door, %1 (tracks and spring)").arg(size); break;
+            case OpeningKind::Sliding: item = tr("Sliding door kit, %1 (track, trolleys, framing)").arg(size); break;
+            case OpeningKind::WalkDoor: item = tr("Steel walk door, prehung, %1").arg(size); break;
+            case OpeningKind::Window: item = tr("Window, %1").arg(size); break;
+            }
+            counts[item]++;
+        }
+        for (auto &[item, n] : counts)
+            t.add(doors, item, n, tr("ea"));
+        int framed = 0;
+        for (const Opening &o : b.openings)
+            if (!isDoorway(o))
+                ++framed;
+        if (framed)
+            t.add(doors, tr("Jamb and sill framing, 2x6, 12'"), framed * 2, tr("ea"), tr("for walk doors and windows between posts"));
+    }
+
+    // ---- Floor
+    if (b.slab) {
+        const double area = W * L;
+        const double yd3 = area * b.slabThickness / cuFt / 27.0 * 1.05;
+        t.add(floor, tr("Concrete slab, %1").arg(units::formatInches(b.slabThickness)), yd3, tr("cu yd"), tr("with 5% extra"));
+        t.add(floor, tr("Gravel base, 4\""), area * inches(4) / cuFt / 27.0, tr("cu yd"));
+        t.add(floor, tr("Vapor barrier, 10 mil"), area / std::pow(units::kMmPerFoot, 2) * 1.1, tr("sq ft"));
+        t.add(floor, tr("Wire mesh or fiber"), area / std::pow(units::kMmPerFoot, 2), tr("sq ft"));
+    }
+
+    // ---- Hardware
+    {
+        int side = 0;
+        for (const Post &p : l.posts)
+            if (!isEndwall(p.wall))
+                ++side;
+        if (b.bearing == TrussBearing::OnCarriers)
+            t.add(hardware, tr("Carriage bolts, 1/2\" x 10\", carrier to post"), side * 2, tr("ea"));
+        else
+            t.add(hardware, tr("Carriage bolts, 1/2\" x 8\", truss to post"), side * 2, tr("ea"));
+        t.add(hardware, tr("Hurricane ties, truss to carrier or post"), l.trussCount * 2, tr("ea"));
+        t.add(hardware, tr("Ring-shank nails, 20d (girts, splash)"), std::ceil(double(l.girts.size()) * 6 / 400.0 + 1), tr("boxes"));
+    }
+    return t.lines;
+}
+
+// ---- JSON
+
+namespace {
+constexpr int kBarnFormat = 1;
+
+template <typename E> QString enumName(E v, std::initializer_list<const char *> names)
+{
+    const int i = int(v);
+    return i >= 0 && i < int(names.size()) ? QString::fromLatin1(names.begin()[i]) : QString();
+}
+template <typename E> E enumValue(const QJsonValue &v, std::initializer_list<const char *> names, E fallback)
+{
+    const QString s = v.toString();
+    int i = 0;
+    for (const char *n : names) {
+        if (s == QLatin1String(n))
+            return E(i);
+        ++i;
+    }
+    return fallback;
+}
+#define POST_SIZES {"4x6", "6x6", "3ply2x6", "3ply2x8", "4ply2x8"}
+#define MOUNTS {"embedded", "bracket"}
+#define FOOTINGS {"precast", "poured"}
+#define BEARINGS {"posts", "carriers"}
+#define GIRT_SIZES {"2x4", "2x6"}
+#define GIRT_MOUNTS {"flat", "bookshelf"}
+#define PURLIN_MOUNTS {"edge", "flat"}
+#define PURLIN_SIZES {"auto", "2x4", "2x6", "2x8"}
+#define CONDENSATION {"none", "dripstop", "blanket"}
+#define WALLS {"front", "back", "left", "right"}
+#define OPENINGS {"overhead", "sliding", "walk", "window"}
+
+QString hex(unsigned c) { return QStringLiteral("#%1").arg(c, 6, 16, QLatin1Char('0')); }
+unsigned unhex(const QJsonValue &v, unsigned fallback)
+{
+    bool ok = false;
+    const unsigned c = v.toString().mid(1).toUInt(&ok, 16);
+    return ok ? c : fallback;
+}
+} // namespace
+
+QByteArray toJson(const PoleBarn &b)
+{
+    QJsonObject o;
+    o["format"] = QStringLiteral("hewnbarn");
+    o["version"] = kBarnFormat;
+    o["name"] = b.name;
+    o["width"] = b.width;
+    o["length"] = b.length;
+    o["eaveHeight"] = b.eaveHeight;
+    o["pitch"] = b.pitch;
+    o["eaveOverhang"] = b.eaveOverhang;
+    o["gableOverhang"] = b.gableOverhang;
+    o["baySpacing"] = b.baySpacing;
+    o["endwallPostSpacing"] = b.endwallPostSpacing;
+    o["postSize"] = enumName(b.postSize, POST_SIZES);
+    o["mount"] = enumName(b.mount, MOUNTS);
+    o["holeDepth"] = b.holeDepth;
+    o["holeDiameter"] = b.holeDiameter;
+    o["footing"] = enumName(b.footing, FOOTINGS);
+    o["footingThickness"] = b.footingThickness;
+    o["collarHeight"] = b.collarHeight;
+    o["pierDiameter"] = b.pierDiameter;
+    o["girtSize"] = enumName(b.girtSize, GIRT_SIZES);
+    o["girtMount"] = enumName(b.girtMount, GIRT_MOUNTS);
+    o["girtSpacing"] = b.girtSpacing;
+    o["doubleSplash"] = b.doubleSplash;
+    o["wainscotHeight"] = b.wainscotHeight;
+    o["kneeBraces"] = b.kneeBraces;
+    o["bearing"] = enumName(b.bearing, BEARINGS);
+    o["trussSpacing"] = b.trussSpacing;
+    o["purlinMount"] = enumName(b.purlinMount, PURLIN_MOUNTS);
+    o["purlinSize"] = enumName(b.purlinSize, PURLIN_SIZES);
+    o["purlinSpacing"] = b.purlinSpacing;
+    o["condensation"] = enumName(b.condensation, CONDENSATION);
+    o["groundSnow"] = b.groundSnow;
+    o["windSpeed"] = b.windSpeed;
+    o["exposure"] = b.exposure;
+    o["soilBearing"] = b.soilBearing;
+    o["frostDepth"] = b.frostDepth;
+    o["slab"] = b.slab;
+    o["slabThickness"] = b.slabThickness;
+    o["colors"] = QJsonObject{{"roof", hex(b.colors.roof)}, {"walls", hex(b.colors.walls)},
+                              {"trim", hex(b.colors.trim)}, {"wainscot", hex(b.colors.wainscot)}};
+    QJsonArray ops;
+    for (const Opening &op : b.openings)
+        ops.append(QJsonObject{{"kind", enumName(op.kind, OPENINGS)}, {"wall", enumName(op.wall, WALLS)}, {"offset", op.offset},
+                               {"width", op.width}, {"height", op.height}, {"sill", op.sill}});
+    o["openings"] = ops;
+    return QJsonDocument(o).toJson(QJsonDocument::Indented);
+}
+
+bool fromJson(const QByteArray &data, PoleBarn *out, QString *error)
+{
+    QJsonParseError pe;
+    const QJsonDocument doc = QJsonDocument::fromJson(data, &pe);
+    if (!doc.isObject()) {
+        if (error)
+            *error = pe.errorString();
+        return false;
+    }
+    const QJsonObject o = doc.object();
+    if (o["format"].toString() != QLatin1String("hewnbarn")) {
+        if (error)
+            *error = tr("This is not a HewnHome pole barn file.");
+        return false;
+    }
+    if (o["version"].toInt() > kBarnFormat) {
+        if (error)
+            *error = tr("This pole barn was saved by a newer HewnHome.");
+        return false;
+    }
+    PoleBarn b;
+    b.openings.clear();
+    auto num = [&](const char *k, double &v) { if (o.contains(QLatin1String(k))) v = o[QLatin1String(k)].toDouble(v); };
+    auto flag = [&](const char *k, bool &v) { if (o.contains(QLatin1String(k))) v = o[QLatin1String(k)].toBool(v); };
+    b.name = o["name"].toString(b.name);
+    num("width", b.width);
+    num("length", b.length);
+    num("eaveHeight", b.eaveHeight);
+    num("pitch", b.pitch);
+    num("eaveOverhang", b.eaveOverhang);
+    num("gableOverhang", b.gableOverhang);
+    num("baySpacing", b.baySpacing);
+    num("endwallPostSpacing", b.endwallPostSpacing);
+    b.postSize = enumValue(o["postSize"], POST_SIZES, b.postSize);
+    b.mount = enumValue(o["mount"], MOUNTS, b.mount);
+    num("holeDepth", b.holeDepth);
+    num("holeDiameter", b.holeDiameter);
+    b.footing = enumValue(o["footing"], FOOTINGS, b.footing);
+    num("footingThickness", b.footingThickness);
+    num("collarHeight", b.collarHeight);
+    num("pierDiameter", b.pierDiameter);
+    b.girtSize = enumValue(o["girtSize"], GIRT_SIZES, b.girtSize);
+    b.girtMount = enumValue(o["girtMount"], GIRT_MOUNTS, b.girtMount);
+    num("girtSpacing", b.girtSpacing);
+    flag("doubleSplash", b.doubleSplash);
+    num("wainscotHeight", b.wainscotHeight);
+    flag("kneeBraces", b.kneeBraces);
+    b.bearing = enumValue(o["bearing"], BEARINGS, b.bearing);
+    num("trussSpacing", b.trussSpacing);
+    b.purlinMount = enumValue(o["purlinMount"], PURLIN_MOUNTS, b.purlinMount);
+    b.purlinSize = enumValue(o["purlinSize"], PURLIN_SIZES, b.purlinSize);
+    num("purlinSpacing", b.purlinSpacing);
+    b.condensation = enumValue(o["condensation"], CONDENSATION, b.condensation);
+    b.groundSnow = o["groundSnow"].toString(b.groundSnow);
+    b.windSpeed = o["windSpeed"].toString(b.windSpeed);
+    b.exposure = o["exposure"].toString(b.exposure);
+    b.soilBearing = o["soilBearing"].toString(b.soilBearing);
+    num("frostDepth", b.frostDepth);
+    flag("slab", b.slab);
+    num("slabThickness", b.slabThickness);
+    const QJsonObject c = o["colors"].toObject();
+    b.colors.roof = unhex(c["roof"], b.colors.roof);
+    b.colors.walls = unhex(c["walls"], b.colors.walls);
+    b.colors.trim = unhex(c["trim"], b.colors.trim);
+    b.colors.wainscot = unhex(c["wainscot"], b.colors.wainscot);
+    for (const QJsonValue &v : o["openings"].toArray()) {
+        const QJsonObject op = v.toObject();
+        Opening x;
+        x.kind = enumValue(op["kind"], OPENINGS, OpeningKind::WalkDoor);
+        x.wall = enumValue(op["wall"], WALLS, Wall::Front);
+        x.offset = op["offset"].toDouble();
+        x.width = op["width"].toDouble();
+        x.height = op["height"].toDouble();
+        x.sill = op["sill"].toDouble();
+        b.openings.push_back(x);
+    }
+    *out = b;
+    return true;
+}
+
+} // namespace hewn::barn

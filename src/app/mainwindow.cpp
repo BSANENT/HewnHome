@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "polebarnwindow.h"
 
 #include "cabinets.h"
 #include "storypole.h"
@@ -202,6 +203,21 @@ void MainWindow::createActions()
     file->addAction(tr("&New plan"), QKeySequence::New, this, &MainWindow::newPlan);
     file->addAction(tr("New from &template…"), this, &MainWindow::newFromTemplate)
         ->setToolTip(tr("Start from a finished ranch, two-story, garage or backyard cottage"));
+    // Pole barns (post-frame) are their own section, in their own window.
+    file->addAction(tr("New &pole barn…"), this, [] { (new PoleBarnWindow)->show(); })
+        ->setToolTip(tr("Post-frame building: posts, girts, trusses, purlins and steel, with its own plans and materials"));
+    file->addAction(tr("Open pole &barn…"), this, [this] {
+        const QString path = QFileDialog::getOpenFileName(this, tr("Open pole barn"),
+                                                          QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation),
+                                                          tr("HewnHome pole barn (*.hewnbarn)"));
+        if (path.isEmpty())
+            return;
+        auto *w = new PoleBarnWindow;
+        if (w->openFile(path))
+            w->show();
+        else
+            w->deleteLater();
+    });
     file->addAction(tr("&Open…"), QKeySequence::Open, this, &MainWindow::open);
     file->addAction(tr("&Save"), QKeySequence::Save, this, &MainWindow::save);
     file->addAction(tr("Save &as…"), QKeySequence::SaveAs, this, &MainWindow::saveAs);
@@ -669,12 +685,15 @@ void MainWindow::createActions()
     foundationAction->setIconText(tr("Foundation"));
     finishAction->setIconText(tr("Finishes"));
     fixtures->setIconText(tr("Cabinets && Fixtures"));
+    QAction *poleBarn = new QAction(tr("Pole Barn"), this);
+    poleBarn->setToolTip(tr("Open the Pole Barn section: post-frame buildings with their own plans and materials"));
+    connect(poleBarn, &QAction::triggered, this, [] { (new PoleBarnWindow)->show(); });
     roofPlane->setIconText(tr("Roof Plane"));
     const std::vector<std::pair<QAction *, const char *>> icons = {
         {selectTool, "select"}, {wallTool, "wall"},         {roomTool, "room"},         {doorTool, "door"},
         {windowTool, "window"}, {stairs, "stairs"},         {fixtures, "cabinets"},     {roofAction, "roof"},
         {roofPlane, "roofplane"}, {foundationAction, "foundation"}, {deck, "outdoor"}, {annotateTool, "annotate"},
-        {finishAction, "finishes"}, {materials, "costs"},  {show3d, "view3d"}, {cameraTool, "camera"}};
+        {finishAction, "finishes"}, {materials, "costs"},  {show3d, "view3d"}, {cameraTool, "camera"}, {poleBarn, "polebarn"}};
     for (const auto &[a, name] : icons)
         a->setIcon(toolIcon(QLatin1String(name)));
     // Tooltips name the hotkey, so the icon alone is enough to learn the tool.
@@ -692,7 +711,8 @@ void MainWindow::createActions()
         {foundationAction, deck},                 // foundation and site
         {annotateTool},                           // dimensions and notes
         {finishAction, materials},                // finishes and costs
-        {cameraTool, show3d}};                    // views
+        {cameraTool, show3d},                     // views
+        {poleBarn}};                              // the Pole Barn section
     for (size_t g = 0; g < groups.size(); ++g) {
         if (g > 0)
             bar->addSeparator();
