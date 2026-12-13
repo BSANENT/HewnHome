@@ -1106,7 +1106,11 @@ QPainterPath PlanScene::fixtureText(const Fixture &f)
     case FixtureKind::Switch: text = QStringLiteral("S"); break;
     case FixtureKind::ThreeWaySwitch: text = QStringLiteral("S3"); break;
     case FixtureKind::SmokeAlarm: text = QStringLiteral("SD"); break;
-    default: return {};
+    default:
+        text = cabinetCode(f);  // B24, W3030, ... as on the cabinet schedule
+        if (text.isEmpty() || f.kind == FixtureKind::SinkBase || f.width < units::inches(8))
+            return {};
+        break;
     }
     QFont font;
     font.setPixelSize(100);
@@ -1116,7 +1120,14 @@ QPainterPath PlanScene::fixtureText(const Fixture &f)
     const QRectF r = path.boundingRect();
     double height = units::inches(5);
     Vec2 at = f.position;
-    if (f.kind == FixtureKind::GfciOutlet) {
+    if (isCabinet(f.kind)) {
+        // Base cabinets labelled near the front, wall cabinets near the wall, so they don't collide.
+        height = units::inches(2.5);
+        const Vec2 fw = f.facing.normalized();
+        at = isWallHung(f.kind) ? f.position - fw * (f.depth / 2 - units::inches(3)) : f.position + fw * std::min(f.depth / 2 - units::inches(5), units::inches(7));
+        if (f.kind == FixtureKind::LazySusanBase)
+            at = cabinetToPlan(f, {f.mirrored ? f.width - units::inches(10) : units::inches(10), units::inches(10)});
+    } else if (f.kind == FixtureKind::GfciOutlet) {
         at = f.position + f.facing.normalized() * (f.depth / 2 + units::inches(3));  // in front of the outlet
         height = units::inches(3.5);
     } else if (f.kind == FixtureKind::Switch || f.kind == FixtureKind::ThreeWaySwitch) {

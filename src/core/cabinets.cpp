@@ -114,6 +114,37 @@ bool takesCrown(FixtureKind k)
     return (isCabinet(k) && isWallHung(k)) || k == K::TallCabinet || k == K::OvenCabinet || k == K::LinenCabinet || k == K::TallFiller;
 }
 
+QString cabinetCode(const Fixture &f)
+{
+    auto n = [](double mm) {
+        const double v = mm / units::inches(1);
+        return std::abs(v - std::round(v)) < 0.05 ? QString::number(std::lround(v)) : QString::number(v, 'f', 1);
+    };
+    const QString w = n(f.width), h = n(f.height), side = f.mirrored ? QStringLiteral("R") : QStringLiteral("L");
+    switch (f.kind) {
+    case K::BaseCabinet: return QStringLiteral("B") + w;
+    case K::DrawerBase: return QStringLiteral("DB") + w;
+    case K::SinkBase: return QStringLiteral("SB") + w;
+    case K::BlindCornerBase: return QStringLiteral("BBC") + w + side;
+    case K::LazySusanBase: return QStringLiteral("LS") + w;
+    case K::Island: return QStringLiteral("ISL") + w;
+    case K::WallCabinet: return QStringLiteral("W") + w + h;
+    case K::WallBlindCorner: return QStringLiteral("WBC") + w + h + side;
+    case K::WallCorner: return QStringLiteral("WDC") + w + h;
+    case K::WallOverFridge: return QStringLiteral("W") + w + h + QStringLiteral("-24");
+    case K::TallCabinet: return QStringLiteral("P") + w + h;
+    case K::OvenCabinet: return QStringLiteral("OV") + w + h;
+    case K::LinenCabinet: return QStringLiteral("LC") + w + h;
+    case K::Vanity: return QStringLiteral("V") + w;
+    case K::DoubleVanity: return QStringLiteral("VD") + w;
+    case K::VanityDrawers: return QStringLiteral("VDB") + w;
+    case K::BaseFiller: return QStringLiteral("BF") + w;
+    case K::WallFiller: return QStringLiteral("WF") + w + h;
+    case K::TallFiller: return QStringLiteral("TF") + w + h;
+    default: return {};
+    }
+}
+
 QString counterName(CounterKind k)
 {
     switch (k) {

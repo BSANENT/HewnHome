@@ -26,9 +26,22 @@ std::vector<ScheduleEntry> doorSchedule(const Project &project);
 std::vector<ScheduleEntry> windowSchedule(const Project &project);
 // The schedule mark for a door or window, or empty.
 QString scheduleMark(const Project &project, Id opening);
-// Both schedules as comma-separated text, for a spreadsheet.
+// Cabinets grouped by order code, door style and finish.
+struct CabinetEntry {
+    QString code;          // "B24", "W3030"
+    QString name;          // "Base cabinet"
+    double width = 0, depth = 0, height = 0;
+    QString doors;         // "Shaker"
+    QString top;           // "Quartz, tile backsplash"
+    int count = 0;
+    QStringList rooms;
+    QString notes;         // "End panel left, crown"
+};
+std::vector<CabinetEntry> cabinetSchedule(const Project &project);
+
+// The schedules as comma-separated text, for a spreadsheet.
 QString schedulesCsv(const Project &project);
-// Both schedules as an HTML table, for the screen and the plan set.
+// The schedules as HTML tables, for the screen and the plan set.
 QString schedulesHtml(const Project &project, const QString &title);
 
 } // namespace hewn

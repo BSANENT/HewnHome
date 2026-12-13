@@ -63,6 +63,8 @@ struct CabinetSides {
 };
 CabinetSides cabinetSides(const Project &p, const Fixture &f);
 QString counterName(CounterKind k);
+// The usual order code: B24, SB36, W3030, LS36, P2484, BBC42L, ... Empty for non-cabinets.
+QString cabinetCode(const Fixture &f);
 QString endPanelsName(EndPanels e);
 QString backsplashName(Backsplash b);
 bool isWallHung(FixtureKind k);     // wall cabinets, fillers, hoods and microwaves

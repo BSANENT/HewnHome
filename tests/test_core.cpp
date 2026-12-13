@@ -1565,7 +1565,12 @@ private slots:
         QCOMPARE(doors.front().mark, QStringLiteral("D1"));
         QVERIFY(doors.front().exterior);
         QVERIFY(!scheduleMark(p, p.openings().front().id).isEmpty());
-        QVERIFY(schedulesCsv(p).count(QLatin1Char('\n')) == int(doors.size() + windows.size()) + 1);
+        const QString csv = schedulesCsv(p);
+        QVERIFY(csv.section(QStringLiteral("\n\n"), 0, 0).count(QLatin1Char('\n')) + 1 == int(doors.size() + windows.size()) + 1);
+        const auto cabinets = cabinetSchedule(p);
+        QVERIFY(!cabinets.empty());  // the ranch has a kitchen
+        QVERIFY(csv.contains(cabinets.front().code));
+        QVERIFY(schedulesHtml(p, QStringLiteral("Ranch")).contains(QStringLiteral("Cabinets")));
         QVERIFY(schedulesHtml(p, QStringLiteral("Ranch")).contains(QStringLiteral("W1")));
         // Named rooms start on their usual floor: garages on concrete.
         Project g;

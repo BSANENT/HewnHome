@@ -1,6 +1,8 @@
 #include "schedule.h"
 
+#include "cabinets.h"
 #include "finishes.h"
+#include "fixtures.h"
 #include "framing.h"
 #include "units.h"
 
@@ -154,6 +156,70 @@ QString scheduleMark(const Project &p, Id opening)
     return {};
 }
 
+std::vector<CabinetEntry> cabinetSchedule(const Project &p)
+{
+    std::map<QString, CabinetEntry> groups;
+    std::vector<QString> order;
+    for (const Fixture &f : p.fixtures()) {
+        if (!isCabinet(f.kind) || f.phase == Phase::Demolish)
+            continue;
+        CabinetEntry e;
+        e.code = cabinetCode(f);
+        e.name = fixtureSpec(f.kind).name;
+        e.width = f.width;
+        e.depth = f.depth;
+        e.height = f.height;
+        e.doors = cabinetStyleName(f.cabinetStyle);
+        if (hasCountertop(f.kind)) {
+            e.top = counterName(f.counter);
+            if (f.kind != FixtureKind::Island && f.backsplash == Backsplash::Short)
+                e.top += QStringLiteral(", 4\" splash");
+            else if (f.kind != FixtureKind::Island && f.backsplash == Backsplash::FullHeight)
+                e.top += QStringLiteral(", tile backsplash");
+        }
+        QStringList notes;
+        const CabinetSides sides = cabinetSides(p, f);
+        if (sides.panel[0] && sides.panel[1])
+            notes << QStringLiteral("End panels both sides");
+        else if (sides.panel[0] || sides.panel[1])
+            notes << QStringLiteral("End panel %1").arg(sides.panel[0] ? QStringLiteral("left") : QStringLiteral("right"));
+        if (f.crown && takesCrown(f.kind))
+            notes << QStringLiteral("crown");
+        if (f.lightRail && isWallHung(f.kind))
+            notes << QStringLiteral("light rail");
+        if (f.phase == Phase::Existing)
+            notes << QStringLiteral("existing");
+        e.notes = notes.join(QStringLiteral(", "));
+        if (!notes.isEmpty())
+            e.notes[0] = e.notes[0].toUpper();
+        const QString key = QStringLiteral("%1|%2|%3|%4|%5|%6").arg(e.code, e.doors, e.top, e.notes).arg(std::lround(f.depth)).arg(int(f.kind));
+        auto it = groups.find(key);
+        if (it == groups.end()) {
+            it = groups.emplace(key, e).first;
+            order.push_back(key);
+        }
+        ++it->second.count;
+        if (const Room *r = roomAt(p, f.level, f.position)) {
+            const QString name = r->name.isEmpty() ? QStringLiteral("Room") : r->name;
+            if (!it->second.rooms.contains(name))
+                it->second.rooms << name;
+        }
+    }
+    std::vector<CabinetEntry> out;
+    for (const QString &k : order)
+        out.push_back(groups[k]);
+    // Base, wall, then tall, each by code.
+    auto rank = [](const CabinetEntry &e) {
+        return e.code.startsWith(QLatin1Char('W')) ? 1 : (e.code.startsWith(QLatin1Char('P')) || e.code.startsWith(QStringLiteral("OV")) ||
+                                                        e.code.startsWith(QStringLiteral("LC")) || e.code.startsWith(QStringLiteral("TF")))
+                                                           ? 2 : e.code.startsWith(QLatin1Char('V')) ? 3 : 0;
+    };
+    std::stable_sort(out.begin(), out.end(), [&](const CabinetEntry &a, const CabinetEntry &b) {
+        return rank(a) != rank(b) ? rank(a) < rank(b) : a.code < b.code;
+    });
+    return out;
+}
+
 QString schedulesCsv(const Project &p)
 {
     QString out = QStringLiteral("Mark,Type,Width x height,Sill,Count,Where,Header,Notes\n");
@@ -166,13 +232,24 @@ QString schedulesCsv(const Project &p)
                 field = csvField(field);
             out += f.join(QLatin1Char(',')) + QLatin1Char('\n');
         }
+    const auto cabinets = cabinetSchedule(p);
+    if (!cabinets.empty()) {
+        out += QStringLiteral("\nCode,Cabinet,Width x depth x height,Doors,Top,Count,Where,Notes\n");
+        for (const CabinetEntry &e : cabinets) {
+            QStringList f{e.code, e.name, size(e.width, e.depth) + QStringLiteral(" x ") + units::formatLength(e.height), e.doors, e.top,
+                          QString::number(e.count), e.rooms.join(QStringLiteral("; ")), e.notes};
+            for (QString &field : f)
+                field = csvField(field);
+            out += f.join(QLatin1Char(',')) + QLatin1Char('\n');
+        }
+    }
     return out;
 }
 
 QString schedulesHtml(const Project &p, const QString &title)
 {
     QString html = QStringLiteral("<html><body style='font-family: sans-serif; font-size: 9pt'>");
-    html += QStringLiteral("<h2>%1: door and window schedules</h2>").arg(escape(title));
+    html += QStringLiteral("<h2>%1: %2</h2>").arg(escape(title), cabinetSchedule(p).empty() ? QStringLiteral("door and window schedules") : QStringLiteral("door, window and cabinet schedules"));
     for (const auto &[name, list] : {std::pair{QStringLiteral("Doors"), doorSchedule(p)},
                                      std::pair{QStringLiteral("Windows"), windowSchedule(p)}}) {
         html += QStringLiteral("<h3>%1</h3>").arg(name);
@@ -197,6 +274,23 @@ QString schedulesHtml(const Project &p, const QString &title)
         html += QStringLiteral("</table><p>%1 %2 in all. Sizes are the unit sizes drawn; confirm rough openings with the supplier.</p>")
                     .arg(total)
                     .arg(name.toLower());
+    }
+    const auto cabinets = cabinetSchedule(p);
+    if (!cabinets.empty()) {
+        html += QStringLiteral("<h3>Cabinets</h3><table cellspacing='0' cellpadding='4' border='1' style='border-collapse: collapse' width='100%'>"
+                               "<tr style='background: #e8e4dc'><th>Code</th><th>Cabinet</th><th>W x D x H</th><th>Doors</th><th>Top</th>"
+                               "<th>Qty</th><th>Where</th><th>Notes</th></tr>");
+        int total = 0;
+        for (const CabinetEntry &e : cabinets) {
+            total += e.count;
+            html += QStringLiteral("<tr><td><b>%1</b></td><td>%2</td><td>%3</td><td>%4</td><td>%5</td><td align='center'>%6</td><td>%7</td><td>%8</td></tr>")
+                        .arg(escape(e.code), escape(e.name),
+                             escape(size(e.width, e.depth) + QStringLiteral(" x ") + units::formatLength(e.height)), escape(e.doors), escape(e.top))
+                        .arg(e.count)
+                        .arg(escape(e.rooms.join(QStringLiteral("; "))), escape(e.notes));
+        }
+        html += QStringLiteral("</table><p>%1 cabinets and fillers in all. Codes follow the usual stock naming; check them against your cabinet line.</p>")
+                    .arg(total);
     }
     html += QStringLiteral("</body></html>");
     return html;
