@@ -146,6 +146,13 @@ const Price kPriceBook[] = {
     {"Single-gang wall box", 1.2}, {"Round ceiling box", 3.5}, {"Fan-rated ceiling box", 16.0}, {"Cover plate", 1.5},
     // Decks
     {"2x8 joist hangers", 2.25}, {"1/2\" ledger lag", 3.5}, {"Deck screws, 5 lb", 48.0}, {"Concrete footings", 18.0},
+    {"2x6 joist hangers", 1.75}, {"2x10 joist hangers", 2.9}, {"2x12 joist hangers", 3.6}, {"Post bases, 6x6", 24.0},
+    {"Post bases, 4x4", 12.0}, {"Post caps, 6x6", 22.0}, {"Post caps, 4x4", 11.0}, {"Ledger flashing", 16.0},
+    {"Lateral load connectors", 32.0}, {"Composite deck boards", 48.0}, {"Hidden deck fasteners", 42.0},
+    {"Footing form tubes, 12", 12.0}, {"Footing form tubes, 14", 15.0}, {"Footing form tubes, 16", 19.0},
+    {"Footing form tubes, 18", 24.0}, {"Footing form tubes", 30.0}, {"Concrete mix, 80 lb", 6.5},
+    {"Aluminum balusters", 4.5}, {"Stainless cable", 1.1}, {"Cable tensioners", 28.0}, {"Handrail, graspable", 38.0},
+    {"Riser boards, 1x8", 9.0},
     // Stairs
     {"Treads,", 45.0}, {"Riser boards,", 20.0}, {"Doubled header and trimmer", 45.0}, {"Guard rail", 38.0},
     {"Balusters", 6.0},

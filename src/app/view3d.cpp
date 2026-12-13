@@ -427,9 +427,40 @@ void View3D::upload()
     const float y1 = m_mesh.empty() ? 30.f : float(m_mesh.max.y) * kMm + pad;
     const QVector3D g(0.34f, 0.47f, 0.24f);  // turf green
     const float gz = float(m_mesh.groundZ) * kMm - 0.002f;
-    for (auto [x, y] : {std::pair{x0, y0}, {x1, y0}, {x1, y1}, {x0, y0}, {x1, y1}, {x0, y1}})
-        verts.push_back({x, y, gz, 0, 0, 1, g.x(), g.y(), g.z(), float(TexGrass), 0, 0, 0});
-    m_groundCount = 6;
+    if (!m_mesh.slope.on) {
+        for (auto [x, y] : {std::pair{x0, y0}, {x1, y0}, {x1, y1}, {x0, y0}, {x1, y1}, {x0, y1}})
+            verts.push_back({x, y, gz, 0, 0, 1, g.x(), g.y(), g.z(), float(TexGrass), 0, 0, 0});
+    } else {
+        // A walkout or split level: the ground falls across the house. Strips across the
+        // fall, broken where the slope starts and ends so the creases fall on the house.
+        const GroundSlope &sl = m_mesh.slope;
+        const Vec2 d = sl.down, across = d.perpendicular();
+        double s0 = 1e18, s1 = -1e18, t0 = 1e18, t1 = -1e18;
+        for (auto [x, y] : {std::pair{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}) {
+            const Vec2 c{x / kMm, y / kMm};
+            s0 = std::min(s0, dot(c, d)), s1 = std::max(s1, dot(c, d));
+            t0 = std::min(t0, dot(c, across)), t1 = std::max(t1, dot(c, across));
+        }
+        std::vector<double> cuts{s0};
+        for (double s : {sl.s0, sl.s1})
+            if (s > s0 && s < s1)
+                cuts.push_back(s);
+        cuts.push_back(s1);
+        std::sort(cuts.begin(), cuts.end());
+        auto at = [&](double s, double t) {
+            const Vec2 c = d * s + across * t;
+            return QVector3D(float(c.x) * kMm, float(c.y) * kMm, float(sl.at(c)) * kMm - 0.002f);
+        };
+        for (size_t i = 0; i + 1 < cuts.size(); ++i) {
+            const QVector3D a = at(cuts[i], t0), b = at(cuts[i + 1], t0), c = at(cuts[i + 1], t1), e = at(cuts[i], t1);
+            QVector3D n = QVector3D::crossProduct(b - a, c - a).normalized();
+            if (n.z() < 0)
+                n = -n;
+            for (const QVector3D &v : {a, b, c, a, c, e})
+                verts.push_back({v.x(), v.y(), v.z(), n.x(), n.y(), n.z(), g.x(), g.y(), g.z(), float(TexGrass), 0, 0, 0});
+        }
+    }
+    m_groundCount = int(verts.size()) - m_groundFirst;
     m_vertexCount = int(verts.size());
 
     m_vao.bind();
