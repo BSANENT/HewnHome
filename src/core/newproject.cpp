@@ -1,4 +1,5 @@
 #include "newproject.h"
+#include "plandims.h"
 
 #include <algorithm>
 #include <limits>
@@ -19,9 +20,15 @@ FoundationSettings NewHouseOptions::guidedFoundation(FoundationKind kind)
 
 namespace {
 
+// The footprint is to the outside of the walls, as builders read it and as the
+// templates and the plan's dimensions measure it: the centre lines sit in by that much.
 void outlineWalls(Project &p, double width, double depth)
 {
-    const Vec2 c[4] = {{0, 0}, {width, 0}, {width, depth}, {0, depth}};
+    Wall typical;
+    typical.kind = WallKind::Exterior;
+    typical.thickness = p.defaults.exteriorWallThickness;
+    const double h = dimensionFaceOffset(p, typical);
+    const Vec2 c[4] = {{h, h}, {width - h, h}, {width - h, depth - h}, {h, depth - h}};
     for (int i = 0; i < 4; ++i)
         p.addWall(p.makeWall(c[i], c[(i + 1) % 4], WallKind::Exterior));
 }
@@ -75,15 +82,17 @@ TemplateSize templateSize(StarterTemplate kind)
     s.stories = 0;
     for (const Level &l : p.levels())
         s.stories += l.elevation >= 0 && !l.attic ? 1 : 0;
+    // To the outside of the walls, measured as the plan's dimensions are.
     double x0 = std::numeric_limits<double>::max(), y0 = x0, x1 = -x0, y1 = -x0;
     for (const Wall &w : p.walls()) {
         if (w.kind != WallKind::Exterior)
             continue;
+        const double h = dimensionFaceOffset(p, w);
         for (const Vec2 &v : {w.start, w.end}) {
-            x0 = std::min(x0, v.x);
-            y0 = std::min(y0, v.y);
-            x1 = std::max(x1, v.x);
-            y1 = std::max(y1, v.y);
+            x0 = std::min(x0, v.x - h);
+            y0 = std::min(y0, v.y - h);
+            x1 = std::max(x1, v.x + h);
+            y1 = std::max(y1, v.y + h);
         }
     }
     if (x1 > x0) {

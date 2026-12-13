@@ -1941,6 +1941,13 @@ private slots:
         QCOMPARE(p.levels()[1].elevation, units::feet(8) + p.defaults.floorStructure);
         QCOMPARE(p.foundation.kind, FoundationKind::Basement);
         QVERIFY(!foundationPlan(p).empty());
+        // The footprint is to the outside of the walls, like the templates.
+        double minX = 1e9, maxX = -1e9;
+        for (const Wall &w : p.walls()) {
+            minX = std::min({minX, w.start.x - dimensionFaceOffset(p, w), w.end.x - dimensionFaceOffset(p, w)});
+            maxX = std::max({maxX, w.start.x + dimensionFaceOffset(p, w), w.end.x + dimensionFaceOffset(p, w)});
+        }
+        QVERIFY(std::abs(maxX - minX - units::feet(36)) < 1);
         QVERIFY(std::abs(foundationPlan(p).area - units::feet(36) * units::feet(24)) < units::feet(1) * units::feet(1) * 40);
 
         o.drawOutline = false;
