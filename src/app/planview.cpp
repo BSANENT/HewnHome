@@ -1,4 +1,5 @@
 #include "planview.h"
+#include "landscape.h"
 #include "drafting.h"
 #include "plandims.h"
 #include "section.h"
@@ -841,6 +842,8 @@ void PlanView::mousePressEvent(QMouseEvent *event)
     }
     if (m_scene->mode() == PlanMode::Foundation && event->button() == Qt::LeftButton && foundationPress(event))
         return;  // posts and girders under a framed floor
+    if (m_scene->mode() == PlanMode::Site && event->button() == Qt::LeftButton && sitePress(event))
+        return;  // trees, shrubs and landscape lights (planviewsite.cpp)
     if (m_scene->mode() != PlanMode::Floor)
         return;  // the foundation and framing plans are worked out from the floor plan, not drawn
     if (m_tool == Tool::Select && event->button() == Qt::LeftButton && editSpanAt(event->pos()))
@@ -1363,6 +1366,9 @@ void PlanView::updateDrag(QMouseEvent *event)
                             .arg(units::formatLength(o.offset - o.width / 2, system)));
         break;
     }
+    case HitKind::Landscape:
+        siteDrag(d, proj, raw);
+        break;
     case HitKind::FoundationPost: {
         FoundationPost *q = foundationPost(proj, d.hit.id);
         if (!q)
@@ -1539,6 +1545,7 @@ void PlanView::endDrag()
     case HitKind::FoundationPost: text = tr("Move post"); break;
     case HitKind::FoundationBeam: text = tr("Move girder"); break;
     case HitKind::FoundationBeamEnd: text = tr("Stretch girder"); break;
+    case HitKind::Landscape: text = tr("Move planting"); break;
     case HitKind::None: return;
     }
     m_doc->undoStack()->push(new SnapshotCommand(m_doc, text, std::move(d.before), m_doc->project()));
@@ -2211,6 +2218,19 @@ void PlanView::deleteSelection()
     for (Id id : ids)
         if (foundationBeam(m_doc->project(), id) || foundationPost(m_doc->project(), id))
             supports.push_back(id);
+    // Trees, shrubs and landscape lights on the site plan.
+    std::vector<Id> plants;
+    for (Id id : ids)
+        if (landscapeItem(m_doc->project(), id))
+            plants.push_back(id);
+    if (!plants.empty()) {
+        applyEdit(tr("Delete planting"), [&](Project &p) {
+            for (Id id : plants)
+                removeLandscapeItem(p, id);
+        });
+        ids.erase(std::remove_if(ids.begin(), ids.end(), [&](Id id) { return std::find(plants.begin(), plants.end(), id) != plants.end(); }),
+                  ids.end());
+    }
     if (!supports.empty()) {
         applyEdit(tr("Delete foundation support"), [&](Project &p) {
             for (Id id : supports)
@@ -2316,6 +2336,11 @@ void PlanView::keyPressEvent(QKeyEvent *event)
     }
     if (m_tool == Tool::BumpOut && m_bumpWall && event->key() == Qt::Key_Escape) {
         cancelBump();
+        return;
+    }
+    if (m_siteTool && event->key() == Qt::Key_Escape) {
+        startSiteTool(0);
+        emit hintChanged(hintForTool());
         return;
     }
     if (m_foundationTool && event->key() == Qt::Key_Escape) {

@@ -97,6 +97,10 @@ struct Price {
 
 // Items priced per unit as listed, matched on how the name starts. First match wins.
 const Price kPriceBook[] = {
+    // Landscaping (see landscape.cpp): by the plant or fixture, nursery stock.
+    {"Shade tree:", 350.0}, {"Ornamental tree:", 220.0}, {"Evergreen tree:", 280.0}, {"Shrub:", 45.0}, {"Perennial:", 15.0},
+    {"Groundcover:", 8.0}, {"Path light:", 90.0}, {"Uplight:", 110.0}, {"Post light:", 450.0}, {"Low-voltage transformer", 260.0},
+    {"Low-voltage cable", 0.9}, {"Shredded bark mulch", 38.0}, {"Exterior wall light", 85.0},
     // Foundation
     {"Ready-mix concrete", 165.0}, {"#4 rebar", 14.0}, {"Welded wire mesh", 12.0}, {"10 mil vapor barrier", 0.12},
     {"6 mil vapor barrier", 0.08}, {"Gravel base", 45.0}, {"Foundation vents", 25.0}, {"8x8x16 concrete blocks", 2.5},
@@ -258,6 +262,7 @@ double laborFactor(const QString &category)
         {"Demolition", 0.0}, {"Foundation", 1.4}, {"Site work", 1.3}, {"Plumbing", 3.5}, {"Heating and cooling", 1.0}, {"Framing", 1.1}, {"Sheathing and insulation", 0.8}, {"Flooring", 0.9}, {"Trim", 2.0},
         {"Drywall and paint", 2.2}, {"Doors and windows", 0.35}, {"Cabinets and fixtures", 0.3},
         {"Decks and porches", 1.0}, {"Roof framing", 0.9}, {"Flatwork", 1.2}, {"Electrical", 3.0}, {"Stairs", 1.2}, {"Siding and trim", 1.1}, {"Roofing", 0.9},
+        {"Landscaping", 0.6},
     };
     for (const auto &[name, f] : factors)
         if (category == QLatin1String(name))

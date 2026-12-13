@@ -1,5 +1,6 @@
 #include "site.h"
 #include "grading.h"
+#include "landscape.h"
 #include "survey.h"
 
 #include "foundation.h"
@@ -454,6 +455,7 @@ QStringList siteNotes(const Project &p, const SitePlan &plan)
         const GradingPlan g = gradingPlan(p, plan);
         notes << g.notes << g.problems;
     }
+    notes << landscapeNotes(p);
     notes << QStringLiteral("Lot lines and setbacks are as entered. Confirm them with a survey and the local zoning code.");
     return notes;
 }

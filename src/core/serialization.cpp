@@ -422,6 +422,13 @@ QJsonObject toJson(const Project &p)
                                                       {"gas", p.site.showGas}, {"electric", p.site.showElectric}}},
                              {"showDrainage", p.site.showDrainage},
                              {"maxDrivewaySlope", p.site.maxDrivewaySlope},
+                             {"landscape", [&] {
+                                  QJsonArray a;
+                                  for (const LandscapeItem &it : p.site.landscape)
+                                      a.append(QJsonObject{{"id", idStr(it.id)}, {"kind", int(it.kind)}, {"at", QJsonArray{it.at.x, it.at.y}},
+                                                           {"spread", it.spread}, {"name", it.name}, {"auto", it.autoPlaced}});
+                                  return a;
+                              }()},
                              {"swales", [&] {
                                   QJsonArray a;
                                   for (const Polygon &sw : p.site.swales) {
@@ -882,6 +889,19 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         st.showElectric = services.value("electric").toBool();
         st.showDrainage = o.value("showDrainage").toBool();
         st.maxDrivewaySlope = std::clamp(o.value("maxDrivewaySlope").toDouble(12.0), 1.0, 40.0);
+        for (const QJsonValue &v : o.value("landscape").toArray()) {
+            const QJsonObject li = v.toObject();
+            LandscapeItem it;
+            it.id = idFrom(li.value("id"));
+            it.kind = LandscapeKind(std::clamp(li.value("kind").toInt(), 0, int(kLastLandscapeKind)));
+            const QJsonArray at = li.value("at").toArray();
+            if (at.size() == 2)
+                it.at = {at[0].toDouble(), at[1].toDouble()};
+            it.spread = std::clamp(li.value("spread").toDouble(), 0.0, units::feet(120));
+            it.name = li.value("name").toString();
+            it.autoPlaced = li.value("auto").toBool();
+            st.landscape.push_back(it);
+        }
         for (const QJsonValue &v : o.value("swales").toArray()) {
             Polygon sw;
             for (const QJsonValue &q : v.toArray())
@@ -974,6 +994,8 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         b.id = project.nextId();
     for (FoundationPost &q : project.foundation.posts)
         q.id = project.nextId();
+    for (LandscapeItem &it : project.site.landscape)
+        it.id = project.nextId();
     project.traces.clear();
     for (const QJsonValue &v : json.value("traces").toArray()) {
         const QJsonObject o = v.toObject();

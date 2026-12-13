@@ -46,6 +46,7 @@
 #include "site.h"
 #include "survey.h"
 #include "grading.h"
+#include "landscape.h"
 #include "section.h"
 #include "layout.h"
 #include "interior.h"
@@ -3070,6 +3071,90 @@ private slots:
         QCOMPARE(q.site.swales.size(), sw.size());
         QVERIFY(q.site.showDrainage);
         QVERIFY(siteNotes(q, sitePlan(q)).join(' ').contains(QStringLiteral("IRC R401.3")));
+    }
+
+    void landscapeAndLighting()
+    {
+        HouseBrief b;
+        b.garageCars = 2;
+        Project p = buildHouse(b);
+        SitePlan plan = sitePlan(p);
+        QVERIFY(!plan.empty());
+        // A walk from the street toward the house.
+        double frontWall = 1e18, x0 = 1e18, x1 = -1e18;
+        for (Vec2 v : plan.footprint)
+            frontWall = std::min(frontWall, v.y), x0 = std::min(x0, v.x), x1 = std::max(x1, v.x);
+        double lotFront = 1e18;
+        for (Vec2 v : plan.lot)
+            lotFront = std::min(lotFront, v.y);
+        const double ft = 304.8, mid = (x0 + x1) / 2;
+        p.addDeck(p.makeDeck({{mid - 2 * ft, lotFront}, {mid + 2 * ft, lotFront}, {mid + 2 * ft, frontWall}, {mid - 2 * ft, frontWall}},
+                             OutdoorKind::Walkway));
+        // Planting: shrubs along the front, trees, none on paving.
+        const int planted = autoPlanting(p);
+        QVERIFY(planted >= 6);
+        plan = sitePlan(p);
+        int shrubs = 0, trees = 0;
+        for (const LandscapeItem &it : p.site.landscape) {
+            QVERIFY(it.autoPlaced);
+            QVERIFY(containsPoint(plan.lot, it.at));
+            QVERIFY(!containsPoint(plan.footprint, it.at));
+            for (const SitePlan::Flat &f : plan.flatwork)
+                QVERIFY(!containsPoint(f.outline, it.at));
+            if (plan.driveway.size() >= 3)
+                QVERIFY(!containsPoint(plan.driveway, it.at));
+            shrubs += it.kind == LandscapeKind::Shrub;
+            trees += isTree(it.kind);
+        }
+        QVERIFY(shrubs >= 4);
+        QVERIFY(trees >= 2);
+        // Running it again replaces its own planting, and keeps one placed by hand.
+        const Id mine = addLandscapeItem(p, LandscapeKind::Evergreen, plan.lot[2] + Vec2{-10 * ft, -10 * ft});
+        QCOMPARE(autoPlanting(p), planted);
+        QCOMPARE(int(p.site.landscape.size()), planted + 1);
+        QVERIFY(landscapeItem(p, mine));
+        // Lighting: wall lights by the entry and garage, path lights and a post light.
+        const ExteriorLighting lit = autoExteriorLighting(p);
+        QVERIFY(lit.wallLights >= 3);
+        QVERIFY(lit.pathLights >= 2);
+        QCOMPARE(lit.postLights, 1);
+        int outsideLights = 0;
+        for (const Fixture &f : p.fixtures())
+            outsideLights += f.kind == FixtureKind::WallLight && !containsPoint(plan.footprint, f.position);
+        QCOMPARE(outsideLights, lit.wallLights);
+        // Again: no doubles.
+        autoExteriorLighting(p);
+        int again = 0;
+        for (const Fixture &f : p.fixtures())
+            again += f.kind == FixtureKind::WallLight && !containsPoint(plan.footprint, f.position);
+        QCOMPARE(again, outsideLights);
+        // Schedule, keys, materials, hits and save.
+        const auto rows = plantSchedule(p);
+        QVERIFY(rows.size() >= 4);
+        QStringList keys;
+        for (const PlantRow &r : rows) {
+            QVERIFY(!r.key.isEmpty());
+            QVERIFY(!keys.contains(r.key));
+            keys << r.key;
+        }
+        QVERIFY(scheduleHtml(p, QStringLiteral("plants")).contains(QStringLiteral("Boxwood")));
+        bool mulch = false, transformer = false, shrubLine = false;
+        for (const MaterialLine &l : materialsList(p)) {
+            if (l.category != QLatin1String("Landscaping"))
+                continue;
+            mulch = mulch || l.item.startsWith(QLatin1String("Shredded bark mulch"));
+            transformer = transformer || l.item.startsWith(QLatin1String("Low-voltage transformer"));
+            shrubLine = shrubLine || l.item.startsWith(QLatin1String("Shrub: Boxwood"));
+        }
+        QVERIFY(mulch && transformer && shrubLine);
+        QCOMPARE(hitLandscape(p, landscapeItem(p, mine)->at, 100), mine);
+        QCOMPARE(landscapeKey(*landscapeItem(p, mine)), QStringLiteral("CS"));
+        Project q;
+        QVERIFY(fromJson(toJson(p), q));
+        QCOMPARE(q.site.landscape.size(), p.site.landscape.size());
+        QCOMPARE(q.site.landscape.back().kind, p.site.landscape.back().kind);
+        QVERIFY(removeLandscapeItem(p, mine));
+        QVERIFY(!landscapeItem(p, mine));
     }
 
     void surveyPointsAndGrades()

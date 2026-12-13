@@ -1,4 +1,5 @@
 #include "schedule.h"
+#include "landscape.h"
 
 #include "cabinets.h"
 #include "ceiling.h"
@@ -399,7 +400,8 @@ std::vector<std::pair<QString, QString>> schedulePartNames()
             {QStringLiteral("cabinets"), QObject::tr("Cabinet schedule")},
             {QStringLiteral("countertops"), QObject::tr("Countertop schedule")},
             {QStringLiteral("order"), QObject::tr("Window and door order")},
-            {QStringLiteral("revisions"), QObject::tr("Revision table")}};
+            {QStringLiteral("revisions"), QObject::tr("Revision table")},
+            {QStringLiteral("plants"), QObject::tr("Plant and landscape lighting schedule")}};
 }
 
 namespace {
@@ -501,6 +503,24 @@ QString orderTable(const Project &p)
                                  "confirm with each manufacturer's installation guide.</p>");
 }
 
+QString plantTable(const Project &p)
+{
+    QString html = QStringLiteral("<h3>Plant schedule</h3>");
+    const auto rows = plantSchedule(p);
+    if (rows.empty())
+        return html + QStringLiteral("<p>No planting yet. Terrain > Landscape places trees, shrubs and lights.</p>");
+    html += kTable + kHead + QStringLiteral("<th>Key</th><th>Type</th><th>Plant or fixture</th><th>Size</th><th>Mature spread</th><th>Qty</th></tr>");
+    for (const PlantRow &r : rows)
+        html += QStringLiteral("<tr><td align='center'><b>%1</b></td><td>%2</td><td>%3</td><td>%4</td><td>%5</td><td align='right'>%6</td></tr>")
+                    .arg(escape(r.key), landscapeKindName(r.kind), escape(r.name), escape(r.size),
+                         r.spread > 0 ? units::formatLength(r.spread, p.unitSystem) : QString())
+                    .arg(r.count);
+    html += QStringLiteral("</table>");
+    for (const QString &n : landscapeNotes(p))
+        html += QStringLiteral("<p>%1</p>").arg(escape(n));
+    return html;
+}
+
 QString revisionTable(const Project &p)
 {
     QString html = QStringLiteral("<h3>Revisions</h3>");
@@ -552,6 +572,8 @@ QString scheduleHtml(const Project &p, const QString &part)
         body = orderTable(p);
     else if (part == QLatin1String("revisions"))
         body = revisionTable(p);
+    else if (part == QLatin1String("plants"))
+        body = plantTable(p);
     return QStringLiteral("<html><body style='font-family: sans-serif; font-size: 9pt'>") + body + QStringLiteral("</body></html>");
 }
 
