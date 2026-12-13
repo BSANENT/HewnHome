@@ -9,3 +9,9 @@ add_test(NAME test_polebarn COMMAND test_polebarn)
 qt_add_executable(test_plans test_plans.cpp)
 target_link_libraries(test_plans PRIVATE hewn_core Qt6::Test)
 add_test(NAME test_plans COMMAND test_plans)
+
+# The real main window, driven by mouse and keyboard. Needs a display (xvfb-run on Linux).
+qt_add_executable(test_ui test_ui.cpp)
+target_link_libraries(test_ui PRIVATE hewn_ui Qt6::Test)
+add_test(NAME test_ui COMMAND test_ui)
+set_tests_properties(test_ui PROPERTIES TIMEOUT 900)

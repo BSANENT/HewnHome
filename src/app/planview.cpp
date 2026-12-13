@@ -70,8 +70,11 @@ PlanView::PlanView(Document *doc, PlanScene *scene, QWidget *parent)
         QStringLiteral("QLabel { background: white; border: 1px solid %1; border-radius: 4px; padding: 3px 6px; color: #1e1e1e; }")
             .arg(theme().selection.name()));
     m_entry->hide();
-    connect(scene, &QGraphicsScene::selectionChanged, this, &PlanView::updateSpanDims);
-    connect(doc, &Document::changed, this, [this] { QTimer::singleShot(0, this, &PlanView::updateSpanDims); });
+    // Later, never inside the selection change: updateSpanDims deletes scene
+    // items, and code that selects items one by one while walking
+    // scene->items() (Select all, selectIds) would then touch deleted ones.
+    connect(scene, &QGraphicsScene::selectionChanged, this, &PlanView::scheduleSpanDims);
+    connect(doc, &Document::changed, this, &PlanView::scheduleSpanDims);
 }
 
 void PlanView::setTool(Tool tool)
@@ -2079,6 +2082,17 @@ private:
 };
 
 } // namespace
+
+void PlanView::scheduleSpanDims()
+{
+    if (m_spanQueued)
+        return;
+    m_spanQueued = true;
+    QTimer::singleShot(0, this, [this] {
+        m_spanQueued = false;
+        updateSpanDims();
+    });
+}
 
 void PlanView::updateSpanDims()
 {

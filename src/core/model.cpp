@@ -219,7 +219,7 @@ Stair Project::makeStair(Vec2 start, Vec2 direction)
     return s;
 }
 
-void Project::addStair(const Stair &s) { m_stairs.push_back(s); }
+void Project::addStair(const Stair &s) { reserveId(s.id); m_stairs.push_back(s); }
 
 Polygon Fixture::outline() const
 {
@@ -259,7 +259,7 @@ Deck Project::makeDeck(const Polygon &boundary, OutdoorKind kind)
     return d;
 }
 
-void Project::addDeck(const Deck &d) { m_decks.push_back(d); }
+void Project::addDeck(const Deck &d) { reserveId(d.id); m_decks.push_back(d); }
 
 bool Project::removeDeck(Id id)
 {
@@ -322,7 +322,7 @@ Annotation Project::makeDimension(Vec2 start, Vec2 end, double offset)
     return a;
 }
 
-void Project::addAnnotation(const Annotation &a) { m_annotations.push_back(a); }
+void Project::addAnnotation(const Annotation &a) { reserveId(a.id); m_annotations.push_back(a); }
 
 bool Project::removeAnnotation(Id id)
 {
@@ -348,7 +348,7 @@ const Annotation *Project::annotation(Id id) const
     return it == m_annotations.end() ? nullptr : &*it;
 }
 
-void Project::addFixture(const Fixture &f) { m_fixtures.push_back(f); }
+void Project::addFixture(const Fixture &f) { reserveId(f.id); m_fixtures.push_back(f); }
 
 bool Project::removeFixture(Id id)
 {
@@ -461,10 +461,10 @@ Opening Project::makeOpening(Id wallId, OpeningKind kind, double offset)
     return o;
 }
 
-void Project::addWall(const Wall &w) { m_walls.push_back(w); }
-void Project::addOpening(const Opening &o) { m_openings.push_back(o); }
-void Project::addRoom(const Room &r) { m_rooms.push_back(r); }
-void Project::addLayer(const Layer &l) { m_layers.push_back(l); }
+void Project::addWall(const Wall &w) { reserveId(w.id); m_walls.push_back(w); }
+void Project::addOpening(const Opening &o) { reserveId(o.id); m_openings.push_back(o); }
+void Project::addRoom(const Room &r) { reserveId(r.id); m_rooms.push_back(r); }
+void Project::addLayer(const Layer &l) { reserveId(l.id); m_layers.push_back(l); }
 
 bool Project::removeWall(Id id)
 {

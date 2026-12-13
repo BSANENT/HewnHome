@@ -170,7 +170,11 @@ void SnapshotCommand::apply(const Project &state)
     std::vector<bool> visible;
     for (const Layer &l : m_doc->project().layers())
         visible.push_back(l.visible);
+    // Ids only go up: something added after this state was saved keeps its id
+    // in the redo history, so a new object must not be given it.
+    const hewn::Id next = m_doc->project().peekNextId();
     m_doc->project() = state;
+    m_doc->project().reserveId(next - 1);
     for (size_t i = 0; i < visible.size() && i < state.layers().size(); ++i)
         m_doc->project().setLayerVisible(state.layers()[i].id, visible[i]);
     m_doc->notifyChanged();

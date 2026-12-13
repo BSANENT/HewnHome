@@ -1,0 +1,785 @@
+// UI tests: the real main window, driven the way a person drives it. Rooms
+// and walls are drawn with the mouse, doors and windows clicked onto walls,
+// floors switched, every view tab and plan mode opened, files saved and
+// opened, everything undone and redone, and the plan set and Layout sheets
+// exported to PDF. Needs a display (on Linux CI, xvfb-run); the 3D view is
+// checked only where OpenGL is available.
+#include "document.h"
+#include "layouttab.h"
+#include "mainwindow.h"
+#include "pdfexport.h"
+#include "planscene.h"
+#include "planview.h"
+#include "polebarn.h"
+#include "polebarnworkspace.h"
+#include "serialization.h"
+#include "templates.h"
+#include "units.h"
+#include "validate.h"
+#include "view3d.h"
+
+#include <QAbstractButton>
+#include <QApplication>
+#include <QComboBox>
+#include <QDialog>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QMenu>
+#include <QRandomGenerator>
+#include <QMessageBox>
+#include <QStandardPaths>
+#include <QTabBar>
+#include <QTemporaryDir>
+#include <QTimer>
+#include <QToolButton>
+#include <QUndoStack>
+#include <QtTest>
+
+#include <set>
+
+using namespace hewn;
+
+namespace {
+
+double ft(double f) { return units::feet(f); }
+
+QByteArray jsonBytes(const Project &p) { return QJsonDocument(toJson(p)).toJson(QJsonDocument::Compact); }
+
+#define VERIFY_VALID(project)                                                                          \
+    do {                                                                                               \
+        const QStringList problems_ = validateProject(project);                                        \
+        if (!problems_.isEmpty())                                                                      \
+            QFAIL(qPrintable(QStringLiteral("plan is broken:\n  ") + problems_.join(QStringLiteral("\n  ")))); \
+    } while (0)
+
+// Where two JSON values differ, as paths like walls[3].start (at most `limit`).
+void jsonDiff(const QJsonValue &a, const QJsonValue &b, const QString &path, QStringList &out, int limit = 8)
+{
+    if (out.size() >= limit || a == b)
+        return;
+    if (a.isObject() && b.isObject()) {
+        const QJsonObject oa = a.toObject(), ob = b.toObject();
+        QStringList keys = oa.keys() + ob.keys();
+        keys.removeDuplicates();
+        for (const QString &k : keys)
+            jsonDiff(oa.value(k), ob.value(k), path + QLatin1Char('.') + k, out, limit);
+    } else if (a.isArray() && b.isArray() && a.toArray().size() == b.toArray().size()) {
+        const QJsonArray aa = a.toArray(), ab = b.toArray();
+        for (int i = 0; i < aa.size(); ++i)
+            jsonDiff(aa[i], ab[i], path + QStringLiteral("[%1]").arg(i), out, limit);
+    } else {
+        auto text = [](const QJsonValue &v) {
+            const QByteArray t = v.isObject() ? QJsonDocument(v.toObject()).toJson(QJsonDocument::Compact)
+                                : v.isArray() ? QJsonDocument(v.toArray()).toJson(QJsonDocument::Compact)
+                                              : QJsonDocument(QJsonArray{v}).toJson(QJsonDocument::Compact);
+            return QString::fromUtf8(t.left(160));
+        };
+        out << QStringLiteral("%1: %2 vs %3").arg(path, text(a), text(b));
+    }
+}
+
+QString plain(QString text) { return text.remove(QLatin1Char('&')).remove(QStringLiteral("…")).trimmed(); }
+
+// Dismisses any dialog that pops up (file pickers, questions, warnings) so a
+// test never hangs, and remembers its title so the test can complain.
+class DialogGuard : public QObject {
+public:
+    QStringList seen;
+    DialogGuard()
+    {
+        m_timer.setInterval(50);
+        connect(&m_timer, &QTimer::timeout, this, [this] {
+            if (QWidget *w = QApplication::activeModalWidget()) {
+                seen << w->windowTitle();
+                if (auto *box = qobject_cast<QMessageBox *>(w)) {
+                    seen.last() += QStringLiteral(": ") + box->text();
+                    // "Discard" or "No" where asked, so nothing is saved by accident.
+                    for (QAbstractButton *b : box->buttons())
+                        if (box->buttonRole(b) == QMessageBox::DestructiveRole || box->buttonRole(b) == QMessageBox::NoRole) {
+                            b->click();
+                            return;
+                        }
+                }
+                if (auto *d = qobject_cast<QDialog *>(w))
+                    d->reject();
+                else
+                    w->close();
+            }
+        });
+        m_timer.start();
+    }
+
+private:
+    QTimer m_timer;
+};
+
+} // namespace
+
+class TestUi : public QObject {
+    Q_OBJECT
+
+    MainWindow *w = nullptr;
+    PlanView *view = nullptr;
+    PlanScene *scene = nullptr;
+    Document *doc = nullptr;
+    DialogGuard *guard = nullptr;
+
+    QAction *action(const QString &text)
+    {
+        for (QAction *a : w->findChildren<QAction *>())
+            if (plain(a->text()) == text)
+                return a;
+        return nullptr;
+    }
+    QComboBox *combo(const QString &firstItemOrTip)
+    {
+        for (QComboBox *c : w->findChildren<QComboBox *>())
+            if ((c->count() && c->itemText(0) == firstItemOrTip) || c->toolTip().startsWith(firstItemOrTip))
+                return c;
+        return nullptr;
+    }
+
+    // Frames a fixed area of the plan so model points map to known pixels.
+    void frame(Vec2 lo, Vec2 hi)
+    {
+        QApplication::processEvents();
+        view->resetTransform();
+        const double sx = view->viewport()->width() / (hi.x - lo.x + ft(10));
+        const double sy = view->viewport()->height() / (hi.y - lo.y + ft(10));
+        const double s = std::min(sx, sy);
+        view->scale(s, s);
+        view->centerOn(toScene((lo + hi) * 0.5));
+        QApplication::processEvents();
+    }
+    QPoint px(Vec2 p) const { return view->mapFromScene(toScene(p)); }
+    void moveTo(Vec2 p) { QTest::mouseMove(view->viewport(), px(p)); }
+    void click(Vec2 p)
+    {
+        moveTo(p);
+        QTest::mouseClick(view->viewport(), Qt::LeftButton, {}, px(p));
+    }
+    void key(Qt::Key k, Qt::KeyboardModifiers m = {}) { QTest::keyClick(view->viewport(), k, m); }
+
+    void loadTemplate(StarterTemplate kind)
+    {
+        doc->newProject(buildTemplate(kind));
+        QApplication::processEvents();
+    }
+
+    std::set<Id> idsInPlan() const
+    {
+        std::set<Id> ids;
+        for (QGraphicsItem *item : scene->items())
+            if (item->isVisible())
+                if (const qulonglong id = item->data(kIdRole).toULongLong())
+                    ids.insert(id);
+        return ids;
+    }
+
+    void checkNoDialogs()
+    {
+        if (!guard->seen.isEmpty()) {
+            const QString seen = guard->seen.join(QStringLiteral("; "));
+            guard->seen.clear();
+            QFAIL(qPrintable(QStringLiteral("unexpected dialog: ") + seen));
+        }
+    }
+
+private slots:
+    void initTestCase()
+    {
+        QStandardPaths::setTestModeEnabled(true);
+        QCoreApplication::setOrganizationName(QStringLiteral("HewnHomeTests"));
+        QCoreApplication::setApplicationName(QStringLiteral("HewnHomeTests"));
+        guard = new DialogGuard;
+    }
+    void cleanupTestCase() { delete guard; }
+
+    void init()
+    {
+        w = new MainWindow;
+        w->resize(1600, 1000);
+        w->show();
+        QVERIFY(QTest::qWaitForWindowExposed(w));
+        view = w->findChild<PlanView *>();
+        doc = w->findChild<Document *>();
+        QVERIFY(view && doc);
+        scene = qobject_cast<PlanScene *>(view->scene());
+        QVERIFY(scene);
+        QTest::qWait(50);  // the first layout and zoom happen on the event loop
+        guard->seen.clear();
+    }
+    void cleanup()
+    {
+        if (doc)
+            doc->undoStack()->setClean();  // no "save changes?" on close
+        delete w;
+        w = nullptr;
+        checkNoDialogs();
+    }
+
+    // Two clicks with the Room tool: a room with its four walls, one undo step.
+    void drawRoomWithMouse()
+    {
+        view->setTool(Tool::Room);
+        frame({0, 0}, {ft(30), ft(20)});
+        click({0, 0});
+        click({ft(20), ft(14)});
+        QApplication::processEvents();
+        const Project &p = doc->project();
+        QCOMPARE(int(p.rooms().size()), 1);
+        QCOMPARE(int(p.walls().size()), 4);
+        QVERIFY2(std::abs(p.rooms().front().area() - ft(20) * ft(14)) < ft(1) * ft(1) * 2, "room is not 20' x 14'");
+        VERIFY_VALID(p);
+        QVERIFY(idsInPlan().count(p.rooms().front().id));
+        QCOMPARE(doc->undoStack()->count(), 1);
+
+        doc->undoStack()->undo();
+        QCOMPARE(int(doc->project().rooms().size()), 0);
+        QCOMPARE(int(doc->project().walls().size()), 0);
+        doc->undoStack()->redo();
+        QCOMPARE(int(doc->project().rooms().size()), 1);
+        QCOMPARE(int(doc->project().walls().size()), 4);
+    }
+
+    // Walls click to click around a box, then a door and a window clicked onto them.
+    void drawWallsDoorsAndWindows()
+    {
+        frame({0, 0}, {ft(30), ft(20)});
+        view->setTool(Tool::Wall);
+        click({0, 0});
+        click({ft(30), 0});
+        click({ft(30), ft(20)});
+        click({0, ft(20)});
+        click({0, 0});
+        key(Qt::Key_Escape);
+        QApplication::processEvents();
+        QCOMPARE(int(doc->project().walls().size()), 4);
+        VERIFY_VALID(doc->project());
+
+        view->setTool(Tool::Door);
+        click({ft(15), 0});
+        view->setTool(Tool::Window);
+        click({ft(15), ft(20)});
+        click({ft(30), ft(10)});
+        QApplication::processEvents();
+        const Project &p = doc->project();
+        int doors = 0, windows = 0;
+        for (const Opening &o : p.openings())
+            (o.kind == OpeningKind::Door ? doors : windows)++;
+        QCOMPARE(doors, 1);
+        QCOMPARE(windows, 2);
+        VERIFY_VALID(p);
+        for (const Opening &o : p.openings())
+            QVERIFY2(idsInPlan().count(o.id), "a door or window is missing from the plan");
+
+        // Deleting a wall takes its door with it, and undo brings both back.
+        const Id doorWall = std::find_if(p.openings().begin(), p.openings().end(), [](const Opening &o) { return o.kind == OpeningKind::Door; })->wallId;
+        view->setTool(Tool::Select);
+        const Wall *dw = p.wall(doorWall);
+        const Vec2 onWall = dw->start + (dw->end - dw->start) * 0.2;
+        click(onWall);
+        QVERIFY(!scene->selectedIds().empty());
+        action(QStringLiteral("Delete"))->trigger();
+        QCOMPARE(int(doc->project().walls().size()), 3);
+        QCOMPARE(int(doc->project().openings().size()), 2);
+        VERIFY_VALID(doc->project());
+        doc->undoStack()->undo();
+        QCOMPARE(int(doc->project().walls().size()), 4);
+        QCOMPARE(int(doc->project().openings().size()), 3);
+        VERIFY_VALID(doc->project());
+    }
+
+    // Stairs drawn with two clicks on a two-storey plan: on the plan of their
+    // floor after switching floors back and forth, and cut into the floor above.
+    void stairsStayOnThePlan()
+    {
+        loadTemplate(StarterTemplate::TwoStory);
+        QComboBox *floors = combo(QStringLiteral("The floor you are drawing on"));
+        QVERIFY(floors);
+        QVERIFY(floors->count() >= 2);
+        const Project &p = doc->project();
+        QVERIFY(!p.stairs().empty());
+        const Id stairId = p.stairs().front().id, stairLevel = p.stairs().front().level;
+
+        for (int round = 0; round < 2; ++round)
+            for (int i = 0; i < floors->count(); ++i) {
+                floors->setCurrentIndex(i);
+                emit floors->activated(i);
+                QApplication::processEvents();
+                QCOMPARE(doc->project().activeLevel(), Id(floors->itemData(i).toULongLong()));
+                QCOMPARE(doc->project().stairs().size(), size_t(1));
+                if (doc->project().activeLevel() == stairLevel)
+                    QVERIFY2(idsInPlan().count(stairId), qPrintable(QStringLiteral("the stairs vanished from %1").arg(floors->itemText(i))));
+            }
+
+        // A second stair drawn with the mouse on the first floor.
+        const int first = floors->findData(QVariant::fromValue<qulonglong>(stairLevel));
+        QVERIFY(first >= 0);
+        floors->setCurrentIndex(first);
+        emit floors->activated(first);
+        frame({0, 0}, {ft(50), ft(40)});
+        view->setTool(Tool::Stairs);
+        const int before = int(doc->project().stairs().size());
+        click({ft(4), ft(4)});
+        QTest::qWait(400);  // not a double click
+        click({ft(4), ft(16)});
+        QApplication::processEvents();
+        QCOMPARE(int(doc->project().stairs().size()), before + 1);
+        VERIFY_VALID(doc->project());
+        doc->undoStack()->undo();
+        QCOMPARE(int(doc->project().stairs().size()), before);
+    }
+
+    void templates_data()
+    {
+        QTest::addColumn<int>("kind");
+        for (const TemplateInfo &t : starterTemplates())
+            QTest::newRow(qPrintable(t.name)) << int(t.kind);
+    }
+
+    // Every template: saved, opened again unchanged, every plan mode and
+    // every view tab drawn, and the plan set exported to PDF.
+    void templates()
+    {
+        QFETCH(int, kind);
+        loadTemplate(StarterTemplate(kind));
+        VERIFY_VALID(doc->project());
+        const QByteArray original = jsonBytes(doc->project());
+
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("plan.hewn"));
+        QString error;
+        QVERIFY2(doc->save(path, &error), qPrintable(error));
+        QVERIFY(!doc->isModified());
+        QVERIFY(w->openFile(path));
+        QCOMPARE(jsonBytes(doc->project()), original);
+        QVERIFY(!doc->isModified());
+
+        // Every plan mode, on every floor.
+        QComboBox *modes = combo(QStringLiteral("Floor plan"));
+        QComboBox *floors = combo(QStringLiteral("The floor you are drawing on"));
+        QVERIFY(modes && floors);
+        for (int f = 0; f < floors->count(); ++f) {
+            floors->setCurrentIndex(f);
+            emit floors->activated(f);
+            for (int m = 0; m < modes->count(); ++m) {
+                modes->setCurrentIndex(m);
+                emit modes->activated(m);
+                QApplication::processEvents();
+                QVERIFY2(!scene->items().isEmpty(), qPrintable(modes->itemText(m) + QStringLiteral(" is empty")));
+                QVERIFY(!view->grab().isNull());
+            }
+        }
+        modes->setCurrentIndex(0);
+        emit modes->activated(0);
+
+        // Every view tab, from the "+" menu.
+        QToolButton *plus = nullptr;
+        for (QToolButton *b : w->findChildren<QToolButton *>())
+            if (b->text() == QLatin1String("+") && b->menu())
+                plus = b;
+        QVERIFY(plus);
+        auto *tabs = w->findChild<QTabBar *>();
+        QVERIFY(tabs);
+        for (QAction *a : plus->menu()->actions()) {
+            a->trigger();
+            QApplication::processEvents();
+            QVERIFY(!w->grab().isNull());
+        }
+        QVERIFY(tabs->count() >= plus->menu()->actions().size());
+        for (int i = 0; i < tabs->count(); ++i) {
+            tabs->setCurrentIndex(i);
+            QApplication::processEvents();
+            QVERIFY(!w->grab().isNull());
+        }
+
+        // The plan set as a PDF.
+        const QString pdf = dir.filePath(QStringLiteral("set.pdf"));
+        QVERIFY2(exportPlanSet(scene, doc->project(), QStringLiteral("Test"), pdf, &error), qPrintable(error));
+        QFile f(pdf);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray bytes = f.readAll();
+        QVERIFY(bytes.startsWith("%PDF"));
+        QVERIFY2(bytes.count("/Type /Page\n") + bytes.count("/Type /Page ") + bytes.count("/Type /Page>") >= 2, "the plan set has fewer than two sheets");
+        VERIFY_VALID(doc->project());
+        QCOMPARE(jsonBytes(doc->project()), original);  // exporting changes nothing
+    }
+
+    // The Layout tab fills a set of sheets and exports them to one PDF, one
+    // page per sheet; undo takes the sheets away again.
+    void layoutSheetsToPdf()
+    {
+        loadTemplate(StarterTemplate::TwoStory);
+        QAction *layout = action(QStringLiteral("Layout sheets"));
+        QVERIFY(layout);
+        layout->trigger();
+        QApplication::processEvents();
+        auto *tab = w->findChild<LayoutTab *>();
+        QVERIFY(tab);
+        tab->startUsualSet(false);
+        QApplication::processEvents();
+        const int sheets = int(doc->project().layout.sheets.size());
+        QVERIFY(sheets >= 3);
+        for (int i = 0; i < sheets; ++i) {
+            tab->setCurrentSheet(i);
+            QApplication::processEvents();
+            QVERIFY(!tab->grab().isNull());
+        }
+        QTemporaryDir dir;
+        const QString pdf = dir.filePath(QStringLiteral("layout.pdf"));
+        QString error;
+        QVERIFY2(tab->exportPdf(pdf, &error), qPrintable(error));
+        QFile f(pdf);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray bytes = f.readAll();
+        QVERIFY(bytes.startsWith("%PDF"));
+        QVERIFY2(bytes.size() > 20000, "the layout PDF is nearly empty");
+        VERIFY_VALID(doc->project());
+
+        // The sheets save with the plan.
+        const QString path = dir.filePath(QStringLiteral("plan.hewn"));
+        QVERIFY(doc->save(path, &error));
+        QVERIFY(w->openFile(path));
+        QCOMPARE(int(doc->project().layout.sheets.size()), sheets);
+    }
+
+    // A run of edits on a two-storey plan, each recorded; undoing all of them
+    // goes back through exactly the same states, and redoing comes forward again.
+    void undoRedoGoesThroughTheSameStates()
+    {
+        loadTemplate(StarterTemplate::TwoStory);
+        std::vector<QByteArray> states{jsonBytes(doc->project())};
+        auto step = [&](const char *what) {
+            QApplication::processEvents();
+            const QStringList problems = validateProject(doc->project());
+            if (!problems.isEmpty())
+                QFAIL(qPrintable(QStringLiteral("after %1: ").arg(QLatin1String(what)) + problems.join(QStringLiteral("; "))));
+            const QByteArray now = jsonBytes(doc->project());
+            QVERIFY2(now != states.back(), qPrintable(QStringLiteral("%1 changed nothing").arg(QLatin1String(what))));
+            states.push_back(now);
+        };
+
+        // Draw a room to the side, add a door to it, then work on the whole plan.
+        frame({ft(-30), ft(-10)}, {ft(60), ft(50)});
+        view->setTool(Tool::Room);
+        click({ft(-24), 0});
+        click({ft(-6), ft(12)});
+        step("drawing a room");
+        view->setTool(Tool::Door);
+        click({ft(-15), 0});
+        step("placing a door");
+        view->setTool(Tool::Select);
+        action(QStringLiteral("Select all"))->trigger();
+        action(QStringLiteral("Mirror left to right"))->trigger();
+        step("mirroring");
+        action(QStringLiteral("Rotate 90° clockwise"))->trigger();
+        step("rotating");
+        view->nudgeSelection({ft(1), 0});
+        step("nudging");
+        action(QStringLiteral("Duplicate"))->trigger();
+        step("duplicating");
+        action(QStringLiteral("Delete"))->trigger();
+        step("deleting");
+
+        QUndoStack *undo = doc->undoStack();
+        const int steps = undo->index();
+        QVERIFY(steps >= int(states.size()) - 1);
+        // Some UI actions take more than one undo step; compare at each recorded state.
+        auto settle = [&](auto move, size_t expect) {
+            for (int guardSteps = 0; guardSteps < 20 && jsonBytes(doc->project()) != states[expect]; ++guardSteps)
+                move();
+            QVERIFY2(jsonBytes(doc->project()) == states[expect], qPrintable(QStringLiteral("undo/redo did not reach state %1").arg(expect)));
+            VERIFY_VALID(doc->project());
+        };
+        for (size_t s = states.size() - 1; s-- > 0;) {
+            undo->undo();
+            settle([&] { undo->undo(); }, s);
+        }
+        QCOMPARE(undo->index(), 0);
+        for (size_t s = 1; s < states.size(); ++s) {
+            undo->redo();
+            settle([&] { undo->redo(); }, s);
+        }
+        QCOMPARE(undo->index(), steps);
+    }
+
+    // Pole Barn mode: switch over, place doors, undo, draw every drawing,
+    // export the plan set, and back to the house with it untouched.
+    void poleBarn()
+    {
+        loadTemplate(StarterTemplate::Garage);
+        const QByteArray house = jsonBytes(doc->project());
+        w->setPoleBarnMode(true);
+        QApplication::processEvents();
+        auto *ws = w->findChild<PoleBarnWorkspace *>();
+        QVERIFY(ws && ws->isVisible());
+        const size_t openings = ws->barn().openings.size();
+        ws->change(QStringLiteral("Add a door"), [](barn::PoleBarn &b) {
+            barn::Opening o;
+            o.kind = barn::OpeningKind::Overhead;
+            o.wall = barn::Wall::Front;
+            o.width = units::feet(10);
+            o.height = units::feet(10);
+            o.offset = units::feet(8);
+            b.openings.push_back(o);
+        });
+        QCOMPARE(ws->barn().openings.size(), openings + 1);
+        for (QTabBar *tabs : ws->findChildren<QTabBar *>())
+            for (int i = 0; i < tabs->count(); ++i) {
+                tabs->setCurrentIndex(i);
+                QApplication::processEvents();
+                QVERIFY(!ws->grab().isNull());
+            }
+        QTemporaryDir dir;
+        QString error;
+        QVERIFY2(PoleBarnWorkspace::exportPdf(ws->barn(), dir.filePath(QStringLiteral("barn.pdf")), &error), qPrintable(error));
+        QVERIFY(QFileInfo(dir.filePath(QStringLiteral("barn.pdf"))).size() > 10000);
+
+        w->setPoleBarnMode(false);
+        QApplication::processEvents();
+        QVERIFY(view->isVisible());
+        QCOMPARE(jsonBytes(doc->project()), house);
+        w->setPoleBarnMode(true);
+        QCOMPARE(ws->barn().openings.size(), openings + 1);  // each mode keeps its own work
+        w->setPoleBarnMode(false);
+    }
+
+    // The 3D view draws the house, not a blank or washed-out picture, and
+    // stays the same after many rebuilds. Skipped where there is no OpenGL.
+    void view3dIsNotBlank()
+    {
+        loadTemplate(StarterTemplate::Ranch);
+        auto *tabs = w->findChild<QTabBar *>();
+        QVERIFY(tabs);
+        auto *v3 = w->findChild<View3D *>();
+        QVERIFY(v3);
+        QApplication::processEvents();
+        if (!v3->isVisible() || !v3->context() || !v3->context()->isValid())
+            QSKIP("no OpenGL here");
+        auto whiteShare = [&] {
+            const QImage img = v3->grabFramebuffer().convertToFormat(QImage::Format_RGB32);
+            if (img.isNull())
+                return -1.0;
+            qint64 white = 0, all = 0;
+            for (int y = 0; y < img.height(); y += 4)
+                for (int x = 0; x < img.width(); x += 4) {
+                    const QColor c = img.pixelColor(x, y);
+                    white += c.lightness() > 245;
+                    ++all;
+                }
+            return double(white) / double(all);
+        };
+        const double first = whiteShare();
+        if (first < 0)
+            QSKIP("could not read the 3D picture");
+        QVERIFY2(first < 0.6, qPrintable(QStringLiteral("the 3D view is %1% white").arg(int(first * 100))));
+        for (int i = 0; i < 10; ++i) {
+            doc->notifyChanged();
+            v3->markDirty();
+            QApplication::processEvents();
+        }
+        const double later = whiteShare();
+        QVERIFY2(later < first + 0.15, qPrintable(QStringLiteral("the 3D view drifted from %1% to %2% white").arg(int(first * 100)).arg(int(later * 100))));
+    }
+
+    void monkey_data()
+    {
+        QTest::addColumn<int>("kind");
+        QTest::addColumn<uint>("seed");
+        for (const TemplateInfo &t : starterTemplates())
+            // HEWN_MONKEY_SEEDS=50 for a longer hunt; CI runs three per template.
+            for (uint seed = 1; seed <= uint(qEnvironmentVariableIntValue("HEWN_MONKEY_SEEDS") ?: 3); ++seed)
+                QTest::newRow(qPrintable(QStringLiteral("%1, seed %2").arg(t.name).arg(seed))) << int(t.kind) << seed;
+        for (uint seed = 1; seed <= uint(qEnvironmentVariableIntValue("HEWN_MONKEY_SEEDS") ?: 3); ++seed)
+            QTest::newRow(qPrintable(QStringLiteral("blank, seed %1").arg(seed))) << -1 << seed + 1000;
+    }
+
+    // Random clicks, drags, keys and commands with every tool, on every
+    // floor. After each one the plan must still hang together; at the end,
+    // undoing everything gets back the plan we started with, and redoing
+    // everything gets back the plan we ended with.
+    void monkey()
+    {
+        QFETCH(int, kind);
+        QFETCH(uint, seed);
+        if (kind >= 0)
+            loadTemplate(StarterTemplate(kind));
+        QRandomGenerator rng(seed);
+        auto noActive = [](const Project &p) {
+            QJsonObject o = toJson(p);
+            o.remove(QStringLiteral("activeLevel"));
+            // Showing and hiding layers is a view setting, not an undoable edit.
+            QJsonArray layers = o.value(QStringLiteral("layers")).toArray();
+            for (QJsonValueRef l : layers) {
+                QJsonObject lo = l.toObject();
+                lo.remove(QStringLiteral("visible"));
+                l = lo;
+            }
+            o.insert(QStringLiteral("layers"), layers);
+            return QJsonDocument(o).toJson(QJsonDocument::Compact);
+        };
+        const QByteArray start = noActive(doc->project());
+        frame({ft(-10), ft(-10)}, {ft(70), ft(50)});
+        QComboBox *floors = combo(QStringLiteral("The floor you are drawing on"));
+        QVERIFY(floors);
+        const Tool tools[] = {Tool::Select, Tool::Select, Tool::Select, Tool::Wall, Tool::InsideWall, Tool::Room, Tool::CustomRoom,
+                              Tool::Door, Tool::Window, Tool::Stairs, Tool::Fixture, Tool::Deck, Tool::Preset, Tool::Dimension,
+                              Tool::Point, Tool::RoofPlane, Tool::OutdoorShape};
+        const char *commands[] = {"Undo", "Redo", "Select all", "Delete", "Copy", "Paste", "Duplicate", "Mirror left to right",
+                                  "Mirror top to bottom", "Rotate 90° clockwise", "Rotate 90° counterclockwise"};
+        const Qt::Key keys[] = {Qt::Key_Escape, Qt::Key_Return, Qt::Key_Delete, Qt::Key_Backspace, Qt::Key_Left, Qt::Key_Up, Qt::Key_R};
+        auto randomPoint = [&] {
+            // On the 6" grid, sometimes right on a wall end or along a wall.
+            const auto &walls = doc->project().walls();
+            if (!walls.empty() && rng.bounded(3) == 0) {
+                const Wall &wl = walls[rng.bounded(int(walls.size()))];
+                return wl.start + (wl.end - wl.start) * (rng.bounded(5) / 4.0);
+            }
+            return Vec2{units::inches(6) * rng.bounded(-20, 140), units::inches(6) * rng.bounded(-20, 100)};
+        };
+        QStringList log;
+        const int steps = qEnvironmentVariableIntValue("HEWN_MONKEY_STEPS") ?: 120;
+        for (int i = 0; i < steps; ++i) {
+            const int what = rng.bounded(100);
+            QString did;
+            if (what < 12) {
+                const Tool t = tools[rng.bounded(int(std::size(tools)))];
+                view->setTool(t);
+                did = QStringLiteral("tool %1").arg(int(t));
+            } else if (what < 55) {
+                const Vec2 p = randomPoint();
+                click(p);
+                did = QStringLiteral("click %1, %2").arg(p.x / 304.8).arg(p.y / 304.8);
+            } else if (what < 65) {
+                const Vec2 a = randomPoint(), b = randomPoint();
+                moveTo(a);
+                QTest::mousePress(view->viewport(), Qt::LeftButton, {}, px(a));
+                for (int k = 1; k <= 4; ++k) {
+                    QMouseEvent move(QEvent::MouseMove, px(a + (b - a) * (k / 4.0)), view->viewport()->mapToGlobal(px(a + (b - a) * (k / 4.0))),
+                                     Qt::NoButton, Qt::LeftButton, {});
+                    QApplication::sendEvent(view->viewport(), &move);
+                }
+                QTest::mouseRelease(view->viewport(), Qt::LeftButton, {}, px(b));
+                did = QStringLiteral("drag %1, %2 to %3, %4").arg(a.x / 304.8).arg(a.y / 304.8).arg(b.x / 304.8).arg(b.y / 304.8);
+            } else if (what < 75) {
+                const Qt::Key k = keys[rng.bounded(int(std::size(keys)))];
+                key(k);
+                did = QStringLiteral("key %1").arg(QKeySequence(k).toString());
+            } else if (what < 95) {
+                const char *c = commands[rng.bounded(int(std::size(commands)))];
+                // Select all + duplicate doubles the plan; keep it to house size.
+                if ((!qstrcmp(c, "Duplicate") || !qstrcmp(c, "Paste")) && doc->project().walls().size() > 300)
+                    c = "Undo";
+                if (QAction *a = action(QString::fromUtf8(c)); a && a->isEnabled())
+                    a->trigger();
+                did = QString::fromUtf8(c);
+            } else if (floors->count() > 1) {
+                const int f = rng.bounded(floors->count());
+                floors->setCurrentIndex(f);
+                emit floors->activated(f);
+                did = QStringLiteral("floor %1").arg(f);
+            }
+            QElapsedTimer stepTime;
+            stepTime.start();
+            QApplication::processEvents();
+            log << did;
+            if (stepTime.elapsed() > 4000)
+                qWarning("slow step (%lld ms) after %s with %zu walls, %zu rooms, %zu fixtures", stepTime.elapsed(), qPrintable(did),
+                         doc->project().walls().size(), doc->project().rooms().size(), doc->project().fixtures().size());
+            const QStringList problems = validateProject(doc->project());
+            if (!problems.isEmpty())
+                QFAIL(qPrintable(QStringLiteral("after:\n  %1\nthe plan is broken:\n  %2").arg(log.mid(std::max(0, int(log.size()) - 8)).join(QStringLiteral("\n  ")), problems.join(QStringLiteral("\n  ")))));
+        }
+        key(Qt::Key_Escape);
+        view->setTool(Tool::Select);
+        QApplication::processEvents();
+        guard->seen.clear();  // a stray double click may open a size box; that is fine here
+
+        const QByteArray end = noActive(doc->project());
+        QUndoStack *undo = doc->undoStack();
+        const int top = undo->index();
+        undo->setIndex(0);
+        QApplication::processEvents();
+        VERIFY_VALID(doc->project());
+        if (noActive(doc->project()) != start) {
+            QStringList diff;
+            jsonDiff(QJsonDocument::fromJson(start).object(), QJsonDocument::fromJson(noActive(doc->project())).object(), QString(), diff);
+            QFAIL(qPrintable(QStringLiteral("undoing everything did not get back the starting plan (%1 undo steps; last: %2):\n  %3")
+                                 .arg(top).arg(log.mid(log.size() - 6).join(QStringLiteral(", ")), diff.join(QStringLiteral("\n  ")))));
+        }
+        undo->setIndex(top);
+        QApplication::processEvents();
+        VERIFY_VALID(doc->project());
+        if (noActive(doc->project()) != end) {
+            QStringList diff;
+            jsonDiff(QJsonDocument::fromJson(end).object(), QJsonDocument::fromJson(noActive(doc->project())).object(), QString(), diff);
+            QFAIL(qPrintable(QStringLiteral("redoing everything did not get back the finished plan:\n  ") + diff.join(QStringLiteral("\n  "))));
+        }
+    }
+
+    // Big two-storey plan: a full redraw of the plan stays quick.
+    void largePlanRedraw()
+    {
+        Project p = buildTemplate(StarterTemplate::TwoStory);
+        // Copy the house eight times across, on both floors.
+        const auto walls = p.walls();
+        const auto rooms = p.rooms();
+        const auto openings = p.openings();
+        const auto fixtures = p.fixtures();
+        for (int copy = 1; copy < 8; ++copy) {
+            const Vec2 shift{ft(60) * copy, 0};
+            std::map<Id, Id> wallIds;
+            for (Wall wl : walls) {
+                const Id old = wl.id;
+                wl.id = p.nextId();
+                wl.start = wl.start + shift;
+                wl.end = wl.end + shift;
+                p.addWall(wl);
+                wallIds[old] = wl.id;
+            }
+            for (Room r : rooms) {
+                r.id = p.nextId();
+                for (Vec2 &v : r.boundary)
+                    v = v + shift;
+                p.addRoom(r);
+            }
+            for (Opening o : openings) {
+                o.id = p.nextId();
+                o.wallId = wallIds[o.wallId];
+                p.addOpening(o);
+            }
+            for (Fixture f : fixtures) {
+                f.id = p.nextId();
+                f.position = f.position + shift;
+                p.addFixture(f);
+            }
+        }
+        VERIFY_VALID(p);
+        QElapsedTimer t;
+        t.start();
+        doc->newProject(p);
+        QApplication::processEvents();
+        const qint64 load = t.restart();
+        for (int i = 0; i < 5; ++i)
+            doc->notifyChanged();
+        const qint64 rebuild = t.elapsed() / 5;
+        qInfo("%zu walls, %zu rooms: first draw %lld ms, each rebuild %lld ms", p.walls().size(), p.rooms().size(), load, rebuild);
+        QVERIFY2(rebuild < 3000, "redrawing a large plan is too slow");
+    }
+};
+
+int main(int argc, char **argv)
+{
+    // Runs on the normal display. On Linux CI, run it under xvfb-run: Qt's
+    // offscreen platform cannot host the 3D view's OpenGL widget.
+    View3D::setDefaultSurfaceFormat();
+    QApplication app(argc, argv);
+    TestUi t;
+    return QTest::qExec(&t, argc, argv);
+}
+
+#include "test_ui.moc"

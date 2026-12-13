@@ -137,6 +137,8 @@ private:
     void finishCustomRoom();
     // Sizes along the walls that run into the selected wall; click one to type a new size.
     void updateSpanDims();
+    void scheduleSpanDims();
+    bool m_spanQueued = false;
     bool editSpanAt(QPoint viewPos);
     std::optional<double> nearestWallCentre(const hewn::Wall &wall, double offset) const;
     bool isWallCentre(const hewn::Wall &wall, double offset) const;
