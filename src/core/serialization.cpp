@@ -107,6 +107,8 @@ QJsonObject toJson(const Project &p)
             static const char *roles[] = {"auto", "gable", "hip", "high-shed", "low-shed"};
             wo.insert("roofRole", roles[int(w.roofRole)]);
         }
+        if (w.roofPitch > 0)
+            wo.insert("roofPitch", w.roofPitch);
         if (w.kneeWall)
             wo.insert("kneeWall", true);
         if (w.hideDimension)
@@ -437,6 +439,26 @@ QJsonObject toJson(const Project &p)
                                                    {"ceiling", p.roof.bonus.ceiling},
                                                    {"start", p.roof.bonus.start},
                                                    {"length", p.roof.bonus.length}}}}},
+        {"dormers", [&] {
+             QJsonArray out;
+             static const char *kinds[] = {"gable", "hip", "shed"};
+             for (const Dormer &d : p.dormers)
+                 out.append(QJsonObject{{"kind", kinds[int(d.kind)]},
+                                        {"at", pointToJson(d.at)},
+                                        {"width", d.width},
+                                        {"wallHeight", d.wallHeight},
+                                        {"pitch", d.pitch},
+                                        {"window", d.window},
+                                        {"windowWidth", d.windowWidth},
+                                        {"windowHeight", d.windowHeight}});
+             return out;
+         }()},
+        {"chimneys", [&] {
+             QJsonArray out;
+             for (const Chimney &c : p.chimneys)
+                 out.append(QJsonObject{{"at", pointToJson(c.at)}, {"width", c.width}, {"depth", c.depth}});
+             return out;
+         }()},
         {"roofPlanes", [&] {
              QJsonArray planes;
              for (const CustomRoofPlane &c : p.roofPlanes) {
@@ -551,6 +573,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
                          : o["gableEnd"].toBool()             ? RoofRole::Gable
                                                               : RoofRole::Auto;
         }
+        w.roofPitch = std::max(0.0, o["roofPitch"].toDouble());
         w.kneeWall = o["kneeWall"].toBool();
         const QJsonArray sides = o["sides"].toArray();
         auto readColor = [](const QJsonValue &v) -> unsigned {
@@ -927,6 +950,32 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         t.visible = o["visible"].toBool(true);
         if (!t.image.isEmpty() && project.level(t.level) && std::none_of(project.traces.begin(), project.traces.end(), [&](const TraceImage &x) { return x.level == t.level; }))
             project.traces.push_back(t);
+    }
+    project.dormers.clear();
+    for (const QJsonValue &v : json.value("dormers").toArray()) {
+        const QJsonObject o = v.toObject();
+        Dormer d;
+        d.id = project.nextId();
+        const QString kind = o["kind"].toString();
+        d.kind = kind == QLatin1String("hip") ? DormerKind::Hip : kind == QLatin1String("shed") ? DormerKind::Shed : DormerKind::Gable;
+        d.at = pointFromJson(o["at"]);
+        d.width = std::clamp(o["width"].toDouble(d.width), units::feet(2), units::feet(40));
+        d.wallHeight = std::clamp(o["wallHeight"].toDouble(d.wallHeight), units::feet(1), units::feet(12));
+        d.pitch = std::clamp(o["pitch"].toDouble(0), 0.0, 24.0);
+        d.window = o["window"].toBool(true);
+        d.windowWidth = std::max(0.0, o["windowWidth"].toDouble(d.windowWidth));
+        d.windowHeight = std::max(0.0, o["windowHeight"].toDouble(d.windowHeight));
+        project.dormers.push_back(d);
+    }
+    project.chimneys.clear();
+    for (const QJsonValue &v : json.value("chimneys").toArray()) {
+        const QJsonObject o = v.toObject();
+        Chimney c;
+        c.id = project.nextId();
+        c.at = pointFromJson(o["at"]);
+        c.width = std::clamp(o["width"].toDouble(c.width), units::inches(12), units::feet(12));
+        c.depth = std::clamp(o["depth"].toDouble(c.depth), units::inches(12), units::feet(12));
+        project.chimneys.push_back(c);
     }
     project.roofPlanes.clear();
     for (const QJsonValue &v : json.value("roofPlanes").toArray()) {

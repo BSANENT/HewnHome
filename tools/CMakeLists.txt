@@ -1,0 +1,5 @@
+qt_add_executable(roofshot roofshot.cpp)
+target_include_directories(roofshot PRIVATE ${CMAKE_SOURCE_DIR}/tests)
+target_link_libraries(roofshot PRIVATE hewn_core Qt6::Gui)
+add_executable(skeltest skeltest.cpp)
+target_link_libraries(skeltest PRIVATE hewn_core)

@@ -19,6 +19,11 @@ option(HEWN_BUILD_TESTS "Build unit tests" ON)
 add_subdirectory(src/core)
 add_subdirectory(src/app)
 
+option(HEWN_BUILD_TOOLS "Build developer tools (roofshot)" OFF)
+if(HEWN_BUILD_TOOLS)
+  add_subdirectory(tools)
+endif()
+
 if(HEWN_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests)

@@ -1,4 +1,5 @@
 #include "roof.h"
+#include "skeleton.h"
 
 #include <algorithm>
 #include <tuple>
@@ -96,6 +97,9 @@ struct Unit {
     std::vector<RoofPlane> planes;
     std::vector<HalfPlane> edges;
     bool extended[2] = {false, false};  // gable ends run on into another roof
+    int group = 0;  // units of one group never overlap (the faces of one skeleton): no need to clip them
+    bool dormer = false;  // a dormer's roof: its edges are not steps of the house roof
+    std::vector<HalfPlane> hides;  // where it hides lower roofs, if not all of `edges` (a dormer: inside its walls)
 
     bool contains(Vec2 p) const
     {
@@ -582,6 +586,290 @@ std::vector<Polygon> earClip(Polygon poly)
     return out;
 }
 
+// A simple polygon in convex pieces: triangles merged back together
+// wherever the union stays convex (Hertel-Mehlhorn).
+std::vector<Polygon> convexPieces(Polygon poly)
+{
+    poly = simplify(poly);
+    if (poly.size() < 3)
+        return {};
+    if (signedArea(poly) < 0)
+        std::reverse(poly.begin(), poly.end());
+    auto convex = [](const Polygon &q) {
+        for (size_t i = 0; i < q.size(); ++i) {
+            const Vec2 a = q[(i + q.size() - 1) % q.size()], b = q[i], c = q[(i + 1) % q.size()];
+            if ((b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x) < -1e-6 * std::max(1.0, distance(a, b) * distance(b, c)))
+                return false;
+        }
+        return true;
+    };
+    if (convex(poly))
+        return {poly};
+    std::vector<Polygon> parts = earClip(poly);
+    bool merged = true;
+    while (merged) {
+        merged = false;
+        for (size_t i = 0; i < parts.size() && !merged; ++i)
+            for (size_t j = i + 1; j < parts.size() && !merged; ++j) {
+                const Polygon &A = parts[i], &B = parts[j];
+                // A shared edge: A has a -> b where B has b -> a.
+                for (size_t ia = 0; ia < A.size() && !merged; ++ia) {
+                    const Vec2 a = A[ia], b = A[(ia + 1) % A.size()];
+                    for (size_t ib = 0; ib < B.size() && !merged; ++ib) {
+                        if (distance(B[ib], b) > 1e-6 || distance(B[(ib + 1) % B.size()], a) > 1e-6)
+                            continue;
+                        Polygon u;
+                        for (size_t k = 0; k < A.size(); ++k)
+                            u.push_back(A[(ia + 1 + k) % A.size()]);  // b ... a
+                        for (size_t k = 2; k < B.size(); ++k)
+                            u.push_back(B[(ib + k) % B.size()]);      // after a, round B back to b
+                        u = simplify(u);
+                        if (u.size() >= 3 && convex(u)) {
+                            parts[i] = u;
+                            parts.erase(parts.begin() + long(j));
+                            merged = true;
+                        }
+                    }
+                }
+            }
+    }
+    return parts;
+}
+
+// What the roof does at each edge of the eave line (`local`, counter-clockwise):
+// how fast that edge moves in as the roof rises, from its wall's role and pitch.
+struct EdgeRoof {
+    RoofRole role = RoofRole::Auto;
+    double pitch = 0;  // rise per 12; 0: the roof's
+};
+
+// The roof over any outline as a weighted straight skeleton (see skeleton.h),
+// in convex single-plane units. Gable edges stand up vertically; with
+// `autoGables` the ends of each wing (edges whose hip would be a triangle up to
+// a ridge) become gables too.
+struct SkeletonRoof {
+    std::vector<Unit> units;
+    std::vector<std::vector<Vec3>> gables;  // vertical faces not at the eave line (Dutch hips), local frame
+    std::vector<char> gableEdge;            // per edge: stands up vertically
+    bool ok = false;
+};
+
+SkeletonRoof skeletonRoof(const Polygon &local, const std::vector<EdgeRoof> &roles, RoofStyle style, double z0, double s,
+                          bool turnRidge)
+{
+    SkeletonRoof out;
+    const size_t n = local.size();
+    auto slopeOf = [&](size_t i) { return roles[i].pitch > 0 ? std::clamp(roles[i].pitch, 0.5, 24.0) / 12.0 : s; };
+    std::vector<SkeletonEdge> edges(n);
+    std::vector<char> gable(n, 0);
+    for (size_t i = 0; i < n; ++i) {
+        gable[i] = roles[i].role == RoofRole::Gable;
+        edges[i].speed = gable[i] ? 0.0 : 1.0 / slopeOf(i);
+    }
+    auto convexCorner = [&](size_t i) {
+        const Vec2 a = local[(i + n - 1) % n], b = local[i], c = local[(i + 1) % n];
+        return (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x) > 0;
+    };
+    const bool gableStyle = style == RoofStyle::Gable || style == RoofStyle::Gambrel;
+    // A first pass as hips finds the wing ends, and how wide the roof is.
+    const Skeleton first = straightSkeleton(local, edges, z0);
+    if (gableStyle || style == RoofStyle::DutchHip) {
+        // Ends: a triangle whose top is the end of a ridge (a level arc).
+        std::vector<std::pair<double, size_t>> ends;
+        for (const SkeletonFace &f : first.faces) {
+            const size_t e = size_t(f.edge);
+            if (f.loop.size() != 3 || gable[e] || roles[e].role != RoofRole::Auto || !convexCorner(e) || !convexCorner((e + 1) % n))
+                continue;
+            const Vec3 apex = f.loop[2];
+            bool ridge = false;
+            for (const SkeletonArc &a : first.arcs) {
+                const bool at = (std::abs(a.a.x - apex.x) + std::abs(a.a.y - apex.y) < 2.0) ||
+                                (std::abs(a.b.x - apex.x) + std::abs(a.b.y - apex.y) < 2.0);
+                ridge = ridge || (at && std::abs(a.a.z - a.b.z) < 1.0 && std::hypot(a.a.x - a.b.x, a.a.y - a.b.y) > 10.0);
+            }
+            if (ridge)
+                ends.push_back({-(apex.z - z0), e});  // tallest first
+        }
+        std::sort(ends.begin(), ends.end());
+        std::vector<char> pick(n, 0);
+        for (auto [h, e] : ends)
+            if (!gable[(e + n - 1) % n] && !gable[(e + 1) % n] && !pick[(e + n - 1) % n] && !pick[(e + 1) % n])
+                pick[e] = 1;
+        // A plain box: the two short ends, or the long sides with the ridge turned.
+        if (n == 4 && gableStyle) {
+            const bool anyMarked = std::any_of(roles.begin(), roles.end(), [](const EdgeRoof &r) { return r.role != RoofRole::Auto; });
+            if (!anyMarked) {
+                const bool firstShort = distance(local[0], local[1]) <= distance(local[1], local[2]);
+                const size_t a = (firstShort != turnRidge) ? 0 : 1;
+                std::fill(pick.begin(), pick.end(), 0);
+                pick[a] = pick[a + 2] = 1;
+            }
+        }
+        for (size_t e = 0; e < n; ++e) {
+            if (!pick[e])
+                continue;
+            if (gableStyle) {
+                gable[e] = 1;
+                edges[e].speed = 0;
+            } else {
+                // Dutch hip: the hip end stops a quarter of its width up and stands as a small gable.
+                const double d = distance(local[e], local[(e + 1) % n]) / 4;
+                edges[e].breakZ = z0 + slopeOf(e) * d;
+                edges[e].speed2 = 0;
+            }
+        }
+    }
+    // Two-slope profiles: steep from the eave, shallow above a break a quarter of the way in.
+    const double halfWidth = std::max(1.0, (first.topZ - z0) / std::max(s, 1e-6));  // plan distance to the top
+    if (style == RoofStyle::Gambrel || style == RoofStyle::Mansard) {
+        const double steep = style == RoofStyle::Gambrel ? std::clamp(2.2 * s, 1.0, 2.0) : std::clamp(3.0 * s, 1.5, 3.0);
+        const double shallow = style == RoofStyle::Gambrel ? s : std::max(s * 0.35, 1.0 / 12.0);
+        const double brk = halfWidth / 2;
+        for (size_t i = 0; i < n; ++i)
+            if (!gable[i]) {
+                edges[i].speed = 1.0 / steep;
+                edges[i].breakZ = z0 + steep * brk;
+                edges[i].speed2 = 1.0 / shallow;
+            }
+    }
+    const Skeleton sk = straightSkeleton(local, edges, z0);
+    out.ok = sk.ok;
+    out.gableEdge = gable;
+    for (const SkeletonFace &f : sk.faces) {
+        const size_t e = size_t(f.edge);
+        const SkeletonEdge &k = edges[e];
+        const Vec2 a = local[e], b = local[(e + 1) % n];
+        const Vec2 in = (b - a).normalized().perpendicular();
+        Polygon plan;
+        for (const Vec3 &v : f.loop)
+            plan.push_back({v.x, v.y});
+        // The two slopes of the face, split where the edge changes speed.
+        struct Part {
+            Polygon poly;
+            RoofPlane plane;
+        };
+        std::vector<Part> parts;
+        const bool hasBreak = std::isfinite(k.breakZ) && k.breakZ < sk.topZ - 1e-6;
+        const double dBreak = hasBreak ? k.speed * (k.breakZ - z0) : 0;
+        const HalfPlane below{-in.x, -in.y, dot(in, a) + dBreak};  // distance in <= dBreak
+        if (k.speed > 0) {
+            const RoofPlane pl = slopeFrom(a, in, z0, 1.0 / k.speed);
+            parts.push_back({hasBreak ? clip(plan, below) : plan, pl});
+        }
+        if (hasBreak) {
+            if (k.speed2 > 0) {
+                const RoofPlane pl = slopeFrom(a + in * dBreak, in, k.breakZ, 1.0 / k.speed2);
+                parts.push_back({clip(plan, below.flipped()), pl});
+            } else {
+                // Vertical above the break: a gable standing on the hip end.
+                std::vector<Vec3> g;
+                for (const Vec3 &v : f.loop)
+                    if (v.z >= k.breakZ - 1.0)
+                        g.push_back(v);
+                if (g.size() >= 3)
+                    out.gables.push_back(g);
+            }
+        }
+        for (const Part &pt : parts)
+            for (const Polygon &piece : convexPieces(pt.poly)) {
+                if (tiny(piece))
+                    continue;
+                Unit u;
+                u.poly = piece;
+                u.edges = edgesOf(u.poly);
+                u.planes = {pt.plane};
+                u.group = 1;
+                out.units.push_back(u);
+            }
+    }
+    return out;
+}
+
+} // namespace
+
+namespace {
+
+// A flat wall face given as a convex outline in (along, z) on the line
+// origin + dir * along, with an optional rectangular hole, as triangles
+// facing `out`.
+void wallFace(std::vector<std::array<Vec3, 3>> &tris, Vec2 origin, Vec2 dir, Vec2 out, const Polygon &shape,
+              const double *hole /* a0, a1, z0, z1 */)
+{
+    std::vector<Polygon> parts{shape};
+    if (hole) {
+        // Left of the hole, right of it, and the columns below and above.
+        parts = {clip(shape, {-1, 0, hole[0]}), clip(shape, {1, 0, -hole[1]}),
+                 clip(clip(clip(shape, {1, 0, -hole[0]}), {-1, 0, hole[1]}), {0, -1, hole[2]}),
+                 clip(clip(clip(shape, {1, 0, -hole[0]}), {-1, 0, hole[1]}), {0, 1, -hole[3]})};
+    }
+    auto at = [&](Vec2 q) {
+        const Vec2 v = origin + dir * q.x;
+        return Vec3{v.x, v.y, q.y};
+    };
+    for (const Polygon &part : parts) {
+        if (tiny(part))
+            continue;
+        for (size_t i = 1; i + 1 < part.size(); ++i) {
+            std::array<Vec3, 3> t{at(part[0]), at(part[i]), at(part[i + 1])};
+            const Vec3 n = cross(t[1] - t[0], t[2] - t[0]);
+            if (n.x * out.x + n.y * out.y < 0)
+                std::swap(t[1], t[2]);
+            tris.push_back(t);
+        }
+    }
+}
+
+// The front and cheek walls of a dormer, and its window.
+void buildDormerWalls(RoofModel::DormerModel &d)
+{
+    const double half = d.width / 2, top = d.zPlate + d.heel;
+    const bool shed = d.kind == DormerKind::Shed;
+    // Front: from the main roof up to its roof, a gable over the plate on a gable dormer.
+    Polygon front{{-half, d.zBase}, {half, d.zBase}, {half, top}};
+    if (d.kind == DormerKind::Gable)
+        front.push_back({0, top + d.slope * half});
+    front.push_back({-half, top});
+    if (signedArea(front) < 0)
+        std::reverse(front.begin(), front.end());
+    const double hw = d.windowWidth / 2;
+    const double hole[4] = {-hw, hw, d.sill, d.head};
+    wallFace(d.walls, d.front, d.across, d.up * -1.0, front, d.window ? hole : nullptr);
+    // Cheeks: triangles from the front back to where the plate meets the main roof.
+    for (double side : {-1.0, 1.0}) {
+        const Vec2 o = d.front + d.across * (side * half);
+        const double rise = shed ? d.slope : 0.0;
+        Polygon cheek{{0, d.zBase}, {d.cheek, d.zBase + d.mainSlope * d.cheek}, {0, top}};
+        if (rise > 0)
+            cheek[1].y = top + rise * d.cheek;
+        if (signedArea(cheek) < 0)
+            std::reverse(cheek.begin(), cheek.end());
+        wallFace(d.walls, o, d.up, d.across * side, cheek, nullptr);
+    }
+    if (!d.window)
+        return;
+    // Glass set in a little, and trim round it standing out a little.
+    auto P = [&](double s, double t, double z) {
+        const Vec2 v = d.front + d.across * s + d.up * t;
+        return Vec3{v.x, v.y, z};
+    };
+    const Vec3 outN{-d.up.x, -d.up.y, 0};
+    auto quad = [&](Vec3 a, Vec3 b, Vec3 c, Vec3 e, Surface s, Vec3 n) {
+        d.parts.push_back({{a, b, c}, n, s});
+        d.parts.push_back({{a, c, e}, n, s});
+    };
+    const double in = 40;
+    quad(P(-hw, in, d.sill), P(hw, in, d.sill), P(hw, in, d.head), P(-hw, in, d.head), Surface::Glass, outN);
+    const double tw = units::inches(3.5), proud = -20;
+    quad(P(-hw - tw, proud, d.head), P(hw + tw, proud, d.head), P(hw + tw, proud, d.head + tw), P(-hw - tw, proud, d.head + tw), Surface::Trim, outN);
+    quad(P(-hw - tw, proud, d.sill - tw), P(hw + tw, proud, d.sill - tw), P(hw + tw, proud, d.sill), P(-hw - tw, proud, d.sill), Surface::Trim, outN);
+    quad(P(-hw - tw, proud, d.sill), P(-hw, proud, d.sill), P(-hw, proud, d.head), P(-hw - tw, proud, d.head), Surface::Trim, outN);
+    quad(P(hw, proud, d.sill), P(hw + tw, proud, d.sill), P(hw + tw, proud, d.head), P(hw, proud, d.head), Surface::Trim, outN);
+    // Jambs: the wall's thickness round the opening.
+    const double depth = in;
+    quad(P(-hw, 0, d.sill), P(hw, 0, d.sill), P(hw, depth, d.sill), P(-hw, depth, d.sill), Surface::Trim, {0, 0, 1});
+    quad(P(-hw, 0, d.head), P(hw, 0, d.head), P(hw, depth, d.head), P(-hw, depth, d.head), Surface::Trim, {0, 0, -1});
+}
+
 } // namespace
 
 RoofModel buildRoof(const Project &p)
@@ -662,6 +950,7 @@ RoofModel buildRoof(const Project &p)
     bool square = true;
     std::vector<Unit> units;
     std::vector<std::array<Vec3, 3>> dutchGables;  // local frame
+    bool skeleton = false;  // built as a straight skeleton (see skeleton.h)
     if (!m.wallOutline.empty()) {
         m.eaves = offsetOutward(m.wallOutline, thick / 2 + overhang);
         size_t longest = 0;
@@ -679,8 +968,47 @@ RoofModel buildRoof(const Project &p)
             if (std::min(std::abs(d.x), std::abs(d.y)) > 0.01 * d.length() + 1.0)
                 square = false;
         }
+        // Each eave edge's wall: its role and pitch.
+        std::vector<EdgeRoof> edgeRoofs(local.size());
+        bool mixedPitch = false;
+        for (size_t i = 0; i < m.wallOutline.size(); ++i) {
+            const Vec2 a = m.wallOutline[i], b = m.wallOutline[(i + 1) % m.wallOutline.size()];
+            const Vec2 dir = (b - a).normalized();
+            double best = 0;
+            for (const Wall &w : p.walls()) {
+                if (w.level != m.level || w.kind != WallKind::Exterior || w.length() < 1)
+                    continue;
+                if (std::abs(std::abs(dot((w.end - w.start).normalized(), dir)) - 1) > 1e-3)
+                    continue;
+                if (distance(closestPointOnSegment(w.start, a, b + (b - a) * 1e3), w.start) > w.thickness)
+                    continue;  // not on this edge's line
+                // How much of the edge this wall covers.
+                const double t0 = std::clamp(dot(w.start - a, dir), 0.0, distance(a, b));
+                const double t1 = std::clamp(dot(w.end - a, dir), 0.0, distance(a, b));
+                const double cover = std::abs(t1 - t0);
+                if (cover > best) {
+                    best = cover;
+                    edgeRoofs[i] = {w.roofRole, w.roofPitch};
+                }
+            }
+            mixedPitch = mixedPitch || (edgeRoofs[i].pitch > 0 && std::abs(edgeRoofs[i].pitch - p.roof.pitch) > 1e-6);
+        }
+        const bool hipFamily = style == RoofStyle::Hip || style == RoofStyle::Mansard || style == RoofStyle::DutchHip;
+        const bool gableFamily = style == RoofStyle::Gable || style == RoofStyle::Gambrel;
+        skeleton = hipFamily || (gableFamily && (!square || mixedPitch));
 
-        if (square) {
+        if (skeleton) {
+            SkeletonRoof sr = skeletonRoof(local, edgeRoofs, style, m.eaveHeight, std::max(s, 1e-6), p.roof.turnRidge);
+            units = std::move(sr.units);
+            for (const auto &g : sr.gables)
+                for (size_t i = 1; i + 1 < g.size(); ++i) {
+                    std::array<Vec3, 3> t{g[0], g[i], g[i + 1]};
+                    // The highest corner last (the Dutch gable check looks there).
+                    const size_t top = size_t(std::max_element(t.begin(), t.end(), [](const Vec3 &x, const Vec3 &y) { return x.z < y.z; }) - t.begin());
+                    std::rotate(t.begin(), t.begin() + long((top + 1) % 3), t.end());
+                    dutchGables.push_back(t);
+                }
+        } else if (square) {
             std::vector<double> xs, ys;
             for (Vec2 v : local) {
                 xs.push_back(v.x);
@@ -704,20 +1032,14 @@ RoofModel buildRoof(const Project &p)
             }
             units = rectUnits(local, style, m.eaveHeight, std::max(s, 1e-6), gables, p.roof.turnRidge, hips);
         } else {
-            m.simplified = true;
-            Unit u;
-            u.poly = convexHull(local);
-            u.edges = edgesOf(u.poly);
-            for (size_t i = 0; i < u.poly.size(); ++i) {
-                const Vec2 a = u.poly[i], b = u.poly[(i + 1) % u.poly.size()];
-                u.planes.push_back(slopeFrom(a, (b - a).normalized().perpendicular(), m.eaveHeight, std::max(s, 1e-6)));
+            // A shed or flat roof over angled walls: one plane (set below) over the outline.
+            for (const Polygon &piece : convexPieces(local)) {
+                Unit u;
+                u.poly = piece;
+                u.edges = edgesOf(u.poly);
+                u.planes = {RoofPlane{0, 0, m.eaveHeight}};
+                units.push_back(u);
             }
-            units.push_back(u);
-            // The plan's eave line follows the simplified roof.
-            m.eaves.clear();
-            for (Vec2 v : u.poly)
-                m.eaves.push_back(rotate(v, cs, sn));
-            local = u.poly;
         }
 
         // Styles that change the planes of each piece.
@@ -735,7 +1057,7 @@ RoofModel buildRoof(const Project &p)
             }
             return std::array<double, 4>{x0, y0, x1, y1};
         };
-        switch (style) {
+        switch (skeleton ? RoofStyle::Hip : style) {
         case RoofStyle::Shed: {
             // One slope, rising from the front (the side along the longest wall), or
             // away from the wall marked as its low side, or toward the one marked high.
@@ -864,6 +1186,170 @@ RoofModel buildRoof(const Project &p)
     if (units.empty())
         return m;
 
+    // Dormers: each a small roof standing on the main roof, its ridge (or
+    // shed slope) running back until it dies into the main roof.
+    if (autoRoof && style != RoofStyle::Flat) {
+        const std::vector<Unit> mainUnits = units;
+        for (const Dormer &d : p.dormers) {
+            const Vec2 at = rotate(d.at, cs, -sn);
+            double z0 = -1e18;
+            RoofPlane main;
+            for (const Unit &u : mainUnits)
+                if (u.contains(at)) {
+                    const auto [z, k] = u.height(at);
+                    if (z > z0) {
+                        z0 = z;
+                        main = u.planes[size_t(k)];
+                    }
+                }
+            const double sm = std::hypot(main.a, main.b);
+            if (z0 < -1e17 || sm < 0.08)
+                continue;  // not over a sloped part of the roof
+            const Vec2 up{main.a / sm, main.b / sm}, across = up.perpendicular();
+            const double o = overhang, half = d.width / 2;
+            double sd = (d.pitch > 0 ? d.pitch : d.kind == DormerKind::Shed ? 3.0 : p.roof.pitch) / 12.0;
+            if (d.kind == DormerKind::Shed)
+                sd = std::min(sd, sm * 0.75);  // a shed dormer has to be flatter than the roof
+            // Its ridge stays under the main roof's top, or it would run out over the far side.
+            double mainTop = -1e18;
+            for (const Unit &u : mainUnits) {
+                double x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e18;
+                for (Vec2 v : u.poly) {
+                    mainTop = std::max(mainTop, u.height(v).first);
+                    x0 = std::min(x0, v.x), y0 = std::min(y0, v.y), x1 = std::max(x1, v.x), y1 = std::max(y1, v.y);
+                }
+                for (int i = 0; i <= 24; ++i)
+                    for (int j = 0; j <= 24; ++j) {
+                        const Vec2 q{x0 + (x1 - x0) * i / 24.0, y0 + (y1 - y0) * j / 24.0};
+                        if (u.contains(q))
+                            mainTop = std::max(mainTop, u.height(q).first);
+                    }
+            }
+            double wallHeight = d.wallHeight;
+            const double rise = m.heel + (d.kind == DormerKind::Shed ? 0.0 : sd * half);
+            wallHeight = std::min(wallHeight, mainTop - units::inches(8) - rise - z0);
+            if (wallHeight < units::inches(24))
+                continue;  // too high up the roof to stand
+            const double zPlate = z0 + wallHeight, zFace = zPlate + m.heel;  // its roof at the wall faces
+            const double zEave = zFace - sd * o;
+            const double ridge = d.kind == DormerKind::Shed ? zFace : zFace + sd * half;
+            const double back = d.kind == DormerKind::Shed ? (zFace - z0) / std::max(1e-3, sm - sd) : (ridge - z0) / sm;
+            const double cheek = (zFace - z0) / (d.kind == DormerKind::Shed ? std::max(1e-3, sm - sd) : sm);
+            auto P = [&](double t, double s) { return at + up * t + across * s; };
+            Unit u;
+            u.poly = {P(-o, -half - o), P(back + o, -half - o), P(back + o, half + o), P(-o, half + o)};
+            if (signedArea(u.poly) < 0)
+                std::reverse(u.poly.begin(), u.poly.end());
+            u.edges = edgesOf(u.poly);
+            u.dormer = true;
+            {
+                Polygon inside{P(0, -half), P(back, -half), P(back, half), P(0, half)};
+                if (signedArea(inside) < 0)
+                    std::reverse(inside.begin(), inside.end());
+                u.hides = edgesOf(inside);
+            }
+            if (d.kind == DormerKind::Shed) {
+                u.planes = {slopeFrom(P(-o, 0), up, zEave, sd)};
+            } else {
+                u.planes = {slopeFrom(P(0, -half - o), across, zEave, sd), slopeFrom(P(0, half + o), across * -1.0, zEave, sd)};
+                if (d.kind == DormerKind::Hip)
+                    u.planes.push_back(slopeFrom(P(-o, 0), up, zEave, sd));
+            }
+            units.push_back(u);
+            customLocal.push_back(u.poly);
+
+            RoofModel::DormerModel dm;
+            dm.id = d.id;
+            dm.kind = d.kind;
+            dm.front = rotate(at, cs, sn);
+            dm.up = rotate(up, cs, sn);
+            dm.across = rotate(across, cs, sn);
+            dm.width = d.width;
+            dm.zBase = z0;
+            dm.zPlate = zPlate;
+            dm.heel = m.heel;
+            dm.slope = sd;
+            dm.mainSlope = sm;
+            const Vec2 g = rotate({main.a, main.b}, cs, sn);
+            dm.mainPlane = {g.x, g.y, main.c};
+            dm.cheek = cheek;
+            dm.back = back;
+            for (Vec2 v : u.poly)
+                dm.eaves.push_back(rotate(v, cs, sn));
+            // The window, centred under the plate with a header above it.
+            dm.window = d.window && d.windowWidth > 100 && d.windowHeight > 100;
+            dm.windowWidth = std::min(d.windowWidth, d.width - units::inches(12));
+            dm.head = zPlate - units::inches(7);
+            dm.sill = std::max(z0 + units::inches(6), dm.head - d.windowHeight);
+            dm.window = dm.window && dm.windowWidth > 100 && dm.head - dm.sill > 100;
+            m.dormers.push_back(dm);
+        }
+    }
+
+    // Chimneys, with a cricket on the uphill side of a wide one: a little
+    // gable roof whose ridge runs level back from the chimney until it meets
+    // the roof, its two sides at the roof's own slope.
+    if (autoRoof && style != RoofStyle::Flat) {
+        const std::vector<Unit> mainUnits(units.begin(), units.end());
+        for (const Chimney &c : p.chimneys) {
+            const Vec2 at = rotate(c.at, cs, -sn);
+            double z0 = -1e18;
+            RoofPlane main;
+            for (const Unit &u : mainUnits)
+                if (!u.dormer && u.contains(at)) {
+                    const auto [z, k] = u.height(at);
+                    if (z > z0) {
+                        z0 = z;
+                        main = u.planes[size_t(k)];
+                    }
+                }
+            if (z0 < -1e17)
+                continue;
+            const double sm = std::hypot(main.a, main.b);
+            const Vec2 up = sm > 1e-6 ? Vec2{main.a / sm, main.b / sm} : Vec2{0, 1}, across = up.perpendicular();
+            const double hw = c.width / 2, hd = c.depth / 2;
+            auto P = [&](double t, double s) { return at + up * t + across * s; };
+            RoofModel::ChimneyModel cm;
+            cm.id = c.id;
+            Polygon box{P(-hd, -hw), P(hd, -hw), P(hd, hw), P(-hd, hw)};
+            if (signedArea(box) < 0)
+                std::reverse(box.begin(), box.end());
+            // Top: 3' above where it comes through, and 2' above any roof within 10'.
+            double through = -1e18, near = -1e18;
+            for (const Unit &u : mainUnits) {
+                for (Vec2 v : box)
+                    if (u.contains(v))
+                        through = std::max(through, u.height(v).first);
+                for (int i = 0; i < 16; ++i)
+                    for (double r : {units::feet(3), units::feet(6), units::feet(10)}) {
+                        const double ang = i * 2 * std::numbers::pi / 16;
+                        const Vec2 q = at + Vec2{std::cos(ang), std::sin(ang)} * r;
+                        if (u.contains(q))
+                            near = std::max(near, u.height(q).first);
+                    }
+            }
+            cm.zTop = std::max(through + units::feet(3), near + units::feet(2));
+            const Level *lvl = p.level(m.level);
+            cm.zBottom = lvl ? lvl->elevation : 0.0;
+            for (Vec2 v : box)
+                cm.outline.push_back(rotate(v, cs, sn));
+            cm.cricket = c.width > units::inches(30) && sm > 0.05;
+            if (cm.cricket) {
+                const double zb = main.at(P(hd, 0));
+                Unit u;
+                u.poly = {P(hd, -hw), P(hd + hw + 300, -hw), P(hd + hw + 300, hw), P(hd, hw)};
+                if (signedArea(u.poly) < 0)
+                    std::reverse(u.poly.begin(), u.poly.end());
+                u.edges = edgesOf(u.poly);
+                u.dormer = true;
+                // Its sides rise from the chimney's back corners, level along the slope.
+                u.planes = {slopeFrom(P(hd, -hw), across, zb, sm), slopeFrom(P(hd, hw), across * -1.0, zb, sm)};
+                units.push_back(u);
+            }
+            m.chimneys.push_back(cm);
+        }
+    }
+
     // Visible pieces of each roof plane, in the local frame.
     struct Piece {
         Polygon poly;
@@ -882,12 +1368,12 @@ RoofModel buildRoof(const Project &p)
                 continue;
             std::vector<Polygon> parts{face};
             for (size_t vi = 0; vi < units.size(); ++vi) {
-                if (vi == ui)
+                if (vi == ui || (u.group && u.group == units[vi].group))
                     continue;
                 const Unit &v = units[vi];
                 // Where v's roof is higher than this face, the face is hidden.
                 // On a tie the earlier unit wins, so no two surfaces overlap.
-                std::vector<HalfPlane> hidden = v.edges;
+                std::vector<HalfPlane> hidden = v.hides.empty() ? v.edges : v.hides;
                 for (const RoofPlane &q : v.planes)
                     hidden.push_back(planeAbove(q, f, vi < ui ? kTie : -kTie));
                 std::vector<Polygon> next;
@@ -963,7 +1449,14 @@ RoofModel buildRoof(const Project &p)
                 const Vec2 mid = a + (b - a) * ((k + 0.5) / steps);
                 if (onEaves(mid) || !underRoof(mid + side))
                     return false;
-                return !samePlane(topAt(mid + side).second, pc.plane, mid);
+                const auto [zo, other] = topAt(mid + side);
+                if (samePlane(other, pc.plane, mid))
+                    return false;
+                // Beside a dormer's wall, the dormer's roof stands well above: a wall, not a crease.
+                if (std::abs(zo - pc.plane.at(mid + side)) > 50.0 &&
+                    std::any_of(units.begin(), units.end(), [&](const Unit &u) { return u.dormer && u.contains(mid + side); }))
+                    return false;
+                return true;
             };
             for (int k = 0; k < steps;) {
                 if (!creased(k)) {
@@ -1016,6 +1509,8 @@ RoofModel buildRoof(const Project &p)
         };
         for (size_t ui = 0; ui < units.size(); ++ui) {
             const Unit &u = units[ui];
+            if (u.dormer)
+                continue;  // its cheek walls are built with it
             for (size_t ei = 0; ei < u.poly.size(); ++ei) {
                 const Vec2 a = u.poly[ei], b = u.poly[(ei + 1) % u.poly.size()];
                 if (distance(a, b) < 50)
@@ -1243,6 +1738,8 @@ RoofModel buildRoof(const Project &p)
         }
         m.gableEnds.push_back(mt);
     }
+    for (RoofModel::DormerModel &d : m.dormers)
+        buildDormerWalls(d);
     return m;
 }
 
@@ -1571,6 +2068,46 @@ void addRoofToMesh(const RoofModel &roof, Mesh &mesh)
     }
     for (const Polygon &c : roof.customOutlines)
         edgeTrim(c, nullptr, false);
+    for (const RoofModel::ChimneyModel &c : roof.chimneys) {
+        const unsigned brick = 0x8a4b3a;
+        const Polygon &o = c.outline;
+        auto tri = [&](Vec3 a, Vec3 b, Vec3 d) {
+            Triangle t{{a, b, d}, normalize(cross(b - a, d - a)), Surface::Concrete};
+            t.color = brick;
+            mesh.triangles.push_back(t);
+        };
+        for (size_t i = 0; i < o.size(); ++i) {
+            const Vec2 a = o[i], b = o[(i + 1) % o.size()];
+            tri({a.x, a.y, c.zBottom}, {b.x, b.y, c.zBottom}, {b.x, b.y, c.zTop});
+            tri({a.x, a.y, c.zBottom}, {b.x, b.y, c.zTop}, {a.x, a.y, c.zTop});
+        }
+        // A cap stepping out a little all round.
+        const Vec2 mid = centroid(o);
+        Polygon cap;
+        for (Vec2 v : o)
+            cap.push_back(mid + (v - mid) * 1.12);
+        const double z1 = c.zTop + units::inches(4);
+        for (size_t i = 0; i < cap.size(); ++i) {
+            const Vec2 a = cap[i], b = cap[(i + 1) % cap.size()];
+            const Vec3 A{a.x, a.y, c.zTop}, B{b.x, b.y, c.zTop}, C{b.x, b.y, z1}, D{a.x, a.y, z1};
+            mesh.triangles.push_back({{A, B, C}, normalize(cross(B - A, C - A)), Surface::Concrete});
+            mesh.triangles.push_back({{A, C, D}, normalize(cross(B - A, C - A)), Surface::Concrete});
+        }
+        for (size_t i = 1; i + 1 < cap.size(); ++i) {
+            mesh.triangles.push_back({{Vec3{cap[0].x, cap[0].y, z1}, Vec3{cap[i].x, cap[i].y, z1}, Vec3{cap[i + 1].x, cap[i + 1].y, z1}}, {0, 0, 1}, Surface::Concrete});
+            mesh.triangles.push_back({{Vec3{cap[0].x, cap[0].y, c.zTop}, Vec3{cap[i + 1].x, cap[i + 1].y, c.zTop}, Vec3{cap[i].x, cap[i].y, c.zTop}}, {0, 0, -1}, Surface::Concrete});
+        }
+    }
+    for (const RoofModel::DormerModel &d : roof.dormers) {
+        edgeTrim(d.eaves, nullptr, false);
+        for (const auto &t : d.walls) {
+            const Vec3 n = normalize(cross(t[1] - t[0], t[2] - t[0]));
+            mesh.triangles.push_back({t, n, Surface::Siding});
+            mesh.triangles.push_back({{t[0], t[2], t[1]}, n * -1.0, Surface::Wall});
+        }
+        for (const Triangle &t : d.parts)
+            mesh.triangles.push_back(t);
+    }
 }
 
 double roofMemberSpacing(RoofFraming framing)

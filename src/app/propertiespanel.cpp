@@ -21,6 +21,7 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QLabel>
 #include <QHBoxLayout>
@@ -916,6 +917,27 @@ void PropertiesPanel::showWall(const Wall &wall)
                             o.roofRole = RoofRole::Auto;
                             p.replaceWall(o);
                         }
+            });
+        });
+        // Its own pitch, for a roof with mixed pitches (hip and sloped sides).
+        auto *pitch = new QDoubleSpinBox(m_form);
+        pitch->setRange(0, 24);
+        pitch->setDecimals(1);
+        pitch->setSingleStep(0.5);
+        pitch->setSpecialValueText(tr("Roof's pitch"));
+        pitch->setSuffix(tr(" in 12"));
+        pitch->setValue(wall.roofPitch);
+        pitch->setToolTip(tr("The pitch of the roof plane that rises from this wall. Leave it at the roof's pitch "
+                             "unless this side should be steeper or shallower (a porch side, a steep front)."));
+        m_layout->addRow(tr("Roof pitch here"), pitch);
+        connect(pitch, &QDoubleSpinBox::editingFinished, this, [this, id, pitch] {
+            const double v = pitch->value();
+            if (std::abs(v - m_doc->project().wall(id)->roofPitch) < 1e-9)
+                return;
+            edit(tr("Roof pitch at this wall"), [&](Project &p) {
+                Wall w = *p.wall(id);
+                w.roofPitch = v;
+                p.replaceWall(w);
             });
         });
     }

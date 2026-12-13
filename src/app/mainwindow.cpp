@@ -2073,6 +2073,67 @@ void MainWindow::editRoof()
         planeRows.push_back({planePitch, eave});
     }
 
+    // Dormers: kind, width and front wall height, or removed.
+    struct DormerRow {
+        QComboBox *kind;
+        QLineEdit *width, *wall;
+        QCheckBox *remove;
+    };
+    std::vector<DormerRow> dormerRows;
+    for (size_t i = 0; i < p.dormers.size(); ++i) {
+        const Dormer &d = p.dormers[i];
+        auto *row = new QWidget(&dialog);
+        auto *h = new QHBoxLayout(row);
+        h->setContentsMargins(0, 0, 0, 0);
+        auto *kind = new QComboBox(row);
+        kind->addItem(tr("Gable"), int(DormerKind::Gable));
+        kind->addItem(tr("Hip"), int(DormerKind::Hip));
+        kind->addItem(tr("Shed"), int(DormerKind::Shed));
+        kind->setCurrentIndex(kind->findData(int(d.kind)));
+        auto *width = new QLineEdit(units::formatLength(d.width, p.unitSystem), row);
+        width->setToolTip(tr("Width outside the cheek walls"));
+        auto *wall = new QLineEdit(units::formatLength(d.wallHeight, p.unitSystem), row);
+        wall->setToolTip(tr("Front wall height, from the roof up to the top plate"));
+        auto *remove = new QCheckBox(tr("Remove"), row);
+        h->addWidget(kind);
+        h->addWidget(new QLabel(tr("wide"), row));
+        h->addWidget(width, 1);
+        h->addWidget(new QLabel(tr("wall"), row));
+        h->addWidget(wall, 1);
+        h->addWidget(remove);
+        form->addRow(tr("Dormer %1").arg(i + 1), row);
+        dormerRows.push_back({kind, width, wall, remove});
+    }
+    if (p.dormers.empty() && p.chimneys.empty()) {
+        auto *hint = new QLabel(tr("To add a dormer or chimney, right-click the roof on the plan and choose Add dormer here or Add chimney here."), &dialog);
+        hint->setWordWrap(true);
+        form->addRow(hint);
+    }
+
+    // Chimneys: size across and along the slope, or removed.
+    struct ChimneyRow {
+        QLineEdit *width, *depth;
+        QCheckBox *remove;
+    };
+    std::vector<ChimneyRow> chimneyRows;
+    for (size_t i = 0; i < p.chimneys.size(); ++i) {
+        const Chimney &c = p.chimneys[i];
+        auto *row = new QWidget(&dialog);
+        auto *h = new QHBoxLayout(row);
+        h->setContentsMargins(0, 0, 0, 0);
+        auto *width = new QLineEdit(units::formatLength(c.width, p.unitSystem), row);
+        width->setToolTip(tr("Across the roof's slope. Wider than 2' 6\" gets a cricket on the uphill side."));
+        auto *depth = new QLineEdit(units::formatLength(c.depth, p.unitSystem), row);
+        depth->setToolTip(tr("Along the roof's slope"));
+        auto *remove = new QCheckBox(tr("Remove"), row);
+        h->addWidget(width, 1);
+        h->addWidget(new QLabel(tr("by"), row));
+        h->addWidget(depth, 1);
+        h->addWidget(remove);
+        form->addRow(tr("Chimney %1").arg(i + 1), row);
+        chimneyRows.push_back({width, depth, remove});
+    }
+
     QCheckBox *clearPlanes = nullptr;
     if (!p.roofPlanes.empty()) {
         clearPlanes = new QCheckBox(tr("Remove the %n hand-drawn roof plane(s)", nullptr, int(p.roofPlanes.size())), &dialog);
@@ -2123,6 +2184,42 @@ void MainWindow::editRoof()
     }
     if (clearPlanes && clearPlanes->isChecked())
         m_doc->project().roofPlanes.clear();
+    {
+        std::vector<Dormer> kept;
+        for (size_t i = 0; i < m_doc->project().dormers.size(); ++i) {
+            Dormer d = m_doc->project().dormers[i];
+            if (i < dormerRows.size()) {
+                const DormerRow &r = dormerRows[i];
+                if (r.remove->isChecked())
+                    continue;
+                d.kind = DormerKind(r.kind->currentData().toInt());
+                if (const auto w = units::parseLength(r.width->text(), p.unitSystem))
+                    d.width = std::clamp(*w, units::feet(3), units::feet(40));
+                if (const auto h = units::parseLength(r.wall->text(), p.unitSystem))
+                    d.wallHeight = std::clamp(*h, units::feet(2), units::feet(10));
+                d.windowWidth = std::min(d.windowWidth, d.width - units::inches(12));
+            }
+            kept.push_back(d);
+        }
+        m_doc->project().dormers = kept;
+    }
+    {
+        std::vector<Chimney> kept;
+        for (size_t i = 0; i < m_doc->project().chimneys.size(); ++i) {
+            Chimney c = m_doc->project().chimneys[i];
+            if (i < chimneyRows.size()) {
+                const ChimneyRow &r = chimneyRows[i];
+                if (r.remove->isChecked())
+                    continue;
+                if (const auto w = units::parseLength(r.width->text(), p.unitSystem))
+                    c.width = std::clamp(*w, units::inches(12), units::feet(12));
+                if (const auto d = units::parseLength(r.depth->text(), p.unitSystem))
+                    c.depth = std::clamp(*d, units::inches(12), units::feet(12));
+            }
+            kept.push_back(c);
+        }
+        m_doc->project().chimneys = kept;
+    }
     m_doc->notifyChanged();
     m_doc->undoStack()->push(new SnapshotCommand(m_doc, next.enabled ? tr("Change roof") : tr("Remove roof"),
                                                  std::move(before), m_doc->project()));
@@ -2132,8 +2229,47 @@ void MainWindow::editRoof()
         QMessageBox::information(this, tr("Roof"),
                                  tr("The exterior walls don't close up yet, so there's no roof to build. "
                                     "Join the walls into a loop and the roof will appear."));
-    else if (roof.simplified)
-        statusBar()->showMessage(tr("This house has angled walls, so the roof follows its outer outline."), 8000);
+}
+
+void MainWindow::addDormer(Vec2 at, DormerKind kind, const QString &name)
+{
+    Project before = m_doc->project();
+    Dormer d;
+    d.id = m_doc->project().nextId();
+    d.kind = kind;
+    d.at = at;
+    if (kind == DormerKind::Shed) {
+        d.width = units::feet(12);
+        d.windowWidth = units::feet(5);
+    }
+    m_doc->project().dormers.push_back(d);
+    const RoofModel roof = buildRoof(m_doc->project());
+    if (std::none_of(roof.dormers.begin(), roof.dormers.end(), [&](const RoofModel::DormerModel &m) { return m.id == d.id; })) {
+        m_doc->project() = std::move(before);
+        statusBar()->showMessage(tr("A dormer needs a sloped part of the roof with room above it. Try lower down the slope."), 8000);
+        return;
+    }
+    m_doc->notifyChanged();
+    m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Add %1").arg(name.toLower()), std::move(before), m_doc->project()));
+    statusBar()->showMessage(tr("Added a %1. Change its size or remove it under Roof….").arg(name.toLower()), 8000);
+}
+
+void MainWindow::addChimney(Vec2 at)
+{
+    Project before = m_doc->project();
+    Chimney c;
+    c.id = m_doc->project().nextId();
+    c.at = at;
+    m_doc->project().chimneys.push_back(c);
+    const RoofModel roof = buildRoof(m_doc->project());
+    if (std::none_of(roof.chimneys.begin(), roof.chimneys.end(), [&](const RoofModel::ChimneyModel &m) { return m.id == c.id; })) {
+        m_doc->project() = std::move(before);
+        statusBar()->showMessage(tr("A chimney needs to come up through the roof. Try a point inside the roof outline."), 8000);
+        return;
+    }
+    m_doc->notifyChanged();
+    m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Add chimney"), std::move(before), m_doc->project()));
+    statusBar()->showMessage(tr("Added a chimney. Change its size or remove it under Roof…."), 8000);
 }
 
 void MainWindow::showPlanMenu(QPoint globalPos, Vec2 at, bool selection)
@@ -2180,6 +2316,19 @@ void MainWindow::showPlanMenu(QPoint globalPos, Vec2 at, bool selection)
             m_view->addNote(at, text, std::nullopt);
     });
     add(tr("Detail callout"));
+    // Dormers stand on a sloped part of the automatic roof.
+    if (p.roof.enabled && p.roof.style != RoofStyle::Flat && roofLevel(p) == p.activeLevel()) {
+        double z = 0;
+        if (roofHeightAt(buildRoof(p), at, z)) {
+            QMenu *dormer = menu.addMenu(tr("Add dormer here"));
+            for (const auto &[kind, name] : {std::pair{DormerKind::Gable, tr("Gable dormer")}, std::pair{DormerKind::Hip, tr("Hip dormer")},
+                                             std::pair{DormerKind::Shed, tr("Shed dormer")}})
+                dormer->addAction(name, this, [this, at, kind, name] { addDormer(at, kind, name); });
+            dormer->setToolTip(tr("The dormer's front wall faces down the roof at this point; change its size under Roof…"));
+        }
+        if (roofHeightAt(buildRoof(p), at, z))
+            menu.addAction(tr("Add chimney here"), this, [this, at] { addChimney(at); });
+    }
     menu.addSeparator();
     add(tr("Select all"));
     add(tr("Find a command…"));
