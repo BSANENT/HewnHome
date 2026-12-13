@@ -115,6 +115,39 @@ PrintColors::~PrintColors()
         setDarkPlan(true);
 }
 
+namespace {
+int g_dimensionOverrides = 0;
+QColor g_usualDimension;
+}
+
+DimensionColor::DimensionColor(const QColor &color) : m_was(theme().dimension), m_set(color.isValid())
+{
+    if (m_set) {
+        if (g_dimensionOverrides == 0)
+            g_usualDimension = m_was;
+        mutableTheme().dimension = color;
+        ++g_dimensionOverrides;
+    }
+}
+
+DimensionColor::~DimensionColor()
+{
+    if (m_set) {
+        mutableTheme().dimension = m_was;
+        --g_dimensionOverrides;
+    }
+}
+
+bool DimensionColor::active()
+{
+    return g_dimensionOverrides > 0;
+}
+
+QColor DimensionColor::usual()
+{
+    return g_dimensionOverrides > 0 ? g_usualDimension : theme().dimension;
+}
+
 void applyTheme(QApplication &app)
 {
     const Theme &t = theme();

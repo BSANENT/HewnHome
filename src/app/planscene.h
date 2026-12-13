@@ -27,11 +27,13 @@ public:
     void paint(QPainter *painter, const QStyleOptionGraphicsItem *option, QWidget *widget) override;
     void setLines(const QStringList &lines);
     void setBold(bool bold) { m_bold = bold; update(); }
+    void setDimension(bool on) { m_dimension = on; }  // takes a sheet's dimension colour
     const QStringList &lines() const { return m_lines; }
 
 private:
     QStringList m_lines;
     bool m_bold = false;
+    bool m_dimension = false;
 };
 
 // What the plan shows: the floor plan you draw on, or a drawing worked out from it.

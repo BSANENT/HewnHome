@@ -619,6 +619,7 @@ std::vector<QRectF> paintLayoutSheet(QPainter &painter, QPointF origin, double p
     };
     const double u = ptPerInch / 72.0;
     PrintColors light;
+    DimensionColor dims(s.tmpl.dimensionColor.isEmpty() ? QColor() : QColor(s.tmpl.dimensionColor));
     painter.save();
     painter.setRenderHint(QPainter::Antialiasing);
     painter.fillRect(R(0, 0, W, H), Qt::white);

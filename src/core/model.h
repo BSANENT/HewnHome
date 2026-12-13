@@ -666,6 +666,7 @@ struct LayoutTemplate {
     QString accentColor = QStringLiteral("#000000"); // the job name and sheet number
     double lineWeight = 1.0;          // border and title block lines, times the usual
     int numberDigits = 1;             // sheet numbers: A1 (1) or A01 (2)
+    QString dimensionColor;           // dimensions in the drawings on the sheets; empty: the usual dark grey
     bool operator==(const LayoutTemplate &) const = default;
 };
 struct LayoutSettings {

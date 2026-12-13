@@ -151,7 +151,7 @@ void LabelItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidg
 {
     QFont f = painter->font();
     f.setPointSizeF(11);
-    painter->setPen(theme().ink);
+    painter->setPen(m_dimension && DimensionColor::active() ? theme().dimension : theme().ink);
     const double h = 16.0 * m_lines.size();
     for (int i = 0; i < m_lines.size(); ++i) {
         f.setBold(m_bold && i == 0);
@@ -865,7 +865,7 @@ void PlanScene::addStairs(const Project &p)
         return;
     QPen pen(theme().ink, 1.0);
     pen.setCosmetic(true);
-    QPen dashed(theme().dimension, 1.0, Qt::DashLine);
+    QPen dashed(DimensionColor::usual(), 1.0, Qt::DashLine);
     dashed.setCosmetic(true);
     const Level *below = p.levelBelow(p.activeLevel());
 
@@ -2552,9 +2552,9 @@ void PlanScene::addAnnotations(const Project &p)
 
 void PlanScene::addFixtures(const Project &p)
 {
-    QPen pen(theme().dimension, 1.0);
+    QPen pen(DimensionColor::usual(), 1.0);
     pen.setCosmetic(true);
-    QPen dashed(theme().dimension, 1.0, Qt::DashLine);
+    QPen dashed(DimensionColor::usual(), 1.0, Qt::DashLine);
     dashed.setCosmetic(true);
     // Floor items first, then wall cabinets over them, as in a drawn plan.
     std::vector<const Fixture *> order;
@@ -2588,7 +2588,7 @@ void PlanScene::addFixtures(const Project &p)
         if (!text.isEmpty()) {
             auto *label = new QGraphicsPathItem(text);
             label->setPen(Qt::NoPen);
-            label->setBrush(theme().dimension);
+            label->setBrush(DimensionColor::usual());
             label->setZValue(z + 0.2);
             label->setAcceptedMouseButtons(Qt::NoButton);
             track(label);
@@ -2941,6 +2941,7 @@ QGraphicsItemGroup *PlanScene::makeDimension(Vec2 a, Vec2 b, double offset, cons
     group->addToGroup(line);
 
     auto *label = new LabelItem({text});
+    label->setDimension(true);
     label->setPos(::toScene((a2 + b2) * 0.5 + n * (offset > 0 ? 120.0 : -120.0)));
     // Written along the line, readable from the bottom or the right, as on drawings.
     double angle = std::atan2(-dir.y, dir.x) * 180.0 / M_PI;
