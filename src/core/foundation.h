@@ -1,5 +1,5 @@
 #pragma once
-// The foundation under the lowest floor, worked out from its outside walls:
+// The foundation under the lowest floor, worked out from its exterior walls:
 // the footing and stem wall (or the slab's thickened edge) around the
 // outline, anchor bolts in the sill, and for a crawlspace the girders and
 // piers that carry the floor joists.
@@ -33,7 +33,7 @@ struct FloorSystem {
 };
 FloorSystem floorSystem(const Project &project);
 
-// The storey the foundation carries: the lowest one with closed outside walls.
+// The storey the foundation carries: the lowest one with closed exterior walls.
 Id foundationLevel(const Project &project);
 // A room on a concrete slab below the house floor (a garage, usually).
 bool roomOnSlab(const Project &project, const Room &room);
@@ -69,7 +69,7 @@ std::vector<Segment> polygonChords(const Polygon &poly, double c, bool alongX);
 struct Mesh;
 void addFoundationToMesh(const Project &project, Mesh &mesh);
 
-// Empty when the lowest floor's outside walls do not close.
+// Empty when the lowest floor's exterior walls do not close.
 FoundationPlan foundationPlan(const Project &project);
 
 // Plain-words notes for the plan sheet: concrete, rebar, bolts, vapour barrier.

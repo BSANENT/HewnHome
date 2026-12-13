@@ -304,7 +304,7 @@ MepPlan hvacPlan(const Project &p, Id level)
     double lo = (alongX ? box.minX : box.minY) + units::feet(3), hi = (alongX ? box.maxX : box.maxY) - units::feet(3);
     std::vector<Vec2> registers;
     for (const Room *r : rooms) {
-        // A supply near the outside wall of the room (under the windows), else the middle.
+        // A supply near the exterior wall of the room (under the windows), else the middle.
         Vec2 reg = centroid(r->boundary);
         double bestD = 1e18;
         for (const Wall &w : p.walls()) {
@@ -389,7 +389,7 @@ MepPlan hvacPlan(const Project &p, Id level)
         plan.marks.push_back({MarkKind::Return, at, QStringLiteral("20x25 return")});
     }
 
-    plan.notes << QStringLiteral("Supplies 1 per 150 sq ft of room, near outside walls; bedrooms get a jump duct back to the hall")
+    plan.notes << QStringLiteral("Supplies 1 per 150 sq ft of room, near exterior walls; bedrooms get a jump duct back to the hall")
                << QStringLiteral("Trunk 8x16 sheet metal, branches insulated flex; seal all joints with mastic")
                << QStringLiteral("Bath fans to the outside, 50 cfm or more")
                << QStringLiteral("Sized from floor area: have the HVAC contractor run a Manual J load calculation");

@@ -30,7 +30,7 @@ struct Box {
 
 Polygon rect(Vec2 lo, Vec2 hi) { return {lo, {hi.x, lo.y}, hi, {lo.x, hi.y}}; }
 
-// Outside face of a floor's outside walls.
+// Outside face of a floor's exterior walls.
 Polygon outsideFace(const Project &p, Id level)
 {
     const Polygon centre = exteriorOutline(p, level);

@@ -34,6 +34,20 @@ SnapResult snapPoint(const Project &project, Vec2 raw, const SnapSettings &s, co
                std::find(s.ignoreWalls.begin(), s.ignoreWalls.end(), w.id) != s.ignoreWalls.end();
     };
     auto usableEnd = [&](const Wall &w) { return !ignored(w) || (below && w.level == below->id); };
+    // Drawing from an anchor with angle lock: the line keeps its angle and stops
+    // where it meets a wall, rather than bending to the nearest point on it.
+    const bool locked = anchor && s.angles;
+    const Vec2 lockedPoint = locked ? snapAngle(*anchor, raw, s.angleStepDegrees) : raw;
+    auto aligned = [&](Vec2 e) {
+        if (!locked)
+            return true;
+        const Vec2 d = e - *anchor;
+        if (d.length() < 1)
+            return false;
+        const Vec2 on = snapAngle(*anchor, e, s.angleStepDegrees);
+        return distance(on, e) <= std::max(1.0, d.length() * 0.0035);  // within about 0.2 degrees
+    };
+    std::optional<Vec2> offAngleEnd;
     if (s.endpoints) {
         double best = s.tolerance;
         std::optional<Vec2> hit;
@@ -48,9 +62,39 @@ SnapResult snapPoint(const Project &project, Vec2 raw, const SnapSettings &s, co
                 }
             }
         }
-        if (hit)
+        if (hit && aligned(*hit))
             return {*hit, SnapKind::Endpoint};
+        offAngleEnd = hit;
     }
+
+    if (s.onWall && locked && distance(lockedPoint, *anchor) > 1) {
+        const Vec2 u = (lockedPoint - *anchor).normalized();
+        double best = s.tolerance;
+        std::optional<Vec2> hit;
+        for (const Wall &w : project.walls()) {
+            if (ignored(w))
+                continue;
+            const Vec2 v = w.end - w.start;
+            const double denom = u.x * v.y - u.y * v.x;
+            if (std::abs(denom) < 1e-9)
+                continue;  // parallel
+            const Vec2 q = w.start - *anchor;
+            const double t = (q.x * v.y - q.y * v.x) / denom;
+            const double sw = (q.x * u.y - q.y * u.x) / denom;
+            if (t <= 1 || sw < -1e-6 || sw > 1 + 1e-6)
+                continue;
+            const Vec2 c = *anchor + u * t;
+            const double d = distance(raw, c);
+            if (d <= best) {
+                best = d;
+                hit = c;
+            }
+        }
+        if (hit)
+            return {*hit, SnapKind::OnWall};
+    }
+    if (offAngleEnd)
+        return {*offAngleEnd, SnapKind::Endpoint};
 
     if (s.onWall) {
         double best = s.tolerance;

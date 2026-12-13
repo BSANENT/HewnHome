@@ -567,7 +567,7 @@ private slots:
     void costEstimates()
     {
         // Lumber is priced by size and length; studs by the wall height they are cut for.
-        QCOMPARE(typicalUnitPrice({QStringLiteral("Framing"), QStringLiteral("2x6 x 16' plates, outside walls"), 1, QStringLiteral("pcs")}),
+        QCOMPARE(typicalUnitPrice({QStringLiteral("Framing"), QStringLiteral("2x6 x 16' plates, exterior walls"), 1, QStringLiteral("pcs")}),
                  0.95 * 16);
         const double stud8 = typicalUnitPrice({QStringLiteral("Framing"), QStringLiteral("2x4 studs, 92 5/8\" precut (8' walls)"), 1, QStringLiteral("pcs")});
         QVERIFY(stud8 > 3 && stud8 < 6);
@@ -788,7 +788,7 @@ private slots:
         QVERIFY(has(before, "Foundation"));
         QVERIFY(!has(before, "Demolition"));
 
-        // Everything is existing; one inside wall (with its door) comes out, plus a window and a toilet.
+        // Everything is existing; one interior wall (with its door) comes out, plus a window and a toilet.
         Id insideWall = 0, window = 0, toilet = 0;
         for (Wall w : p.walls()) {
             w.phase = Phase::Existing;
@@ -835,7 +835,7 @@ private slots:
         Fixture loo = *p.fixture(toilet);
         loo.phase = Phase::Demolish;
         p.replaceFixture(loo);
-        // A new outside wall with a new door: an addition.
+        // A new exterior wall with a new door: an addition.
         const Vec2 a = p.walls().front().start;
         Wall added = p.makeWall(a + Vec2{0, -4000}, a + Vec2{4000, -4000});
         p.addWall(added);
@@ -848,7 +848,7 @@ private slots:
         QCOMPARE(t.doors, 0);  // the door in the removed wall goes with it
         QCOMPARE(t.fixtures, 1);
         const auto lines = materialsList(p);
-        QVERIFY(has(lines, "Demolition", "Remove inside wall"));
+        QVERIFY(has(lines, "Demolition", "Remove interior wall"));
         QVERIFY(has(lines, "Demolition", "Remove window"));
         QVERIFY(has(lines, "Demolition", "Remove toilet"));
         QVERIFY(has(lines, "Demolition", "10 yd roll-off"));
@@ -962,7 +962,7 @@ private slots:
             return std::count_if(d.shapes.begin(), d.shapes.end(), [&](const SectionShape &x) { return x.part == part; });
         };
         QVERIFY(count(s, SectionPart::Roofing) >= 2);   // both slopes
-        QVERIFY(count(s, SectionPart::Insulation) >= 3);  // two outside walls and the attic
+        QVERIFY(count(s, SectionPart::Insulation) >= 3);  // two exterior walls and the attic
         QVERIFY(count(s, SectionPart::Concrete) >= 3);
         QCOMPARE(s.marks.size(), size_t(3));             // two floors and the top plate
         QVERIFY(!s.labels.empty());
@@ -2184,6 +2184,70 @@ private slots:
         QCOMPARE(bw->sides[inside].color, 0x2f4f6fu);
         QCOMPARE(bw->sides[inside].finishHeight, units::inches(36));
         QVERIFY(bw->sides[1 - inside].isDefault());
+    }
+
+    void gableDirectionAndStraightWalls()
+    {
+        Project p;
+        const double f = units::feet(1);
+        addLoop(p, {{0, 0}, {40 * f, 0}, {40 * f, 30 * f}, {0, 30 * f}});
+        p.roof.enabled = true;
+        p.roof.style = RoofStyle::Gable;
+        auto gableWallsAlong = [&](bool alongY) {  // gables on the short (x = 0, 40') walls when alongY
+            int n = 0;
+            for (const auto &g : buildRoof(p).gableWalls) {
+                const Wall *w = p.wall(g.wall);
+                n += (std::abs(w->start.x - w->end.x) < 1) == alongY;
+            }
+            return n;
+        };
+        QCOMPARE(gableWallsAlong(true), 2);   // ridge along the 40' length
+        p.roof.turnRidge = true;
+        QCOMPARE(gableWallsAlong(false), 2);  // turned: gables on the long walls
+        QCOMPARE(gableWallsAlong(true), 0);
+
+        // A hip roof with one wall marked as a gable end: that wall gets a gable, the rest stay hipped.
+        p.roof.turnRidge = false;
+        p.roof.style = RoofStyle::Hip;
+        QCOMPARE(int(buildRoof(p).gableWalls.size()), 0);
+        Wall west;
+        for (const Wall &w : p.walls())
+            if (std::abs(w.start.x) < 1 && std::abs(w.end.x) < 1)
+                west = w;
+        west.gableEnd = true;
+        p.replaceWall(west);
+        const RoofModel hip = buildRoof(p);
+        QCOMPARE(int(hip.gableWalls.size()), 1);
+        QCOMPARE(hip.gableWalls.front().wall, west.id);
+        // On a gable roof, marking a long wall turns the ridge toward it.
+        p.roof.style = RoofStyle::Gable;
+        west.gableEnd = false;
+        p.replaceWall(west);
+        for (Wall w : std::vector<Wall>(p.walls().begin(), p.walls().end()))
+            if (std::abs(w.start.y) < 1 && std::abs(w.end.y) < 1) {
+                w.gableEnd = true;
+                p.replaceWall(w);
+            }
+        QCOMPARE(gableWallsAlong(false), 2);
+        Project back;
+        QVERIFY(fromJson(toJson(p), back));
+        int marked = 0;
+        for (const Wall &w : back.walls())
+            marked += w.gableEnd;
+        QCOMPARE(marked, 1);
+
+        // Drawing a wall straight up into another: it stays plumb and stops on the wall's line.
+        SnapSettings s;
+        s.tolerance = units::inches(12);
+        const Vec2 anchor{20 * f, 10 * f};
+        const SnapResult r = snapPoint(p, {20 * f + units::inches(5), 30 * f - units::inches(4)}, s, &anchor);
+        QCOMPARE(r.kind, SnapKind::OnWall);
+        QVERIFY(std::abs(r.point.x - 20 * f) < 0.01);
+        QVERIFY(std::abs(r.point.y - 30 * f) < 0.01);
+        // An endpoint straight in line still wins.
+        const Vec2 cornerAnchor{40 * f, 10 * f};
+        const SnapResult c = snapPoint(p, {40 * f + units::inches(3), 30 * f - units::inches(3)}, s, &cornerAnchor);
+        QCOMPARE(c.kind, SnapKind::Endpoint);
     }
 };
 

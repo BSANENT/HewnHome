@@ -452,9 +452,9 @@ void PlanView::showFixturePreview(const Vec2 &cursor)
 const std::vector<PlanView::WallType> &PlanView::wallTypes()
 {
     static const std::vector<WallType> types{
-        {tr("Outside wall"), WallKind::Exterior, 0.0, 0.0},
-        {tr("Outside wall, 2x4"), WallKind::Exterior, units::inches(4.5), 0.0},
-        {tr("Inside wall"), WallKind::Interior, 0.0, 0.0},
+        {tr("Exterior wall"), WallKind::Exterior, 0.0, 0.0},
+        {tr("Exterior wall, 2x4"), WallKind::Exterior, units::inches(4.5), 0.0},
+        {tr("Interior wall"), WallKind::Interior, 0.0, 0.0},
         {tr("Plumbing wall, 2x6"), WallKind::Interior, units::inches(6.5), 0.0},
         {tr("Half wall, 42\""), WallKind::Interior, 0.0, units::inches(42)},
     };

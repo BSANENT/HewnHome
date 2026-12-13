@@ -69,7 +69,7 @@ struct FinishPattern {
 FinishPattern sidingPattern(SidingKind kind);
 FinishPattern roofingPattern(RoofingKind kind);
 
-// Area of the outside faces of outside walls, less doors and windows (mm²),
+// Area of the outside faces of exterior walls, less doors and windows (mm²),
 // with the outside corners and the edges of openings for trim.
 struct ExteriorTakeoff {
     double wallArea = 0;       // net, for siding
@@ -78,7 +78,7 @@ struct ExteriorTakeoff {
     double cornerHeight = 0;   // sum of the heights at those corners
     double eaveLength = 0;     // fascia and soffit
     double soffitArea = 0;
-    double basePerimeter = 0;  // outside walls of the lowest floor, for starter strips
+    double basePerimeter = 0;  // exterior walls of the lowest floor, for starter strips
 };
 ExteriorTakeoff exteriorTakeoff(const Project &project);
 

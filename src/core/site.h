@@ -57,7 +57,7 @@ Polygon lotOutline(const SiteSettings &site, double *closureError = nullptr);
 // for the setbacks.
 SiteSettings effectiveSite(const Project &p);
 
-// Empty when the lowest floor's outside walls don't close.
+// Empty when the lowest floor's exterior walls don't close.
 SitePlan sitePlan(const Project &p);
 
 QStringList siteNotes(const Project &p, const SitePlan &plan);

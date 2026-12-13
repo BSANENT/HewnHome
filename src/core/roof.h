@@ -1,7 +1,7 @@
 #pragma once
-// The automatic roof, built from the outside walls of the top floor.
+// The automatic roof, built from the exterior walls of the top floor.
 //
-// How it works: the outline of the outside walls is pushed out by the overhang
+// How it works: the outline of the exterior walls is pushed out by the overhang
 // to get the eave line. A rectangular outline (in any rotation) is split into
 // rectangles. For a hip roof every largest rectangle gets a hip roof and the
 // house roof is the highest of them at each point, which is how intersecting
@@ -28,10 +28,10 @@ struct RoofFace {
 
 struct RoofModel {
     Id level = 0;
-    Polygon wallOutline;  // centre line of the outside walls, counter-clockwise
+    Polygon wallOutline;  // centre line of the exterior walls, counter-clockwise
     Polygon eaves;        // the eave line (outline plus overhang)
     std::vector<RoofFace> faces;
-    // Wall filled in between the top of an outside wall and the roof above it:
+    // Wall filled in between the top of an exterior wall and the roof above it:
     // gable ends, the high side of a shed roof, and walls shorter than the others.
     std::vector<std::array<Vec3, 3>> gableEnds;
     struct GableWall {
@@ -45,7 +45,7 @@ struct RoofModel {
     std::vector<std::pair<Vec2, Vec2>> lines;    // ridges, hips and valleys, for the plan
     std::vector<double> lineLengths;  // true (sloped) length of each line
     double eaveHeight = 0;  // height of the eave line
-    double wallTop = 0;     // top of the outside walls
+    double wallTop = 0;     // top of the exterior walls
     double ridgeHeight = 0; // highest point
     double overhang = 0;    // from the outside face of the walls to the eave line
     RoofStyle style = RoofStyle::Hip;
@@ -54,10 +54,10 @@ struct RoofModel {
     double surfaceArea() const;  // area of the roof surface itself, along the slope
 };
 
-// The storey that carries the roof: the top one with outside walls.
+// The storey that carries the roof: the top one with exterior walls.
 Id roofLevel(const Project &p);
 
-// The outside of the house on a storey: the outer loop of its outside walls'
+// The outside of the house on a storey: the outer loop of its exterior walls'
 // centre lines, counter-clockwise. Empty if the walls do not close.
 Polygon exteriorOutline(const Project &p, Id level);
 

@@ -180,7 +180,7 @@ FoundationPlan foundationPlan(const Project &p)
     FoundationPlan plan;
     if (p.levels().empty())
         return plan;
-    // The lowest floor that has closed outside walls.
+    // The lowest floor that has closed exterior walls.
     Polygon centre;
     for (const Level &l : p.levels()) {
         centre = exteriorOutline(p, l.id);
@@ -577,7 +577,7 @@ void addFoundationToMesh(const Project &p, Mesh &mesh)
                 const Vec2 a = b[i], e = b[(i + 1) % b.size()];
                 const Vec2 out = (e - a).normalized().perpendicular() * -1.0;
                 if (!containsPoint(plan.outline, (a + e) * 0.5 + out * units::inches(12)))
-                    continue;  // an outside wall: the wall comes down to the slab
+                    continue;  // an exterior wall: the wall comes down to the slab
                 quad3(mesh, {e.x, e.y, top}, {a.x, a.y, top}, {a.x, a.y, 0.0}, {e.x, e.y, 0.0}, C);
             }
         }

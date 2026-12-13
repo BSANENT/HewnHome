@@ -18,6 +18,7 @@ add_library(hewn_core STATIC
   schedule.h schedule.cpp
   planset.h planset.cpp
   ceiling.h ceiling.cpp
+  storypole.h storypole.cpp
   templates.h templates.cpp
   costs.h costs.cpp
   foundation.h foundation.cpp

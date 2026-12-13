@@ -62,9 +62,9 @@ void addDemolitionMaterials(const Project &p, std::vector<MaterialLine> &lines)
         if (q > 0)
             lines.push_back({cat, item, q, unit, note});
     };
-    add(QStringLiteral("Remove outside wall"), std::ceil(t.outsideWall / kFt), QStringLiteral("lin ft"),
+    add(QStringLiteral("Remove exterior wall"), std::ceil(t.outsideWall / kFt), QStringLiteral("lin ft"),
         QStringLiteral("Have an engineer confirm whether it carries the roof or a floor; shore it first if it does"));
-    add(QStringLiteral("Remove inside wall"), std::ceil(t.insideWall / kFt), QStringLiteral("lin ft"),
+    add(QStringLiteral("Remove interior wall"), std::ceil(t.insideWall / kFt), QStringLiteral("lin ft"),
         QStringLiteral("Check for bearing, wiring, plumbing and ducts before opening it up"));
     add(QStringLiteral("Remove door"), t.doors, QStringLiteral("pcs"));
     add(QStringLiteral("Remove window"), t.windows, QStringLiteral("pcs"));

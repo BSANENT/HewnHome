@@ -160,7 +160,7 @@ SectionDrawing buildingSection(const Project &p, const SectionCut &cut)
         return d;
 
     // Walls the cut passes through, with the openings they cross.
-    double sx0 = 1e18, sx1 = -1e18;  // outer faces of the first floor's outside walls
+    double sx0 = 1e18, sx1 = -1e18;  // outer faces of the first floor's exterior walls
     std::vector<std::pair<double, double>> groundWalls;
     double sideT = sidingThickness(p.exterior.siding);
     Vec2 wallTarget{-1, -1};

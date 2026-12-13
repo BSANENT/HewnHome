@@ -92,7 +92,7 @@ CeilingShape roomCeiling(const Project &p, const Room &r)
         if (inner.size() == r.boundary.size() && std::abs(area(inner)) > units::feet(4) * units::feet(4) &&
             std::abs(area(inner)) < std::abs(area(r.boundary))) {
             double z1 = z0 + std::max(0.0, r.trayDepth);
-            // Keep the raised part under the roof (trusses get low near outside walls).
+            // Keep the raised part under the roof (trusses get low near exterior walls).
             if (p.roof.enabled) {
                 const RoofModel roof = buildRoof(p);
                 if (roof.valid())

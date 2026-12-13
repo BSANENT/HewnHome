@@ -98,6 +98,8 @@ QJsonObject toJson(const Project &p)
                                  {"kind", w.kind == WallKind::Exterior ? "exterior" : "interior"},
                                  {"layer", idStr(w.layer)},
                                  {"level", idStr(w.level)}}, w.phase);
+        if (w.gableEnd)
+            wo.insert("gableEnd", true);
         if (!w.sides[0].isDefault() || !w.sides[1].isDefault()) {
             QJsonArray sides;
             for (const WallSide &sd : w.sides) {
@@ -327,7 +329,8 @@ QJsonObject toJson(const Project &p)
                              {"style", roofStyleKey(p.roof.style)},
                              {"pitch", p.roof.pitch},
                              {"overhang", p.roof.overhang},
-                             {"framing", p.roof.framing == RoofFraming::Rafters ? "rafters" : "trusses"}}},
+                             {"framing", p.roof.framing == RoofFraming::Rafters ? "rafters" : "trusses"},
+                             {"turnRidge", p.roof.turnRidge}}},
         {"roofPlanes", [&] {
              QJsonArray planes;
              for (const CustomRoofPlane &c : p.roofPlanes) {
@@ -411,6 +414,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         w.layer = idFrom(o["layer"]);
         w.level = idFrom(o["level"]);
         w.phase = phaseFrom(o["phase"]);
+        w.gableEnd = o["gableEnd"].toBool();
         const QJsonArray sides = o["sides"].toArray();
         auto readColor = [](const QJsonValue &v) -> unsigned {
             const QString c = v.toString();
@@ -676,6 +680,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
     project.roof.style = roofStyleFromKey(roof.value("style").toString());
     project.roof.framing = roof.value("framing").toString() == QLatin1String("rafters") ? RoofFraming::Rafters : RoofFraming::Trusses;
     project.roof.pitch = std::clamp(roof.value("pitch").toDouble(6.0), 1.0, 24.0);
+    project.roof.turnRidge = roof.value("turnRidge").toBool();
     project.roof.overhang = std::clamp(roof.value("overhang").toDouble(units::inches(12)), 0.0, units::feet(4));
 
     project.setContents(std::move(layers), std::move(walls), std::move(openings), std::move(rooms), maxId + 1,

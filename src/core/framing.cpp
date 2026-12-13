@@ -177,12 +177,12 @@ QStringList framingNotes(const Project &p, Id level)
         return framingNotes(asBuilt(p), level);
     Q_UNUSED(level);
     QStringList notes;
-    notes << QStringLiteral("Studs at 16\" on centre; outside walls 2x6, inside walls 2x4")
+    notes << QStringLiteral("Studs at 16\" on centre; exterior walls 2x6, interior walls 2x4")
           << QStringLiteral("One bottom plate and a double top plate; lap top plate joints at least 48\"")
           << QStringLiteral("Each door and window: a king stud and a jack stud each side, header as labelled")
-          << QStringLiteral("Outside wall headers sized for one storey and roof above: check with your engineer or local span tables")
-          << QStringLiteral("Inside walls drawn as non-bearing: confirm before removing or cutting any wall")
-          << QStringLiteral("7/16\" OSB sheathing on outside walls, nailed 6\" at edges and 12\" in the field");
+          << QStringLiteral("Exterior wall headers sized for one storey and roof above: check with your engineer or local span tables")
+          << QStringLiteral("Interior walls drawn as non-bearing: confirm before removing or cutting any wall")
+          << QStringLiteral("7/16\" OSB sheathing on exterior walls, nailed 6\" at edges and 12\" in the field");
     if (p.levels().size() > 1)
         notes << QStringLiteral("Floors above: joists at 16\" on centre with 3/4\" T&G subfloor, glued and screwed");
     return notes;

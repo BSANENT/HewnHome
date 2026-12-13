@@ -334,7 +334,7 @@ ExteriorTakeoff exteriorTakeoff(const Project &p)
         if (!p.levels().empty() && w.level == p.levels().front().id)
             t.basePerimeter += w.length();
     }
-    // Outside corners: wall ends where two outside walls meet at an angle that turns outward.
+    // Outside corners: wall ends where two exterior walls meet at an angle that turns outward.
     // Counted from the outline of each floor: convex corners of the outer loop.
     for (const Level &l : p.levels()) {
         const Polygon outline = exteriorOutline(p, l.id);

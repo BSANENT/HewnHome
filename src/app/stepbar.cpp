@@ -30,7 +30,7 @@ const StepText kSteps[] = {
      QT_TRANSLATE_NOOP("StepBar", "Pick cabinets, appliances and fixtures from the list and click near a wall. They back up against it."),
      QT_TRANSLATE_NOOP("StepBar", "Show cabinets and fixtures")},
     {QT_TRANSLATE_NOOP("StepBar", "Roof"),
-     QT_TRANSLATE_NOOP("StepBar", "Choose hip or gable and the slope. The roof follows your outside walls."),
+     QT_TRANSLATE_NOOP("StepBar", "Choose hip or gable and the slope. The roof follows your exterior walls."),
      QT_TRANSLATE_NOOP("StepBar", "Put on a roof")},
     {QT_TRANSLATE_NOOP("StepBar", "Plan set"),
      QT_TRANSLATE_NOOP("StepBar", "Save one PDF with a plan for every floor, the four elevations and the materials list."),

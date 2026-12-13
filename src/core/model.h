@@ -54,7 +54,7 @@ enum class WallKind { Exterior, Interior };
 enum class Phase { New, Existing, Demolish };
 QString phaseName(Phase ph);
 
-// What covers one side of an inside wall face: paint, or boards or tile over
+// What covers one side of an interior wall face: paint, or boards or tile over
 // the whole height or as a wainscot with paint above.
 enum class WallFinish { Paint, Shiplap, Beadboard, BoardAndBatten, Tile };
 struct WallSide {
@@ -77,6 +77,9 @@ struct Wall {
     Phase phase = Phase::New;
     // Inside finishes: [0] the face to the left going from start to end, [1] the right.
     WallSide sides[2];
+    // Exterior walls: make this a gable end (the roof's ridge runs into it), on hip
+    // and gable roofs, like a full gable wall.
+    bool gableEnd = false;
 
     double length() const { return distance(start, end); }
     // The four corners of the wall's footprint (centre-line +/- half thickness).
@@ -275,7 +278,7 @@ struct CustomRoofPlane {
     double baseHeight = 0; // eave height above that storey's floor; 0: the wall top
 };
 
-// The automatic roof. It is built from the outside walls of the top floor,
+// The automatic roof. It is built from the exterior walls of the top floor,
 // so it follows the plan as walls change. Pitch is rise in inches per 12" run.
 struct RoofSettings {
     bool enabled = false;
@@ -283,6 +286,7 @@ struct RoofSettings {
     double pitch = 6.0;
     double overhang = units::inches(12);
     RoofFraming framing = RoofFraming::Trusses;
+    bool turnRidge = false;  // gable roofs: run the main ridge the other way (gables on the long walls)
 };
 
 // Slab is a monolithic slab with a thickened edge; StemWallSlab is a slab on
@@ -291,7 +295,7 @@ enum class FoundationKind { Slab, Crawlspace, StemWallSlab, Basement };
 constexpr FoundationKind kLastFoundationKind = FoundationKind::Basement;
 
 // What the house sits on. The foundation plan is drawn from the lowest
-// floor's outside walls (see foundation.h).
+// floor's exterior walls (see foundation.h).
 struct FoundationSettings {
     FoundationKind kind = FoundationKind::Slab;
     double footingWidth = units::inches(16);
@@ -398,7 +402,22 @@ struct TraceImage {
 struct RemodelSettings {
     bool keepFoundation = true;
     bool keepRoof = true;
-    bool keepSiding = true;  // side only the new outside walls
+    bool keepSiding = true;  // side only the new exterior walls
+};
+
+// The story pole: a stack of heights beside elevations and sections, each kind on or off.
+struct StoryPoleSettings {
+    bool show = true;
+    bool footing = true;     // top of footing
+    bool grade = true;
+    bool foundation = true;  // top of the stem or basement wall
+    bool subfloor = true;    // top of the floor framing (framed floors)
+    bool floors = true;      // finished floor of each storey
+    bool heads = true;       // window and door heads
+    bool plates = true;      // top plate of each storey
+    bool ceilings = true;    // ceilings below the plate and vault high points
+    bool ridge = true;
+    bool operator==(const StoryPoleSettings &) const = default;
 };
 
 class Project {
@@ -416,6 +435,7 @@ public:
     std::vector<TraceImage> traces;
     std::vector<CustomRoofPlane> roofPlanes;  // at most one per floor
     PlanSetSettings planSet;
+    StoryPoleSettings storyPole;
 
     const std::vector<Layer> &layers() const { return m_layers; }
     const std::vector<Wall> &walls() const { return m_walls; }

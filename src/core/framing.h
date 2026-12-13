@@ -45,7 +45,7 @@ struct WallFraming {
 };
 
 // Header for an opening of this rough width: sized from a simple span table for
-// bearing outside walls (two-ply dimensional lumber, LVL past 8'); inside walls
+// bearing exterior walls (two-ply dimensional lumber, LVL past 8'); interior walls
 // are taken as non-bearing and get a flat 2x4.
 QString headerSize(double roughWidth, bool exterior);
 

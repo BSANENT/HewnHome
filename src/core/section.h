@@ -48,12 +48,12 @@ struct SectionCut {
 };
 
 // Across the house's short side through its middle, clear of walls that run
-// along the cut. Invalid when the first floor's outside walls don't close.
+// along the cut. Invalid when the first floor's exterior walls don't close.
 SectionCut defaultSectionCut(const Project &p);
 
 SectionDrawing buildingSection(const Project &p, const SectionCut &cut);
 
-// A typical outside wall from footing to roof, from the project's wall,
+// A typical exterior wall from footing to roof, from the project's wall,
 // foundation, roof and finish settings. The wall's outside face is at x = 0
 // with the outside to the left. A tall wall is drawn with a break.
 SectionDrawing wallSectionDetail(const Project &p);

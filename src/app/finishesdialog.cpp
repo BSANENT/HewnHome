@@ -89,7 +89,7 @@ QComboBox *colourChooser(QWidget *parent, const std::vector<ColorChoice> &choice
 bool editExteriorFinish(QWidget *parent, ExteriorFinish &finish)
 {
     QDialog dialog(parent);
-    dialog.setWindowTitle(QObject::tr("Outside finishes"));
+    dialog.setWindowTitle(QObject::tr("Exterior finishes"));
     auto *form = new QFormLayout(&dialog);
     auto *intro = new QLabel(QObject::tr("What the outside of the house is covered with. The 3D view, elevations and "
                                          "materials list follow these choices."),

@@ -355,7 +355,7 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
                 }
             }
             base -= drop;
-            // An outside wall under a shown storey runs up through the floor structure
+            // An exterior wall under a shown storey runs up through the floor structure
             // (the rim joist), so the house has no gap between floors.
             double height = w.height + drop;
             if (lvl && w.kind == WallKind::Exterior) {

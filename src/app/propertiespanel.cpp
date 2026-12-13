@@ -362,11 +362,11 @@ void PropertiesPanel::phaseField(Phase current, bool canRemove, const std::funct
 void PropertiesPanel::showWall(const Wall &wall)
 {
     const Id id = wall.id;
-    auto *title = new QLabel(QStringLiteral("<b>%1</b>").arg(wall.kind == WallKind::Exterior ? tr("Outside wall") : tr("Inside wall")), m_form);
+    auto *title = new QLabel(QStringLiteral("<b>%1</b>").arg(wall.kind == WallKind::Exterior ? tr("Exterior wall") : tr("Interior wall")), m_form);
     m_layout->addRow(title);
 
     auto *kind = new QComboBox(m_form);
-    kind->addItems({tr("Outside wall"), tr("Inside wall")});
+    kind->addItems({tr("Exterior wall"), tr("Interior wall")});
     kind->setCurrentIndex(wall.kind == WallKind::Exterior ? 0 : 1);
     m_layout->addRow(tr("Type"), kind);
     connect(kind, &QComboBox::currentIndexChanged, this, [this, id](int index) {
@@ -399,6 +399,21 @@ void PropertiesPanel::showWall(const Wall &wall)
 
     const auto openings = m_doc->project().openingsOnWall(id);
     m_layout->addRow(tr("Openings"), new QLabel(openings.empty() ? tr("None") : QString::number(openings.size()), m_form));
+
+    if (wall.kind == WallKind::Exterior) {
+        auto *gable = new QCheckBox(tr("Gable end"), m_form);
+        gable->setChecked(wall.gableEnd);
+        gable->setToolTip(tr("Make this wall a gable: the roof's ridge runs toward it and the wall goes up to the roof. "
+                             "Works on gable and hip roofs; untick for the roof's usual shape."));
+        m_layout->addRow(tr("Roof"), gable);
+        connect(gable, &QCheckBox::toggled, this, [this, id](bool on) {
+            edit(on ? tr("Make gable end") : tr("Remove gable end"), [&](Project &p) {
+                Wall w = *p.wall(id);
+                w.gableEnd = on;
+                p.replaceWall(w);
+            });
+        });
+    }
 
     // Each inside face: its own paint (an accent wall), or boards or tile.
     const Project &proj = m_doc->project();

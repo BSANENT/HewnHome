@@ -14,7 +14,7 @@ struct ScheduleEntry {
     OpeningKind kind = OpeningKind::Door;
     QString type;        // "Hinged door", "Double hung window"
     double width = 0, height = 0, sill = 0;
-    bool exterior = false;  // in an outside wall
+    bool exterior = false;  // in an exterior wall
     QString header;      // the header over it
     int count = 0;
     QStringList locations;  // rooms it opens into, "Kitchen / Hall"

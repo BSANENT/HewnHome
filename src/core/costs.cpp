@@ -125,7 +125,7 @@ const Price kPriceBook[] = {
     {"Refrigerator", 1800.0}, {"Range", 950.0}, {"Dishwasher", 750.0}, {"Washer", 850.0}, {"Dryer", 800.0},
     {"Water heater", 1300.0}, {"Toilet", 280.0}, {"Bathtub", 550.0}, {"Shower", 950.0}, {"Countertop", 95.0},
     // Demolition, priced installed (labour included)
-    {"Remove outside wall", 22.0}, {"Remove inside wall", 9.0}, {"Remove door", 75.0}, {"Remove window", 110.0},
+    {"Remove exterior wall", 22.0}, {"Remove interior wall", 9.0}, {"Remove door", 75.0}, {"Remove window", 110.0},
     {"Remove electrical device", 25.0}, {"Remove ", 90.0}, {"Infill framing and patch", 250.0},
     {"10 yd roll-off dumpster", 450.0}, {"20 yd roll-off dumpster", 550.0}, {"30 yd roll-off dumpster", 650.0},
     // Electrical

@@ -105,7 +105,7 @@ std::vector<MaterialLine> materialsList(const Project &p)
     std::map<QString, double> studs;  // label -> count
     double plateLf[2] = {0, 0};       // exterior, interior (feet)
     std::map<QString, double> headerLf;  // header choice -> lin ft, with bearing on the jacks
-    double extArea = 0, extOpenings = 0;  // one face of the outside walls, mm²
+    double extArea = 0, extOpenings = 0;  // one face of the exterior walls, mm²
     double drywallWalls = 0;
     double extInsulated = 0;
     const double spacing = units::inches(16);
@@ -151,9 +151,9 @@ std::vector<MaterialLine> materialsList(const Project &p)
     for (const auto &[label, n] : studs)
         add(framing, label, up(n * kWaste), QStringLiteral("pcs"), QStringLiteral("16\" on centre, with corners, jacks and 10% extra"));
     const QString extSize = p.defaults.exteriorWallThickness >= units::inches(6) ? QStringLiteral("2x6") : QStringLiteral("2x4");
-    add(framing, QStringLiteral("%1 x 16' plates, outside walls").arg(extSize), up(plateLf[0] * kWaste / 16), QStringLiteral("pcs"),
+    add(framing, QStringLiteral("%1 x 16' plates, exterior walls").arg(extSize), up(plateLf[0] * kWaste / 16), QStringLiteral("pcs"),
         QStringLiteral("%1 lin ft: one bottom plate and a double top plate").arg(formatQuantity(std::round(plateLf[0]))));
-    add(framing, QStringLiteral("2x4 x 16' plates, inside walls"), up(plateLf[1] * kWaste / 16), QStringLiteral("pcs"),
+    add(framing, QStringLiteral("2x4 x 16' plates, interior walls"), up(plateLf[1] * kWaste / 16), QStringLiteral("pcs"),
         QStringLiteral("%1 lin ft: one bottom plate and a double top plate").arg(formatQuantity(std::round(plateLf[1]))));
     // Headers: built-up lumber by stock size, engineered and steel beams by the foot.
     std::map<QString, std::pair<double, QStringList>> headerStock;  // stock -> lin ft of pieces, which headers
@@ -177,7 +177,7 @@ std::vector<MaterialLine> materialsList(const Project &p)
     const QString shell = QStringLiteral("Sheathing and insulation");
     const double sheathing = sqft(extArea - extOpenings);
     add(shell, QStringLiteral("7/16\" OSB wall sheathing, 4x8"), up(sheathing * kWaste / kSheet), QStringLiteral("sheets"),
-        QStringLiteral("%1 sq ft of outside wall").arg(formatQuantity(std::round(sheathing))));
+        QStringLiteral("%1 sq ft of exterior wall").arg(formatQuantity(std::round(sheathing))));
     add(shell, QStringLiteral("House wrap, 9' x 100' roll"), up(sheathing * kWaste / 900), QStringLiteral("rolls"));
     add(shell, extSize == QLatin1String("2x6") ? QStringLiteral("R-21 wall insulation batts") : QStringLiteral("R-13 wall insulation batts"),
         up(sqft(extInsulated) * kWaste), QStringLiteral("sq ft"));
@@ -519,7 +519,7 @@ std::vector<MaterialLine> materialsList(const Project &p)
         const QString cat = QStringLiteral("Siding and trim");
         ExteriorTakeoff t = exteriorTakeoff(p);
         if (remodel && p.remodel.keepSiding) {
-            // Side only the new outside walls; scale the takeoff by their share of the wall area.
+            // Side only the new exterior walls; scale the takeoff by their share of the wall area.
             double all = 0, fresh = 0;
             for (const Wall &w : p.walls())
                 if (w.kind == WallKind::Exterior && w.phase != Phase::Demolish) {
@@ -539,7 +539,7 @@ std::vector<MaterialLine> materialsList(const Project &p)
             t.soffitArea = 0;
         }
         const double wall = sqft(t.wallArea);
-        const QString colour = QStringLiteral("%1 sq ft of outside wall").arg(formatQuantity(std::round(wall)));
+        const QString colour = QStringLiteral("%1 sq ft of exterior wall").arg(formatQuantity(std::round(wall)));
         const CatalogProduct *product = sidingProduct(p.exterior);
         if (wall > 0 && product && product->coverage > 0) {
             // The chosen product, counted by its own coverage, then the usual extras for its kind below.
@@ -696,7 +696,7 @@ std::vector<MaterialLine> materialsList(const Project &p)
                 ties = int(members.size());
             }
             if (ties > 0)
-                add(rf, QStringLiteral("Hurricane ties"), ties, QStringLiteral("pcs"), QStringLiteral("One at each bearing point on the outside walls"));
+                add(rf, QStringLiteral("Hurricane ties"), ties, QStringLiteral("pcs"), QStringLiteral("One at each bearing point on the exterior walls"));
             if (gableArea > 0)
                 add(QStringLiteral("Sheathing and insulation"), QStringLiteral("7/16\" OSB gable sheathing, 4x8"), up(gableArea * kWaste / kSheet),
                     QStringLiteral("sheets"), QStringLiteral("%1 sq ft of gable wall").arg(formatQuantity(std::round(gableArea))));

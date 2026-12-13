@@ -208,7 +208,7 @@ void MainWindow::createActions()
     materials->setToolTip(tr("Materials list and cost estimate for this plan"));
     file->addAction(tr("Export p&lot plan…"), this, [this] {
         if (sitePlan(m_doc->project()).empty()) {
-            QMessageBox::information(this, tr("Plot plan"), tr("Draw the first floor's outside walls first."));
+            QMessageBox::information(this, tr("Plot plan"), tr("Draw the first floor's exterior walls first."));
             return;
         }
         QString path = QFileDialog::getSaveFileName(this, tr("Export plot plan"),
@@ -349,13 +349,13 @@ void MainWindow::createActions()
         const auto &type = PlanView::wallTypes()[size_t(i)];
         const QKeySequence key = i == 0 ? QKeySequence(Qt::Key_W) : i == 2 ? QKeySequence(Qt::Key_I) : QKeySequence();
         QAction *a = option(wallTypes, type.name,
-                            type.kind == WallKind::Exterior ? tr("Outside wall with sheathing and siding") : tr("Inside wall, drywall both sides"),
+                            type.kind == WallKind::Exterior ? tr("Exterior wall with sheathing and siding") : tr("Interior wall, drywall both sides"),
                             key, [this, i] { m_view->setWallType(i); });
         a->setChecked(i == 0);
         wallMenu->addAction(a);
     }
     m_options[Tool::Wall] = wallTypes->actions();
-    mainTool(tr("Wall"), tr("Draw walls; pick the wall type on the bar below (W outside, I inside)"),
+    mainTool(tr("Wall"), tr("Draw walls; pick the wall type on the bar below (W exterior, I interior)"),
              [this] { m_view->setWallType(m_view->wallType()); }, {Tool::Wall, Tool::InsideWall});
 
     // Rooms: rectangle, any shape, or a ready-made room.
@@ -1115,7 +1115,7 @@ void MainWindow::setPlanMode(PlanMode mode)
                                      : tr("The lot shown is a placeholder. Floors > Site and lot… sets its real size and setbacks."),
                                  10000);
     if (mode == PlanMode::Foundation)
-        statusBar()->showMessage(tr("The foundation follows the first floor's outside walls. Floors > Foundation… changes its type and sizes."), 10000);
+        statusBar()->showMessage(tr("The foundation follows the first floor's exterior walls. Floors > Foundation… changes its type and sizes."), 10000);
 }
 
 void MainWindow::editFoundation()
@@ -1234,7 +1234,7 @@ void MainWindow::editSite()
 {
     const Project &p = m_doc->project();
     if (sitePlan(p).empty()) {
-        QMessageBox::information(this, tr("Site and lot"), tr("Draw the first floor's outside walls first, so the house has a footprint to place on the lot."));
+        QMessageBox::information(this, tr("Site and lot"), tr("Draw the first floor's exterior walls first, so the house has a footprint to place on the lot."));
         return;
     }
     SiteSettings s = effectiveSite(p);
@@ -1561,7 +1561,7 @@ void MainWindow::editFinishes()
     Project before = m_doc->project();
     m_doc->project().exterior = next;
     m_doc->notifyChanged();
-    m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Change outside finishes"), std::move(before), m_doc->project()));
+    m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Change exterior finishes"), std::move(before), m_doc->project()));
 }
 
 void MainWindow::editRoof()
@@ -1609,14 +1609,28 @@ void MainWindow::editRoof()
     overhang->setToolTip(tr("How far the eaves stick out past the walls, such as 12\" or 1' 6\""));
     form->addRow(tr("Overhang"), overhang);
 
+    auto *turn = new QCheckBox(tr("Turn the ridge the other way"), &dialog);
+    turn->setChecked(p.roof.turnRidge);
+    turn->setToolTip(tr("Gable roofs: put the gables on the other pair of walls. To pick one wall, select it and tick "
+                        "Gable end in Details."));
+    form->addRow(tr("Gables"), turn);
+    int marked = 0;
+    for (const Wall &w : p.walls())
+        marked += w.gableEnd && w.kind == WallKind::Exterior;
+    QCheckBox *clearGables = nullptr;
+    if (marked) {
+        clearGables = new QCheckBox(tr("Clear the %n wall(s) marked as gable ends", nullptr, marked), &dialog);
+        form->addRow(clearGables);
+    }
+
     const Id top = roofLevel(p);
     auto *note = new QLabel(&dialog);
     note->setWordWrap(true);
     if (!top) {
-        note->setText(tr("Draw the outside walls first. The roof is built on top of them."));
+        note->setText(tr("Draw the exterior walls first. The roof is built on top of them."));
     } else {
         const Level *l = p.level(top);
-        note->setText(tr("The roof sits on the outside walls of “%1” and follows them as you change the plan.")
+        note->setText(tr("The roof sits on the exterior walls of “%1” and follows them as you change the plan.")
                           .arg(l ? l->name : QString()));
     }
     form->addRow(note);
@@ -1674,9 +1688,16 @@ void MainWindow::editRoof()
     next.framing = RoofFraming(framing->currentData().toInt());
     next.pitch = pitch->currentData().toInt();
     next.overhang = std::clamp(*units::parseLength(overhang->text(), p.unitSystem), 0.0, units::feet(4));
+    next.turnRidge = turn->isChecked();
 
     Project before = m_doc->project();
     m_doc->project().roof = next;
+    if (clearGables && clearGables->isChecked())
+        for (Wall w : std::vector<Wall>(m_doc->project().walls().begin(), m_doc->project().walls().end()))
+            if (w.gableEnd) {
+                w.gableEnd = false;
+                m_doc->project().replaceWall(w);
+            }
     for (size_t i = 0; i < planeRows.size() && i < m_doc->project().roofPlanes.size(); ++i) {
         CustomRoofPlane &plane = m_doc->project().roofPlanes[i];
         plane.pitch = planeRows[i].first->currentData().toInt();
@@ -1692,7 +1713,7 @@ void MainWindow::editRoof()
     const RoofModel roof = buildRoof(m_doc->project());
     if (next.enabled && top && !roof.valid())
         QMessageBox::information(this, tr("Roof"),
-                                 tr("The outside walls don't close up yet, so there's no roof to build. "
+                                 tr("The exterior walls don't close up yet, so there's no roof to build. "
                                     "Join the walls into a loop and the roof will appear."));
     else if (roof.simplified)
         statusBar()->showMessage(tr("This house has angled walls, so the roof follows its outer outline."), 8000);
@@ -1784,11 +1805,11 @@ void MainWindow::createFloorControls()
             [this](int index) { setPlanMode(PlanMode(m_planMode->itemData(index).toInt())); });
 
     QMenu *menu = menuBar()->addMenu(tr("F&loors"));
-    QAction *above = m_addFloorAbove = menu->addAction(tr("Add floor above, with the same outside walls"), this, [this] {
+    QAction *above = m_addFloorAbove = menu->addAction(tr("Add floor above, with the same exterior walls"), this, [this] {
         floorEdit(tr("Add floor"), [](Project &p) {
             const Id from = p.levels().back().id;
             const Id id = p.addLevelAbove();
-            // Copy the top floor's outside walls so the new floor starts with the house's shape.
+            // Copy the top floor's exterior walls so the new floor starts with the house's shape.
             std::vector<Wall> copies;
             for (const Wall &w : p.walls())
                 if (w.level == from && w.kind == WallKind::Exterior)
@@ -1802,7 +1823,7 @@ void MainWindow::createFloorControls()
             p.setActiveLevel(id);
         });
     });
-    above->setToolTip(tr("Starts the new floor with the outside walls of the top floor"));
+    above->setToolTip(tr("Starts the new floor with the exterior walls of the top floor"));
     menu->addAction(tr("Add empty floor above"), this, [this] {
         floorEdit(tr("Add floor"), [](Project &p) { p.setActiveLevel(p.addLevelAbove()); });
     });
@@ -1924,7 +1945,7 @@ void MainWindow::createRemodelMenu()
         foundation->setChecked(now.keepFoundation);
         auto *roof = new QCheckBox(tr("Keep the existing roof"), &dialog);
         roof->setChecked(now.keepRoof);
-        auto *siding = new QCheckBox(tr("Keep the existing siding (side only new outside walls)"), &dialog);
+        auto *siding = new QCheckBox(tr("Keep the existing siding (side only new exterior walls)"), &dialog);
         siding->setChecked(now.keepSiding);
         form->addRow(foundation);
         form->addRow(roof);

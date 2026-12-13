@@ -356,7 +356,7 @@ bool exportSectionsPdf(const Project &project, const QString &title, const QStri
     const bool ok = paintSectionsSheet(painter, QRectF(0, 0, page.width(), page.height()), project, title, QStringLiteral("A-3"));
     painter.end();
     if (!ok)
-        *error = QObject::tr("There is nothing to cut through yet. Draw the first floor's outside walls first.");
+        *error = QObject::tr("There is nothing to cut through yet. Draw the first floor's exterior walls first.");
     return ok;
 }
 
@@ -378,7 +378,7 @@ SectionsDialog::SectionsDialog(const Project &project, const QString &planName, 
         label->setStyleSheet(QStringLiteral("background: white; color: black;"));
         const SectionDrawing &d = drawings[i];
         if (d.empty()) {
-            label->setText(tr("Draw the first floor's outside walls, and the sections appear here."));
+            label->setText(tr("Draw the first floor's exterior walls, and the sections appear here."));
         } else {
             const double fontPt = 8;
             const SectionLayout probe = layoutSection(d, 1.0, fontPt);

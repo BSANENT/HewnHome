@@ -536,7 +536,7 @@ void PlanScene::addWalls(const Project &p)
         auto *item = new SelectablePolygon(poly, fill, theme().selection);
         item->setZValue(w.phase == Phase::Demolish ? 9 : 10);
         QString tip = QObject::tr("%1 wall, %2 long")
-                          .arg(w.kind == WallKind::Exterior ? QObject::tr("Outside") : QObject::tr("Inside"),
+                          .arg(w.kind == WallKind::Exterior ? QObject::tr("Exterior") : QObject::tr("Interior"),
                                units::formatLength(w.length(), p.unitSystem));
         if (w.phase != Phase::New)
             tip += QStringLiteral(" (%1)").arg(w.phase == Phase::Existing ? QObject::tr("existing") : QObject::tr("to be removed"));
@@ -1541,7 +1541,7 @@ void PlanScene::addFraming(const Project &p)
             headers.moveTo(::toScene(w.start + dir * hd.from));
             headers.lineTo(::toScene(w.start + dir * hd.to));
             const Vec2 mid = w.start + dir * ((hd.from + hd.to) / 2);
-            // Label on the inside of outside walls (the plus side for counter-clockwise loops is unknown, so use the room side).
+            // Label on the inside of exterior walls (the plus side for counter-clockwise loops is unknown, so use the room side).
             Vec2 side = n;
             bool roomPlus = false;
             for (const Room &r : p.rooms())
@@ -2037,7 +2037,7 @@ void PlanScene::addOpenings(const Project &p)
         m_cadLayer = o.kind == OpeningKind::Window ? QStringLiteral("A-GLAZ") : QStringLiteral("A-DOOR");
         if (auto it = marks.find(o.id); it != marks.end()) {
             const Vec2 d = (w->end - w->start).normalized();
-            // Outside walls: tag on the outside (right of the wall direction for counter-clockwise loops); inside: either side.
+            // Exterior walls: tag on the outside (right of the wall direction for counter-clockwise loops); inside: either side.
             const Vec2 side = d.perpendicular() * (w->kind == WallKind::Exterior ? -1.0 : 1.0);
             const Vec2 at = w->start + d * o.offset + side * (w->thickness / 2 + units::inches(o.kind == OpeningKind::Window || w->kind == WallKind::Exterior ? 14 : 36));
             const double r = units::inches(7);
@@ -2167,7 +2167,7 @@ void PlanScene::addDimensions(const Project &p)
         const Vec2 mid = (w.start + w.end) * 0.5;
         const Vec2 n = (w.end - w.start).normalized().perpendicular();
         // Dimensions go outside the rooms. Walls with a room on both sides are
-        // inside walls; the outside dimensions already cover them, so skip them.
+        // interior walls; the outside dimensions already cover them, so skip them.
         const Vec2 probe = mid + n * (w.thickness / 2 + units::inches(12));
         const Vec2 probe2 = mid - n * (w.thickness / 2 + units::inches(12));
         auto inRoom = [&p](Vec2 pt) {

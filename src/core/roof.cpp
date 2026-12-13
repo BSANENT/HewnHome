@@ -222,8 +222,23 @@ double snapTo(const std::vector<double> &grid, double x)
 
 // Splits a right-angled outline into roof units. Coordinates are in a frame
 // where every edge is along x or y.
-std::vector<Unit> rectUnits(const Polygon &eaves, RoofStyle style, double z0, double s)
+// `gables`: points on the eave line (local frame) of walls marked as gable ends.
+std::vector<Unit> rectUnits(const Polygon &eaves, RoofStyle style, double z0, double s, const std::vector<Vec2> &gables,
+                            bool turnRidge)
 {
+    // Which sides of a rectangle have a gable-end wall: west, east, south, north.
+    auto gableSides = [&](double x0, double y0, double x1, double y1) {
+        constexpr double tol = 300.0;
+        std::array<bool, 4> g{false, false, false, false};
+        for (Vec2 p : gables) {
+            const bool alongY = p.y > y0 - tol && p.y < y1 + tol, alongX = p.x > x0 - tol && p.x < x1 + tol;
+            g[0] = g[0] || (alongY && std::abs(p.x - x0) < tol);
+            g[1] = g[1] || (alongY && std::abs(p.x - x1) < tol);
+            g[2] = g[2] || (alongX && std::abs(p.y - y0) < tol);
+            g[3] = g[3] || (alongX && std::abs(p.y - y1) < tol);
+        }
+        return g;
+    };
     std::vector<double> xs, ys;
     for (Vec2 p : eaves) {
         xs.push_back(p.x);
@@ -265,6 +280,14 @@ std::vector<Unit> rectUnits(const Polygon &eaves, RoofStyle style, double z0, do
                             full(insidePre, i0, j0 - 1, i1, j1) || full(insidePre, i0, j0, i1, j1 + 1))
                             continue;
                         units.push_back(rectUnit(xs[i0], ys[j0], xs[i1], ys[j1], z0, s, false, false));
+                        // Gable-end walls: drop the hip that would slope up from them.
+                        const auto g = gableSides(xs[i0], ys[j0], xs[i1], ys[j1]);
+                        auto &pl = units.back().planes;  // south, north, west, east
+                        for (int k = 3; k >= 0; --k) {
+                            const int side = k == 0 ? 2 : k == 1 ? 3 : k == 2 ? 0 : 1;  // plane k rises from side
+                            if (g[size_t(side)] && pl.size() > 2)
+                                pl.erase(pl.begin() + k);
+                        }
                     }
         return units;
     }
@@ -317,7 +340,14 @@ std::vector<Unit> rectUnits(const Polygon &eaves, RoofStyle style, double z0, do
         if (std::max({west, east, south, north}) > 0)
             ridgeX = std::max(west, east) >= std::max(south, north);  // ridge runs into what it joins
         else
-            ridgeX = w >= h;
+            ridgeX = (w >= h) != turnRidge;
+        // Walls marked as gable ends decide it: the ridge runs toward them.
+        {
+            const auto g = gableSides(xs[b0], ys[c0], xs[b1], ys[c1]);
+            const bool gx = g[0] || g[1], gy = g[2] || g[3];
+            if (gx != gy)
+                ridgeX = gx;
+        }
 
         // Ends that are not on the eave line run on into the roof they join,
         // half their width, so their ridge meets its slope.
@@ -614,7 +644,18 @@ RoofModel buildRoof(const Project &p)
             ys = cluster(ys);
             for (Vec2 &v : local)
                 v = {snapTo(xs, v.x), snapTo(ys, v.y)};
-            units = rectUnits(local, style, m.eaveHeight, std::max(s, 1e-6));
+            std::vector<Vec2> gables;  // where gable-end walls meet the eave line, local frame
+            for (const Wall &w : p.walls()) {
+                if (!w.gableEnd || w.level != m.level || w.kind != WallKind::Exterior || w.length() < 1)
+                    continue;
+                const Vec2 mid = (w.start + w.end) * 0.5;
+                Vec2 n = (w.end - w.start).normalized().perpendicular();
+                if (m.wallOutline.size() >= 3 && containsPoint(m.wallOutline, mid + n * w.thickness))
+                    n = n * -1.0;
+                const Vec2 q = mid + n * (thick / 2 + overhang);
+                gables.push_back(rotate(q, cs, -sn));
+            }
+            units = rectUnits(local, style, m.eaveHeight, std::max(s, 1e-6), gables, p.roof.turnRidge);
         } else {
             m.simplified = true;
             Unit u;
@@ -884,7 +925,7 @@ RoofModel buildRoof(const Project &p)
         }
     }
 
-    // Wall filled in between each outside wall's top and the roof above its
+    // Wall filled in between each exterior wall's top and the roof above its
     // outside face, flush with the wall below: gable ends, a shed's high side,
     // and walls shorter than their neighbours. Sampled along the wall.
     const Polygon outline = m.wallOutline;
