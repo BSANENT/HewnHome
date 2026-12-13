@@ -1,4 +1,5 @@
 #include "layoutpaint.h"
+#include "layersets.h"
 #include "electrical.h"
 
 #include "elevation.h"
@@ -131,11 +132,11 @@ QString paintView(QPainter &painter, const QRectF &frame, const LayoutView &v, c
         Project copy = p;
         copy.setActiveLevel(v.level && p.level(v.level) ? v.level : p.levels().front().id);
         const bool electrical = v.kind == LayoutViewKind::Electrical;
-        if (electrical) {
-            for (Id hide : {copy.furnitureLayer(), copy.roofLayer(), copy.roofNoteLayer(), copy.deckLayer()})
-                copy.setLayerVisible(hide, false);
+        // The view's own layer set, or the usual one for its kind; with neither, the layers showing on screen.
+        if (!applyLayerSet(copy, v.layerSet))
+            applyLayerSet(copy, defaultSheetLayerSet(v.kind));
+        if (electrical)
             copy.setLayerVisible(copy.electricalLayer(), true);
-        }
         ctx.scene->setMode(planModeOf(v.kind));
         ctx.scene->setShowWiring(electrical);
         ctx.scene->rebuild(copy);

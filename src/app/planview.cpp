@@ -109,6 +109,8 @@ QString PlanView::hintForTool() const
                   "Delete removes. Scroll to zoom, hold Space to pan.");
     case Tool::Wall:
     case Tool::InsideWall:
+        if (m_wallShape != WallShape::Straight)
+            return (m_tool == Tool::Wall ? wallTypes().at(size_t(m_wallType)).name + QStringLiteral(". ") : QString()) + arcHint();
         return (m_tool == Tool::Wall ? wallTypes().at(size_t(m_wallType)).name + QStringLiteral(": ") : QString()) +
                (m_anchor ? tr("Click to end this wall, or type a length like 12' 6\" (and an angle: 12' 6\" < 45) and press Return. Esc or double-click to stop.")
                         : tr("Click where the wall starts."));
@@ -204,18 +206,53 @@ WallKind PlanView::wallKind() const
 
 const Vec2 *PlanView::angleAnchor() const
 {
-    // Only walls lock to 15-degree angles; a room's second corner is free.
+    // Only walls lock to 15-degree angles; a room's second corner is free, and so
+    // is the point a curve bends through.
+    if (isWallTool() && m_wallShape == WallShape::Arc && m_arcSecond)
+        return nullptr;
     return drawsLines() && m_anchor ? &*m_anchor : nullptr;
+}
+
+void PlanView::setSnapOptions(const SnapSettings &options)
+{
+    m_snapOptions = options;
+    m_snapOptions.ignoreWalls.clear();
+}
+
+SnapSettings PlanView::baseSnap() const
+{
+    SnapSettings s = m_snapOptions;
+    s.gridSpacing = m_doc->project().defaults.gridSpacing;
+    s.tolerance = kSnapPixels / transform().m11();
+    s.ortho = false;
+    s.preferCentreLine = true;
+    return s;
 }
 
 SnapResult PlanView::snap(QPointF viewPos, const Vec2 *anchor) const
 {
+    SnapResult r = snapUnlocked(viewPos, anchor);
+    // Ortho lock: from a first point, whatever was snapped to slides onto the
+    // nearest ortho line toward the mouse. It holds with snapping off too, as in CAD.
+    if (anchor && m_snapOptions.ortho) {
+        const Vec2 raw = toModel(mapToScene(viewPos.toPoint()));
+        if (distance(raw, *anchor) > 1e-6) {
+            const Vec2 on = projectOnOrtho(*anchor, raw, r.point, m_snapOptions.orthoStepDegrees);
+            if (distance(on, r.point) > 0.5)
+                r = {on, SnapKind::Angle};
+        }
+    }
+    return r;
+}
+
+SnapResult PlanView::snapUnlocked(QPointF viewPos, const Vec2 *anchor) const
+{
     const Vec2 raw = toModel(mapToScene(viewPos.toPoint()));
     if (!m_snapOn)
         return {raw, SnapKind::None};
-    SnapSettings s;
-    s.gridSpacing = m_doc->project().defaults.gridSpacing;
-    s.tolerance = kSnapPixels / transform().m11();
+    SnapSettings s = baseSnap();
+    s.ortho = m_snapOptions.ortho;
+    s.preferCentreLine = isWallTool();
     // A custom room closes when you come back to its first corner.
     if (isPolygonTool() && m_points.size() >= 3 && distance(raw, m_points.front()) <= s.tolerance)
         return {m_points.front(), SnapKind::Endpoint};
@@ -305,6 +342,7 @@ void PlanView::cancelTool()
 {
     setTyped({});
     m_anchor.reset();
+    m_arcSecond.reset();
     m_chainStart.reset();
     m_chainWalls.clear();
     m_dimEnd.reset();
@@ -317,6 +355,8 @@ void PlanView::updatePreview(const Vec2 &p)
 {
     clearPreview();
     if (!m_anchor)
+        return;
+    if (drawArcPreview(p))
         return;
     const Project &proj = m_doc->project();
     QPainterPath path;
@@ -341,13 +381,14 @@ void PlanView::updatePreview(const Vec2 &p)
             m_previewDim->setData(kKindRole, QStringLiteral("preview"));
             m_scene->addItem(m_previewDim);
         }
-        // Polar tracking: on a 15-degree line, a guide runs through the start point,
+        // Polar tracking: on a 15-degree line (or the ortho step), a guide runs through the start point,
         // and the angle shows with the length.
         const Vec2 d = p - *m_anchor;
         double deg = std::atan2(d.y, d.x) * 180.0 / M_PI;
         if (deg < 0)
             deg += 360;
-        const double nearest = std::round(deg / 15.0) * 15.0;
+        const double step = m_snapOptions.ortho ? m_snapOptions.orthoStepDegrees : m_snapOptions.angleStepDegrees;
+        const double nearest = std::round(deg / step) * step;
         if (distance(*m_anchor, p) > 1.0 && std::abs(deg - nearest) < 0.05) {
             const Vec2 u = d.normalized();
             const double reach = units::feet(400);
@@ -609,7 +650,7 @@ Fixture PlanView::fixtureAt(const Vec2 &cursor) const
         }
         return f;
     }
-    f.position = m_snapOn ? snapToGrid(cursor, proj.defaults.gridSpacing) : cursor;
+    f.position = gridSnapOn() ? snapToGrid(cursor, proj.defaults.gridSpacing) : cursor;
     return f;
 }
 
@@ -711,7 +752,15 @@ std::optional<Opening> PlanView::openingAt(const Vec2 &p, QString *problem)
         o.width = typicalWidth(m_windowStyle);
     }
     const double len = best->length();
-    if (o.width > len) {
+    if (best->curve) {
+        // A curved wall: it gets a flat section of its own where it is clicked (placeOpening).
+        const auto arc = curveArc(proj, best->curve);
+        if (!arc || o.width + units::inches(4) > 2 * arc->radius || o.width > arc->length()) {
+            if (problem)
+                *problem = tr("This curved wall is too small for a %1 opening.").arg(units::formatLength(o.width, proj.unitSystem));
+            return std::nullopt;
+        }
+    } else if (o.width > len) {
         if (problem)
             *problem = tr("This wall is too short for a %1 opening.").arg(units::formatLength(o.width, proj.unitSystem));
         return std::nullopt;
@@ -723,7 +772,7 @@ std::optional<Opening> PlanView::openingAt(const Vec2 &p, QString *problem)
     offset = std::round(offset / units::kMmPerInch) * units::kMmPerInch;
     if (const auto c = nearestWallCentre(*best, offset))
         offset = *c;
-    o.offset = std::clamp(offset, o.width / 2, len - o.width / 2);
+    o.offset = o.width >= len ? len / 2 : std::clamp(offset, o.width / 2, len - o.width / 2);
     // Smart guides: line up with the centre of a door or window across the plan.
     if (const auto g = guidedOffset(*best, o, o.offset, nullptr))
         o.offset = *g;
@@ -797,6 +846,11 @@ void PlanView::placeOpening(const Vec2 &p)
         return;
     }
     clearPreview();
+    if (const Wall *w = m_doc->project().wall(o->wallId); w && w->curve) {
+        applyEdit(o->kind == OpeningKind::Door ? tr("Add door to curved wall") : tr("Add window to curved wall"),
+                  [&](Project &proj) { addOpeningOnCurve(proj, *o, p); });
+        return;
+    }
     m_doc->undoStack()->push(new AddOpeningCommand(m_doc, *o));
 }
 
@@ -1010,6 +1064,8 @@ void PlanView::commitPoint(Vec2 point)
     switch (m_tool) {
     case Tool::Wall:
     case Tool::InsideWall: {
+        if (commitArcPoint(point))  // a curved wall (planviewcurves.cpp)
+            break;
         if (!m_anchor) {
             m_anchor = point;
             m_chainStart = point;
@@ -1240,9 +1296,7 @@ void PlanView::updateDrag(QMouseEvent *event)
     }
     switch (d.hit.kind) {
     case HitKind::Corner: {
-        SnapSettings s;
-        s.gridSpacing = proj.defaults.gridSpacing;
-        s.tolerance = kSnapPixels / transform().m11();
+        SnapSettings s = baseSnap();
         for (const WallEnd &e : wallEndsAt(proj, d.hit.point))
             s.ignoreWalls.push_back(e.wall);
         const Vec2 target = m_snapOn ? snapPoint(proj, raw, s).point : raw;
@@ -1279,7 +1333,7 @@ void PlanView::updateDrag(QMouseEvent *event)
         const Wall *w = proj.wall(d.hit.id);
         const Vec2 n = (w->end - w->start).normalized().perpendicular();
         double dist = dot(raw - d.pressModel, n);
-        if (m_snapOn)
+        if (gridSnapOn())
             dist = std::round(dist / proj.defaults.gridSpacing) * proj.defaults.gridSpacing;
         pushWall(proj, d.hit.id, dist);
         emit cursorInfo(tr("Moved wall %1").arg(units::formatLength(std::abs(dist), system)));
@@ -1288,7 +1342,7 @@ void PlanView::updateDrag(QMouseEvent *event)
     case HitKind::Fixture: {
         Fixture f = *proj.fixture(d.hit.id);
         Vec2 delta = raw - d.pressModel;
-        if (m_snapOn)
+        if (gridSnapOn())
             delta = snapToGrid(delta, proj.defaults.gridSpacing);
         // Things that belong against a wall stick to one when dragged close.
         if (!placeAgainstWall(proj, f, f.position + delta, f.depth / 2 + units::inches(6)))
@@ -1314,7 +1368,7 @@ void PlanView::updateDrag(QMouseEvent *event)
                 attachLeader(proj, a);
                 emit cursorInfo(tr("Moved the note's arrow"));
             } else {
-                if (m_snapOn)
+                if (gridSnapOn())
                     delta = snapToGrid(delta, proj.defaults.gridSpacing / 2);
                 a.start = was ? was->start + delta : a.start + delta;
                 if (!a.leader)
@@ -1323,7 +1377,7 @@ void PlanView::updateDrag(QMouseEvent *event)
             }
         } else if (a.kind == AnnotationKind::Revision) {
             if (const Annotation *was = d.before.annotation(a.id)) {
-                if (m_snapOn)
+                if (gridSnapOn())
                     delta = snapToGrid(delta, proj.defaults.gridSpacing);
                 a.start = was->start + delta;
                 a.end = was->end + delta;
@@ -1344,7 +1398,7 @@ void PlanView::updateDrag(QMouseEvent *event)
     case HitKind::Stair: {
         Stair s = *proj.stair(d.hit.id);
         Vec2 delta = raw - d.pressModel;
-        if (m_snapOn)
+        if (gridSnapOn())
             delta = snapToGrid(delta, proj.defaults.gridSpacing);
         s.start = s.start + delta;
         proj.replaceStair(s);
@@ -1354,6 +1408,16 @@ void PlanView::updateDrag(QMouseEvent *event)
     case HitKind::Opening: {
         Opening o = *proj.opening(d.hit.id);
         const Wall *w = proj.wall(o.wallId);
+        if (w->curve) {
+            // On a curved wall: its flat section slides round the curve with it.
+            if (const auto arc = curveArc(proj, w->curve)) {
+                const double along = arc->along(raw);
+                placeOnCurve(proj, o.id, along);
+                emit cursorInfo(tr("%1 along the curve from its start to the centre")
+                                    .arg(units::formatLength(along, system)));
+            }
+            break;
+        }
         // Keep the spot you grabbed under the pointer instead of jumping to the centre.
         const Vec2 dir = (w->end - w->start).normalized();
         const double grab = o.offset - dot(d.pressModel - w->start, dir);
@@ -1830,6 +1894,9 @@ std::optional<Vec2> PlanView::typedPoint() const
 {
     if (!m_anchor || m_typed.trimmed().isEmpty())
         return std::nullopt;
+    // A curve's last step: a typed radius or turn, the mouse picking the side.
+    if (isWallTool() && m_arcSecond)
+        return pendingArc(m_cursor) ? std::optional<Vec2>(m_cursor) : std::nullopt;
     const auto system = m_doc->project().unitSystem;
     const Vec2 a = *m_anchor;
     if (drawsLines()) {
@@ -1898,7 +1965,9 @@ void PlanView::updateEntryLabel()
     bool bumpOk = false;
     const QString bumpWhat = bump ? bumpEntryText(&bumpOk) : QString();
     const bool ok = bump ? bumpOk : split ? units::parseLength(m_typed, m_doc->project().unitSystem).has_value() : typedPoint().has_value();
-    const QString what = bump ? bumpWhat : split ? tr("From the side") : isRectTool() ? tr("Size") : drawsLines() ? tr("Length < angle") : tr("Length");
+    const QString what = bump ? bumpWhat : split ? tr("From the side") : isRectTool() ? tr("Size") : (isWallTool() && m_arcSecond) ? (m_wallShape == WallShape::Arc ? tr("Radius") : tr("Turn °"))
+                         : (isWallTool() && m_wallShape == WallShape::ArcFromCentre) ? tr("Radius < angle")
+                         : drawsLines() ? tr("Length < angle") : tr("Length");
     m_entry->setText(ok ? QStringLiteral("%1: %2").arg(what, m_typed)
                         : QStringLiteral("%1: %2  <span style='color:#b91c1c'>?</span>").arg(what, m_typed.toHtmlEscaped()));
     m_entry->setTextFormat(ok ? Qt::PlainText : Qt::RichText);
@@ -1969,7 +2038,10 @@ void PlanView::mouseMoveEvent(QMouseEvent *event)
         }
         m_snapMarker->setVisible(true);
         m_snapMarker->setPos(toScene(s.point));
-        m_snapMarker->setBrush(s.kind == SnapKind::Endpoint ? QBrush(theme().selection) : Qt::NoBrush);
+        // Filled on a point (an end, a middle, a face corner, a door or window edge); hollow elsewhere.
+        const bool onPoint = s.kind == SnapKind::Endpoint || s.kind == SnapKind::Midpoint || s.kind == SnapKind::Opening;
+        m_snapMarker->setBrush(onPoint ? QBrush(theme().selection) : Qt::NoBrush);
+        m_snapMarker->setToolTip(QString::fromLatin1(snapKindName(s.kind)));
         m_cursor = s.point;
         if (m_anchor) {
             updatePreview(effectivePoint());
@@ -2242,6 +2314,12 @@ void PlanView::deleteSelection()
     }
     if (ids.empty())
         return;
+    // A curved wall goes as a whole.
+    for (Id id : std::vector<Id>(ids))
+        if (const Wall *w = m_doc->project().wall(id); w && w->curve)
+            for (Id f : wallAndCurve(m_doc->project(), id))
+                if (std::find(ids.begin(), ids.end(), f) == ids.end())
+                    ids.push_back(f);
     auto *cmd = new DeleteCommand(m_doc, ids);
     if (cmd->isEmpty()) {
         delete cmd;

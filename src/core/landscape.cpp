@@ -524,7 +524,7 @@ QStringList landscapeNotes(const Project &p)
 
 void addLandscapeMesh(const Project &p, Mesh &mesh)
 {
-    const double z0 = mesh.groundZ;
+    double z0 = mesh.groundZ;  // each plant sits on the ground where it is (see below)
     auto tri = [&](Vec3 a, Vec3 b, Vec3 c, Surface s, unsigned color) {
         const Vec3 n = normalize(cross(b - a, c - a));
         mesh.triangles.push_back({{a, b, c}, n, s, color});
@@ -571,6 +571,7 @@ void addLandscapeMesh(const Project &p, Mesh &mesh)
     for (const LandscapeItem &it : p.site.landscape) {
         const double r = landscapeSpread(it) / 2;
         const Vec2 c = it.at;
+        z0 = mesh.groundAt(c);
         switch (it.kind) {
         case LandscapeKind::ShadeTree:
         case LandscapeKind::OrnamentalTree: {

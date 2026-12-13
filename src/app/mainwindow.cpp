@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "layersets.h"
 #include "contractordialogs.h"
 #include <QStackedWidget>
 #include <QTabBar>
@@ -47,6 +48,7 @@
 #include "templates.h"
 #include "presets.h"
 #include "foundation.h"
+#include "terrain.h"
 #include "sketchimport.h"
 #include "trace.h"
 #include "site.h"
@@ -103,6 +105,7 @@
 #include <QHeaderView>
 #include <QRegularExpression>
 #include <QToolBar>
+#include <QWidgetAction>
 #include <QToolButton>
 #include <QUndoStack>
 
@@ -209,6 +212,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     createFixturePanel();
     createStepBar();
     createFloorControls();  // on the step bar's row, where there is room
+    createSnapControls();
     createToolbarMenus();
     addJobMenu(this, m_doc);  // energy, bid, change orders, job folder
     createDraftingTools();
@@ -461,6 +465,24 @@ void MainWindow::createActions()
         wallMenu->addAction(a);
     }
     m_options[Tool::Wall] = wallTypes->actions();
+    // Straight walls, or curves by three points or from a centre (planviewcurves.cpp).
+    {
+        auto *shapes = new QActionGroup(this);
+        wallMenu->addSeparator();
+        const std::tuple<PlanView::WallShape, QString, QString> kinds[] = {
+            {PlanView::WallShape::Straight, tr("Straight"), tr("Straight walls, click to click; type a length and angle like 12' < 45")},
+            {PlanView::WallShape::Arc, tr("Curve"), tr("A curved wall: click its two ends, then a point on the curve (or type a radius)")},
+            {PlanView::WallShape::ArcFromCentre, tr("Curve from centre"),
+             tr("A curved wall: click the centre, then where it starts (or type the radius), then where it ends (or type the turn, like 90)")},
+        };
+        m_options[Tool::Wall].push_back(nullptr);
+        for (const auto &[shape, label, tip] : kinds) {
+            QAction *a = option(shapes, label, tip, QKeySequence(), [this, shape = shape] { m_view->setWallShape(shape); });
+            a->setChecked(shape == PlanView::WallShape::Straight);
+            wallMenu->addAction(a);
+            m_options[Tool::Wall].push_back(a);
+        }
+    }
     mainTool(tr("Wall"), tr("Draw walls; pick the wall type on the bar below (W exterior, I interior)"),
              [this] { m_view->setWallType(m_view->wallType()); }, {Tool::Wall, Tool::InsideWall});
 
@@ -1430,58 +1452,19 @@ void MainWindow::createLayersPanel()
     setRow->addWidget(saveSet);
     setRow->addWidget(dropSet);
     column->addLayout(setRow);
+    createViewLayerRow(box, column);
     m_layers = new QListWidget(box);
     m_layers->setMinimumHeight(215);
     m_layers->setMaximumHeight(215);  // a short list; leave the rest of the column for Details
     column->addWidget(m_layers);
-    box->setMaximumHeight(255);
+    box->setMaximumHeight(287);
     dock->setWidget(box);
     addDockWidget(Qt::RightDockWidgetArea, dock);
 
     connect(m_layerSets, &QComboBox::activated, this, [this](int index) {
-        const QVariant data = m_layerSets->itemData(index);
-        if (!data.isValid())
-            return;  // the "Layer set" heading
-        Project &p = m_doc->project();
-        std::vector<Id> hidden;
-        const QString name = data.toString();
-        std::optional<PlanMode> mode;
-        if (name.startsWith(QLatin1Char('*'))) {
-            const QString which = name.mid(1);
-            mode = PlanMode::Floor;
-            if (which == QLatin1String("permit"))
-                hidden = {p.furnitureLayer()};
-            else if (which == QLatin1String("electrical"))
-                hidden = {p.furnitureLayer(), p.deckLayer()};
-            // Trade sheets: the layers that trade needs, on the drawing worked out for it.
-            else if (which == QLatin1String("trade:framing"))
-                hidden = {p.furnitureLayer(), p.electricalLayer(), p.plumbingLayer(), p.fixtureLayer(), p.roomLayer()}, mode = PlanMode::Framing;
-            else if (which == QLatin1String("trade:foundation"))
-                hidden = {p.furnitureLayer(), p.electricalLayer(), p.fixtureLayer(), p.roomLayer()}, mode = PlanMode::Foundation;
-            else if (which == QLatin1String("trade:plumbing"))
-                hidden = {p.furnitureLayer(), p.electricalLayer(), p.deckLayer()}, mode = PlanMode::Plumbing;
-            else if (which == QLatin1String("trade:hvac"))
-                hidden = {p.furnitureLayer(), p.electricalLayer(), p.plumbingLayer(), p.deckLayer()}, mode = PlanMode::Hvac;
-            else if (which == QLatin1String("trade:electrical"))
-                hidden = {p.furnitureLayer(), p.plumbingLayer(), p.deckLayer(), p.roofLayer(), p.roofNoteLayer()};
-            else if (which == QLatin1String("trade:site"))
-                hidden = {p.furnitureLayer(), p.electricalLayer(), p.plumbingLayer(), p.fixtureLayer()}, mode = PlanMode::Site;
-            else if (which == QLatin1String("furniture"))
-                hidden = {p.dimensionLayer(), p.electricalLayer(), p.noteLayer()};
-            else if (which == QLatin1String("walls"))
-                for (const Layer &l : p.layers())
-                    if (l.id != p.wallLayer() && l.id != p.openingLayer() && l.id != p.dimensionLayer())
-                        hidden.push_back(l.id);
-        } else if (auto it = p.layerSets.find(name); it != p.layerSets.end())
-            hidden = it->second;
-        for (const Layer &l : std::vector<Layer>(p.layers()))
-            p.setLayerVisible(l.id, std::find(hidden.begin(), hidden.end(), l.id) == hidden.end());
-        if (m_wiringAction)
-            m_wiringAction->setChecked(name == QLatin1String("*electrical") || name == QLatin1String("*trade:electrical"));
-        if (mode && (*mode != PlanMode::Floor || name.startsWith(QLatin1String("*trade:"))))
-            setPlanMode(*mode);
-        refresh();
-        m_layerSets->setCurrentIndex(m_layerSets->findData(name));
+        const QString key = m_layerSets->itemData(index).toString();
+        if (!key.isEmpty())  // not the "Layer set" heading
+            useLayerSet(key);
     });
     connect(saveSet, &QToolButton::clicked, this, [this] {
         bool ok = false;
@@ -1550,7 +1533,7 @@ void MainWindow::floorEdit(const QString &undoText, const std::function<void(Pro
     m_view->zoomToFit();
 }
 
-void MainWindow::setPlanMode(PlanMode mode)
+void MainWindow::applyPlanMode(PlanMode mode)
 {
     if (mode != PlanMode::Floor && m_view->tool() != Tool::Select)
         m_view->setTool(Tool::Select);
@@ -1560,8 +1543,6 @@ void MainWindow::setPlanMode(PlanMode mode)
         m_view->startSiteTool(0);
     m_scene->setMode(mode);
     m_scene->rebuild(m_doc->project());
-    if (m_planMode)
-        m_planMode->setCurrentIndex(m_planMode->findData(int(mode)));
     m_view->zoomToFit();
     if (mode == PlanMode::Framing)
         statusBar()->showMessage(tr("Studs, headers and joists worked out from this floor's walls. Pick another floor to see its framing."), 10000);
@@ -1618,6 +1599,27 @@ void MainWindow::editFoundation()
     const Field wallHeight = length(tr("Foundation wall height (footing to top)"), f.wallHeight, 12, 144);
     const Field stem = length(tr("Top of wall above grade"), f.stemHeight, 4, 72);
     const Field basementHeight = length(tr("Basement wall height (footing to top)"), f.basementWallHeight, 48, 144);
+    // A walkout basement: the side that opens to the yard, and the ground there.
+    auto *walkout = new QComboBox(&dialog);
+    for (int i = 0; i <= int(kLastWalkout); ++i)
+        walkout->addItem(walkoutName(Walkout(i)), i);
+    walkout->setCurrentIndex(walkout->findData(int(f.walkout)));
+    walkout->setToolTip(tr("The side where the ground falls away to the basement floor, for a door to the yard. "
+                           "The walls and footings step down with the grade."));
+    const LotFall lot = lotFall(p);
+    auto *walkoutRow = new QWidget(&dialog);
+    auto *walkoutLayout = new QHBoxLayout(walkoutRow);
+    walkoutLayout->setContentsMargins(0, 0, 0, 0);
+    walkoutLayout->addWidget(walkout, 1);
+    QPushButton *useLot = nullptr;
+    if (lot.known && lot.low != Walkout::None) {
+        useLot = new QPushButton(tr("Use the lot's low side"), walkoutRow);
+        useLot->setToolTip(lot.text);
+        walkoutLayout->addWidget(useLot);
+        connect(useLot, &QPushButton::clicked, walkout, [walkout, lot] { walkout->setCurrentIndex(walkout->findData(int(lot.low))); });
+    }
+    form->addRow(tr("Walkout"), walkoutRow);
+    const Field walkoutAbove = length(tr("Basement slab above grade at the walkout"), f.walkoutSlabAboveGrade, 0, 24);
     const Field slabThick = length(tr("Slab thickness"), f.slabThickness, 3, 8);
     const Field slabAbove = length(tr("Top of slab above grade"), f.slabAboveGrade, 0, 36);
     // The framed floor: joists, their spacing and the subfloor over them.
@@ -1655,6 +1657,8 @@ void MainWindow::editFoundation()
         n.joist = FloorJoist(joists->currentData().toInt());
         n.joistSpacing = spacing->currentData().toDouble();
         n.subfloorThickness = subfloor->currentData().toDouble();
+        n.walkout = Walkout(walkout->currentData().toInt());
+        n.walkoutSlabAboveGrade = walkoutAbove.value();
         return n;
     };
     auto refresh = [&] {
@@ -1670,6 +1674,10 @@ void MainWindow::editFoundation()
         show(wallHeight, n.kind == FoundationKind::StemWallSlab || n.kind == FoundationKind::Crawlspace);
         show(stem, framed);
         show(basementHeight, n.kind == FoundationKind::Basement);
+        show(walkoutAbove, n.kind == FoundationKind::Basement && n.walkout != Walkout::None);
+        walkoutRow->setVisible(n.kind == FoundationKind::Basement);
+        if (QWidget *l = form->labelForField(walkoutRow))
+            l->setVisible(n.kind == FoundationKind::Basement);
         show(slabThick, n.kind != FoundationKind::Crawlspace);
         show(slabAbove, slabKind);
         for (QWidget *wdg : {static_cast<QWidget *>(joists), static_cast<QWidget *>(spacing), static_cast<QWidget *>(subfloor)}) {
@@ -1700,13 +1708,29 @@ void MainWindow::editFoundation()
         }
         if (n.kind == FoundationKind::Basement)
             text += QLatin1Char(' ') + tr("Basement %1 from slab to joists.").arg(len(fs.joistBottom - fs.slabTop));
+        if (n.kind == FoundationKind::Basement && n.walkout != Walkout::None) {
+            Project withIt = p;
+            withIt.foundation = n;
+            if (const WalkoutInfo w = walkoutInfo(withIt); w.on)
+                text += QLatin1Char(' ') + tr("The ground falls %1 across the house to the walkout; the walls and footings step down "
+                                              "%2 times, with %3 of framed wall on the low concrete.")
+                                               .arg(len(w.fall))
+                                               .arg(w.steps)
+                                               .arg(len(w.exposed));
+            if (lot.known)
+                text += QLatin1Char(' ') + lot.text;
+            if (p.levels().front().elevation >= 0)
+                text += QLatin1Char(' ') + tr("Add the basement floor (Floors > Add basement) to put a door and windows in the walkout wall.");
+        } else if (n.kind == FoundationKind::Basement && lot.known && lot.fall > units::feet(4)) {
+            text += QLatin1Char(' ') + lot.text + QLatin1Char(' ') + tr("A walkout could open the basement to that side.");
+        }
         summary->setText(text);
         dialog.adjustSize();
     };
     connect(kind, &QComboBox::currentIndexChanged, &dialog, refresh);
-    for (const Field *fl : {&footingWidth, &footingDepth, &frost, &wallThick, &wallHeight, &stem, &basementHeight, &slabThick, &slabAbove})
+    for (const Field *fl : {&footingWidth, &footingDepth, &frost, &wallThick, &wallHeight, &stem, &basementHeight, &walkoutAbove, &slabThick, &slabAbove})
         connect(fl->spin, &QDoubleSpinBox::valueChanged, &dialog, refresh);
-    for (QComboBox *c : {joists, spacing, subfloor})
+    for (QComboBox *c : {joists, spacing, subfloor, walkout})
         connect(c, &QComboBox::currentIndexChanged, &dialog, refresh);
     refresh();
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
@@ -2692,7 +2716,7 @@ void MainWindow::updateOptionsBar(Tool tool)
     auto *spacer = new QWidget(bar);
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     bar->addWidget(spacer);
-    bar->addAction(m_snapAction);
+    bar->addAction(m_snapControls ? static_cast<QAction *>(m_snapControls) : m_snapAction);  // Snap and Ortho, with their arrows (mainwindow_snap.cpp)
     bar->addAction(m_metric);
     bar->addAction(m_darkAction);
 }
@@ -2714,16 +2738,11 @@ void MainWindow::createFloorControls()
     });
     bar->addWidget(new QLabel(tr("  Show: "), bar));
     m_planMode = new QComboBox(bar);
-    m_planMode->addItem(tr("Floor plan"), int(PlanMode::Floor));
-    m_planMode->addItem(tr("Site plan"), int(PlanMode::Site));
-    m_planMode->addItem(tr("Foundation plan"), int(PlanMode::Foundation));
-    m_planMode->addItem(tr("Framing plan"), int(PlanMode::Framing));
-    m_planMode->addItem(tr("Plumbing plan"), int(PlanMode::Plumbing));
-    m_planMode->addItem(tr("Heating and cooling plan"), int(PlanMode::Hvac));
-    m_planMode->setToolTip(tr("Draw on the floor plan, or see the drawings worked out from it"));
+    for (const hewn::PlanViewInfo &v : hewn::planViews())  // each view shows its own layer set (Layers panel)
+        m_planMode->addItem(v.name, v.key);
+    m_planMode->setToolTip(tr("Draw on the floor plan, or see the drawings worked out from it. Each view shows its own layers."));
     bar->addWidget(m_planMode);
-    connect(m_planMode, &QComboBox::activated, this,
-            [this](int index) { setPlanMode(PlanMode(m_planMode->itemData(index).toInt())); });
+    connect(m_planMode, &QComboBox::activated, this, [this](int index) { showView(m_planMode->itemData(index).toString()); });
 
     QMenu *menu = menuBar()->addMenu(tr("F&loors"));
     QAction *above = m_addFloorAbove = menu->addAction(tr("Add floor above, with the same exterior walls"), this, [this] {
@@ -2751,6 +2770,45 @@ void MainWindow::createFloorControls()
     menu->addAction(tr("Add basement"), this, [this] {
         floorEdit(tr("Add basement"), [](Project &p) { p.setActiveLevel(p.addLevelBelow()); });
     });
+    menu->addAction(tr("Add split level…"), this, [this] {
+        const Project &p = m_doc->project();
+        const Level *from = p.level(p.activeLevel());
+        if (!from)
+            return;
+        QDialog dialog(this);
+        dialog.setWindowTitle(tr("Add split level"));
+        auto *form = new QFormLayout(&dialog);
+        auto *intro = new QLabel(tr("A split level is one wing of the house a half flight up or down from %1. Draw its walls where that "
+                                    "wing goes. A lower level with nothing under it gets its own slab and footing and the ground falls "
+                                    "toward it; an upper level over it needs nothing more. Stairs between them work out their own risers.")
+                                     .arg(from->name),
+                                 &dialog);
+        intro->setWordWrap(true);
+        form->addRow(intro);
+        auto *way = new QComboBox(&dialog);
+        way->addItem(tr("Down a half flight"), false);
+        way->addItem(tr("Up a half flight"), true);
+        form->addRow(tr("Where"), way);
+        auto *rise = new QDoubleSpinBox(&dialog);
+        const bool metric = p.unitSystem == units::System::Metric;
+        const double k = metric ? 1.0 : units::kMmPerInch;
+        rise->setDecimals(metric ? 0 : 1);
+        rise->setRange(units::inches(24) / k, units::inches(96) / k);
+        rise->setSuffix(metric ? QStringLiteral(" mm") : QStringLiteral(" in"));
+        rise->setValue(splitRise(p, from->id) / k);
+        rise->setToolTip(tr("Floor to floor between the two levels; half the storey height is usual"));
+        form->addRow(tr("Floor to floor"), rise);
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        form->addRow(buttons);
+        if (dialog.exec() != QDialog::Accepted)
+            return;
+        const Id fromId = from->id;
+        const bool up = way->currentData().toBool();
+        const double r = rise->value() * k;
+        floorEdit(tr("Add split level"), [fromId, up, r](Project &q) { q.setActiveLevel(addSplitLevel(q, fromId, up, r)); });
+    })->setToolTip(tr("A wing a half flight up or down from this floor, with its own foundation where nothing is under it"));
     menu->addAction(tr("Bonus room in the trusses…"), this, &MainWindow::editBonusRoom)
         ->setToolTip(tr("A room framed into the roof trusses over the top floor: knee walls, sloped ceiling and collar ties"));
     menu->addSeparator();
@@ -2968,7 +3026,7 @@ void MainWindow::createToolbarMenus()
 
     QAction *floors = dropDown(tr("Floors"), "floors", tr("Add, rename and delete floors, basements and a bonus room"),
                                {QStringLiteral("Add floor above, with the same exterior walls"), QStringLiteral("Add empty floor above"),
-                                QStringLiteral("Add basement"), QStringLiteral("Bonus room in the trusses"), QStringLiteral("-"),
+                                QStringLiteral("Add basement"), QStringLiteral("Add split level"), QStringLiteral("Bonus room in the trusses"), QStringLiteral("-"),
                                 QStringLiteral("Rename this floor"), QStringLiteral("Delete this floor")});
     insertAfter(findTool(tr("Stairs")), floors);
 
@@ -3222,31 +3280,7 @@ void MainWindow::refresh()
     }
     m_updatingLayers = false;
 
-    // Layer sets: built-in ones, then the plan's own; keep the choice if it still matches.
-    {
-        const QString was = m_layerSets->currentData().toString();
-        const QSignalBlocker block(m_layerSets);
-        m_layerSets->clear();
-        m_layerSets->addItem(tr("Layer set…"));
-        m_layerSets->addItem(tr("Everything"), QStringLiteral("*all"));
-        m_layerSets->addItem(tr("Permit plan (no furniture)"), QStringLiteral("*permit"));
-        m_layerSets->addItem(tr("Electrical"), QStringLiteral("*electrical"));
-        m_layerSets->addItem(tr("Furniture layout"), QStringLiteral("*furniture"));
-        m_layerSets->addItem(tr("Walls and openings"), QStringLiteral("*walls"));
-        m_layerSets->insertSeparator(m_layerSets->count());
-        m_layerSets->addItem(tr("Trade: Framing"), QStringLiteral("*trade:framing"));
-        m_layerSets->addItem(tr("Trade: Foundation"), QStringLiteral("*trade:foundation"));
-        m_layerSets->addItem(tr("Trade: Plumbing"), QStringLiteral("*trade:plumbing"));
-        m_layerSets->addItem(tr("Trade: HVAC"), QStringLiteral("*trade:hvac"));
-        m_layerSets->addItem(tr("Trade: Electrical"), QStringLiteral("*trade:electrical"));
-        m_layerSets->addItem(tr("Trade: Site"), QStringLiteral("*trade:site"));
-        if (!p.layerSets.empty())
-            m_layerSets->insertSeparator(m_layerSets->count());
-        for (const auto &[name, hidden] : p.layerSets)
-            m_layerSets->addItem(name, name);
-        const int keep = m_layerSets->findData(was);
-        m_layerSets->setCurrentIndex(keep >= 0 ? keep : 0);
-    }
+    refreshLayerSetControls();
 
     if (p.levels().size() > 1)
         m_totals->setText(tr("This floor %1, whole house %2")

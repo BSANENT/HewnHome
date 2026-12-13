@@ -2439,6 +2439,7 @@ private slots:
         const double f = units::feet(1);
         const Wall house = p.makeWall({0, 0}, {20 * f, 0});
         p.addWall(house);
+        p.foundation.kind = FoundationKind::Basement;  // the floor well up, room to frame under the deck
         const double face = -house.thickness / 2;
         // A 12' x 12' deck off the house wall.
         p.addDeck(p.makeDeck({{4 * f, face}, {4 * f, face - 12 * f}, {16 * f, face - 12 * f}, {16 * f, face}}));
@@ -2799,6 +2800,7 @@ private slots:
         // Drawing a wall straight up into another: it stays plumb and stops on the wall's line.
         SnapSettings s;
         s.tolerance = units::inches(12);
+        s.midpoints = false;  // the wall's middle is right there too; this is about the line
         const Vec2 anchor{20 * f, 10 * f};
         const SnapResult r = snapPoint(p, {20 * f + units::inches(5), 30 * f - units::inches(4)}, s, &anchor);
         QCOMPARE(r.kind, SnapKind::OnWall);

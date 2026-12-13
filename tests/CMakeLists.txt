@@ -18,9 +18,21 @@ qt_add_executable(test_library test_library.cpp)
 target_link_libraries(test_library PRIVATE hewn_core Qt6::Test)
 add_test(NAME test_library COMMAND test_library)
 
+qt_add_executable(test_curves test_curves.cpp)
+target_link_libraries(test_curves PRIVATE hewn_core Qt6::Test)
+add_test(NAME test_curves COMMAND test_curves)
+
 qt_add_executable(test_plans test_plans.cpp)
 target_link_libraries(test_plans PRIVATE hewn_core Qt6::Test)
 add_test(NAME test_plans COMMAND test_plans)
+
+qt_add_executable(test_terrain test_terrain.cpp)
+target_link_libraries(test_terrain PRIVATE hewn_core Qt6::Test)
+add_test(NAME test_terrain COMMAND test_terrain)
+
+qt_add_executable(test_decks test_decks.cpp)
+target_link_libraries(test_decks PRIVATE hewn_core Qt6::Test)
+add_test(NAME test_decks COMMAND test_decks)
 
 # The real main window, driven by mouse and keyboard. Needs a display (xvfb-run on Linux).
 qt_add_executable(test_ui test_ui.cpp)
@@ -41,3 +53,7 @@ add_test(NAME test_contractor COMMAND test_contractor)
 qt_add_executable(test_takeoff test_takeoff.cpp)
 target_link_libraries(test_takeoff PRIVATE hewn_core Qt6::Test)
 add_test(NAME test_takeoff COMMAND test_takeoff)
+
+qt_add_executable(test_snaplayers test_snaplayers.cpp)
+target_link_libraries(test_snaplayers PRIVATE hewn_core Qt6::Test)
+add_test(NAME test_snaplayers COMMAND test_snaplayers)

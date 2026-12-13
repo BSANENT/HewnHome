@@ -22,6 +22,8 @@ class QDockWidget;
 class QActionGroup;
 class QComboBox;
 class QToolBar;
+class QToolButton;
+class QVBoxLayout;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -92,7 +94,27 @@ private:
     void setDarkPlanColours(bool dark);
     void markSelection(hewn::Phase phase);
     void importSketch();
-    void setPlanMode(PlanMode mode);
+    void setPlanMode(PlanMode mode);  // goes to that mode's view, unless the current view already shows it
+    void applyPlanMode(PlanMode mode);
+    // Snap panel and ortho lock (mainwindow_snap.cpp).
+    void createSnapControls();
+    void setSnapOptions(const hewn::SnapSettings &options);
+    void setOrthoStep(double degrees);
+    // Plan views and their layer sets (mainwindow_layersets.cpp): floor,
+    // electrical, client, site, foundation, framing, plumbing, hvac.
+    void showView(const QString &view);
+    void useLayerSet(const QString &key);
+    void createViewLayerRow(QWidget *box, QVBoxLayout *column);
+    void refreshLayerSetControls();
+    QString m_viewKey = QStringLiteral("floor");
+    std::map<QString, std::vector<hewn::Id>> m_viewHidden;  // the layers each view last had, this session
+    QComboBox *m_viewSet = nullptr;
+    QLabel *m_viewSetLabel = nullptr;
+    QAction *m_orthoAction = nullptr;
+    class QWidgetAction *m_snapControls = nullptr;  // the Snap and Ortho buttons, on the tool options bar
+    QToolButton *m_snapButton = nullptr, *m_orthoButton = nullptr;
+    class SnapPanel *m_snapPanel = nullptr;
+    QList<QAction *> m_orthoSteps;
     void floorEdit(const QString &undoText, const std::function<void(hewn::Project &)> &change);
     void refresh();
     void updateTitle();

@@ -11,9 +11,14 @@ add_library(hewn_ui STATIC
   mainwindow_drafting.cpp
   mainwindow_planassist.cpp
   mainwindow_library.cpp
+  mainwindow_snap.cpp
+  mainwindow_layersets.cpp
+  layersetui.h layersetui.cpp
+  snappanel.h snappanel.cpp
   layouttab_presets.cpp
   planscene_overlays.cpp
   planviewassist.cpp
+  planviewcurves.cpp
   planviewsite.cpp
   planviewquick.cpp
   presentationwindow.h presentationwindow.cpp
@@ -34,6 +39,7 @@ add_library(hewn_ui STATIC
   commandpalette.h commandpalette.cpp
   interiorview.h interiorview.cpp
   wallframingview.h wallframingview.cpp
+  deckframingview.h deckframingview.cpp
   trussorderdialog.h trussorderdialog.cpp
   takeoffdialogs.h takeoffdialogs.cpp
   dxfexport.h dxfexport.cpp

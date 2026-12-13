@@ -113,6 +113,13 @@ QJsonObject toJson(const Project &p)
             wo.insert("kneeWall", true);
         if (w.hideDimension)
             wo.insert("hideDim", true);
+        if (w.curve) {
+            wo.insert("curve", idStr(w.curve));
+            wo.insert("curveCentre", pointToJson(w.curveCentre));
+            wo.insert("curveRadius", w.curveRadius);
+            if (w.curveSegments > 0)
+                wo.insert("curveSegments", w.curveSegments);
+        }
         if (!w.sides[0].isDefault() || !w.sides[1].isDefault()) {
             QJsonArray sides;
             for (const WallSide &sd : w.sides) {
@@ -264,6 +271,30 @@ QJsonObject toJson(const Project &p)
             if (d.roofPitch > 0)
                 deck.insert("roofPitch", d.roofPitch);
         }
+        if (!d.flatwork()) {
+            // The deck builder's choices, only where they differ from the defaults.
+            const Deck plain;
+            if (d.joists != plain.joists)
+                deck.insert("joists", int(d.joists));
+            if (d.joistSpacing != plain.joistSpacing)
+                deck.insert("joistSpacing", d.joistSpacing);
+            if (d.beam != plain.beam)
+                deck.insert("beam", int(d.beam));
+            if (d.post != plain.post)
+                deck.insert("post", int(d.post));
+            if (d.boards != plain.boards)
+                deck.insert("boards", int(d.boards));
+            if (d.rail != plain.rail)
+                deck.insert("rail", int(d.rail));
+            if (d.freestanding)
+                deck.insert("freestanding", true);
+            if (!d.stairs.empty()) {
+                QJsonArray stairs;
+                for (const DeckStair &st : d.stairs)
+                    stairs.append(QJsonObject{{"edge", st.edge}, {"offset", st.offset}, {"width", st.width}});
+                deck.insert("stairs", stairs);
+            }
+        }
         decks.append(deck);
     }
 
@@ -305,6 +336,8 @@ QJsonObject toJson(const Project &p)
                 o.insert("attic", true);
             if (l.placedExteriorDims)
                 o.insert("placedExteriorDims", true);
+            if (l.split)
+                o.insert("split", true);
             return o;
         }());
 
@@ -386,6 +419,8 @@ QJsonObject toJson(const Project &p)
                                    {"joistRun", int(p.foundation.joistRun)},
                                    {"autoBeamSize", p.foundation.autoBeamSize},
                                    {"customSupports", p.foundation.customSupports},
+                                   {"walkout", int(p.foundation.walkout)},
+                                   {"walkoutSlabAboveGrade", p.foundation.walkoutSlabAboveGrade},
                                    {"beams", [&] {
                                         QJsonArray a;
                                         for (const FoundationBeam &b : p.foundation.beams)
@@ -535,6 +570,12 @@ QJsonObject toJson(const Project &p)
              }
              return sets;
          }()},
+        {"viewLayerSets", [&] {
+             QJsonObject views;
+             for (const auto &[view, set] : p.viewLayerSets)
+                 views.insert(view, set);
+             return views;
+         }()},
         {"planDims", QJsonObject{{"on", p.planDims.on}, {"openings", p.planDims.openings}, {"walls", p.planDims.walls},
                                  {"overall", p.planDims.overall},
                                  {"face", p.planDims.face == DimensionFace::Finish ? "finish" : "framing"}}},
@@ -566,6 +607,8 @@ QJsonObject toJson(const Project &p)
                          so.insert("scale", sh.scale);
                      if (!sh.title.isEmpty())
                          so.insert("title", sh.title);
+                     if (!sh.layerSet.isEmpty())
+                         so.insert("layerSet", sh.layerSet);
                      sheets.append(so);
                  }
                  o.insert("sheets", sheets);
@@ -612,6 +655,12 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         w.layer = idFrom(o["layer"]);
         w.level = idFrom(o["level"]);
         w.hideDimension = o["hideDim"].toBool();
+        if (o.contains("curve") && o["curveRadius"].toDouble() > 0) {
+            w.curve = track(idFrom(o["curve"]));
+            w.curveCentre = pointFromJson(o["curveCentre"]);
+            w.curveRadius = o["curveRadius"].toDouble();
+            w.curveSegments = std::max(0, o["curveSegments"].toInt());
+        }
         w.phase = phaseFrom(o["phase"]);
         {
             const QString role = o["roofRole"].toString();
@@ -718,7 +767,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
     for (const QJsonValue &v : json.value("levels").toArray()) {
         const QJsonObject o = v.toObject();
         levels.push_back(Level{track(idFrom(o["id"])), o["name"].toString(), o["elevation"].toDouble(), o["height"].toDouble(),
-                               o["attic"].toBool(), o["placedExteriorDims"].toBool()});
+                               o["attic"].toBool(), o["placedExteriorDims"].toBool(), o["split"].toBool()});
     }
 
     std::vector<Stair> stairs;
@@ -817,6 +866,22 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
                               ? std::clamp(o["thickness"].toDouble(units::feet(8)), units::feet(6), units::feet(20))
                               : std::clamp(o["thickness"].toDouble(units::inches(4)), units::inches(2), units::inches(12));
         }
+        d.joists = DeckLumber(std::clamp(o["joists"].toInt(0), 0, int(kLastDeckLumber)));
+        d.joistSpacing = std::clamp(o["joistSpacing"].toDouble(d.joistSpacing), units::inches(12), units::inches(24));
+        d.beam = DeckBeam(std::clamp(o["beam"].toInt(0), 0, int(kLastDeckBeam)));
+        d.post = DeckPost(std::clamp(o["post"].toInt(0), 0, 1));
+        d.boards = DeckBoards(std::clamp(o["boards"].toInt(0), 0, 1));
+        d.rail = DeckRail(std::clamp(o["rail"].toInt(0), 0, int(kLastDeckRail)));
+        d.freestanding = o["freestanding"].toBool(false);
+        for (const QJsonValue &sv : o["stairs"].toArray()) {
+            const QJsonObject so = sv.toObject();
+            DeckStair st;
+            st.edge = std::max(0, so["edge"].toInt());
+            st.offset = std::max(0.0, so["offset"].toDouble());
+            st.width = std::clamp(so["width"].toDouble(st.width), units::inches(36), units::feet(16));
+            if (st.edge < int(d.boundary.size()))
+                d.stairs.push_back(st);
+        }
         if (d.boundary.size() >= 3)
             decks.push_back(d);
     }
@@ -847,6 +912,8 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         fs.joistRun = JoistRun(std::clamp(f.value("joistRun").toInt(0), 0, 2));
         fs.autoBeamSize = f.value("autoBeamSize").toString(fs.autoBeamSize);
         fs.customSupports = f.value("customSupports").toBool(false);
+        fs.walkout = Walkout(std::clamp(f.value("walkout").toInt(0), 0, int(kLastWalkout)));
+        fs.walkoutSlabAboveGrade = len("walkoutSlabAboveGrade", fs.walkoutSlabAboveGrade, units::inches(0), units::inches(24));
         for (const QJsonValue &v : f.value("beams").toArray()) {
             const QJsonObject o = v.toObject();
             FoundationBeam b;
@@ -1118,6 +1185,12 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         if (!o["name"].toString().trimmed().isEmpty())
             project.layerSets[o["name"].toString()] = hidden;
     }
+    project.viewLayerSets.clear();
+    {
+        const QJsonObject views = json.value("viewLayerSets").toObject();
+        for (auto it = views.begin(); it != views.end(); ++it)
+            project.viewLayerSets[it.key()] = it.value().toString();
+    }
     project.planDims = PlanDimensionSettings{};
     if (const QJsonObject o = json.value("planDims").toObject(); !o.isEmpty()) {
         project.planDims.on = o["on"].toBool(true);
@@ -1161,6 +1234,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
             sh.include = so.value("include").toBool(true);
             sh.scale = so.value("scale").toInt(-1);
             sh.title = so.value("title").toString();
+            sh.layerSet = so.value("layerSet").toString();
             ps.sheets.push_back(sh);
         }
     }

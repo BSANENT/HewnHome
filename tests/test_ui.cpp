@@ -20,6 +20,8 @@
 #include "polebarn.h"
 #include "polebarnworkspace.h"
 #include "serialization.h"
+#include "layersets.h"
+#include "snappanel.h"
 #include "templates.h"
 #include "units.h"
 #include "validate.h"
@@ -235,6 +237,65 @@ private slots:
         delete w;
         w = nullptr;
         checkNoDialogs();
+    }
+
+    // Curved walls with the Wall tool: by two ends and a point on the curve, and
+    // from a centre with a typed radius and turn; then a window clicked onto one.
+    void drawCurvedWallsWithMouse()
+    {
+        view->setWallType(0);
+        view->setWallShape(PlanView::WallShape::Arc);
+        frame({0, -ft(5)}, {ft(60), ft(15)});
+        click({0, 0});
+        click({ft(20), 0});
+        click({ft(10), ft(5)});
+        key(Qt::Key_Escape);
+        QApplication::processEvents();
+        auto curves = curvesOn(doc->project(), doc->project().activeLevel());
+        QCOMPARE(int(curves.size()), 1);
+        const Id first = curves.front();
+        auto arc = curveArc(doc->project(), first);
+        QVERIFY(arc);
+        // Two ends 20' apart, bowed 5': a 12' 6" radius.
+        QVERIFY2(std::abs(arc->radius - ft(12.5)) < units::inches(2), qPrintable(QString::number(arc->radius / ft(1))));
+        QCOMPARE(doc->undoStack()->count(), 1);
+
+        // From a centre: the radius typed, then the turn typed.
+        view->setWallShape(PlanView::WallShape::ArcFromCentre);
+        click({ft(45), 0});
+        moveTo({ft(55), 0});
+        QTest::keyClicks(view->viewport(), QStringLiteral("8'"));
+        key(Qt::Key_Return);
+        moveTo({ft(45), ft(8)});
+        QTest::keyClicks(view->viewport(), QStringLiteral("90"));
+        key(Qt::Key_Return);
+        QApplication::processEvents();
+        curves = curvesOn(doc->project(), doc->project().activeLevel());
+        QCOMPARE(int(curves.size()), 2);
+        const Id second = curves[0] == first ? curves[1] : curves[0];
+        arc = curveArc(doc->project(), second);
+        QVERIFY(distance(arc->centre, {ft(45), 0}) < 1);
+        QVERIFY(std::abs(arc->radius - ft(8)) < 1);
+        QVERIFY(std::abs(std::abs(arc->sweep) - M_PI / 2) < 1e-6);
+
+        // A window on the first curve gets a flat section of its own.
+        view->setWindowStyle(WindowStyle::Casement);
+        const Vec2 mid = curveArc(doc->project(), first)->mid();
+        click(mid);
+        QApplication::processEvents();
+        const Project &p = doc->project();
+        QCOMPARE(int(p.openings().size()), 1);
+        const Wall *host = p.wall(p.openings().front().wallId);
+        QVERIFY(host && host->curve == first);
+        QVERIFY(host->length() >= p.openings().front().width);
+        VERIFY_VALID(p);
+        // Every flat section of a curve is one wall to select, copy or delete.
+        view->setTool(Tool::Select);
+        doc->undoStack()->undo();
+        QCOMPARE(int(doc->project().openings().size()), 0);
+        doc->undoStack()->redo();
+        QCOMPARE(int(doc->project().openings().size()), 1);
+        VERIFY_VALID(doc->project());
     }
 
     // Two clicks with the Room tool: a room with its four walls, one undo step.
@@ -626,6 +687,95 @@ private slots:
 
     // The 3D view draws the house, not a blank or washed-out picture, and
     // stays the same after many rebuilds. Skipped where there is no OpenGL.
+    // Ortho lock from the keyboard: a wall clicked a little off level comes out level.
+    void orthoLockDrawsSquare()
+    {
+        saveSnapOptions(SnapSettings{});
+        frame({0, 0}, {ft(30), ft(20)});
+        QVERIFY(!view->orthoOn());
+        key(Qt::Key_O, Qt::ShiftModifier);
+        QApplication::processEvents();
+        QVERIFY2(view->orthoOn(), "Shift+O did not turn ortho on");
+        view->setTool(Tool::Wall);
+        click({ft(2), ft(2)});
+        click({ft(20), ft(4)});  // 2' high at the far end
+        key(Qt::Key_Escape);
+        QApplication::processEvents();
+        QCOMPARE(int(doc->project().walls().size()), 1);
+        const Wall level = doc->project().walls().front();
+        QVERIFY2(std::abs(level.start.y - level.end.y) < 0.5, qPrintable(QStringLiteral("%1 vs %2").arg(level.start.y).arg(level.end.y)));
+        // 45° from the Ortho button's menu.
+        QAction *step45 = nullptr;
+        for (QAction *a : w->findChildren<QAction *>())
+            if (a->text() == QStringLiteral("45°"))
+                step45 = a;
+        QVERIFY(step45);
+        step45->trigger();
+        QCOMPARE(view->snapOptions().orthoStepDegrees, 45.0);
+        view->setTool(Tool::Wall);
+        click({ft(2), ft(10)});
+        click({ft(10), ft(17)});
+        key(Qt::Key_Escape);
+        QApplication::processEvents();
+        QCOMPARE(int(doc->project().walls().size()), 2);
+        const Wall d = doc->project().walls().back();
+        QVERIFY(std::abs(std::abs(d.end.x - d.start.x) - std::abs(d.end.y - d.start.y)) < 0.5);
+        key(Qt::Key_O, Qt::ShiftModifier);
+        QVERIFY(!view->orthoOn());
+        saveSnapOptions(SnapSettings{});
+    }
+
+    // Each view on the Show list switches to its own layers, and the floor plan gets its own back.
+    void layerSetsPerView()
+    {
+        loadTemplate(StarterTemplate::Ranch);
+        QComboBox *modes = combo(QStringLiteral("Floor plan"));
+        QVERIFY(modes);
+        Project &p = doc->project();
+        QVERIFY(p.isLayerVisible(p.furnitureLayer()));
+        p.setLayerVisible(p.noteLayer(), false);  // your own choice on the floor plan
+        auto show = [&](const QString &view) {
+            const int i = modes->findData(view);
+            QVERIFY(i >= 0);
+            modes->setCurrentIndex(i);
+            emit modes->activated(i);
+            QApplication::processEvents();
+        };
+        show(QStringLiteral("framing"));
+        QCOMPARE(scene->mode(), PlanMode::Framing);
+        QVERIFY(!p.isLayerVisible(p.furnitureLayer()));
+        QCOMPARE(matchingLayerSet(p), QStringLiteral("*trade:framing"));
+        show(QStringLiteral("electrical"));
+        QCOMPARE(scene->mode(), PlanMode::Floor);
+        QVERIFY(p.isLayerVisible(p.electricalLayer()));
+        QVERIFY(!p.isLayerVisible(p.furnitureLayer()));
+        show(QStringLiteral("client"));
+        QVERIFY(p.isLayerVisible(p.furnitureLayer()));
+        QVERIFY(!p.isLayerVisible(p.electricalLayer()));
+        show(QStringLiteral("floor"));
+        QVERIFY(p.isLayerVisible(p.furnitureLayer()));
+        QVERIFY2(!p.isLayerVisible(p.noteLayer()), "the floor plan lost its own layers");
+
+        // "This view" on the Layers panel: the floor plan now always shows the permit set; undo takes it back.
+        QComboBox *thisView = nullptr;
+        for (QComboBox *c : w->findChildren<QComboBox *>())
+            if (c->toolTip().startsWith(QStringLiteral("The layer set this view switches to")))
+                thisView = c;
+        QVERIFY(thisView);
+        const int permit = thisView->findData(QStringLiteral("*permit"));
+        QVERIFY(permit >= 0);
+        thisView->setCurrentIndex(permit);
+        emit thisView->activated(permit);
+        QApplication::processEvents();
+        QCOMPARE(doc->project().viewLayerSets.at(QStringLiteral("floor")), QStringLiteral("*permit"));
+        QVERIFY(!doc->project().isLayerVisible(doc->project().furnitureLayer()));
+        show(QStringLiteral("client"));
+        show(QStringLiteral("floor"));
+        QVERIFY(!doc->project().isLayerVisible(doc->project().furnitureLayer()));
+        doc->undoStack()->undo();
+        QVERIFY(!doc->project().viewLayerSets.count(QStringLiteral("floor")));
+    }
+
     void view3dIsNotBlank()
     {
         loadTemplate(StarterTemplate::Ranch);
