@@ -1712,6 +1712,63 @@ private slots:
         QVERIFY(loaded.foundation == p.foundation);
     }
 
+    void foundationDefaults()
+    {
+        // New plans: a 48" foundation wall, 6" of it above grade, on a 24" x 8" footing.
+        Project p;
+        QCOMPARE(p.foundation.footingWidth, units::inches(24));
+        QCOMPARE(p.foundation.footingDepth, units::inches(8));
+        auto near = [](double a, double b) { return std::abs(a - b) < 1.0; };
+        for (FoundationKind k : {FoundationKind::Crawlspace, FoundationKind::StemWallSlab}) {
+            p.foundation.kind = k;
+            const FloorSystem s = floorSystem(p);
+            QVERIFY(near(s.wallTop - s.footingTop, units::inches(48)));
+            QVERIFY(near(s.wallTop - s.grade, units::inches(6)));
+            QVERIFY(near(s.footingTop - s.footingBottom, units::inches(8)));
+        }
+        // The crawlspace is dug out inside for 24" under the joists, not left 7 1/2" high.
+        p.foundation.kind = FoundationKind::Crawlspace;
+        FloorSystem s = floorSystem(p);
+        QVERIFY(near(s.joistBottom - s.crawlFloor, units::inches(24)));
+        QVERIFY(s.crawlFloor < s.grade && s.crawlFloor > s.footingTop);
+        // Plans saved before the wall height was a setting keep their footings where they were.
+        QJsonObject json = toJson(p);
+        QJsonObject f = json.value("foundation").toObject();
+        f.remove(QStringLiteral("wallHeight"));
+        f.insert(QStringLiteral("stemHeight"), units::inches(24));
+        f.insert(QStringLiteral("frostDepth"), units::inches(30));
+        json.insert(QStringLiteral("foundation"), f);
+        Project old;
+        QVERIFY(fromJson(json, old));
+        s = floorSystem(old);
+        QVERIFY(near(s.grade - s.footingBottom, units::inches(30)));
+        QVERIFY(near(s.crawlFloor, s.grade));
+        // The sill and rim are sided on the outside: no bare framing shows between the
+        // siding and the concrete. The starter ranch, on a crawlspace.
+        Project h = buildTemplate(StarterTemplate::Ranch);
+        h.foundation.kind = FoundationKind::Crawlspace;
+        s = floorSystem(h);
+        const Polygon outline = foundationPlan(h).outline;
+        auto onOutline = [&](Vec3 v) {
+            for (size_t i = 0; i < outline.size(); ++i) {
+                const Vec2 a = outline[i], b = outline[(i + 1) % outline.size()];
+                if (distance(Vec2{v.x, v.y}, closestPointOnSegment({v.x, v.y}, a, b)) < 1.0)
+                    return true;
+            }
+            return false;
+        };
+        const Mesh m = buildMesh(h);
+        const bool bare = std::any_of(m.triangles.begin(), m.triangles.end(), [&](const Triangle &t) {
+            return t.surface == Surface::Lumber && std::abs(t.normal.z) < 0.1 &&
+                   std::all_of(t.p.begin(), t.p.end(), [&](Vec3 v) { return v.z >= s.wallTop - 1 && v.z <= 1 && onOutline(v); });
+        });
+        QVERIFY(!bare);
+        const bool sided = std::any_of(m.triangles.begin(), m.triangles.end(), [&](const Triangle &t) {
+            return t.surface == Surface::Siding && std::all_of(t.p.begin(), t.p.end(), [&](Vec3 v) { return v.z < s.joistBottom + 1 && v.z > s.wallTop - 1; });
+        });
+        QVERIFY(sided);
+    }
+
     void roomTypesAndGarageSlab()
     {
         QVERIFY(roomTypeFromName(QStringLiteral("Primary bath")) == RoomType::Bathroom);
@@ -2016,7 +2073,7 @@ private slots:
         // In 3D the flatwork sits at grade, below the raised floor.
         const Mesh m = buildMesh(p);
         const double top = flatworkTop(p);
-        QVERIFY(top < -units::feet(2));
+        QVERIFY(top < -units::inches(12));
         QVERIFY(std::any_of(m.triangles.begin(), m.triangles.end(), [&](const Triangle &t) {
             return t.surface == Surface::Concrete && t.normal.z > 0.9 && std::abs(t.p[0].z - top) < 1 && t.p[0].x > 41 * f;
         }));

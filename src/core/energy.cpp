@@ -222,7 +222,7 @@ EnergyReport energyReport(const Project &p)
     double crawlWall = 0;
     if (f.kind == FoundationKind::Crawlspace) {
         if (e.crawlWallR > 0)
-            crawlWall = perimeter * (f.stemHeight + units::inches(12)) / 304.8;
+            crawlWall = perimeter * (floorSystem(p).wallTop - floorSystem(p).crawlFloor + units::inches(12)) / 304.8;
         else
             for (const Room &r : p.rooms())
                 if (r.level == base && conditioned(r))
