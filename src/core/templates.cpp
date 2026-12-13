@@ -3,6 +3,8 @@
 
 #include "finishes.h"
 #include "fixtures.h"
+#include "planassist.h"
+#include "plandims.h"
 
 #include <limits>
 
@@ -28,25 +30,59 @@ namespace {
 // Lays out a plan in feet, x to the east and y to the north.
 struct Builder {
     Project &p;
+    // The plans are laid out to the outside of the exterior walls, the way a
+    // builder reads "56' x 28'": a point on the outline's edge is moved in to
+    // the exterior wall's centre line, so the outside faces land on the round
+    // numbers (and interior walls and rooms meet that centre line).
+    double width = 0, depth = 0, inset = 0;
 
     static Vec2 pt(double x, double y) { return {units::feet(x), units::feet(y)}; }
 
-    void outline(const std::vector<Vec2> &feet)
+    Vec2 at(double x, double y) const
     {
-        for (size_t i = 0; i < feet.size(); ++i) {
-            const Vec2 a = feet[i], b = feet[(i + 1) % feet.size()];
-            p.addWall(p.makeWall(pt(a.x, a.y), pt(b.x, b.y), WallKind::Exterior));
+        auto snap = [&](double v, double max) {
+            if (std::abs(v) < 1e-6)
+                return units::feet(v) + inset;
+            if (std::abs(v - max) < 1e-6)
+                return units::feet(v) - inset;
+            return units::feet(v);
+        };
+        return {snap(x, width), snap(y, depth)};
+    }
+
+    // A rectangle `w` by `d` feet to the outside of the walls, from the origin.
+    void outline(double w, double d)
+    {
+        width = w;
+        depth = d;
+        Wall typical;
+        typical.kind = WallKind::Exterior;
+        typical.thickness = p.defaults.exteriorWallThickness;
+        inset = dimensionFaceOffset(p, typical);
+        const std::vector<Vec2> corners{{0, 0}, {w, 0}, {w, d}, {0, d}};
+        for (size_t i = 0; i < corners.size(); ++i) {
+            const Vec2 a = corners[i], b = corners[(i + 1) % corners.size()];
+            p.addWall(p.makeWall(at(a.x, a.y), at(b.x, b.y), WallKind::Exterior));
         }
     }
 
     void wall(double x0, double y0, double x1, double y1)
     {
-        p.addWall(p.makeWall(pt(x0, y0), pt(x1, y1), WallKind::Interior));
+        p.addWall(p.makeWall(at(x0, y0), at(x1, y1), WallKind::Interior));
+    }
+
+    // An interior wall with a toilet, tub, shower or sink against it: framed
+    // 2x6 so the drain and vent fit.
+    void wetWall(double x0, double y0, double x1, double y1)
+    {
+        Wall w = p.makeWall(at(x0, y0), at(x1, y1), WallKind::Interior);
+        w.thickness = kPlumbingWallThickness;
+        p.addWall(w);
     }
 
     void room(const QString &name, double x0, double y0, double x1, double y1)
     {
-        Room r = p.makeRoom({pt(x0, y0), pt(x1, y0), pt(x1, y1), pt(x0, y1)}, name);
+        Room r = p.makeRoom({at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)}, name);
         if (auto floor = usualFloorFor(name))
             r.floor = *floor;
         p.addRoom(r);
@@ -55,7 +91,7 @@ struct Builder {
     // The wall on this floor that runs through the point (in feet), or 0.
     const Wall *wallAt(double x, double y) const
     {
-        const Vec2 q = pt(x, y);
+        const Vec2 q = at(x, y);
         const Wall *best = nullptr;
         double bestD = units::inches(4);
         for (const Wall &w : p.walls()) {
@@ -75,7 +111,7 @@ struct Builder {
         const Wall *w = wallAt(x, y);
         if (!w)
             return;
-        Opening o = p.makeOpening(w->id, kind, dot(pt(x, y) - w->start, (w->end - w->start).normalized()));
+        Opening o = p.makeOpening(w->id, kind, dot(at(x, y) - w->start, (w->end - w->start).normalized()));
         o.width = units::inches(widthIn);
         if (heightIn > 0)
             o.height = units::inches(heightIn);
@@ -99,6 +135,14 @@ struct Builder {
         p.addOpening(o);
     }
 
+    // The last door swings the other way.
+    void swingOut()
+    {
+        Opening o = p.openings().back();
+        o.swingFlipped = !o.swingFlipped;
+        p.replaceOpening(o);
+    }
+
     void door(double x, double y, double widthIn = 32, DoorStyle style = DoorStyle::Hinged)
     {
         opening(OpeningKind::Door, x, y, widthIn, style, WindowStyle::Sliding);
@@ -110,30 +154,32 @@ struct Builder {
     }
 
     // Pushed back against the nearest wall, facing into the room.
-    void fixture(FixtureKind kind, double x, double y)
+    void fixture(FixtureKind kind, double x, double y, double widthIn = 0)
     {
-        Fixture f = p.makeFixture(kind, pt(x, y), {0, -1});
-        placeAgainstWall(p, f, pt(x, y), units::feet(3));
+        Fixture f = p.makeFixture(kind, at(x, y), {0, -1});
+        if (widthIn > 0)
+            f.width = f.depth = units::inches(widthIn);
+        placeAgainstWall(p, f, at(x, y), units::feet(3));
         p.addFixture(f);
     }
 
     void freestanding(FixtureKind kind, double x, double y, Vec2 facing)
     {
-        p.addFixture(p.makeFixture(kind, pt(x, y), facing));
+        p.addFixture(p.makeFixture(kind, at(x, y), facing));
     }
 };
 
 void ranch(Builder &b)
 {
-    b.outline({{0, 0}, {56, 0}, {56, 28}, {0, 28}});
+    b.outline(56, 28);
     // Bedroom wing on the west, open living on the east.
     b.wall(0, 12, 31, 12);
-    b.wall(12, 0, 12, 12);
-    b.wall(20, 0, 20, 12);
+    b.wetWall(12, 0, 12, 12);
+    b.wetWall(20, 0, 20, 12);
     b.wall(0, 15, 31, 15);
-    b.wall(16, 15, 16, 28);
-    b.wall(24, 15, 24, 28);
-    b.wall(16, 20, 24, 20);
+    b.wetWall(16, 15, 16, 28);
+    b.wetWall(24, 15, 24, 28);
+    b.wetWall(16, 20, 24, 20);
     b.wall(24, 22, 31, 22);
     b.wall(31, 0, 31, 12);
     b.wall(31, 15, 31, 28);
@@ -158,8 +204,10 @@ void ranch(Builder &b)
     b.door(16, 12, 30);
     b.door(25.5, 12);
     b.door(5, 15);
-    b.door(27.5, 15, 30);
+    b.door(29, 15, 30);
     b.door(27.5, 22, 30);
+    b.door(31, 25, 32);                                     // mudroom to the dining room
+    b.swingOut();                                           // clear of the back door
     b.door(16, 17.5, 30, DoorStyle::Pocket);
     b.door(16, 24, 30, DoorStyle::Pocket);
     b.window(6, 0, 48);
@@ -167,7 +215,7 @@ void ranch(Builder &b)
     b.window(16, 0, 24);
     b.window(25.5, 0, 48);
     b.window(36, 0, 48, WindowStyle::Fixed);
-    b.window(49, 0, 72, WindowStyle::Fixed);
+    b.window(48, 0, 72, WindowStyle::Fixed);  // leaves a 4' braced panel at the corner
     b.window(56, 8, 48);
     b.window(8, 28, 60);
     b.window(0, 21.5, 36);
@@ -180,8 +228,8 @@ void ranch(Builder &b)
     b.fixture(FixtureKind::Toilet, 17, 26);
     b.fixture(FixtureKind::DoubleVanity, 20, 20.5);
     b.fixture(FixtureKind::Shower, 22.2, 27.5);
-    b.fixture(FixtureKind::Washer, 25.5, 16);
-    b.fixture(FixtureKind::Dryer, 28, 16);
+    b.fixture(FixtureKind::Washer, 24.5, 16.35);
+    b.fixture(FixtureKind::Dryer, 24.5, 18.6);
     b.fixture(FixtureKind::WaterHeater, 30, 21);
     b.fixture(FixtureKind::Refrigerator, 43, 27.5);
     b.fixture(FixtureKind::BaseCabinet, 46, 27.5);
@@ -189,7 +237,7 @@ void ranch(Builder &b)
     b.fixture(FixtureKind::Dishwasher, 51.5, 27.5);
     b.fixture(FixtureKind::BaseCabinet, 54, 27.5);
     b.fixture(FixtureKind::Range, 55.5, 21);
-    b.freestanding(FixtureKind::Island, 48, 20.5, {0, -1});
+    b.freestanding(FixtureKind::Island, 46.5, 19.8, {0, -1});  // 42" aisles to the range and the counters
 
     b.p.roof = {true, RoofStyle::Hip, 6, units::inches(18)};
 }
@@ -197,8 +245,7 @@ void ranch(Builder &b)
 void twoStory(Builder &b)
 {
     Project &p = b.p;
-    const std::vector<Vec2> shell{{0, 0}, {32, 0}, {32, 26}, {0, 26}};
-    b.outline(shell);
+    b.outline(32, 26);
     b.wall(26, 0, 26, 9);
     b.wall(26, 6, 32, 6);
     b.wall(26, 9, 32, 9);
@@ -212,6 +259,7 @@ void twoStory(Builder &b)
     b.room(QStringLiteral("Kitchen"), 14, 13, 32, 26);
     b.door(20, 0, 36);
     b.door(26, 3, 28);
+    b.swingOut();  // out to the foyer, clear of the toilet
     b.door(26, 7.5, 24, DoorStyle::Bifold);
     b.door(23, 26, 72, DoorStyle::Sliding);
     b.window(5, 0, 60, WindowStyle::Fixed);
@@ -221,8 +269,8 @@ void twoStory(Builder &b)
     b.window(29, 0, 24);
     b.window(32, 19.5, 36, WindowStyle::Casement);
     b.window(16, 0, 24, WindowStyle::Fixed);
-    b.fixture(FixtureKind::Toilet, 28, 1);
-    b.fixture(FixtureKind::Vanity, 31.5, 3.5);
+    b.fixture(FixtureKind::Toilet, 27.6, 1);
+    b.fixture(FixtureKind::Vanity, 31.5, 4.2);
     b.fixture(FixtureKind::Refrigerator, 31.5, 14.8);
     b.fixture(FixtureKind::BaseCabinet, 31.5, 17);
     b.fixture(FixtureKind::SinkBase, 31.5, 19.5);
@@ -234,14 +282,14 @@ void twoStory(Builder &b)
     p.addStair(s);
 
     p.setActiveLevel(p.addLevelAbove());
-    b.outline(shell);
+    b.outline(32, 26);
     b.wall(0, 10, 14, 10);
     b.wall(14, 0, 14, 26);
     b.wall(14, 6, 32, 6);
-    b.wall(24, 0, 24, 6);
+    b.wetWall(24, 0, 24, 6);
     b.wall(14, 13, 32, 13);
-    b.wall(22, 13, 22, 26);
-    b.wall(14, 18, 22, 18);
+    b.wetWall(22, 13, 22, 26);
+    b.wetWall(14, 18, 22, 18);
     b.room(QStringLiteral("Bedroom 2"), 0, 0, 14, 10);
     b.room(QStringLiteral("Primary bedroom"), 0, 10, 14, 26);
     b.room(QStringLiteral("Bath"), 14, 0, 24, 6);
@@ -252,8 +300,8 @@ void twoStory(Builder &b)
     b.room(QStringLiteral("Bedroom 3"), 22, 13, 32, 26);
     b.door(14, 8);
     b.door(14, 11.5);
-    b.door(19, 6, 30);
-    b.door(28, 6, 30);
+    b.door(16.5, 6, 30);
+    b.door(26.5, 6, 30);
     b.door(14, 15.5, 30, DoorStyle::Pocket);
     b.door(14, 22, 30, DoorStyle::Pocket);
     b.door(30, 13);
@@ -263,17 +311,18 @@ void twoStory(Builder &b)
     b.window(0, 18, 36, WindowStyle::Casement);
     b.window(7, 26, 48, WindowStyle::DoubleHung);
     b.window(19, 0, 24);
-    b.window(18, 26, 24);
+    b.window(19.5, 26, 24);
     b.window(27, 26, 36, WindowStyle::Casement);
     b.window(32, 19.5, 36, WindowStyle::DoubleHung);
     b.window(32, 9.5, 36, WindowStyle::DoubleHung);
     b.fixture(FixtureKind::Bathtub, 17, 0.5);
-    b.fixture(FixtureKind::Toilet, 20.5, 1);
-    b.fixture(FixtureKind::Vanity, 23.5, 3.5);
-    b.fixture(FixtureKind::Washer, 26, 1);
-    b.fixture(FixtureKind::Dryer, 28.5, 1);
-    b.fixture(FixtureKind::WaterHeater, 31, 1);
-    b.fixture(FixtureKind::Shower, 16.5, 25.5);
+    b.fixture(FixtureKind::Toilet, 23.5, 1.85);
+    b.fixture(FixtureKind::Vanity, 23.5, 4.5);
+    // Washer and dryer along the end wall: the room is too shallow to load them from the hall side.
+    b.fixture(FixtureKind::Washer, 31.5, 1.75);
+    b.fixture(FixtureKind::Dryer, 31.5, 4);
+    b.fixture(FixtureKind::WaterHeater, 24.6, 1.2, 20);
+    b.fixture(FixtureKind::Shower, 15.7, 25.5);
     b.fixture(FixtureKind::Toilet, 21.5, 23);
     b.fixture(FixtureKind::DoubleVanity, 18, 18.5);
     p.setActiveLevel(p.levels().front().id);
@@ -282,7 +331,7 @@ void twoStory(Builder &b)
 
 void garage(Builder &b)
 {
-    b.outline({{0, 0}, {24, 0}, {24, 24}, {0, 24}});
+    b.outline(24, 24);
     b.room(QStringLiteral("Garage"), 0, 0, 24, 24);
     b.opening(OpeningKind::Door, 12, 0, 16 * 12, DoorStyle::Garage, WindowStyle::Sliding, 84);
     b.door(24, 18, 36);
@@ -294,11 +343,12 @@ void garage(Builder &b)
 
 void adu(Builder &b)
 {
-    b.outline({{0, 0}, {20, 0}, {20, 30}, {0, 30}});
+    b.outline(20, 30);
     b.wall(0, 16, 20, 16);
-    b.wall(12, 16, 12, 30);
-    b.wall(12, 22, 20, 22);
-    b.room(QStringLiteral("Living and kitchen"), 0, 0, 20, 16);
+    b.wetWall(12, 16, 12, 30);
+    b.wetWall(12, 22, 20, 22);
+    b.room(QStringLiteral("Living"), 0, 0, 13, 16);
+    b.room(QStringLiteral("Kitchen"), 13, 0, 20, 16);
     b.room(QStringLiteral("Bedroom"), 0, 16, 12, 30);
     b.room(QStringLiteral("Laundry"), 12, 16, 20, 22);
     b.room(QStringLiteral("Bath"), 12, 22, 20, 30);
@@ -306,7 +356,8 @@ void adu(Builder &b)
     b.door(9, 16);
     b.door(16, 16, 48, DoorStyle::Bifold);
     b.door(12, 26, 30);
-    b.window(14, 0, 60, WindowStyle::Fixed);
+    b.swingOut();  // into the bedroom, clear of the vanity
+    b.window(13, 0, 60, WindowStyle::Fixed);  // leaves a 4' braced panel at the corner
     b.window(0, 8, 48);
     b.window(6, 30, 48);
     b.window(0, 23, 36);
@@ -317,11 +368,11 @@ void adu(Builder &b)
     b.fixture(FixtureKind::Dishwasher, 19.5, 10.5);
     b.fixture(FixtureKind::Range, 19.5, 13);
     b.fixture(FixtureKind::Washer, 13.5, 21.5);
-    b.fixture(FixtureKind::Dryer, 16, 21.5);
-    b.fixture(FixtureKind::WaterHeater, 18.6, 21.5);
+    b.fixture(FixtureKind::Dryer, 15.75, 21.5);
+    b.fixture(FixtureKind::WaterHeater, 18.4, 21.5);
     b.fixture(FixtureKind::Bathtub, 16, 29.5);
     b.fixture(FixtureKind::Toilet, 19.5, 24);
-    b.fixture(FixtureKind::Vanity, 16, 22.5);
+    b.fixture(FixtureKind::Vanity, 12.5, 23.75);
     b.p.roof = {true, RoofStyle::Gable, 5, units::inches(12)};
 }
 

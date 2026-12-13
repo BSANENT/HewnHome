@@ -47,6 +47,12 @@ QRectF modelBounds(PlanScene *scene)
              // Worked-out drawings (foundation, framing) have no selectable items: take all but tool previews.
              (scene->mode() != PlanMode::Floor && item->data(kKindRole).toString() != QLatin1String("preview"))))
             bounds |= item->sceneBoundingRect();
+        else if (const QString key = item->data(kAutoDimRole).toString();
+                 item->isVisible() && (key.startsWith(QLatin1String("ext:")) || key.startsWith(QLatin1String("wall:"))))
+            bounds |= item->sceneBoundingRect();  // the outside dimension strings, whole
+        else if (item->isVisible() && item->data(kAutoDimRole).toString() == QLatin1String("roofnote"))
+            // The roof note, beside the plan: its words run about 5' each way at 1/8" = 1'-0".
+            bounds |= QRectF(item->scenePos(), QSizeF(0, 0)).adjusted(-hewn::units::feet(3), 0, hewn::units::feet(3), 0);
     return bounds;
 }
 
@@ -191,8 +197,8 @@ bool paintPlanSheet(QPainter &painter, const QRectF &printable, PlanScene *scene
     if (bounds.isEmpty())
         return false;
     // Room for dimensions and labels around the drawing.
-    const QRectF source = bounds.adjusted(-hewn::units::feet(4), -hewn::units::feet(4), hewn::units::feet(4),
-                                          hewn::units::feet(4));
+    const QRectF source = bounds.adjusted(-hewn::units::feet(1), -hewn::units::feet(1), hewn::units::feet(1),
+                                          hewn::units::feet(1));
     // Remodel floor plans carry a legend and notes under the drawing.
     const QStringList remodel = scene->mode() == PlanMode::Floor ? hewn::remodelNotes(project) : QStringList{};
     const double legendHeight = remodel.isEmpty() ? 0.0 : 14.0 + 10.0 * remodel.size() + 6.0;
