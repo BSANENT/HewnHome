@@ -818,6 +818,14 @@ std::optional<Opening> PlanView::openingAt(const Vec2 &p, QString *problem)
                                [&](const Room &r) { return proj.onActiveLevel(r) && containsPoint(r.boundary, pt); });
         };
         o.swingFlipped = !inRoom(c + n) && inRoom(c - n);
+        // The cursor a little to one side of the wall's centre line: the door swings
+        // into that side's room. A little to one end of the door: the hinges go there.
+        const Vec2 side = dir.perpendicular();
+        const double across = dot(p - c, side), along = dot(p - c, dir);
+        if (std::abs(across) > units::inches(0.5))
+            o.swingFlipped = across < 0;
+        if (o.doorStyle == DoorStyle::Hinged && std::abs(along) > units::inches(2))
+            o.hingeAtEnd = along > 0;
     }
     return o;
 }
@@ -1706,6 +1714,7 @@ void PlanView::endDrag()
 {
     Drag d = std::move(*m_drag);
     m_drag.reset();
+    placeQuickTools();  // back beside the selection: it was hidden or left behind during the press
     viewport()->setCursor(Qt::ArrowCursor);
     emit cursorInfo({});
     clearReadouts();
