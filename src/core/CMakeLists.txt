@@ -9,6 +9,7 @@ add_library(hewn_core STATIC
   mesh.h mesh.cpp
   drafting.h drafting.cpp
   planassist.h planassist.cpp
+  spans.h spans.cpp
   library.h library.cpp
   stairs.h stairs.cpp
   roof.h roof.cpp

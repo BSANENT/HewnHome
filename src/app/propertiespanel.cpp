@@ -21,6 +21,7 @@
 #include "planscene.h"
 #include "fixtures.h"
 #include "stairs.h"
+#include "spans.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -1629,9 +1630,20 @@ void PropertiesPanel::showOpening(const Opening &opening)
     for (const HeaderOption &o : headerOptions())
         header->addItem(QString::fromLatin1(o.name), QString::fromLatin1(o.name));
     header->setCurrentIndex(std::max(0, header->findData(opening.header)));
-    header->setToolTip(tr("The beam over the opening. Automatic sizes it from a simple span table for one storey and a roof; "
-                          "pick a bigger one, an LVL, glulam or steel beam when your engineer calls for it."));
+    header->setToolTip(tr("The beam over the opening. Automatic sizes it for what it carries (roof, floors and walls above, "
+                          "the snow load and lumber in Project Info); pick a bigger one, an LVL, glulam or steel beam when your engineer calls for it."));
     m_layout->addRow(tr("Header"), header);
+    for (const SpanCheck &c : spanChecks(m_doc->project()))
+        if (c.kind == SpanKind::Header && c.id == id) {
+            auto *check = new QLabel(c.ok() ? tr("OK: spans %1 of %2").arg(units::formatLength(c.span, m_doc->project().unitSystem, 1), units::formatLength(c.allowed, m_doc->project().unitSystem, 1))
+                                            : tr("Too small: spans %1, good for %2").arg(units::formatLength(c.span, m_doc->project().unitSystem, 1), units::formatLength(c.allowed, m_doc->project().unitSystem, 1)),
+                                     m_form);
+            check->setWordWrap(true);
+            check->setToolTip(c.summary(m_doc->project().unitSystem) + (c.note.isEmpty() ? QString() : QStringLiteral(". ") + c.note));
+            if (!c.ok())
+                check->setStyleSheet(QStringLiteral("color: #dc2626; font-weight: 600;"));
+            m_layout->addRow(tr("Span check"), check);
+        }
     connect(header, &QComboBox::activated, this, [this, id, header](int index) {
         const QString choice = header->itemData(index).toString();
         if (choice == m_doc->project().opening(id)->header)

@@ -1,6 +1,7 @@
 #include "framing.h"
 
 #include "roof.h"
+#include "spans.h"
 
 #include <QStringList>
 #include <algorithm>
@@ -63,8 +64,7 @@ QString headerFor(const Project &p, const Opening &o)
 {
     if (!o.header.isEmpty() && headerOption(o.header))
         return o.header;
-    const Wall *w = p.wall(o.wallId);
-    return headerSize(o.width + units::inches(1), !w || w->kind == WallKind::Exterior);
+    return autoHeaderFor(p, o);
 }
 
 WallFraming wallFraming(const Project &p, const Wall &w)
@@ -193,8 +193,8 @@ WallFraming wallFraming(const Project &p, const Wall &w)
         f.kings.push_back(from - 1.5 * t);
         f.kings.push_back(to + 1.5 * t);
         QString size = headerSize(to - from, ext);
-        if (const Opening *o = p.opening(h.id); o && !o->header.isEmpty() && headerOption(o->header))
-            size = o->header;
+        if (const Opening *o = p.opening(h.id))
+            size = headerFor(p, *o);
         const HeaderOption *opt = headerOption(size);
         f.headers.push_back({h.id, from - t, to + t, size, opt ? units::inches(opt->depthIn) : units::inches(9.25)});
     }
@@ -317,10 +317,10 @@ std::vector<FramePiece> wallFramePieces(const Project &p, const Wall &w, const s
     return out;
 }
 
-OverheadFraming overheadFraming(const Project &p, Id level)
+OverheadFraming overheadLayout(const Project &p, Id level)
 {
     if (p.hasDemolition())
-        return overheadFraming(asBuilt(p), level);
+        return overheadLayout(asBuilt(p), level);
     OverheadFraming o;
     const Polygon outline = exteriorOutline(p, level);
     if (outline.size() < 3)
@@ -337,31 +337,48 @@ OverheadFraming overheadFraming(const Project &p, Id level)
     o.direction = spanY ? Vec2{0, 1} : Vec2{1, 0};
     o.span = spanY ? maxY - minY : maxX - minX;
     o.valid = true;
+    return o;
+}
+
+OverheadFraming overheadFraming(const Project &p, Id level)
+{
+    if (p.hasDemolition())
+        return overheadFraming(asBuilt(p), level);
+    OverheadFraming o = overheadLayout(p, level);
+    if (!o.valid)
+        return o;
     const Level *lvl = p.level(level);
     const bool top = !lvl || p.levels().back().id == level;
     if (!top) {
-        // Floor joists: 2x10 at 16" to about 14', then 2x12, then engineered I-joists.
-        const double ftSpan = o.span / 304.8;
-        if (ftSpan <= 28)
-            o.text = QStringLiteral("%1 floor joists @ 16\" o.c., bearing on a centre wall or beam")
-                         .arg(ftSpan <= 26 ? QStringLiteral("2x10") : QStringLiteral("2x12"));
+        // Floor joists: the smallest sawn size that spans the widest bay (IRC
+        // R502.3.1(2)), then engineered I-joists.
+        const ClearSpan clear = longestClearSpan(p, level);
+        const QString size = floorJoistSizeFor(p, clear.valid ? clear.span : o.span);
+        const QString bearing = clear.valid && clear.span < o.span - units::feet(2) ? QStringLiteral(", bearing on a centre wall or beam") : QString();
+        if (!size.isEmpty())
+            o.text = QStringLiteral("%1 floor joists @ 16\" o.c.%2").arg(size, bearing);
         else
-            o.text = QStringLiteral("11 7/8\" I-joist floor @ 16\" o.c., bearing on a centre wall or beam");
+            o.text = QStringLiteral("11 7/8\" I-joist floor @ 16\" o.c.%1").arg(bearing);
     } else if (p.roof.enabled || !p.roofPlanes.empty()) {
         if (p.roof.framing == RoofFraming::Rafters) {
             const RoofModel roof = buildRoof(p);
             double run = 0;
             for (const RoofMember &m : roofMembers(roof, RoofFraming::Rafters))
                 run = std::max(run, distance(m.a, m.b));
-            o.text = QStringLiteral("%1 rafters @ 16\" o.c., %2 in 12, on a ridge board; 2x6 ceiling joists @ 16\" o.c.; framed gable walls")
-                         .arg(rafterSize(run - roof.overhang))
-                         .arg(p.roof.pitch);
+            const ClearSpan clear = longestClearSpan(p, level);
+            const QString ceiling = ceilingJoistSizeFor(p, clear.valid ? clear.span : o.span);
+            o.text = QStringLiteral("%1 rafters @ 16\" o.c., %2 in 12, on a ridge board; %3 ceiling joists @ 16\" o.c.; framed gable walls")
+                         .arg(rafterSize(p, run - roof.overhang))
+                         .arg(p.roof.pitch)
+                         .arg(ceiling.isEmpty() ? QStringLiteral("2x12") : ceiling);
         } else {
             o.text = QStringLiteral("Roof trusses @ 24\" o.c., %1 in 12, by the truss maker; gable-end trusses flush at the gables")
                          .arg(p.roof.pitch);
         }
     } else {
-        o.text = QStringLiteral("2x8 ceiling joists @ 16\" o.c.");
+        const ClearSpan clear = longestClearSpan(p, level);
+        const QString ceiling = ceilingJoistSizeFor(p, clear.valid ? clear.span : o.span);
+        o.text = QStringLiteral("%1 ceiling joists @ 16\" o.c.").arg(ceiling.isEmpty() ? QStringLiteral("2x12") : ceiling);
     }
     return o;
 }

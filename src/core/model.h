@@ -615,6 +615,7 @@ struct ProjectInfo {
     QString snowLoad, windSpeed, seismicCategory, frostDepth;  // empty frost depth: from the foundation
     QString fireDistrict, waterSewer, stormWaterPermit, buildingPermit, siteDisturbance;
     QString designer, designConsultant, builder, engineering;
+    QString lumber;  // framing lumber species and grade for the span checks ("Douglas fir-larch #2"); empty: Douglas fir-larch
     QString windowSupplier, doorSupplier;  // the usual suppliers for the order list
     QString disclaimer;  // shown on the cover under the notes
     std::vector<Revision> revisions;
