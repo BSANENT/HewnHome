@@ -883,6 +883,42 @@ void drawSection(Canvas &c, const PoleBarn &b, const BarnLayout &l)
     }
 }
 
+// ---------------------------------------------------------------- Selection
+
+void drawSelection(Canvas &c, Drawing d, const PoleBarn &b, const Opening &o)
+{
+    const QPen pen = c.pen(2.0, c.st.accent);
+    if (d == Drawing::Plan) {
+        const Vec2 in = inward(o.wall);
+        const Vec2 a = wallPoint(b, o.wall, o.offset), z = wallPoint(b, o.wall, o.offset + o.width);
+        const double out = feet(1), inn = feet(1.2);
+        const Vec2 p0 = a - in * out, p1 = z - in * out, p2 = z + in * inn, p3 = a + in * inn;
+        c.poly({{p0.x, p0.y}, {p1.x, p1.y}, {p2.x, p2.y}, {p3.x, p3.y}}, pen);
+        for (Vec2 g : {a, z}) {
+            const QPointF at = c.m(g.x, g.y);
+            c.p.setBrush(c.st.accent);
+            c.p.setPen(Qt::NoPen);
+            c.p.drawEllipse(at, 4, 4);
+        }
+        return;
+    }
+    if (d != Drawing::Elevations && d != Drawing::WallFraming)
+        return;
+    for (const WallFrame &f : wallArrangement(b, d == Drawing::WallFraming, nullptr))
+        if (f.w == o.wall) {
+            c.dx = f.ox;
+            c.dy = f.oy;
+            c.rect(o.offset - inches(4), openingBottom(o) - inches(4), o.width + inches(8), o.height + inches(8), pen);
+            for (double u : {o.offset, o.offset + o.width}) {
+                const QPointF at = c.m(u, openingBottom(o) + o.height / 2);
+                c.p.setBrush(c.st.accent);
+                c.p.setPen(Qt::NoPen);
+                c.p.drawEllipse(at, 4, 4);
+            }
+            c.dx = c.dy = 0;
+        }
+}
+
 // ---------------------------------------------------------------- Extents
 
 struct Frame {
@@ -952,7 +988,7 @@ QSizeF drawingExtent(Drawing d, const PoleBarn &b)
     return {f.x1 - f.x0, f.y1 - f.y0};
 }
 
-double paintDrawing(QPainter &p, const QRectF &area, Drawing d, const PoleBarn &b, const Style &style, double ptPerMm)
+Mapping paintDrawing(QPainter &p, const QRectF &area, Drawing d, const PoleBarn &b, const Style &style, double ptPerMm, int selected)
 {
     const Frame f = frameOf(d, b);
     const double fw = f.x1 - f.x0, fh = f.y1 - f.y0;
@@ -970,8 +1006,71 @@ double paintDrawing(QPainter &p, const QRectF &area, Drawing d, const PoleBarn &
     case Drawing::RoofFraming: drawRoofFraming(c, b, l); break;
     case Drawing::Section: drawSection(c, b, l); break;
     }
+    if (selected >= 0 && selected < int(b.openings.size()))
+        drawSelection(c, d, b, b.openings[size_t(selected)]);
     p.restore();
-    return s;
+    return {s, ox, oy};
+}
+
+bool isEditable(Drawing d) { return d == Drawing::Plan || d == Drawing::Elevations || d == Drawing::WallFraming; }
+
+WallSpot wallSpotAt(Drawing d, const PoleBarn &b, QPointF m)
+{
+    WallSpot best;
+    if (d == Drawing::Plan || d == Drawing::RoofFraming) {
+        best.distance = 1e18;
+        for (Wall w : kWalls) {
+            const double wl = wallLength(b, w);
+            const Vec2 a = wallPoint(b, w, 0), z = wallPoint(b, w, wl);
+            const Vec2 p{m.x(), m.y()};
+            const Vec2 dir = (z - a).normalized();
+            const double along = std::clamp(dot(p - a, dir), 0.0, wl);
+            const double dist = distance(p, a + dir * along);
+            if (dist < best.distance)
+                best = {true, w, along, 0, dist};
+        }
+        return best;
+    }
+    if (d != Drawing::Elevations && d != Drawing::WallFraming)
+        return best;
+    const BarnLayout l = layout(b);
+    for (const WallFrame &f : wallArrangement(b, d == Drawing::WallFraming, nullptr)) {
+        const double wl = wallLength(b, f.w), side = sideOverhang(b, f.w);
+        const double u = m.x() - f.ox, v = m.y() - f.oy;
+        if (u > -side - feet(2) && u < wl + side + feet(2) && v > -feet(3) && v < l.ridgeHeight + feet(2))
+            return {true, f.w, std::clamp(u, 0.0, wl), v, 0};
+    }
+    return best;
+}
+
+OpeningHit openingAt(Drawing d, const PoleBarn &b, QPointF m, double tol)
+{
+    const WallSpot spot = wallSpotAt(d, b, m);
+    if (!spot.valid)
+        return {};
+    const bool plan = d == Drawing::Plan;
+    if (plan && spot.distance > std::max(tol, feet(1.5)))
+        return {};
+    // Prefer the smallest opening under the point (a window inside a big door's reach).
+    OpeningHit best;
+    double bestW = 1e18;
+    for (int i = 0; i < int(b.openings.size()); ++i) {
+        const Opening &o = b.openings[size_t(i)];
+        if (o.wall != spot.wall)
+            continue;
+        if (spot.along < o.offset - tol || spot.along > o.offset + o.width + tol)
+            continue;
+        if (!plan && (spot.height < openingBottom(o) - tol || spot.height > openingBottom(o) + o.height + tol))
+            continue;
+        if (o.width >= bestW)
+            continue;
+        bestW = o.width;
+        best.index = i;
+        const double edge = std::min(tol, o.width / 4);
+        best.grip = std::abs(spot.along - o.offset) < edge ? Grip::Left
+                    : std::abs(spot.along - (o.offset + o.width)) < edge ? Grip::Right : Grip::Body;
+    }
+    return best;
 }
 
 QStringList generalNotes(const PoleBarn &b)

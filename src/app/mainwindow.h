@@ -1,4 +1,6 @@
 #pragma once
+#include <QPointer>
+#include <QKeySequence>
 #include "view3d.h"
 #include <optional>
 #include <map>
@@ -31,6 +33,13 @@ public:
 
 protected:
     void closeEvent(QCloseEvent *event) override;
+
+public:
+    // Pole Barn mode: the window shows the Pole Barn workspace instead of the house.
+    void setPoleBarnMode(bool on);
+    bool isPoleBarnMode() const { return m_barnMode; }
+
+protected:
 
 private:
     void createActions();
@@ -109,4 +118,11 @@ private:
     QComboBox *m_floors = nullptr;
     QComboBox *m_planMode = nullptr;
     bool m_updatingLayers = false;
+    // Pole Barn mode
+    class PoleBarnWorkspace *m_barn = nullptr;
+    bool m_barnMode = false;
+    QWidget *m_houseCentral = nullptr;
+    QList<QAction *> m_houseHidden;
+    std::vector<std::pair<QPointer<QAction>, QList<QKeySequence>>> m_houseShortcuts;
+    QList<QPointer<QWidget>> m_houseWidgets;
 };

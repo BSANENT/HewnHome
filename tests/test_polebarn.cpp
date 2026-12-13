@@ -1,12 +1,17 @@
 // Pole barn (post-frame) layout, materials and files.
 #include "polebarn.h"
+#include "polebarnmesh.h"
 
 #include <QtTest>
 
-using namespace hewn;
+using hewn::Mesh;
+using hewn::MeshOptions;
+using hewn::Surface;
+using hewn::Triangle;
+namespace units = hewn::units;
 using namespace hewn::barn;
-using units::feet;
-using units::inches;
+using hewn::units::feet;
+using hewn::units::inches;
 
 class TestPoleBarn : public QObject {
     Q_OBJECT
@@ -93,6 +98,23 @@ private slots:
         QVERIFY(find(QStringLiteral("Overhead door")) == 1);
         // 40' plus two 1' gable overhangs at 36" coverage: 14 a side.
         QCOMPARE(find(QStringLiteral("Roof panels")), 28.0);
+    }
+    void meshHasWallsRoofAndFrame()
+    {
+        const PoleBarn b = defaultBarn();
+        const Mesh finished = barnMesh(b);
+        QVERIFY(finished.triangles.size() > 100);
+        QVERIFY(finished.max.z > b.eaveHeight);
+        bool roof = false;
+        for (const Triangle &t : finished.triangles)
+            roof = roof || t.surface == Surface::Roof;
+        QVERIFY(roof);
+        MeshOptions framing;
+        framing.framing = true;
+        const Mesh frame = barnMesh(b, framing);
+        for (const Triangle &t : frame.triangles)
+            QVERIFY(t.surface != Surface::Siding);
+        QVERIFY(frame.triangles.size() > 500);
     }
     void saveAndOpen()
     {

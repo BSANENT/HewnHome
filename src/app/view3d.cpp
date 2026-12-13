@@ -326,7 +326,10 @@ void View3D::rebuild()
     // Show the floor being drawn and everything below it, so you can see into it.
     // Walking, every floor and the roof are there, so floors above are ceilings.
     const Project &p = m_doc->project();
-    m_mesh = buildMesh(p, (m_walking || m_allLevels) && !p.levels().empty() ? p.levels().back().id : p.activeLevel(), m_options);
+    if (m_meshSource)
+        m_mesh = m_meshSource(m_options);
+    else
+        m_mesh = buildMesh(p, (m_walking || m_allLevels) && !p.levels().empty() ? p.levels().back().id : p.activeLevel(), m_options);
     if (m_fitPending && !m_mesh.empty()) {
         fitCamera();
         m_fitPending = false;
