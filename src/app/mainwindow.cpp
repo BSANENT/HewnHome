@@ -99,6 +99,32 @@ static void loadSavedCatalogs()
     }
 }
 
+#ifndef HEWN_VERSION
+#define HEWN_VERSION "dev"
+#endif
+#ifndef HEWN_COMMIT
+#define HEWN_COMMIT ""
+#endif
+#ifndef HEWN_COMMIT_DATE
+#define HEWN_COMMIT_DATE ""
+#endif
+#ifndef HEWN_RUN
+#define HEWN_RUN ""
+#endif
+
+// "v0.1.0 · build 57 · ff794eb · 2026-12-12"
+QString buildVersionText()
+{
+    QStringList parts{QStringLiteral("v%1").arg(QStringLiteral(HEWN_VERSION))};
+    if (const QString run = QStringLiteral(HEWN_RUN); !run.isEmpty())
+        parts << QObject::tr("build %1").arg(run);
+    if (const QString c = QStringLiteral(HEWN_COMMIT); !c.isEmpty())
+        parts << c;
+    if (const QString d = QStringLiteral(HEWN_COMMIT_DATE); !d.isEmpty())
+        parts << d;
+    return parts.join(QStringLiteral(" \u00b7 "));
+}
+
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 {
     setDarkPlan(QSettings().value(QStringLiteral("darkPlan"), true).toBool());
@@ -142,6 +168,16 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     connect(m_doc->undoStack(), &QUndoStack::cleanChanged, this, &MainWindow::updateTitle);
 
     createActions();
+    // Dark or light plan, always in reach, and which build this is.
+    auto *darkButton = new QToolButton(this);
+    darkButton->setDefaultAction(m_darkAction);
+    darkButton->setAutoRaise(true);
+    statusBar()->addPermanentWidget(darkButton);
+    auto *version = new QLabel(buildVersionText(), this);
+    version->setStyleSheet(QStringLiteral("color: %1; font-size: 11px;").arg(theme().mutedText.name()));
+    version->setContentsMargins(8, 0, 6, 0);
+    version->setToolTip(tr("HewnHome version, build number and commit"));
+    statusBar()->addPermanentWidget(version);
     createLayersPanel();
     createFixturePanel();
     createStepBar();

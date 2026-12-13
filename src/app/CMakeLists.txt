@@ -29,7 +29,15 @@ if(APPLE AND EXISTS ${HEWN_ICNS})
   set_source_files_properties(${HEWN_ICNS} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 endif()
 
-target_compile_definitions(HewnHome PRIVATE HEWN_VERSION="${PROJECT_VERSION}")
+# Which build this is, shown in the corner of the window: the commit, its date,
+# and the CI run number when built by GitHub Actions.
+execute_process(COMMAND git rev-parse --short HEAD WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
+                OUTPUT_VARIABLE HEWN_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+execute_process(COMMAND git log -1 --format=%cs WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
+                OUTPUT_VARIABLE HEWN_COMMIT_DATE OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+set(HEWN_RUN "$ENV{GITHUB_RUN_NUMBER}")
+target_compile_definitions(HewnHome PRIVATE HEWN_VERSION="${PROJECT_VERSION}" HEWN_COMMIT="${HEWN_COMMIT}"
+                           HEWN_COMMIT_DATE="${HEWN_COMMIT_DATE}" HEWN_RUN="${HEWN_RUN}")
 
 target_link_libraries(HewnHome PRIVATE hewn_core Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets)
 if(TARGET Qt6::Pdf)
