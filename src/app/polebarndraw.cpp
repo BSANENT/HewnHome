@@ -632,7 +632,11 @@ void drawSteelWall(Canvas &c, const PoleBarn &b, const BarnLayout &l, Wall w)
         const double tt = inches(7);
         c.poly({{-side, edgeL}, {wl / 2, peak}, {wl + side, edgeL}, {wl + side, edgeL - tt}, {wl / 2, peak - tt}, {-side, edgeL - tt}},
                outline, trimC);
-        c.rect(wl / 2 - inches(5), peak - inches(2), inches(10), inches(4), c.pen(0.5, st.ink), trimC);
+        // Ridge cap end-on: two flanges down the slopes from a raised crown
+        const double run = inches(6.5), cx = wl / 2;
+        c.poly({{cx - run, peak - run * slope(b) + inches(0.75)}, {cx, peak + inches(1.75)}, {cx + run, peak - run * slope(b) + inches(0.75)},
+                {cx + run, peak - run * slope(b)}, {cx, peak + inches(1)}, {cx - run, peak - run * slope(b)}},
+               c.pen(0.5, st.ink), trimC);
     }
 
     // Openings
@@ -665,6 +669,10 @@ void drawSteelWall(Canvas &c, const PoleBarn &b, const BarnLayout &l, Wall w)
             break;
         }
         case OpeningKind::WalkDoor: {
+            // 4" trim up the jambs and across the head, as on the overhead doors
+            c.rect(a - inches(4), 0, inches(4), o.height + inches(4), c.pen(0.4, st.ink), trimC);
+            c.rect(a + o.width, 0, inches(4), o.height + inches(4), c.pen(0.4, st.ink), trimC);
+            c.rect(a - inches(4), o.height, o.width + inches(8), inches(4), c.pen(0.4, st.ink), trimC);
             c.rect(a, 0, o.width, o.height, outline, st.colorFills ? QColor("#f3f1ec") : st.paper);
             c.rect(a + inches(4), inches(4), o.width - inches(8), o.height - inches(8), c.pen(0.4, st.ink));
             const QPointF k = c.m(a + inches(4.5), inches(36));
@@ -673,9 +681,11 @@ void drawSteelWall(Canvas &c, const PoleBarn &b, const BarnLayout &l, Wall w)
             break;
         }
         case OpeningKind::Window: {
+            // 4" trim all round (jambs past the sill trim) and a drip cap over the head
+            c.rect(a - inches(4), y0 - inches(4), o.width + inches(8), o.height + inches(8), c.pen(0.4, st.ink), trimC);
+            c.rect(a - inches(4), y0 + o.height + inches(4), o.width + inches(8), inches(0.75), c.pen(0.4, st.ink), trimC);
             c.rect(a, y0, o.width, o.height, outline, st.colorFills ? QColor("#b9cfdc") : st.paper);
             c.line(a + o.width / 2, y0, a + o.width / 2, y0 + o.height, c.pen(0.6, st.ink));
-            c.rect(a - inches(3), y0 - inches(3), o.width + inches(6), o.height + inches(6), c.pen(0.6, st.ink));
             break;
         }
         }
@@ -778,6 +788,10 @@ void drawWallFraming(Canvas &c, const PoleBarn &b, const BarnLayout &l, Wall w)
             c.line(h.from - pw, h.height, h.to + pw, h.height + depth, c.pen(0.4, st.ink));
             c.text((h.from + h.to) / 2, h.height + depth + inches(2), QObject::tr("%1 HEADER").arg(h.size.toUpper()), 6, Qt::AlignHCenter | Qt::AlignBottom, st.ink);
         }
+    // Headers, sills and jambs around windows and walk doors between the posts
+    for (const OpeningFrame &f : l.openingFrames)
+        if (f.wall == w)
+            c.rect(f.from, f.bottom, f.to - f.from, f.top - f.bottom, c.pen(0.6, st.ink), wood);
     // Openings dashed
     for (const Opening &o : b.openings)
         if (o.wall == w) {
@@ -806,8 +820,9 @@ void drawWallFraming(Canvas &c, const PoleBarn &b, const BarnLayout &l, Wall w)
         c.rect(0, e, wl, inches(3.5), c.pen(0.7, st.ink), wood);
         // Top chords, overhang included
         const double oh = b.eaveOverhang;
-        c.poly({{-oh, e + heel - oh * slope(b) - inches(5.5)}, {wl / 2, e + heel + rise - inches(5.5) / std::cos(std::atan(slope(b)))},
-                {wl + oh, e + heel - oh * slope(b) - inches(5.5)}, {wl + oh, e + heel - oh * slope(b)}, {wl / 2, e + heel + rise},
+        const double tcPlumb = inches(5.5) / std::cos(std::atan(slope(b)));  // plumb-cut tails
+        c.poly({{-oh, e + heel - oh * slope(b) - tcPlumb}, {wl / 2, e + heel + rise - tcPlumb},
+                {wl + oh, e + heel - oh * slope(b) - tcPlumb}, {wl + oh, e + heel - oh * slope(b)}, {wl / 2, e + heel + rise},
                 {-oh, e + heel - oh * slope(b)}},
                c.pen(0.7, st.ink), wood);
         // Girt verticals at 24"
