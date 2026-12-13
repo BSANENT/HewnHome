@@ -115,6 +115,8 @@ QJsonObject toJson(const Project &p)
             wo.insert("divider", true);
         if (w.hideDimension)
             wo.insert("hideDim", true);
+        if (w.hold != WallFace::Centre)
+            wo.insert("hold", w.hold == WallFace::Left ? "left" : "right");
         if (w.curve) {
             wo.insert("curve", idStr(w.curve));
             wo.insert("curveCentre", pointToJson(w.curveCentre));
@@ -687,6 +689,9 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         w.roofPitch = std::max(0.0, o["roofPitch"].toDouble());
         w.kneeWall = o["kneeWall"].toBool();
         w.divider = o["divider"].toBool();
+        w.hold = o["hold"].toString() == QLatin1String("left")    ? WallFace::Left
+                 : o["hold"].toString() == QLatin1String("right") ? WallFace::Right
+                                                                  : WallFace::Centre;
         const QJsonArray sides = o["sides"].toArray();
         auto readColor = [](const QJsonValue &v) -> unsigned {
             const QString c = v.toString();

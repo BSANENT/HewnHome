@@ -3,6 +3,7 @@
 // bearing wall, header and clearance overlays, and the check before printing.
 // The model work is in core/planassist.
 #include "mainwindow.h"
+#include "icons.h"
 
 #include "beams.h"
 #include "checkerpanel.h"
@@ -79,6 +80,7 @@ void MainWindow::createPlanAssistTools()
     bump->setShortcutContext(Qt::WindowShortcut);
     bump->setToolTip(tr("Click a wall and pull a stretch of it out for a bay or bump, or in for a box-in; type 8' x 2' for an exact size (Shift+B)"));
     connect(bump, &QAction::triggered, this, [this] { m_view->setBumpCurve(0); });
+    bump->setIcon(toolIcon(QStringLiteral("bumpout")));
     addAction(bump);
     // --- Curved bay: the same, bowed out in a curve (a bow window or a rounded bay).
     auto *bay = new QAction(tr("Curved bay"), this);
@@ -86,6 +88,7 @@ void MainWindow::createPlanAssistTools()
     bay->setToolTip(tr("Click an outside wall and pull a stretch of it out in a curve: a bow window or a rounded bay. "
                        "Type 10' x 2' for the width and how far out. Set flat sections for a bow in Details."));
     connect(bay, &QAction::triggered, this, [this] { m_view->setBumpCurve(-1); });
+    bay->setIcon(toolIcon(QStringLiteral("curvedbay")));
     draw->addAction(bay);
     auto checkBumps = [this, bump, bay](Tool t) {
         bump->setChecked(t == Tool::BumpOut && m_view->bumpCurve() == 0);
@@ -102,6 +105,7 @@ void MainWindow::createPlanAssistTools()
     beam->setToolTip(tr("Draw a beam in the floor above (or the ceiling) to carry joists that span too far: click its ends. "
                         "It is sized from its load, free ends get posts, and posts are carried down to footings (B)"));
     connect(beam, &QAction::triggered, this, [this] { m_view->setBeamFlush(m_view->beamFlush()); });
+    beam->setIcon(toolIcon(QStringLiteral("beam")));
     addAction(beam);
     draw->addAction(beam);
     auto *beamKinds = new QActionGroup(this);
@@ -110,10 +114,12 @@ void MainWindow::createPlanAssistTools()
     dropped->setChecked(true);
     dropped->setToolTip(tr("The joists sit on top of the beam; it shows below the ceiling"));
     connect(dropped, &QAction::triggered, this, [this] { m_view->setBeamFlush(false); });
+    dropped->setIcon(toolIcon(QStringLiteral("beam-dropped")));
     auto *flush = new QAction(tr("Flush"), beamKinds);
     flush->setCheckable(true);
     flush->setToolTip(tr("The beam's top is level with the joists', which hang on it in joist hangers"));
     connect(flush, &QAction::triggered, this, [this] { m_view->setBeamFlush(true); });
+    flush->setIcon(toolIcon(QStringLiteral("beam-flush")));
     auto *autoBeams = new QAction(tr("Beams where joists span too far"), this);
     autoBeams->setToolTip(tr("Put beams under the floor above wherever its joists would span further than 2x10s reach, "
                              "on the line of a wall where there is one"));
@@ -128,6 +134,8 @@ void MainWindow::createPlanAssistTools()
         snapshotEdit(m_doc, tr("Add beams"), [&](Project &p) { addBeamsForLongSpans(p, level); });
         statusBar()->showMessage(tr("%n beam(s) added", nullptr, n), 4000);
     });
+    autoBeams->setIcon(toolIcon(QStringLiteral("beam-auto")));
+    autoBeams->setIconText(tr("Auto beams"));
     draw->addAction(autoBeams);
     auto checkBeam = [this, beam, dropped, flush](Tool t) {
         beam->setChecked(t == Tool::Beam);
@@ -145,9 +153,11 @@ void MainWindow::createPlanAssistTools()
     auto *kitchen = new QAction(tr("Kitchen layout…"), this);
     kitchen->setToolTip(tr("Lay out cabinets and appliances in the selected kitchen: one wall, galley, L or U, with an island when it fits"));
     connect(kitchen, &QAction::triggered, this, &MainWindow::kitchenLayout);
+    kitchen->setIcon(toolIcon(QStringLiteral("layout-kitchen")));
     auto *bath = new QAction(tr("Bath layout…"), this);
     bath->setToolTip(tr("Lay out the tub or shower, toilet and vanity for the selected bath's size (5x8, 8x10 and so on) with code clearances"));
     connect(bath, &QAction::triggered, this, &MainWindow::bathLayout);
+    bath->setIcon(toolIcon(QStringLiteral("layout-bath")));
     m_options[Tool::Fixture].push_back(nullptr);
     m_options[Tool::Fixture].push_back(kitchen);
     m_options[Tool::Fixture].push_back(bath);
@@ -181,7 +191,7 @@ void MainWindow::createPlanAssistTools()
     });
 
     // --- One-click annotate.
-    auto *annotate = new QAction(tr("Annotate plan"), this);
+    auto *annotate = new QAction(toolIcon(QStringLiteral("annotate-plan")), tr("Annotate plan"), this);
     annotate->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_A));
     annotate->setToolTip(tr("Room names and sizes, door and window tags and the outside dimension strings, all at once (Ctrl+Alt+A)"));
     connect(annotate, &QAction::triggered, this, [this] {

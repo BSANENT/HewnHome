@@ -86,6 +86,10 @@ struct WallSide {
     bool isDefault() const { return color == 0 && finish == WallFinish::Paint; }
 };
 
+// Which line of a wall stays put when its thickness changes: its centre line,
+// or the face to the left or right going from start to end.
+enum class WallFace { Centre, Left, Right };
+
 struct Wall {
     Id id = 0;
     Vec2 start;
@@ -113,6 +117,7 @@ struct Wall {
     // elevations, sections, roof or dimensions. Project::walls() leaves dividers
     // out; Project::allWalls() has them.
     bool divider = false;
+    WallFace hold = WallFace::Centre;  // stays put when the thickness or type changes
     // Curved walls (curvedwalls.h) are built of short straight walls, "facets",
     // whose ends lie on one arc, so the roof, framing, 3D and materials see
     // ordinary walls. Each facet carries its curve's id and the arc's centre and

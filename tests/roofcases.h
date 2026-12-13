@@ -196,6 +196,18 @@ inline std::vector<RoofCase> roofCases()
         w.roofPitch = 3;
         p->replaceWall(w);
     }
+    // A garage on a slab beside the house, its front wall stepped back from the
+    // house's front corner, so a short piece of the house's side wall is outside.
+    {
+        Project p = roofCaseProject(RoofStyle::Gable, 6);
+        roofCaseLoop(p, {{0, 0}, {0, 40}, {40, 40}, {40, 0}});
+        roofCaseInterior(p, {40, 6}, {64, 6}, WallKind::Exterior);
+        roofCaseInterior(p, {64, 6}, {64, 34}, WallKind::Exterior);
+        roofCaseInterior(p, {64, 34}, {40, 34}, WallKind::Exterior);
+        const double f = units::feet(1);
+        p.addRoom(p.makeRoom({{40 * f, 6 * f}, {64 * f, 6 * f}, {64 * f, 34 * f}, {40 * f, 34 * f}}, QStringLiteral("Garage")));
+        out.push_back({QStringLiteral("step-garage-slab"), p});
+    }
     return out;
 }
 

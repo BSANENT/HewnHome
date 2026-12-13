@@ -13,6 +13,7 @@ namespace hewn {
 
 namespace {
 constexpr double kSame = 1.0;  // 1 mm: points this close are the same corner
+double cross(Vec2 a, Vec2 b) { return a.x * b.y - a.y * b.x; }
 }
 
 Hit hitTest(const Project &project, Vec2 p, double tolerance)
@@ -212,6 +213,7 @@ void pushWall(Project &project, Id wallId, double dist)
     moveCorner(project, a, a + shift);
     moveCorner(project, b, b + shift);
 }
+
 
 void setWallLength(Project &project, Id wallId, double length)
 {
@@ -739,6 +741,222 @@ bool centreBetweenWalls(Project &project, Id id)
         return true;
     }
     return false;
+}
+
+void moveWalls(Project &project, const std::vector<Id> &wallIds, Vec2 shift)
+{
+    if (shift.length() < 1e-6)
+        return;
+    const std::set<Id> moving(wallIds.begin(), wallIds.end());
+    // The distinct corners of the walls that move, worked out before anything
+    // moves so a corner moved onto another is not picked up twice.
+    std::vector<Vec2> corners;
+    for (Id id : wallIds)
+        if (const Wall *w = project.wall(id))
+            for (Vec2 e : {w->start, w->end})
+                if (std::none_of(corners.begin(), corners.end(), [&](Vec2 c) { return distance(c, e) <= kSame; }))
+                    corners.push_back(e);
+
+    struct EndMove {
+        WallEnd end;
+        Vec2 to;
+    };
+    std::vector<EndMove> ends;
+    std::vector<std::pair<Vec2, Vec2>> carried;  // corners whose rooms and decks follow
+    for (Vec2 c : corners) {
+        const auto here = wallEndsAt(project, c, kSame);
+        // A wall left behind that carries straight on from a moving wall here,
+        // with the move square across both: let the ends part with a jog.
+        bool jog = false;
+        for (const WallEnd &m : here) {
+            if (!moving.count(m.wall))
+                continue;
+            const Wall &mw = *project.wall(m.wall);
+            const Vec2 md = (mw.end - mw.start).normalized();
+            if (std::abs(dot(shift.normalized(), md)) > 1e-6)
+                continue;
+            for (const WallEnd &o : here) {
+                if (moving.count(o.wall))
+                    continue;
+                const Wall &ow = *project.wall(o.wall);
+                const Vec2 od = (ow.end - ow.start).normalized();
+                if (std::abs(cross(md, od)) < 1e-6 && shift.length() < (mw.thickness + ow.thickness) / 2 - 1.0)
+                    jog = true;
+            }
+        }
+        for (const WallEnd &e : here)
+            if (!jog || moving.count(e.wall))
+                ends.push_back({e, c + shift});
+        if (!jog)
+            carried.push_back({c, c + shift});
+    }
+    for (const EndMove &m : ends) {
+        Wall w = *project.wall(m.end.wall);
+        (m.end.atStart ? w.start : w.end) = m.to;
+        project.replaceWall(w);
+    }
+    auto follow = [&](Polygon &boundary) {
+        bool changed = false;
+        Polygon was = boundary;
+        for (size_t i = 0; i < boundary.size(); ++i)
+            for (const auto &[from, to] : carried)
+                if (distance(was[i], from) <= kSame) {
+                    boundary[i] = to;
+                    changed = true;
+                }
+        return changed;
+    };
+    for (Room r : project.rooms())
+        if (project.onActiveLevel(r) && follow(r.boundary))
+            project.replaceRoom(r);
+    for (Deck d : project.decks())
+        if (d.level == project.activeLevel() && follow(d.boundary))
+            project.replaceDeck(d);
+}
+
+void shiftWall(Project &project, Id wallId, double dist)
+{
+    const Wall *w = project.wall(wallId);
+    if (!w || w->length() < 1e-6)
+        return;
+    moveWalls(project, {wallId}, (w->end - w->start).normalized().perpendicular() * dist);
+}
+
+void setWallThickness(Project &project, Id wallId, double thickness)
+{
+    const Wall *found = project.wall(wallId);
+    if (!found || thickness <= 0)
+        return;
+    Wall w = *found;
+    const double change = thickness - w.thickness;
+    w.thickness = thickness;
+    project.replaceWall(w);
+    // Left face at centre + n t/2: keeping it means moving the centre by -change/2.
+    if (w.hold == WallFace::Left)
+        shiftWall(project, wallId, -change / 2);
+    else if (w.hold == WallFace::Right)
+        shiftWall(project, wallId, change / 2);
+}
+
+bool wallsParallel(const Project &project, const std::vector<Id> &wallIds)
+{
+    std::optional<Vec2> dir;
+    for (Id id : wallIds) {
+        const Wall *w = project.wall(id);
+        if (!w || w->length() < 1e-6)
+            return false;
+        const Vec2 d = (w->end - w->start).normalized();
+        if (!dir)
+            dir = d;
+        else if (std::abs(cross(*dir, d)) > 1e-4)
+            return false;
+    }
+    return dir.has_value();
+}
+
+std::vector<FaceLineUp> faceLineUps(const Project &project, Id wallId, const std::vector<Id> &ignore, double near)
+{
+    std::vector<FaceLineUp> out;
+    const Wall *w = project.wall(wallId);
+    if (!w || w->length() < 1e-6)
+        return out;
+    const Vec2 dir = (w->end - w->start).normalized(), n = dir.perpendicular();
+    const double len = w->length();
+    for (const Wall &o : project.walls()) {
+        if (o.id == wallId || o.level != w->level || o.length() < 1.0 ||
+            std::find(ignore.begin(), ignore.end(), o.id) != ignore.end())
+            continue;
+        const Vec2 od = (o.end - o.start).normalized();
+        if (std::abs(cross(dir, od)) > 1e-4)
+            continue;
+        // Only walls within reach along the wall: in line with it, or a room or so away.
+        const double a = dot(o.start - w->start, dir), b = dot(o.end - w->start, dir);
+        const double gap = std::max({0.0, std::min(a, b) - len, -std::max(a, b)});
+        if (gap > units::feet(20))
+            continue;
+        const double c = dot(o.start - w->start, n);
+        out.push_back({c, o.id, true});
+        for (double of : {-o.thickness / 2, o.thickness / 2})
+            for (double mine : {-w->thickness / 2, w->thickness / 2})
+                out.push_back({c + of - mine, o.id, false});
+    }
+    std::sort(out.begin(), out.end(), [&](const FaceLineUp &x, const FaceLineUp &y) {
+        const double dx = std::abs(x.distance - near), dy = std::abs(y.distance - near);
+        if (std::abs(dx - dy) > 0.01)
+            return dx < dy;
+        return !x.centres && y.centres;  // faces first when they tie
+    });
+    return out;
+}
+
+std::optional<FaceAlignment> faceAlignment(const Project &project, Id a, Id b)
+{
+    const Wall *wa = project.wall(a), *wb = project.wall(b);
+    if (!wa || !wb || a == b || wa->level != wb->level || !wallsParallel(project, {a, b}))
+        return std::nullopt;
+    auto movesFirst = [](const Wall &x, const Wall &y) {
+        if (std::abs(x.thickness - y.thickness) > 0.5)
+            return x.thickness < y.thickness;
+        if (x.kind != y.kind)
+            return x.kind == WallKind::Interior;
+        return x.length() <= y.length();
+    };
+    const Wall &mv = movesFirst(*wa, *wb) ? *wa : *wb;
+    const Wall &tg = &mv == wa ? *wb : *wa;
+    const Vec2 n = (tg.end - tg.start).normalized().perpendicular();
+    const double off = dot(mv.start - tg.start, n);  // moving centre, along target's left normal
+    FaceAlignment f;
+    f.moving = mv.id;
+    f.target = tg.id;
+    f.leftShift = (tg.thickness / 2 - mv.thickness / 2) - off;
+    f.rightShift = (-tg.thickness / 2 + mv.thickness / 2) - off;
+    f.centreShift = -off;
+    return f;
+}
+
+std::optional<double> centreWallsShift(const Project &project, const std::vector<Id> &wallIds)
+{
+    if (wallIds.empty() || !wallsParallel(project, wallIds))
+        return std::nullopt;
+    const Wall &first = *project.wall(wallIds.front());
+    const Vec2 dir = (first.end - first.start).normalized(), n = dir.perpendicular();
+    // The group's outer faces across, and its reach along.
+    double lo = 1e18, hi = -1e18, alo = 1e18, ahi = -1e18;
+    for (Id id : wallIds) {
+        const Wall &w = *project.wall(id);
+        const double c = dot(w.start - first.start, n);
+        lo = std::min(lo, c - w.thickness / 2);
+        hi = std::max(hi, c + w.thickness / 2);
+        for (Vec2 e : {w.start, w.end}) {
+            alo = std::min(alo, dot(e - first.start, dir));
+            ahi = std::max(ahi, dot(e - first.start, dir));
+        }
+    }
+    // The nearest parallel wall's face on each side, among walls the group
+    // faces across (their reach along overlaps the group's).
+    std::optional<double> below, above;
+    for (const Wall &o : project.walls()) {
+        if (o.level != first.level || o.length() < 1.0 ||
+            std::find(wallIds.begin(), wallIds.end(), o.id) != wallIds.end())
+            continue;
+        const Vec2 od = (o.end - o.start).normalized();
+        if (std::abs(cross(dir, od)) > 1e-4)
+            continue;
+        const double a = dot(o.start - first.start, dir), b = dot(o.end - first.start, dir);
+        if (std::min(std::max(a, b), ahi) - std::max(std::min(a, b), alo) < units::inches(6))
+            continue;
+        const double c = dot(o.start - first.start, n);
+        if (c + o.thickness / 2 <= lo + 0.5) {
+            if (!below || c + o.thickness / 2 > *below)
+                below = c + o.thickness / 2;
+        } else if (c - o.thickness / 2 >= hi - 0.5) {
+            if (!above || c - o.thickness / 2 < *above)
+                above = c - o.thickness / 2;
+        }
+    }
+    if (!below || !above)
+        return std::nullopt;
+    return (*below + *above) / 2 - (lo + hi) / 2;
 }
 
 } // namespace hewn

@@ -62,4 +62,13 @@ int spacePieces(Project &project, const std::vector<Id> &ids, bool acrossX, doub
 // to its left (`left`) or right. Returns the new wall's id, or 0.
 Id offsetWall(Project &project, Id wallId, double clear, bool left);
 
+// Match properties: copies what makes `source` the kind of thing it is onto
+// `target`, which stays where it is. Wall to wall: type, thickness, height and
+// the face held in place (the thickness changes about that face). Door to door
+// or window to window: style, width, height, sill, header, grilles, supplier
+// and model. False if the two can't be matched (a wall and a window).
+bool matchProperties(Project &project, Id source, Id target);
+// True if `id` is something matchProperties can copy from.
+bool canMatchFrom(const Project &project, Id id);
+
 } // namespace hewn

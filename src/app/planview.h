@@ -23,7 +23,8 @@ class QFrame;
 enum class Tool { Select, Wall, InsideWall, Room, CustomRoom, Door, Window, Stairs, Fixture, Note, Dimension, Deck, Preset, TraceScale, TraceMove, RoofPlane, OutdoorShape, Point, MovePoints, ElevationCamera,
                   SplitRoom, ConnectRooms,  // see planviewdrafting.cpp
                   BumpOut,                  // see planviewassist.cpp
-                  Beam };                   // see planviewbeams.cpp
+                  Beam,                     // see planviewbeams.cpp
+                  MatchProperties };        // click what to copy from, then what to copy onto
 
 // The 2D plan canvas: grid, zoom and pan, and the drawing tools.
 class PlanView : public QGraphicsView {
@@ -121,6 +122,8 @@ public:
     void distributeSelection(bool acrossX);
     void spaceSelection(bool acrossX);
     void offsetSelectedWall();
+    // Two parallel walls selected: moves the thinner so a face is flush with the other's.
+    void lineUpWallFaces();
     // Next click on the plan is what the bubble points at, the one after that where the bubble goes.
     void startDetailCallout(const QString &detailId);
     // "north", "southeast" and so on, for a direction on the plan.
@@ -218,6 +221,7 @@ private:
     void endDrag();
     void selectOnly(hewn::Id id);
     void selectIds(const std::vector<hewn::Id> &ids);
+    bool shiftClickSelect(QMouseEvent *event);
     void updateHoverCursor(QPointF viewPos);
     QString hintForTool() const;
     // Drafting helpers (planviewdrafting.cpp).
@@ -268,6 +272,8 @@ private:
     double m_arcSweep = 0, m_arcLastAngle = 0;   // from its centre: the turn so far, followed as the mouse goes round
     int m_bumpCurve = 0;
     hewn::Id m_bumpWall = 0;
+    hewn::Id m_matchSource = 0;  // Match properties: what is being copied
+    void matchClick(QMouseEvent *event);
     double m_bumpCentre = 0, m_bumpWidth = 2438.4, m_bumpDepth = 0;  // 8' wide by default
     bool m_autoPlumbingWalls = true;
 
@@ -340,6 +346,7 @@ private:
         hewn::Project before;
         bool active = false;
         int roomEdge = -1;  // dragging a side of room hit.id (no wall on it needed)
+        std::vector<hewn::Id> walls;  // the selected walls that move together (hit.id among them)
         int wallEnd = -1;   // dragging the end handle of wall hit.id: 0 its start, 1 its end
     };
     // End handles of a selected straight wall: which end (0 start, 1 end) is under p, or -1.
