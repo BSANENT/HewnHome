@@ -1580,8 +1580,9 @@ void MainWindow::editFoundation()
     };
     const Field footingWidth = length(tr("Footing width"), f.footingWidth, 8, 48);
     const Field footingDepth = length(tr("Footing thickness"), f.footingDepth, 6, 24);
-    const Field frost = length(tr("Footing bottom below grade (frost depth)"), f.frostDepth, 6, 100);
+    const Field frost = length(tr("Frost depth (footings at least this deep)"), f.frostDepth, 6, 100);
     const Field wallThick = length(tr("Stem or basement wall thickness"), f.wallThickness, 6, 16);
+    const Field wallHeight = length(tr("Foundation wall height (footing to top)"), f.wallHeight, 12, 144);
     const Field stem = length(tr("Top of wall above grade"), f.stemHeight, 4, 72);
     const Field basementHeight = length(tr("Basement wall height (footing to top)"), f.basementWallHeight, 48, 144);
     const Field slabThick = length(tr("Slab thickness"), f.slabThickness, 3, 8);
@@ -1614,6 +1615,7 @@ void MainWindow::editFoundation()
         n.frostDepth = frost.value();
         n.wallThickness = wallThick.value();
         n.stemHeight = stem.value();
+        n.wallHeight = wallHeight.value();
         n.basementWallHeight = basementHeight.value();
         n.slabThickness = slabThick.value();
         n.slabAboveGrade = slabAbove.value();
@@ -1632,6 +1634,7 @@ void MainWindow::editFoundation()
         };
         show(frost, n.kind != FoundationKind::Basement);
         show(wallThick, n.kind != FoundationKind::Slab);
+        show(wallHeight, n.kind == FoundationKind::StemWallSlab || n.kind == FoundationKind::Crawlspace);
         show(stem, framed);
         show(basementHeight, n.kind == FoundationKind::Basement);
         show(slabThick, n.kind != FoundationKind::Crawlspace);
@@ -1651,22 +1654,24 @@ void MainWindow::editFoundation()
                                           "Girders on piers or posts keep each joist span under %4.")
                                            .arg(floorJoistName(n.joist), len(n.joistSpacing), subfloorName(n.subfloorThickness),
                                                 len(maxJoistSpan(n)));
-        if (n.kind == FoundationKind::Crawlspace)
+        if (n.kind == FoundationKind::Crawlspace) {
             text += QLatin1Char(' ') + tr("Crawlspace %1 from the ground to the joists (codes want 18\").")
-                                          .arg(len(fs.joistBottom - fs.grade));
+                                          .arg(len(fs.joistBottom - fs.crawlFloor));
+            if (fs.crawlFloor < fs.grade - 1)
+                text += QLatin1Char(' ') + tr("The inside is dug %1 below grade for it.").arg(len(fs.grade - fs.crawlFloor));
+        }
+        if (n.kind != FoundationKind::Slab && n.kind != FoundationKind::Basement) {
+            text += QLatin1Char(' ') + tr("Footings bottom out %1 below grade.").arg(len(fs.grade - fs.footingBottom));
+            if (fs.grade - fs.footingBottom < n.frostDepth - 1)
+                text += QLatin1Char(' ') + tr("That is above the %1 frost depth: make the wall taller.").arg(len(n.frostDepth));
+        }
         if (n.kind == FoundationKind::Basement)
             text += QLatin1Char(' ') + tr("Basement %1 from slab to joists.").arg(len(fs.joistBottom - fs.slabTop));
         summary->setText(text);
         dialog.adjustSize();
     };
-    connect(kind, &QComboBox::currentIndexChanged, &dialog, [&] {
-        // Sensible starting heights for the new type.
-        const auto k = FoundationKind(kind->currentData().toInt());
-        if (hasFramedFloor(k) && stem.value() < units::inches(12))
-            stem.spin->setValue(units::inches(k == FoundationKind::Basement ? 12 : 24) / stem.k);
-        refresh();
-    });
-    for (const Field *fl : {&footingWidth, &footingDepth, &frost, &wallThick, &stem, &basementHeight, &slabThick, &slabAbove})
+    connect(kind, &QComboBox::currentIndexChanged, &dialog, refresh);
+    for (const Field *fl : {&footingWidth, &footingDepth, &frost, &wallThick, &wallHeight, &stem, &basementHeight, &slabThick, &slabAbove})
         connect(fl->spin, &QDoubleSpinBox::valueChanged, &dialog, refresh);
     for (QComboBox *c : {joists, spacing, subfloor})
         connect(c, &QComboBox::currentIndexChanged, &dialog, refresh);
