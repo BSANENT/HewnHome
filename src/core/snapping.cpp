@@ -24,8 +24,91 @@ Vec2 snapAngle(Vec2 anchor, Vec2 p, double stepDegrees)
     return anchor + Vec2{std::cos(angle), std::sin(angle)} * len;
 }
 
+std::vector<Vec2> wallFaceCorners(const Project &project, Id level)
+{
+    struct Box {
+        Vec2 a, b, n;  // ends (stretched over joints) and unit left normal
+        double half;
+    };
+    std::vector<const Wall *> walls;
+    for (const Wall &w : project.walls())
+        if (w.level == level && w.length() >= 1)
+            walls.push_back(&w);
+    auto joined = [&](const Wall *w, Vec2 at) {
+        return std::any_of(walls.begin(), walls.end(), [&](const Wall *o) {
+            return o != w && distance(closestPointOnSegment(at, o->start, o->end), at) < 1.0;
+        });
+    };
+    std::vector<Box> boxes;
+    for (const Wall *w : walls) {
+        const Vec2 d = (w->end - w->start).normalized();
+        const double h = w->thickness / 2;
+        boxes.push_back({w->start - d * (joined(w, w->start) ? h : 0.0), w->end + d * (joined(w, w->end) ? h : 0.0),
+                         d.perpendicular(), h});
+    }
+    auto inside = [&](Vec2 p) {
+        for (const Box &b : boxes) {
+            const Vec2 d = (b.b - b.a).normalized();
+            const double t = dot(p - b.a, d), s = dot(p - b.a, b.n);
+            if (t > 0 && t < distance(b.a, b.b) && std::abs(s) < b.half)
+                return true;
+        }
+        return false;
+    };
+    // Candidates: box corners, and where faces of walls meeting at a joint cross.
+    std::vector<Vec2> cand;
+    for (const Box &b : boxes)
+        for (double s : {-b.half, b.half}) {
+            cand.push_back(b.a + b.n * s);
+            cand.push_back(b.b + b.n * s);
+        }
+    for (size_t i = 0; i < boxes.size(); ++i)
+        for (size_t j = i + 1; j < boxes.size(); ++j) {
+            const Box &p = boxes[i], &q = boxes[j];
+            const Vec2 u = (p.b - p.a).normalized(), v = (q.b - q.a).normalized();
+            const double den = u.x * v.y - u.y * v.x;
+            if (std::abs(den) < 1e-6)
+                continue;
+            for (double s1 : {-p.half, p.half})
+                for (double s2 : {-q.half, q.half}) {
+                    const Vec2 a = p.a + p.n * s1, c = q.a + q.n * s2, w = c - a;
+                    const double t = (w.x * v.y - w.y * v.x) / den;
+                    const Vec2 x = a + u * t;
+                    // Only near both walls.
+                    const double reach = p.half + q.half + 2.0;
+                    if (distance(closestPointOnSegment(x, p.a, p.b), x) < reach && distance(closestPointOnSegment(x, q.a, q.b), x) < reach)
+                        cand.push_back(x);
+                }
+        }
+    // Keep the points where the outline of the walls turns: one or three of
+    // the four spots around it inside the walls.
+    std::vector<Vec2> out;
+    for (Vec2 c : cand) {
+        int in = 0;
+        for (Vec2 o : {Vec2{2, 2}, Vec2{-2, 2}, Vec2{-2, -2}, Vec2{2, -2}})
+            in += inside(c + o);
+        // Diagonal neighbours both in or both out on a straight face; check the axis-free case too.
+        if (in != 1 && in != 3)
+            continue;
+        if (std::none_of(out.begin(), out.end(), [&](Vec2 o) { return distance(o, c) < 1.0; }))
+            out.push_back(c);
+    }
+    return out;
+}
+
 SnapResult snapPoint(const Project &project, Vec2 raw, const SnapSettings &s, const Vec2 *anchor)
 {
+    if (s.faceCorners) {
+        double best = s.tolerance;
+        std::optional<Vec2> hit;
+        for (Vec2 c : wallFaceCorners(project, project.activeLevel()))
+            if (distance(raw, c) <= best) {
+                best = distance(raw, c);
+                hit = c;
+            }
+        if (hit)
+            return {*hit, SnapKind::Endpoint};
+    }
     // Snap to walls on this floor, and to wall ends on the floor below so
     // upper walls can be stacked on lower ones.
     const Level *below = project.levelBelow(project.activeLevel());

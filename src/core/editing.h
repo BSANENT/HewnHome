@@ -15,13 +15,22 @@ struct WallEnd {
     bool atStart = true;
 };
 
-enum class HitKind { None, Corner, Opening, Annotation, Fixture, Stair, Wall };
+enum class HitKind { None, Corner, Opening, Annotation, Fixture, Stair, Wall, DeckEdge, Deck };
 
 struct Hit {
     HitKind kind = HitKind::None;
     Id id = 0;              // opening or wall id
     Vec2 point;             // the corner position for HitKind::Corner
+    int edge = -1;          // DeckEdge: which side of the deck or slab (from boundary[edge])
 };
+
+// Slides one side of a deck, patio, walk or driveway out (positive) or in
+// along its outward normal; the sides next to it stretch.
+void pushDeckEdge(Project &project, Id deck, int edge, double distance);
+
+// Resizes a rectangular deck or slab to `width` along its first side and
+// `depth` along its second, keeping its first corner. False if not a rectangle.
+bool resizeDeckRect(Project &project, Id deck, double width, double depth);
 
 // What is under `p`. Corners win over doors and windows, then notes and
 // dimensions, then cabinets, stairs and walls.

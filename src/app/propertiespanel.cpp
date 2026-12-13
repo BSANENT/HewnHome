@@ -107,6 +107,29 @@ void PropertiesPanel::showDeck(const Deck &deck)
         });
     });
     m_layout->addRow(tr("Area"), new QLabel(units::formatArea(deck.area(), system), m_form));
+    // Rectangles: type a new size (it grows from its first corner). Any shape:
+    // drag a side to slide it, a corner to move it, or the middle to move it all.
+    if (deck.boundary.size() == 4) {
+        const Vec2 o = deck.boundary[0], u = deck.boundary[1] - o, v = deck.boundary[3] - o;
+        if (u.length() > 1 && v.length() > 1 && std::abs(dot(u.normalized(), v.normalized())) < 0.01) {
+            for (int side = 0; side < 2; ++side) {
+                auto *box = new QLineEdit(units::formatLength((side ? v : u).length(), system), m_form);
+                box->setToolTip(tr("Type a size, like 12' or 3.6m. You can also drag the sides on the plan."));
+                m_layout->addRow(side ? tr("Depth") : tr("Width"), box);
+                connect(box, &QLineEdit::editingFinished, this, [this, id, box, side, system] {
+                    const auto len = units::parseLength(box->text(), system);
+                    const Deck *now = m_doc->project().deck(id);
+                    if (!len || !now || now->boundary.size() != 4)
+                        return;
+                    const double w = distance(now->boundary[0], now->boundary[1]), d = distance(now->boundary[0], now->boundary[3]);
+                    if (std::abs((side ? d : w) - *len) < 1.0)
+                        return;
+                    edit(tr("Resize %1").arg(outdoorKindName(now->kind).toLower()),
+                         [&](Project &p) { resizeDeckRect(p, id, side ? w : *len, side ? *len : d); });
+                });
+            }
+        }
+    }
     auto *kind = new QComboBox(m_form);
     for (int i = 0; i <= int(kLastOutdoorKind); ++i)
         kind->addItem(outdoorKindName(OutdoorKind(i)), i);

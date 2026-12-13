@@ -235,6 +235,8 @@ Deck Project::makeDeck(const Polygon &boundary, OutdoorKind kind)
     // Upper floors get a balcony at their own height; the ground floor a typical low deck.
     if (lvl && lvl->elevation > units::feet(4) && !d.flatwork())
         d.height = lvl->elevation;
+    // A railing only where it is needed: 30" or more above the ground.
+    d.railing = !d.flatwork() && d.height >= units::inches(30);
     d.layer = deckLayer();
     return d;
 }

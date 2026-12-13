@@ -16,7 +16,7 @@ class QGraphicsPathItem;
 class QGraphicsEllipseItem;
 class QLabel;
 
-enum class Tool { Select, Wall, InsideWall, Room, CustomRoom, Door, Window, Stairs, Fixture, Note, Dimension, Deck, Preset, TraceScale, TraceMove, RoofPlane, OutdoorShape, Point };
+enum class Tool { Select, Wall, InsideWall, Room, CustomRoom, Door, Window, Stairs, Fixture, Note, Dimension, Deck, Preset, TraceScale, TraceMove, RoofPlane, OutdoorShape, Point, MovePoints };
 
 // The 2D plan canvas: grid, zoom and pan, and the drawing tools.
 class PlanView : public QGraphicsView {
@@ -70,6 +70,8 @@ public:
     void addNote(const hewn::Vec2 &at, const QString &text, std::optional<hewn::Vec2> tip = std::nullopt);
     // Note tool: click what the note points to first, for an arrow to it.
     void setNoteLeader(bool on);
+    // Move (or copy) the selection from a base point to a destination point.
+    void startPointToPoint(bool copy);
     bool noteLeader() const { return m_noteLeader; }
 
     // Whole-selection edits (Edit menu).
@@ -155,6 +157,7 @@ private:
     hewn::OutdoorKind m_outdoorKind = hewn::OutdoorKind::Deck;
     bool m_outdoorAnyShape = false;
     bool m_presetTurned = false;
+    int m_fixtureTurns = 0;  // quarter turns clockwise for the next fixture (R)
     bool m_furnish = true;
     bool m_snapOn = true;
     bool m_shown = false;
@@ -162,7 +165,9 @@ private:
     // In-progress drawing state.
     std::optional<hewn::Vec2> m_dimEnd;  // a dimension's second point, while its offset is chosen
     hewn::Id m_dimStartRef = 0, m_dimEndRef = 0;
-    bool m_noteLeader = false;  // reference points the dimension's ends sit on
+    bool m_noteLeader = false;
+    std::vector<hewn::Id> m_moveIds;  // point-to-point move: what moves
+    bool m_moveCopy = false;  // reference points the dimension's ends sit on
     std::optional<hewn::Vec2> m_anchor;  // wall start, room first corner, or last custom-room corner
     hewn::Polygon m_points;              // custom-room corners placed so far
     QGraphicsPathItem *m_preview = nullptr;

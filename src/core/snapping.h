@@ -20,6 +20,7 @@ struct SnapSettings {
     bool endpoints = true;
     bool onWall = true;
     bool angles = true;
+    bool faceCorners = false;  // the corners of the wall faces, inside and out (for measuring and moving)
     std::vector<Id> ignoreWalls;  // walls being dragged never snap to themselves
 };
 
@@ -29,6 +30,11 @@ SnapResult snapPoint(const Project &project, Vec2 raw, const SnapSettings &setti
                      const Vec2 *anchor = nullptr);
 
 Vec2 snapToGrid(Vec2 p, double spacing);
+
+// Every corner of the walls' faces on a level: outside and inside corners
+// where walls meet, the corners of T joints, and the square ends of walls
+// that stop free.
+std::vector<Vec2> wallFaceCorners(const Project &project, Id level);
 
 // Keeps the distance from anchor but rounds the direction to the nearest step.
 Vec2 snapAngle(Vec2 anchor, Vec2 p, double stepDegrees);

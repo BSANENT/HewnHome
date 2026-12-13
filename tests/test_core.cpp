@@ -1947,7 +1947,9 @@ private slots:
         const Deck &d = p.decks().front();
         QCOMPARE(d.layer, p.deckLayer());
         QCOMPARE(d.name, QString("Deck"));
-        QVERIFY(d.railing);
+        QVERIFY(!d.railing);  // 24" up: no railing needed
+        p.decks().front();
+        { Deck r = d; r.railing = true; p.replaceDeck(r); }
         int against = 0;
         for (size_t i = 0; i < 4; ++i)
             against += deckEdgeAgainstHouse(p, d, i);
@@ -2336,6 +2338,31 @@ private slots:
         Project back;
         QVERIFY(fromJson(toJson(p), back));
         QVERIFY(!back.storyPole.ridge && back.storyPole.show);
+    }
+
+    void wallCornersAndDeckEdits()
+    {
+        Project p;
+        const double f = units::feet(1);
+        addLoop(p, {{0, 0}, {20 * f, 0}, {20 * f, 10 * f}, {0, 10 * f}});
+        const double h = p.walls().front().thickness / 2;
+        const auto corners = wallFaceCorners(p, p.activeLevel());
+        auto has = [&](Vec2 c) { return std::any_of(corners.begin(), corners.end(), [&](Vec2 o) { return distance(o, c) < 1.0; }); };
+        QVERIFY(has({-h, -h}));                  // outside corner
+        QVERIFY(has({h, h}));                    // inside corner
+        QVERIFY(has({20 * f + h, 10 * f + h}));
+        QVERIFY(!has({h, -h}));                  // along a face, not a corner
+        QCOMPARE(corners.size(), size_t(8));
+
+        // Decks: slide a side out 2', then type a new size.
+        Deck d = p.makeDeck({{0, -14 * f}, {12 * f, -14 * f}, {12 * f, -2 * f}, {0, -2 * f}});
+        p.addDeck(d);
+        pushDeckEdge(p, d.id, 0, 2 * f);  // the south side, outward
+        QVERIFY(std::abs(p.deck(d.id)->boundary[0].y - -16 * f) < 1.0);
+        QVERIFY(std::abs(p.deck(d.id)->area() - 12 * f * 14 * f) < 10.0);
+        QVERIFY(resizeDeckRect(p, d.id, 16 * f, 10 * f));
+        QVERIFY(std::abs(p.deck(d.id)->area() - 16 * f * 10 * f) < 10.0);
+        QVERIFY(!p.deck(d.id)->railing);  // low decks start without a railing
     }
 
     void noteLeaders()

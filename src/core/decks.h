@@ -45,6 +45,7 @@ struct MaterialLine;
 void addFlatworkMaterials(const Project &project, std::vector<MaterialLine> &lines);
 
 // Adds the deck to a 3D mesh: board surface with a rim, posts and railings.
-void addDeckToMesh(const Project &project, const Deck &deck, Mesh &mesh);
+// `framing`: the structure only (ledger, rim, joists, beams, posts, footings).
+void addDeckToMesh(const Project &project, const Deck &deck, Mesh &mesh, bool framing = false);
 
 } // namespace hewn

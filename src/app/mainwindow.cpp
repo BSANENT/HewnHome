@@ -296,6 +296,13 @@ void MainWindow::createActions()
     edit->addAction(tr("&Paste"), QKeySequence::Paste, m_view, &PlanView::paste);
     edit->addAction(tr("D&uplicate"), QKeySequence(Qt::CTRL | Qt::Key_D), m_view, &PlanView::duplicateSelection);
     edit->addSeparator();
+    {
+        QAction *mv = edit->addAction(tr("Move point to point"), QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_M), this,
+                                      [this] { m_view->startPointToPoint(false); });
+        mv->setToolTip(tr("Pick a base point, then where it goes: the selection moves exactly that far"));
+        edit->addAction(tr("Copy point to point"), QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_C), this,
+                        [this] { m_view->startPointToPoint(true); });
+    }
     edit->addAction(tr("Mirror left to right"), this, [this] { m_view->mirrorSelection(true); });
     edit->addAction(tr("Mirror top to bottom"), this, [this] { m_view->mirrorSelection(false); });
     edit->addAction(tr("Rotate 90° clockwise"), QKeySequence(Qt::CTRL | Qt::Key_R), this, [this] { m_view->rotateSelection(true); });
@@ -559,6 +566,9 @@ void MainWindow::createActions()
     QAction *roofAction = bar->addAction(tr("Roof…"));
     roofAction->setToolTip(tr("Put a roof on the house and choose its style and slope"));
     connect(roofAction, &QAction::triggered, this, &MainWindow::editRoof);
+    QAction *foundationAction = bar->addAction(tr("Foundation…"));
+    foundationAction->setToolTip(tr("Slab, stem wall, crawlspace or basement, with footing, wall and slab sizes"));
+    connect(foundationAction, &QAction::triggered, this, &MainWindow::editFoundation);
     QAction *finishAction = bar->addAction(tr("Finishes…"));
     finishAction->setToolTip(tr("Choose siding, roofing and trim, and their colours"));
     connect(finishAction, &QAction::triggered, this, &MainWindow::editFinishes);
@@ -985,6 +995,10 @@ void MainWindow::surfaceClicked(const View3D::Pick &pick, QPoint globalPos, bool
         return;
     }
     QMenu popup(this);
+    if (pick.surface == Surface::Concrete) {
+        popup.addAction(tr("Change the foundation…"), this, &MainWindow::editFoundation);
+        popup.addSeparator();
+    }
     const bool oneWall = wallSideAt(pick).first && roomAt(pick);
     popup.addSection(oneWall ? tr("This wall (%1)").arg(name.toLower()) : name);
     popup.addAction(oneWall ? tr("Change colour of this wall…") : tr("Change colour…"), this, [this, pick, name] {
@@ -1157,7 +1171,7 @@ void MainWindow::setPlanMode(PlanMode mode)
                                      : tr("The lot shown is a placeholder. Floors > Site and lot… sets its real size and setbacks."),
                                  10000);
     if (mode == PlanMode::Foundation)
-        statusBar()->showMessage(tr("The foundation follows the first floor's exterior walls. Floors > Foundation… changes its type and sizes."), 10000);
+        statusBar()->showMessage(tr("The foundation follows the first floor's exterior walls. Foundation… on the top bar (or right-click the concrete in 3D) changes its type and sizes."), 10000);
 }
 
 void MainWindow::editFoundation()

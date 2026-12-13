@@ -332,7 +332,7 @@ const SurfaceInfo kSurfaces[] = {
     {Surface::Appliance, "appliance", QT_TRANSLATE_NOOP("Surface", "Appliances"), 0xbdc2c7},
     {Surface::Porcelain, "porcelain", QT_TRANSLATE_NOOP("Surface", "Tubs, toilets and sinks"), 0xf7f7f5},
     {Surface::Deck, "deck", QT_TRANSLATE_NOOP("Surface", "Deck boards"), 0xa8805c},
-    {Surface::Railing, "railing", QT_TRANSLATE_NOOP("Surface", "Railings"), 0xf2f0e8},
+    {Surface::Railing, "railing", QT_TRANSLATE_NOOP("Surface", "Railings"), 0xa9825a},
     {Surface::Siding, "siding", QT_TRANSLATE_NOOP("Surface", "Siding"), 0},
     {Surface::Trim, "trim", QT_TRANSLATE_NOOP("Surface", "Trim and casings"), 0},
     {Surface::Furniture, "furniture", QT_TRANSLATE_NOOP("Surface", "Furniture"), 0x8c6b4d},
@@ -745,7 +745,7 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
 
     for (const Deck &d : p.decks())
         if (shown(d.level) && p.isLayerVisible(d.layer)) {
-            addDeckToMesh(p, d, mesh);
+            addDeckToMesh(p, d, mesh, options.framing);
             addPorchCoverToMesh(p, d, mesh, options.roof && p.isLayerVisible(p.roofLayer()));
         }
 

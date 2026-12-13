@@ -173,7 +173,7 @@ void addFlatworkMaterials(const Project &p, std::vector<MaterialLine> &lines)
     }
 }
 
-void addDeckToMesh(const Project &project, const Deck &deck, Mesh &mesh)
+void addDeckToMesh(const Project &project, const Deck &deck, Mesh &mesh, bool framing)
 {
     const size_t n = deck.boundary.size();
     if (n < 3)
@@ -232,6 +232,89 @@ void addDeckToMesh(const Project &project, const Deck &deck, Mesh &mesh)
     const double ground = std::max(top - deck.height, grade);
     const double underside = std::max(top - kBoardThickness - kJoistDepth, ground);
 
+    const DeckFraming f = deckFraming(project, deck);
+    const Vec2 u = deckBoardDirection(project, deck), v = u.perpendicular();
+    double u0 = std::numeric_limits<double>::infinity(), u1 = -u0, v0 = u0, v1 = -u0;
+    for (Vec2 pt : deck.boundary) {
+        u0 = std::min(u0, dot(pt, u));
+        u1 = std::max(u1, dot(pt, u));
+        v0 = std::min(v0, dot(pt, v));
+        v1 = std::max(v1, dot(pt, v));
+    }
+    // Beams sit at the far edge from the house and evenly between.
+    const bool houseAtLow = [&] {
+        for (size_t i = 0; i < n; ++i)
+            if (deckEdgeAgainstHouse(project, deck, i)) {
+                const Vec2 mid = (deck.boundary[i] + deck.boundary[(i + 1) % n]) * 0.5;
+                return dot(mid, v) - v0 < v1 - dot(mid, v);
+            }
+        return true;
+    }();
+    std::vector<double> beamRows;
+    for (int r = 0; r < f.beamRows; ++r) {
+        double t = f.ledger > 0 ? double(r + 1) / f.beamRows : (f.beamRows > 1 ? double(r) / (f.beamRows - 1) : 1.0);
+        if (f.ledger > 0 && !houseAtLow)
+            t = 1.0 - t;
+        beamRows.push_back(v0 + (v1 - v0) * t + (t > 0.5 ? -1 : 1) * units::inches(18));  // a little in from the edge
+    }
+    const int perRow = f.posts / std::max(1, f.beamRows);
+    auto postsOf = [&](double vv) {
+        std::vector<Vec2> out;
+        for (int k = 0; k < perRow; ++k) {
+            const double uu = u0 + units::inches(6) + (u1 - u0 - units::inches(12)) * (perRow > 1 ? double(k) / (perRow - 1) : 0.5);
+            const Vec2 c = u * uu + v * vv;
+            if (containsPoint(deck.boundary, c))
+                out.push_back(c);
+        }
+        return out;
+    };
+    // Where a line along v crosses the deck: [lo, hi] in v, or empty.
+    auto chord = [&](double uu, double &lo, double &hi) {
+        lo = 1e18, hi = -1e18;
+        for (size_t i = 0; i < n; ++i) {
+            const Vec2 a = deck.boundary[i], b = deck.boundary[(i + 1) % n];
+            const double da = dot(a, u) - uu, db = dot(b, u) - uu;
+            if ((da < 0) == (db < 0) && da != 0 && db != 0)
+                continue;
+            const double t = std::abs(da - db) < 1e-9 ? 0.0 : da / (da - db);
+            const double vv = dot(a + (b - a) * t, v);
+            lo = std::min(lo, vv), hi = std::max(hi, vv);
+        }
+        return hi > lo;
+    };
+
+    if (framing) {
+        const double jTop = top - kBoardThickness, jBot = jTop - kJoistDepth;
+        const Surface L = Surface::Lumber;
+        // Ledger against the house, rim (band) joists round the rest.
+        for (size_t i = 0; i < n; ++i) {
+            const Vec2 a = deck.boundary[i], b = deck.boundary[(i + 1) % n];
+            const Vec2 inward = (b - a).normalized().perpendicular() * (signedArea(deck.boundary) > 0 ? 1.0 : -1.0);
+            addBox(mesh, a + inward * 19, b + inward * 19, 19, jBot, jTop, L);
+        }
+        // Joists at 16" across the boards, hung from the ledger and rim.
+        for (double uu = u0 + units::inches(16); uu < u1 - 20; uu += units::inches(16)) {
+            double lo, hi;
+            if (!chord(uu, lo, hi))
+                continue;
+            addBox(mesh, u * uu + v * (lo + 38), u * uu + v * (hi - 38), 19, jBot, jTop, L);
+        }
+        // Doubled 2x10 beams under the joists, on 6x6 posts on footings.
+        const double beamBot = jBot - units::inches(9.25);
+        for (double vv : beamRows) {
+            double lo = 1e18, hi = -1e18;
+            for (Vec2 pt : deck.boundary)
+                lo = std::min(lo, dot(pt, u)), hi = std::max(hi, dot(pt, u));
+            addBox(mesh, u * (lo + 38) + v * vv, u * (hi - 38) + v * vv, 38, beamBot, jBot, L);
+            for (Vec2 c : postsOf(vv)) {
+                if (beamBot - ground > 1)
+                    addBox(mesh, c - u * 70, c + u * 70, 70, ground, beamBot, L);
+                addBox(mesh, c - u * 203, c + u * 203, 203, ground - units::inches(12), ground + units::inches(2), Surface::Concrete);
+            }
+        }
+        return;
+    }
+
     // Board surface.
     for (const auto &t : triangulate(deck.boundary)) {
         Vec3 a{deck.boundary[t[0]].x, deck.boundary[t[0]].y, top};
@@ -241,7 +324,6 @@ void addDeckToMesh(const Project &project, const Deck &deck, Mesh &mesh)
             std::swap(b, c);
         mesh.triangles.push_back({{a, b, c}, {0, 0, 1}, Surface::Deck});
     }
-    const DeckFraming f = deckFraming(project, deck);
     for (size_t i = 0; i < n; ++i) {
         const Vec2 a = deck.boundary[i], b = deck.boundary[(i + 1) % n];
         const bool house = deckEdgeAgainstHouse(project, deck, i);
@@ -251,53 +333,35 @@ void addDeckToMesh(const Project &project, const Deck &deck, Mesh &mesh)
             addBox(mesh, a + inward * 19, b + inward * 19, 19, underside, top - 0.5, Surface::Deck);
         if (house || !deck.railing)
             continue;
-        // Railing: posts every 6' or less, a top rail and a bottom rail, with balusters suggested by a screen.
+        // Wood railing: 4x4 posts at 6' or less, a 2x6 cap, 2x4 top and bottom
+        // rails and 2x2 spindles with 4" between them.
         const double len = distance(a, b);
+        const Vec2 dir = (b - a).normalized();
         const int spans = std::max(1, int(std::ceil(len / units::feet(6))));
-        for (int k = 0; k <= spans; ++k) {
-            const Vec2 p = a + (b - a) * (double(k) / spans) + inward * 45;
-            addBox(mesh, p - (b - a).normalized() * 45, p + (b - a).normalized() * 45, 45, top, top + kRailHeight,
-                   Surface::Railing);
-        }
         const Vec2 a2 = a + inward * 45, b2 = b + inward * 45;
-        addBox(mesh, a2, b2, 32, top + kRailHeight - 38, top + kRailHeight, Surface::Railing);
-        addBox(mesh, a2, b2, 19, top + 90, top + 128, Surface::Railing);
-        addBox(mesh, a2, b2, 6, top + 128, top + kRailHeight - 38, Surface::Railing);
-    }
-    // Posts down to the ground under each beam row.
-    if (underside - ground > 1) {
-        const Vec2 u = deckBoardDirection(project, deck), v = u.perpendicular();
-        double u0 = std::numeric_limits<double>::infinity(), u1 = -u0, v0 = u0, v1 = -u0;
-        for (Vec2 pt : deck.boundary) {
-            u0 = std::min(u0, dot(pt, u));
-            u1 = std::max(u1, dot(pt, u));
-            v0 = std::min(v0, dot(pt, v));
-            v1 = std::max(v1, dot(pt, v));
+        for (int k = 0; k <= spans; ++k) {
+            const Vec2 p = a2 + (b2 - a2) * (double(k) / spans);
+            addBox(mesh, p - dir * 44, p + dir * 44, 44, top, top + kRailHeight - 38, Surface::Railing);
         }
-        // Beams sit at the far edge from the house and evenly between.
-        const bool houseAtLow = [&] {
-            for (size_t i = 0; i < n; ++i)
-                if (deckEdgeAgainstHouse(project, deck, i)) {
-                    const Vec2 mid = (deck.boundary[i] + deck.boundary[(i + 1) % n]) * 0.5;
-                    return dot(mid, v) - v0 < v1 - dot(mid, v);
-                }
-            return true;
-        }();
-        const int perRow = f.posts / std::max(1, f.beamRows);
-        for (int r = 0; r < f.beamRows; ++r) {
-            double t = f.ledger > 0 ? double(r + 1) / f.beamRows : (f.beamRows > 1 ? double(r) / (f.beamRows - 1) : 1.0);
-            if (f.ledger > 0 && !houseAtLow)
-                t = 1.0 - t;
-            const double vv = v0 + (v1 - v0) * t + (t > 0.5 ? -1 : 1) * units::inches(18);  // a little in from the edge
-            for (int k = 0; k < perRow; ++k) {
-                const double uu = u0 + units::inches(6) + (u1 - u0 - units::inches(12)) * (perRow > 1 ? double(k) / (perRow - 1) : 0.5);
-                const Vec2 c = u * uu + v * vv;
-                if (!containsPoint(deck.boundary, c))
-                    continue;
-                addBox(mesh, c - u * 70, c + u * 70, 70, ground, underside, Surface::Railing);
+        addBox(mesh, a2, b2, 70, top + kRailHeight - 38, top + kRailHeight, Surface::Railing);           // cap
+        addBox(mesh, a2, b2, 19, top + kRailHeight - 38 - 89, top + kRailHeight - 38, Surface::Railing); // top rail
+        addBox(mesh, a2, b2, 19, top + 89, top + 178, Surface::Railing);                                 // bottom rail
+        const double spindle = 38, gap = 101.6;
+        for (int k = 0; k < spans; ++k) {
+            const double s0 = len * k / spans + 44, s1 = len * (k + 1) / spans - 44;
+            const int count = std::max(0, int(std::floor((s1 - s0 - gap) / (spindle + gap))));
+            const double used = count * spindle + (count + 1) * gap, start = s0 + (s1 - s0 - used) / 2 + gap;
+            for (int q = 0; q < count; ++q) {
+                const Vec2 c = a2 + dir * (start + q * (spindle + gap) + spindle / 2);
+                addBox(mesh, c - dir * 19, c + dir * 19, 19, top + 178, top + kRailHeight - 38 - 89, Surface::Railing);
             }
         }
     }
+    // Posts down to the ground under each beam row.
+    if (underside - ground > 1)
+        for (double vv : beamRows)
+            for (Vec2 c : postsOf(vv))
+                addBox(mesh, c - u * 70, c + u * 70, 70, ground, underside, Surface::Railing);
 }
 
 } // namespace hewn

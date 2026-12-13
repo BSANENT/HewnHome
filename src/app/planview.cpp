@@ -115,12 +115,15 @@ QString PlanView::hintForTool() const
             .arg(roomPresets().at(size_t(m_preset)).name.toLower());
     case Tool::Fixture:
         return fixtureSpec(m_fixtureKind).againstWall
-                   ? tr("Click to place the %1. Near a wall it backs up against it; turn or resize it in Details.")
+                   ? tr("Click to place the %1. Near a wall it backs up against it; R turns it, Shift+R back; resize it in Details.")
                          .arg(fixtureSpec(m_fixtureKind).name.toLower())
-                   : tr("Click to place the %1. Turn or resize it in Details.").arg(fixtureSpec(m_fixtureKind).name.toLower());
+                   : tr("Click to place the %1. R turns it a quarter, Shift+R back; resize it in Details.").arg(fixtureSpec(m_fixtureKind).name.toLower());
     case Tool::Point:
         return tr("Click to place a reference point to measure to. On a wall or cabinet it moves with it; "
                   "give it a height in Details to put it on the story pole.");
+    case Tool::MovePoints:
+        return m_anchor ? tr("Click where that point goes. Esc cancels.")
+                        : tr("Click a base point on the selection: a wall corner, end, reference point or cabinet centre.");
     case Tool::Note:
         if (m_noteLeader)
             return m_anchor ? tr("Click where the note's words go, then type it.")
@@ -179,10 +182,22 @@ SnapResult PlanView::snap(QPointF viewPos, const Vec2 *anchor) const
     if (isPolygonTool() && m_points.size() >= 3 && distance(raw, m_points.front()) <= s.tolerance)
         return {m_points.front(), SnapKind::Endpoint};
     const Project &proj = m_doc->project();
-    if (m_tool == Tool::Dimension || m_tool == Tool::Point) {
-        // Reference points first, then the centre of a fixture.
+    const bool measuring = m_tool == Tool::Dimension || m_tool == Tool::Point || m_tool == Tool::Note || m_tool == Tool::MovePoints;
+    if (measuring) {
+        // Reference points first, then the corners of the walls, then the centre of a fixture.
         if (const Id pt = pointAt(proj, raw, s.tolerance * 1.5))
             return {proj.annotation(pt)->start, SnapKind::Endpoint};
+        {
+            double best = s.tolerance;
+            std::optional<Vec2> corner;
+            for (Vec2 c : wallFaceCorners(proj, proj.activeLevel()))
+                if (distance(raw, c) <= best) {
+                    best = distance(raw, c);
+                    corner = c;
+                }
+            if (corner)
+                return {*corner, SnapKind::Endpoint};
+        }
         for (const Fixture &f : proj.fixtures())
             if (f.level == proj.activeLevel() && distance(f.position, raw) <= s.tolerance)
                 return {f.position, SnapKind::Endpoint};
@@ -281,6 +296,27 @@ void PlanView::updatePreview(const Vec2 &p)
             m_scene->addItem(m_previewDim);
         }
         emit cursorInfo(tr("Length %1").arg(units::formatLength(distance(*m_anchor, p), proj.unitSystem)));
+    } else if (m_tool == Tool::MovePoints) {
+        path.moveTo(toScene(*m_anchor));
+        path.lineTo(toScene(p));
+        // The selection's outline, carried along.
+        const Selection sel = gather(proj, m_moveIds);
+        const Vec2 dv = p - *m_anchor;
+        for (const Wall &w : sel.walls) {
+            QPolygonF poly;
+            for (Vec2 v : w.outline())
+                poly << toScene(v + dv);
+            path.addPolygon(poly);
+            path.closeSubpath();
+        }
+        for (const Fixture &f : sel.fixtures) {
+            QPolygonF poly;
+            for (Vec2 v : f.outline())
+                poly << toScene(v + dv);
+            path.addPolygon(poly);
+            path.closeSubpath();
+        }
+        emit cursorInfo(tr("%1 %2").arg(m_moveCopy ? tr("Copy") : tr("Move"), units::formatLength(dv.length(), proj.unitSystem)));
     } else if (m_tool == Tool::Note) {
         path.moveTo(toScene(*m_anchor));
         path.lineTo(toScene(p));
@@ -466,9 +502,14 @@ Fixture PlanView::fixtureAt(const Vec2 &cursor) const
     f.height = spec.height;
     f.elevation = spec.elevation;
     f.layer = isElectrical(m_fixtureKind) ? proj.electricalLayer() : isFurniture(m_fixtureKind) ? proj.furnitureLayer() : proj.fixtureLayer();
+    // R turns it a quarter at a time (Shift+R back). Unturned, it backs up
+    // against a wall it is near; turned, it goes exactly as turned.
+    for (int k = 0; k < m_fixtureTurns; ++k)
+        f.facing = Vec2{f.facing.y, -f.facing.x};
     const double reach = units::inches(24) + kSnapPixels / transform().m11();
-    if (!placeAgainstWall(proj, f, cursor, reach) && m_snapOn)
-        f.position = snapToGrid(cursor, proj.defaults.gridSpacing);
+    if (m_fixtureTurns == 0 && placeAgainstWall(proj, f, cursor, reach))
+        return f;
+    f.position = m_snapOn ? snapToGrid(cursor, proj.defaults.gridSpacing) : cursor;
     return f;
 }
 
@@ -700,6 +741,36 @@ void PlanView::mousePressEvent(QMouseEvent *event)
         applyEdit(tr("Add reference point %1").arg(pt.text), [&](Project &p) { p.addAnnotation(pt); });
         return;
     }
+    if (m_tool == Tool::MovePoints) {
+        const Vec2 at = snap(event->position(), m_anchor ? &*m_anchor : nullptr).point;
+        if (!m_anchor) {
+            m_anchor = at;  // the base point
+            emit hintChanged(hintForTool());
+            return;
+        }
+        const Vec2 delta = at - *m_anchor;
+        const std::vector<Id> ids = m_moveIds;
+        const bool copy = m_moveCopy;
+        cancelTool();
+        const Selection sel = gather(m_doc->project(), ids);
+        if (!sel.empty() && delta.length() > 0.01) {
+            std::vector<Id> made;
+            applyEdit(copy ? tr("Copy point to point") : tr("Move point to point"), [&](Project &p) {
+                if (copy)
+                    made = insertCopy(p, sel, translateBy(delta));
+                else
+                    transformInPlace(p, sel, translateBy(delta));
+            });
+            emit cursorInfo(tr("%1 %2").arg(copy ? tr("Copied") : tr("Moved"),
+                                             units::formatLength(delta.length(), m_doc->project().unitSystem)));
+            setTool(Tool::Select);
+            selectIds(copy ? made : ids);
+        } else {
+            setTool(Tool::Select);
+            selectIds(ids);
+        }
+        return;
+    }
     if (m_tool == Tool::Note) {
         const Vec2 at = snap(event->position(), nullptr).point;
         if (m_noteLeader && !m_anchor) {
@@ -894,6 +965,31 @@ void PlanView::updateDrag(QMouseEvent *event)
         emit cursorInfo(tr("Moved %1").arg(units::formatLength(distance(d.hit.point, target), system)));
         break;
     }
+    case HitKind::DeckEdge: {
+        const Deck *dk = proj.deck(d.hit.id);
+        const size_t n = dk->boundary.size();
+        const Vec2 a = dk->boundary[size_t(d.hit.edge)], b = dk->boundary[(size_t(d.hit.edge) + 1) % n];
+        Vec2 out = (b - a).normalized().perpendicular() * -1.0;
+        if (signedArea(dk->boundary) < 0)
+            out = out * -1.0;
+        double dist = dot(raw - d.pressModel, out);
+        if (m_snapOn)
+            dist = std::round(dist / units::inches(1)) * units::inches(1);
+        pushDeckEdge(proj, d.hit.id, d.hit.edge, dist);
+        emit cursorInfo(tr("Side moved %1 %2").arg(dist >= 0 ? tr("out") : tr("in"), units::formatLength(std::abs(dist), system)));
+        break;
+    }
+    case HitKind::Deck: {
+        Vec2 delta = raw - d.pressModel;
+        if (m_snapOn)
+            delta = snapToGrid(delta, units::inches(1));
+        Deck dk = *proj.deck(d.hit.id);
+        for (Vec2 &v : dk.boundary)
+            v = v + delta;
+        proj.replaceDeck(dk);
+        emit cursorInfo(tr("Moved %1").arg(units::formatLength(delta.length(), system)));
+        break;
+    }
     case HitKind::Wall: {
         const Wall *w = proj.wall(d.hit.id);
         const Vec2 n = (w->end - w->start).normalized().perpendicular();
@@ -993,6 +1089,8 @@ void PlanView::endDrag()
     switch (d.hit.kind) {
     case HitKind::Corner: text = tr("Move corner"); break;
     case HitKind::Wall: text = tr("Move wall"); break;
+    case HitKind::DeckEdge: text = tr("Resize %1").arg(outdoorKindName(m_doc->project().deck(d.hit.id)->kind).toLower()); break;
+    case HitKind::Deck: text = tr("Move %1").arg(outdoorKindName(m_doc->project().deck(d.hit.id)->kind).toLower()); break;
     case HitKind::Stair: text = tr("Move stairs"); break;
     case HitKind::Annotation:
         switch (m_doc->project().annotation(d.hit.id)->kind) {
@@ -1131,6 +1229,13 @@ void PlanView::updateHoverCursor(QPointF viewPos)
 {
     const Hit hit = hitTest(m_doc->project(), toModel(mapToScene(viewPos.toPoint())), kSnapPixels / transform().m11());
     switch (hit.kind) {
+    case HitKind::DeckEdge: {
+        const Deck *dk = m_doc->project().deck(hit.id);
+        const Vec2 e = dk->boundary[(size_t(hit.edge) + 1) % dk->boundary.size()] - dk->boundary[size_t(hit.edge)];
+        viewport()->setCursor(std::abs(e.x) > std::abs(e.y) ? Qt::SizeVerCursor : Qt::SizeHorCursor);
+        break;
+    }
+    case HitKind::Deck:
     case HitKind::Corner: viewport()->setCursor(Qt::SizeAllCursor); break;
     case HitKind::Wall:
     case HitKind::Stair:
@@ -1150,6 +1255,19 @@ double PlanView::dimensionOffset(const Vec2 &cursor) const
     const Vec2 left = (*m_dimEnd - *m_anchor).normalized().perpendicular();
     const double offset = dot(cursor - *m_anchor, left);
     return m_snapOn ? std::round(offset / units::inches(3)) * units::inches(3) : offset;
+}
+
+void PlanView::startPointToPoint(bool copy)
+{
+    const std::vector<Id> ids = m_scene->selectedIds();
+    if (gather(m_doc->project(), ids).empty()) {
+        emit cursorInfo(tr("Select what to move first"));
+        return;
+    }
+    setTool(Tool::MovePoints);
+    m_moveIds = ids;
+    m_moveCopy = copy;
+    emit hintChanged(hintForTool());
 }
 
 void PlanView::setNoteLeader(bool on)
@@ -1253,6 +1371,12 @@ bool PlanView::event(QEvent *event)
         // Backspace removes the last custom-room corner rather than deleting the selection.
         const bool editing = editKey && acceptsTyping() && (!m_typed.isEmpty() || isPolygonTool());
         if (isTypingKey(key) || editing) {
+            event->accept();
+            return true;
+        }
+        // R turns what is being placed (rather than picking the Room tool).
+        if (key->key() == Qt::Key_R && !(key->modifiers() & (Qt::ControlModifier | Qt::MetaModifier | Qt::AltModifier)) &&
+            (m_tool == Tool::Fixture || m_tool == Tool::Preset)) {
             event->accept();
             return true;
         }
@@ -1390,6 +1514,18 @@ void PlanView::deleteSelection()
 
 void PlanView::keyPressEvent(QKeyEvent *event)
 {
+    if (event->key() == Qt::Key_R && (m_tool == Tool::Fixture || m_tool == Tool::Preset) &&
+        !(event->modifiers() & (Qt::ControlModifier | Qt::MetaModifier | Qt::AltModifier))) {
+        const bool back = event->modifiers() & Qt::ShiftModifier;
+        if (m_tool == Tool::Preset) {
+            rotateSelection(!back);
+        } else {
+            m_fixtureTurns = (m_fixtureTurns + (back ? 3 : 1)) % 4;
+            showFixturePreview(snap(mapFromGlobal(QCursor::pos()).toPointF(), nullptr).point);
+            emit cursorInfo(tr("Turned %1°").arg(m_fixtureTurns * 90));
+        }
+        return;
+    }
     if (isTypingKey(event)) {
         setTyped(m_typed + event->text());
         return;

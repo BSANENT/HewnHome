@@ -25,8 +25,21 @@ Hit hitTest(const Project &project, Vec2 p, double tolerance)
         if (d.level != project.activeLevel() || !project.isLayerVisible(d.layer))
             continue;
         for (Vec2 v : d.boundary)
-            if (distance(p, v) <= tolerance)
+            if (distance(p, v) <= tolerance * 1.5)
                 return {HitKind::Corner, d.id, v};
+    }
+    for (const Deck &d : project.decks()) {
+        if (d.level != project.activeLevel() || !project.isLayerVisible(d.layer))
+            continue;
+        const size_t n = d.boundary.size();
+        for (size_t i = 0; i < n; ++i) {
+            const Vec2 a = d.boundary[i], b = d.boundary[(i + 1) % n];
+            if (distance(p, closestPointOnSegment(p, a, b)) <= tolerance) {
+                Hit h{HitKind::DeckEdge, d.id, (a + b) * 0.5};
+                h.edge = int(i);
+                return h;
+            }
+        }
     }
     for (const Opening &o : project.openings()) {
         const Wall *w = project.wall(o.wallId);
@@ -58,7 +71,52 @@ Hit hitTest(const Project &project, Vec2 p, double tolerance)
         if (distance(p, closestPointOnSegment(p, w.start, w.end)) <= w.thickness / 2 + tolerance)
             return {HitKind::Wall, w.id, {}};
     }
+    for (auto it = project.decks().rbegin(); it != project.decks().rend(); ++it)
+        if (it->level == project.activeLevel() && project.isLayerVisible(it->layer) && it->boundary.size() >= 3 &&
+            containsPoint(it->boundary, p))
+            return {HitKind::Deck, it->id, {}};
     return {};
+}
+
+void pushDeckEdge(Project &project, Id id, int edge, double dist)
+{
+    const Deck *found = project.deck(id);
+    if (!found || edge < 0 || size_t(edge) >= found->boundary.size())
+        return;
+    Deck d = *found;
+    const size_t n = d.boundary.size();
+    const size_t i = size_t(edge), j = (i + 1) % n;
+    const Vec2 a = d.boundary[i], b = d.boundary[j];
+    Vec2 out = (b - a).normalized().perpendicular() * -1.0;  // right of a->b
+    if (signedArea(d.boundary) < 0)
+        out = out * -1.0;
+    // Slide each end along its other side, so neighbouring sides keep their direction.
+    auto slide = [&](size_t at, size_t other) {
+        const Vec2 dir = (d.boundary[at] - d.boundary[other]).normalized();
+        const double c = dot(dir, out);
+        d.boundary[at] = d.boundary[at] + (std::abs(c) > 0.2 ? dir * (dist / c) : out * dist);
+    };
+    slide(i, (i + n - 1) % n);
+    slide(j, (j + 1) % n);
+    if (std::abs(area(d.boundary)) < 1e4)
+        return;  // would fold up
+    project.replaceDeck(d);
+}
+
+bool resizeDeckRect(Project &project, Id id, double width, double depth)
+{
+    const Deck *found = project.deck(id);
+    if (!found || found->boundary.size() != 4 || width < 100 || depth < 100)
+        return false;
+    Deck d = *found;
+    const Vec2 o = d.boundary[0];
+    const Vec2 u = d.boundary[1] - o, v = d.boundary[3] - o;
+    if (u.length() < 1 || v.length() < 1 || std::abs(dot(u.normalized(), v.normalized())) > 0.01)
+        return false;
+    const Vec2 uu = u.normalized() * width, vv = v.normalized() * depth;
+    d.boundary = {o, o + uu, o + uu + vv, o + vv};
+    project.replaceDeck(d);
+    return true;
 }
 
 std::vector<WallEnd> wallEndsAt(const Project &project, Vec2 p, double tolerance)
