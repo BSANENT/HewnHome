@@ -124,7 +124,7 @@ Elevation renderElevation(const Project &project, const ElevationCamera &camera,
         return e;
     e.hMin = hMin;
     e.hMax = hMax;
-    e.zMin = std::max(mesh.min.z, mesh.groundZ);  // below grade is hidden by the ground
+    e.zMin = std::max(mesh.min.z, mesh.lowestGround());  // below grade is hidden by the ground
     e.zMax = mesh.max.z;
 
     const int w = std::max(1, int(std::ceil((hMax - hMin) * pxPerMm)) + 2);
@@ -195,6 +195,34 @@ Elevation renderElevation(const Project &project, const ElevationCamera &camera,
                     surface[i] = cutThrough ? -1 : static_cast<signed char>(t.surface);
                 }
             }
+    }
+
+    // On a slope, what is below the ground where it stands is hidden, and the grade
+    // line follows the ground at the nearest face of the house.
+    if (mesh.slope.on) {
+        auto worldAt = [&](int x, double d) {
+            const double hh = hMin + (x + 0.5 - 1) / pxPerMm;
+            return right * hh + look * d;
+        };
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                const size_t i = size_t(y) * w + x;
+                if (group[i] < 0 || group[i] == cutGroup)
+                    continue;
+                const double z = e.zMax - (y + 0.5 - 1) / pxPerMm;
+                if (z < mesh.groundAt(worldAt(x, depth[i])) - 2) {
+                    group[i] = -1;
+                    depth[i] = std::numeric_limits<float>::infinity();
+                }
+            }
+        for (int x = 0; x < w; ++x) {
+            float nearest = std::numeric_limits<float>::infinity();
+            for (int y = 0; y < h; ++y)
+                if (group[size_t(y) * w + x] >= 0)
+                    nearest = std::min(nearest, depth[size_t(y) * w + x]);
+            if (std::isfinite(nearest))
+                e.grade.push_back({hMin + (x + 0.5 - 1) / pxPerMm, mesh.groundAt(worldAt(x, nearest))});
+        }
     }
 
     // Siding courses, battens, brick and roofing drawn as fine lines, as on a drafted elevation.
@@ -365,7 +393,18 @@ double paintElevation(QPainter &painter, QPointF origin, double unitsPerMm, cons
     QPen ground(Qt::black, std::max(1.5, units::inches(3) * unitsPerMm));
     painter.setPen(ground);
     const double grade = std::min(0.0, e.zMin);
-    painter.drawLine(QPointF(target.left() - over, yAt(grade)), QPointF(target.right() + over, yAt(grade)));
+    if (e.grade.size() >= 2) {
+        // A sloping grade: along the face of the house, carried out level past its ends.
+        auto xAt = [&](double hh) { return origin.x() + (hh - e.hMin) * unitsPerMm; };
+        QPolygonF line;
+        line << QPointF(target.left() - over, yAt(e.grade.front().second));
+        for (const auto &[hh, z] : e.grade)
+            line << QPointF(xAt(hh), yAt(z));
+        line << QPointF(target.right() + over, yAt(e.grade.back().second));
+        painter.drawPolyline(line);
+    } else {
+        painter.drawLine(QPointF(target.left() - over, yAt(grade)), QPointF(target.right() + over, yAt(grade)));
+    }
 
     // Floor and wall-top markers to the right.
     QFont font = painter.font();

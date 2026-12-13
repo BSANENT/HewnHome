@@ -258,6 +258,65 @@ private slots:
         }
     }
 
+    // Curved walls with the Wall tool: by two ends and a point on the curve, and
+    // from a centre with a typed radius and turn; then a window clicked onto one.
+    void drawCurvedWallsWithMouse()
+    {
+        view->setWallType(0);
+        view->setWallShape(PlanView::WallShape::Arc);
+        frame({0, -ft(5)}, {ft(60), ft(15)});
+        click({0, 0});
+        click({ft(20), 0});
+        click({ft(10), ft(5)});
+        key(Qt::Key_Escape);
+        QApplication::processEvents();
+        auto curves = curvesOn(doc->project(), doc->project().activeLevel());
+        QCOMPARE(int(curves.size()), 1);
+        const Id first = curves.front();
+        auto arc = curveArc(doc->project(), first);
+        QVERIFY(arc);
+        // Two ends 20' apart, bowed 5': a 12' 6" radius.
+        QVERIFY2(std::abs(arc->radius - ft(12.5)) < units::inches(2), qPrintable(QString::number(arc->radius / ft(1))));
+        QCOMPARE(doc->undoStack()->count(), 1);
+
+        // From a centre: the radius typed, then the turn typed.
+        view->setWallShape(PlanView::WallShape::ArcFromCentre);
+        click({ft(45), 0});
+        moveTo({ft(55), 0});
+        QTest::keyClicks(view->viewport(), QStringLiteral("8'"));
+        key(Qt::Key_Return);
+        moveTo({ft(45), ft(8)});
+        QTest::keyClicks(view->viewport(), QStringLiteral("90"));
+        key(Qt::Key_Return);
+        QApplication::processEvents();
+        curves = curvesOn(doc->project(), doc->project().activeLevel());
+        QCOMPARE(int(curves.size()), 2);
+        const Id second = curves[0] == first ? curves[1] : curves[0];
+        arc = curveArc(doc->project(), second);
+        QVERIFY(distance(arc->centre, {ft(45), 0}) < 1);
+        QVERIFY(std::abs(arc->radius - ft(8)) < 1);
+        QVERIFY(std::abs(std::abs(arc->sweep) - M_PI / 2) < 1e-6);
+
+        // A window on the first curve gets a flat section of its own.
+        view->setWindowStyle(WindowStyle::Casement);
+        const Vec2 mid = curveArc(doc->project(), first)->mid();
+        click(mid);
+        QApplication::processEvents();
+        const Project &p = doc->project();
+        QCOMPARE(int(p.openings().size()), 1);
+        const Wall *host = p.wall(p.openings().front().wallId);
+        QVERIFY(host && host->curve == first);
+        QVERIFY(host->length() >= p.openings().front().width);
+        VERIFY_VALID(p);
+        // Every flat section of a curve is one wall to select, copy or delete.
+        view->setTool(Tool::Select);
+        doc->undoStack()->undo();
+        QCOMPARE(int(doc->project().openings().size()), 0);
+        doc->undoStack()->redo();
+        QCOMPARE(int(doc->project().openings().size()), 1);
+        VERIFY_VALID(doc->project());
+    }
+
     // Two clicks with the Room tool: a room with its four walls, one undo step.
     void drawRoomWithMouse()
     {

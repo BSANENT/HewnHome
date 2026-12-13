@@ -132,6 +132,10 @@ void addRoofToMesh(const RoofModel &roof, Mesh &mesh);
 struct RoofMember {
     Vec2 a, b;           // a at the high end
     double length = 0;
+    double za = 0, zb = 0;  // the roof surface of its own face over a and b
+    // The member's own roof surface over a point on (or near) it: not the
+    // highest roof there, which over a step is the higher roof's overhang.
+    double zAt(Vec2 p) const;
 };
 std::vector<RoofMember> roofMembers(const RoofModel &roof, RoofFraming framing);
 double roofMemberSpacing(RoofFraming framing);
@@ -144,6 +148,12 @@ struct RoofRake {
     Vec2 lowIn, highIn;    // over the outside of the gable wall
 };
 std::vector<RoofRake> roofRakes(const RoofModel &roof);
+// A higher roof's rake overhang over a lower roof beside it (see stepRakes),
+// as rakes: one per run that only rises or only falls, joined from the
+// sampled pieces. It is framed with lookouts like a rake, and no trusses
+// stand in it: the higher roof's end truss is flush with the wall face and
+// the lower roof's first truss is right beside it.
+std::vector<RoofRake> roofStepRakes(const RoofModel &roof);
 
 // The framing of a bird box or hip return at the foot of one rake, as
 // boards: each from a to b along the centre of its top edge, `halfWidth`

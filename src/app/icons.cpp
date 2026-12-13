@@ -512,6 +512,46 @@ void draw(QPainter &p, const QString &n, const QColor &c)
         p.drawLine(QPointF(12, 16.5), QPointF(12, 11.5));
         p.drawLine(QPointF(12, 11.5), QPointF(10, 13.5));
         p.drawLine(QPointF(12, 11.5), QPointF(14, 13.5));
+    } else if (n.startsWith(QLatin1String("wallshape-"))) {
+        // How a wall is drawn: click to click, three points on a curve, or from a centre.
+        const QString k = n.mid(10);
+        QPointF dots[3];
+        int count = 0;
+        if (k == QLatin1String("straight")) {
+            p.drawLine(QPointF(4, 19), QPointF(20, 5));
+            dots[count++] = QPointF(4, 19);
+            dots[count++] = QPointF(20, 5);
+        } else if (k == QLatin1String("arc")) {
+            QPainterPath a;
+            a.moveTo(3, 19); a.quadTo(12, 1, 21, 19);
+            p.drawPath(a);
+            dots[count++] = QPointF(3, 19);
+            dots[count++] = QPointF(12, 10);
+            dots[count++] = QPointF(21, 19);
+        } else {
+            p.drawArc(QRectF(4, 4, 32, 32), 90 * 16, 90 * 16);
+            QPen dash = pen;
+            dash.setStyle(Qt::DotLine);
+            p.setPen(dash);
+            p.drawLine(QPointF(20, 20), QPointF(20, 4));
+            p.drawLine(QPointF(20, 20), QPointF(4, 20));
+            p.setPen(pen);
+            dots[count++] = QPointF(20, 20);
+        }
+        p.setBrush(c);
+        for (int i = 0; i < count; ++i)
+            p.drawEllipse(dots[i], 1.6, 1.6);
+        p.setBrush(Qt::NoBrush);
+    } else if (n == QLatin1String("curvedbay")) {
+        // A wall with a stretch bowed out in a curve.
+        QPainterPath w;
+        w.moveTo(2, 18); w.lineTo(6, 18); w.cubicTo(6, 6, 18, 6, 18, 18); w.lineTo(22, 18);
+        p.drawPath(w);
+        QPen dash = pen;
+        dash.setStyle(Qt::DotLine);
+        p.setPen(dash);
+        p.drawLine(QPointF(6, 18), QPointF(18, 18));
+        p.setPen(pen);
     } else if (n == QLatin1String("room-split")) {
         p.drawRect(QRectF(3, 4, 18, 16));
         QPainterPath w;

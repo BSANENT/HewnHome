@@ -27,6 +27,7 @@ private:
     void showRoom(const hewn::Room &r);
     void showOpening(const hewn::Opening &o);
     void showStair(const hewn::Stair &s);
+    void showCurve(const hewn::Wall &wall);
     void showFixture(const hewn::Fixture &f);
     void showAnnotation(const hewn::Annotation &annotation);
     void showDeck(const hewn::Deck &deck);

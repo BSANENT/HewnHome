@@ -199,12 +199,26 @@ TrussOrder trussOrder(const Project &p)
     const std::vector<RoofMember> members = roofMembers(roof, RoofFraming::Trusses);
     std::map<std::pair<long, long>, Line> lines;
     std::vector<std::pair<RoofMember, int>> jackMembers;
+    // A dormer's own roof is framed on the trusses, not by them (see the
+    // dormer framing): its members are left out of the truss lines.
+    auto onDormerRoof = [&](Vec2 x, int face) {
+        if (face < 0)
+            return false;
+        const RoofPlane &pl = roof.faces[size_t(face)].plane;
+        for (const RoofModel::DormerModel &dm : roof.dormers)
+            if (dm.eaves.size() >= 3 && containsPoint(dm.eaves, x) &&
+                (std::abs(pl.a - dm.mainPlane.a) > 1e-3 || std::abs(pl.b - dm.mainPlane.b) > 1e-3 || std::abs(pl.c - dm.mainPlane.c) > 2.0))
+                return true;
+        return false;
+    };
     for (const RoofMember &m : members) {
         Vec2 d = (m.a - m.b).normalized();
         if (d.x < -1e-6 || (std::abs(d.x) <= 1e-6 && d.y < 0))
             d = d * -1.0;
         const Vec2 across = d.perpendicular();
         const int face = faceAt((m.a + m.b) * 0.5);
+        if (onDormerRoof((m.a + m.b) * 0.5, face))
+            continue;
         const long angle = std::lround(std::atan2(d.y, d.x) * 100);
         long at = std::lround(dot(m.a, across) / 50.0);
         // The same line laid out from the faces either side can land a hair apart.

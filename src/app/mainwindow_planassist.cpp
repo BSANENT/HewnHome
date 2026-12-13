@@ -77,12 +77,27 @@ void MainWindow::createPlanAssistTools()
     bump->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_B));
     bump->setShortcutContext(Qt::WindowShortcut);
     bump->setToolTip(tr("Click a wall and pull a stretch of it out for a bay or bump, or in for a box-in; type 8' x 2' for an exact size (Shift+B)"));
-    connect(bump, &QAction::triggered, this, [this] { m_view->setTool(Tool::BumpOut); });
+    connect(bump, &QAction::triggered, this, [this] { m_view->setBumpCurve(0); });
     bump->setIcon(toolIcon(QStringLiteral("bumpout")));
-    connect(m_view, &PlanView::toolChanged, this, [bump](Tool t) { bump->setChecked(t == Tool::BumpOut); });
     addAction(bump);
+    // --- Curved bay: the same, bowed out in a curve (a bow window or a rounded bay).
+    auto *bay = new QAction(tr("Curved bay"), this);
+    bay->setCheckable(true);
+    bay->setToolTip(tr("Click an outside wall and pull a stretch of it out in a curve: a bow window or a rounded bay. "
+                       "Type 10' x 2' for the width and how far out. Set flat sections for a bow in Details."));
+    connect(bay, &QAction::triggered, this, [this] { m_view->setBumpCurve(-1); });
+    bay->setIcon(toolIcon(QStringLiteral("curvedbay")));
+    draw->addAction(bay);
+    auto checkBumps = [this, bump, bay](Tool t) {
+        bump->setChecked(t == Tool::BumpOut && m_view->bumpCurve() == 0);
+        bay->setChecked(t == Tool::BumpOut && m_view->bumpCurve() != 0);
+    };
+    connect(m_view, &PlanView::toolChanged, this, checkBumps);
+    connect(bump, &QAction::triggered, this, [checkBumps] { checkBumps(Tool::BumpOut); });
+    connect(bay, &QAction::triggered, this, [checkBumps] { checkBumps(Tool::BumpOut); });
     m_options[Tool::Wall].push_back(nullptr);
     m_options[Tool::Wall].push_back(bump);
+    m_options[Tool::Wall].push_back(bay);
     m_options[Tool::BumpOut] = m_options[Tool::Wall];
 
     // --- Kitchen and bath layouts.

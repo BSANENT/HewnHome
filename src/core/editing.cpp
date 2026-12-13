@@ -1,5 +1,7 @@
 #include "editing.h"
 
+#include "curvedwalls.h"
+
 #include "annotations.h"
 #include "stairs.h"
 
@@ -147,8 +149,12 @@ std::vector<WallEnd> wallEndsAt(const Project &project, Vec2 p, double tolerance
 
 void moveCorner(Project &project, Vec2 from, Vec2 to)
 {
+    // A curve's end keeps the curve's turn; a point part way along bends it (curvedwalls.h).
+    moveCurvePoint(project, from, to);
     for (const WallEnd &e : wallEndsAt(project, from, kSame)) {
         Wall w = *project.wall(e.wall);
+        if (w.curve)
+            continue;
         (e.atStart ? w.start : w.end) = to;
         project.replaceWall(w);
     }
@@ -183,6 +189,10 @@ void pushWall(Project &project, Id wallId, double dist)
     const Wall *w = project.wall(wallId);
     if (!w)
         return;
+    if (w->curve) {
+        pushCurve(project, wallId, dist);  // the curve bows out or in, its ends stay
+        return;
+    }
     const Vec2 shift = (w->end - w->start).normalized().perpendicular() * dist;
     const Vec2 a = w->start, b = w->end;
     moveCorner(project, a, a + shift);
@@ -192,7 +202,7 @@ void pushWall(Project &project, Id wallId, double dist)
 void setWallLength(Project &project, Id wallId, double length)
 {
     const Wall *w = project.wall(wallId);
-    if (!w || length <= 0.0)
+    if (!w || length <= 0.0 || w->curve)
         return;
     const Vec2 dir = (w->end - w->start).normalized();
     const double delta = length - w->length();
