@@ -22,7 +22,7 @@ struct Run {
     double length() const;
 };
 
-enum class MarkKind { Stack, Cleanout, WaterHeater, Equipment, Supply, Return, Exhaust, Riser };
+enum class MarkKind { Stack, Cleanout, WaterHeater, Equipment, Supply, Return, Exhaust, Riser, RoomLoad };  // RoomLoad: a room's supply air, as a label
 
 struct Mark {
     MarkKind kind;
@@ -45,11 +45,14 @@ bool needsColdWater(FixtureKind kind);
 MepPlan plumbingPlan(const Project &project, Id level);
 MepPlan hvacPlan(const Project &project, Id level);
 
-// Heating and cooling size for the whole house, from its heated floor area.
+// Heating and cooling size for the whole house: from the room-by-room loads
+// (manualj.h), or from floor area when there are no rooms to work them out.
 struct HvacSizing {
     double heatedSqft = 0.0;
-    int heatingBtu = 0;   // rough: 30 BTU/h a sq ft
-    double coolingTons = 0.0;  // one ton per 550 sq ft, to the half ton
+    int heatingBtu = 0;        // equipment output; by area: 30 BTU/h a sq ft
+    double coolingTons = 0.0;  // the next half ton over the load; by area: one ton per 550 sq ft
+    double heatingLoad = 0, coolingLoad = 0;  // BTU/h, from the loads
+    bool fromLoads = false;
 };
 HvacSizing hvacSizing(const Project &project);
 

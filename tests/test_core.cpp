@@ -793,7 +793,8 @@ private slots:
         QVERIFY(supplies >= 10);
         QVERIFY(returns >= 3);  // the central return plus a jump duct in each bedroom
         const HvacSizing size = hvacSizing(ranch);
-        QCOMPARE(size.coolingTons, 3.0);  // 1,568 sq ft at 550 a ton, to the half ton
+        QVERIFY(size.fromLoads);  // from the room-by-room loads (see test_mep)
+        QVERIFY(size.coolingTons >= 1.5 && size.coolingTons <= 3.0);
 
         // Two floors: the upstairs stack lands on the ground floor's drain.
         const Project two = buildTemplate(StarterTemplate::TwoStory);
@@ -805,7 +806,7 @@ private slots:
         bool pex = false, heatPump = false, allowance = false;
         for (const CostLine &c : estimateCost(ranch).lines) {
             pex |= c.line.item.startsWith(QStringLiteral("PEX pipe")) && c.unitPrice > 0;
-            heatPump |= c.line.item.startsWith(QStringLiteral("Heat pump system, 3 ton")) && c.unitPrice > 6000;
+            heatPump |= c.line.item.startsWith(QStringLiteral("Heat pump system, ")) && c.unitPrice > 3000;
             allowance |= c.line.item == QStringLiteral("Plumbing rough-in and supply") || c.line.item == QStringLiteral("Heating and cooling");
         }
         QVERIFY(pex);

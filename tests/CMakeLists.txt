@@ -41,3 +41,7 @@ add_test(NAME test_contractor COMMAND test_contractor)
 qt_add_executable(test_spans test_spans.cpp)
 target_link_libraries(test_spans PRIVATE hewn_core Qt6::Test)
 add_test(NAME test_spans COMMAND test_spans)
+
+qt_add_executable(test_mep test_mep.cpp)
+target_link_libraries(test_mep PRIVATE hewn_core Qt6::Test)
+add_test(NAME test_mep COMMAND test_mep)
