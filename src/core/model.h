@@ -140,6 +140,7 @@ struct Opening {
     bool swingFlipped = false;  // hinged doors: swing to the other side of the wall
     bool hingeAtEnd = false;    // hinged doors: hinge on the other jamb
     QString header;             // header over the opening (see headerOptions); empty: sized from the span table
+    bool grids = false;         // windows: grilles (muntins) dividing the glass
 };
 
 enum class FloorFinish { VinylPlank, Hardwood, Laminate, Carpet, Tile, Concrete };
@@ -177,6 +178,7 @@ struct Room {
     RoomFloor floorKind = RoomFloor::Auto;
     double stepDown = -1;  // slab floors: how far below the house floor; negative for the usual
     bool showLabel = true;  // the room's name and area on the plan
+    double plateHeight = 0;  // its walls' height (a tall great room); 0: the storey's usual (see planassist.h)
 
     double area() const { return hewn::area(boundary); }
 };

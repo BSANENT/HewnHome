@@ -13,6 +13,15 @@
 
 namespace hewn {
 
+// ------------------------------------------------------------ small helpers
+
+// The part of segment a-b lying along a wall's centre line (within `tol`), as
+// distances along the wall from its start.
+std::optional<std::pair<double, double>> stretchAlongWall(const Wall &w, Vec2 a, Vec2 b, double tol);
+// The side of a wall facing away from the rooms on it (unit normal); for a wall
+// with rooms on both sides or none, the left of start->end.
+Vec2 wallOutside(const Project &project, const Wall &wall);
+
 // ------------------------------------------------------------ outside faces
 
 // `poly` moved in (positive) or out (negative) by `inward` on every side, with
