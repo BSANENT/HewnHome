@@ -12,6 +12,7 @@
 #include "remodel.h"
 
 #include "decks.h"
+#include "terrain.h"
 #include "finishes.h"
 #include "fixtures.h"
 #include "roof.h"
@@ -100,8 +101,10 @@ std::vector<MaterialLine> materialsList(const Project &p)
     };
     const bool remodel = p.isRemodel();
     auto isNew = [](Phase ph) { return ph == Phase::New; };
-    if (!remodel || !p.remodel.keepFoundation)
+    if (!remodel || !p.remodel.keepFoundation) {
         addFoundationMaterials(p, out);
+        addSlopeMaterials(p, out);
+    }
     if (remodel)
         addDemolitionMaterials(p, out);
     if (p.site.placed)

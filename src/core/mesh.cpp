@@ -721,6 +721,7 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
     };
     Mesh mesh;
     const Id foundation = foundationLevel(p);
+    const bool hasSplit = std::any_of(p.levels().begin(), p.levels().end(), [](const Level &l) { return l.split; });
     std::map<Id, Polygon> outlines;  // outside outline of each floor, for which side of a wall is outside
     // Rooms with their bounding boxes, so finding the room at a point skips
     // most rooms without the full test (walls times triangles times rooms adds up).
@@ -783,8 +784,25 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
             // (the rim joist), so the house has no gap between floors.
             double height = w.height + drop;
             if (lvl && w.kind == WallKind::Exterior) {
-                const auto above = std::find_if(p.levels().begin(), p.levels().end(),
-                                                [&](const Level &l) { return l.elevation > lvl->elevation; });
+                auto above = std::find_if(p.levels().begin(), p.levels().end(),
+                                          [&](const Level &l) { return l.elevation > lvl->elevation; });
+                if (hasSplit) {
+                    // Split levels: the storey above is the one standing over this wall.
+                    const Vec2 mid = (w.start + w.end) * 0.5;
+                    above = std::find_if(p.levels().begin(), p.levels().end(), [&](const Level &l) {
+                        if (l.elevation <= lvl->elevation)
+                            return false;
+                        auto outline = outlines.find(l.id);
+                        if (outline == outlines.end())
+                            outline = outlines.emplace(l.id, exteriorOutline(p, l.id)).first;
+                        if (outline->second.size() < 3)
+                            return false;
+                        Polygon grown = outline->second;
+                        if (signedArea(grown) < 0)
+                            std::reverse(grown.begin(), grown.end());
+                        return containsPoint(offsetPolygon(grown, w.thickness), mid);
+                    });
+                }
                 if (above != p.levels().end() && shown(above->id))
                     height = std::max(height, above->elevation - lvl->elevation + drop);
             }

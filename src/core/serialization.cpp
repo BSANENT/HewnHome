@@ -305,6 +305,8 @@ QJsonObject toJson(const Project &p)
                 o.insert("attic", true);
             if (l.placedExteriorDims)
                 o.insert("placedExteriorDims", true);
+            if (l.split)
+                o.insert("split", true);
             return o;
         }());
 
@@ -376,6 +378,8 @@ QJsonObject toJson(const Project &p)
                                    {"joistRun", int(p.foundation.joistRun)},
                                    {"autoBeamSize", p.foundation.autoBeamSize},
                                    {"customSupports", p.foundation.customSupports},
+                                   {"walkout", int(p.foundation.walkout)},
+                                   {"walkoutSlabAboveGrade", p.foundation.walkoutSlabAboveGrade},
                                    {"beams", [&] {
                                         QJsonArray a;
                                         for (const FoundationBeam &b : p.foundation.beams)
@@ -707,7 +711,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
     for (const QJsonValue &v : json.value("levels").toArray()) {
         const QJsonObject o = v.toObject();
         levels.push_back(Level{track(idFrom(o["id"])), o["name"].toString(), o["elevation"].toDouble(), o["height"].toDouble(),
-                               o["attic"].toBool(), o["placedExteriorDims"].toBool()});
+                               o["attic"].toBool(), o["placedExteriorDims"].toBool(), o["split"].toBool()});
     }
 
     std::vector<Stair> stairs;
@@ -831,6 +835,8 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         fs.joistRun = JoistRun(std::clamp(f.value("joistRun").toInt(0), 0, 2));
         fs.autoBeamSize = f.value("autoBeamSize").toString(fs.autoBeamSize);
         fs.customSupports = f.value("customSupports").toBool(false);
+        fs.walkout = Walkout(std::clamp(f.value("walkout").toInt(0), 0, int(kLastWalkout)));
+        fs.walkoutSlabAboveGrade = len("walkoutSlabAboveGrade", fs.walkoutSlabAboveGrade, units::inches(0), units::inches(24));
         for (const QJsonValue &v : f.value("beams").toArray()) {
             const QJsonObject o = v.toObject();
             FoundationBeam b;

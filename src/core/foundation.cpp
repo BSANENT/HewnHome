@@ -1,4 +1,5 @@
 #include "foundation.h"
+#include "terrain.h"
 
 #include "materials.h"
 #include "finishes.h"
@@ -136,9 +137,11 @@ FloorSystem floorSystem(const Project &p)
 
 Id foundationLevel(const Project &p)
 {
-    for (const Level &l : p.levels())
-        if (exteriorOutline(p, l.id).size() >= 3)
-            return l.id;
+    // Split levels get their own wings (see terrain.h); the main foundation is under a full storey.
+    for (int pass = 0; pass < 2; ++pass)
+        for (const Level &l : p.levels())
+            if ((pass == 1 || !l.split) && exteriorOutline(p, l.id).size() >= 3)
+                return l.id;
     return p.levels().empty() ? 0 : p.levels().front().id;
 }
 
@@ -237,15 +240,9 @@ FoundationPlan foundationPlan(const Project &p)
     FoundationPlan plan;
     if (p.levels().empty())
         return plan;
-    // The lowest floor that has closed exterior walls.
-    Polygon centre;
-    for (const Level &l : p.levels()) {
-        centre = exteriorOutline(p, l.id);
-        if (centre.size() >= 3) {
-            plan.level = l.id;
-            break;
-        }
-    }
+    // The lowest floor that has closed exterior walls (not a split level, which has its own wing).
+    plan.level = foundationLevel(p);
+    Polygon centre = exteriorOutline(p, plan.level);
     if (centre.size() < 3)
         return plan;
     if (signedArea(centre) < 0)
@@ -718,6 +715,7 @@ QStringList foundationNotes(const Project &p, const FoundationPlan &plan)
     notes << QStringLiteral("1/2\" anchor bolts, 7\" into concrete, 12\" from corners and 6' on centre max (%1 bolts)")
                  .arg(plan.anchorBolts.size())
           << QStringLiteral("Treated 2x6 sill plate on sill seal");
+    notes << slopeNotes(p);
     return notes;
 }
 
@@ -749,7 +747,8 @@ void addFoundationMaterials(const Project &p, std::vector<MaterialLine> &lines)
 
     double footing = 0.0, walls = 0.0, slab = 0.0, piers = 0.0;
     double rebarFt = 0.0;
-    const double wallHeight = fs.wallTop - fs.footingTop;  // stem or basement wall
+    double wallHeight = fs.wallTop - fs.footingTop;  // stem or basement wall
+    const std::vector<FoundationRun> runs = foundationRuns(p, plan);  // a walkout's stepped walls
     if (f.kind == FoundationKind::Slab) {
         walls = plan.perimeter * f.footingWidth * (fs.slabTop - fs.footingBottom);
         slab = inside * f.slabThickness;
@@ -757,6 +756,16 @@ void addFoundationMaterials(const Project &p, std::vector<MaterialLine> &lines)
     } else {
         footing = plan.perimeter * f.footingWidth * f.footingDepth;
         walls = plan.perimeter * f.wallThickness * wallHeight;
+        if (!runs.empty()) {
+            double wallArea = 0.0;
+            walls = 0.0;
+            for (const FoundationRun &r : runs) {
+                const double l = distance(r.a, r.b);
+                walls += l * f.wallThickness * (r.wallTop - r.footingTop);
+                wallArea += l * (r.wallTop - r.footingTop);
+            }
+            wallHeight = plan.perimeter > 0 ? wallArea / plan.perimeter : wallHeight;  // the average, for rebar and forms
+        }
         if (fs.slab)
             slab = inside * f.slabThickness;
         for (const FoundationPost &q : plan.posts)
@@ -805,9 +814,18 @@ void addFoundationMaterials(const Project &p, std::vector<MaterialLine> &lines)
     }
     if (f.kind == FoundationKind::StemWallSlab)
         add(QStringLiteral("Expansion joint, 1/2\" x 4\""), up(perimFt * 1.05), QStringLiteral("lin ft"), QStringLiteral("Between the slab and the stem wall"));
+    if (!runs.empty())
+        add(QStringLiteral("Form steps and bulkheads"), double(walkoutInfo(p).steps * 2), QStringLiteral("pcs"),
+            QStringLiteral("Where the walkout's walls and footings step down"));
     if (f.kind == FoundationKind::Basement) {
-        const double below = std::max(0.0, fs.grade - fs.footingTop);
-        add(QStringLiteral("Damp-proofing, foundation walls"), up(perimFt * below / ft * 1.05), QStringLiteral("sq ft"),
+        double belowArea = perimFt * std::max(0.0, fs.grade - fs.footingTop) / ft;
+        if (!runs.empty()) {
+            const GroundSlope g = houseGround(p);
+            belowArea = 0.0;
+            for (const FoundationRun &r : runs)
+                belowArea += distance(r.a, r.b) / ft * std::max(0.0, std::max(g.at(r.a), g.at(r.b)) - r.footingTop) / ft;
+        }
+        add(QStringLiteral("Damp-proofing, foundation walls"), up(belowArea * 1.05), QStringLiteral("sq ft"),
             QStringLiteral("Outside face below grade"));
         add(QStringLiteral("Perforated drain tile, 4\""), up(perimFt * 1.1), QStringLiteral("lin ft"), QStringLiteral("In washed gravel at the footing"));
         add(QStringLiteral("Drain gravel, washed 3/4\""), up(perimFt * 2.0 * 1.0 / 27 * 1.1), QStringLiteral("cu yd"), QStringLiteral("About 2 sq ft of section around the drain tile"));
@@ -1049,9 +1067,16 @@ void addFoundationToMesh(const Project &p, Mesh &mesh, bool subfloor)
     };
 
     // Footing, then the wall on it (the thickened edge is the footing of a monolithic slab).
-    addRing(mesh, plan.footingOuter, plan.footingInner, fs.footingBottom, fs.footingTop, C, C);
-    if (f.kind != FoundationKind::Slab)
-        addRing(mesh, plan.wallOuter, plan.wallInner, fs.footingTop, topsFor(plan.wallOuter, fs.wallTop), C, C);
+    // A walkout basement's walls and footings step down with the ground (see terrain.h).
+    mesh.slope = houseGround(p);
+    addWingsToMesh(p, mesh);
+    if (const std::vector<FoundationRun> runs = foundationRuns(p, plan); !runs.empty()) {
+        addFoundationRunsToMesh(p, runs, f.wallThickness, f.footingWidth, mesh);
+    } else {
+        addRing(mesh, plan.footingOuter, plan.footingInner, fs.footingBottom, fs.footingTop, C, C);
+        if (f.kind != FoundationKind::Slab)
+            addRing(mesh, plan.wallOuter, plan.wallInner, fs.footingTop, topsFor(plan.wallOuter, fs.wallTop), C, C);
+    }
     switch (f.kind) {
     case FoundationKind::Slab:
         addSlab(mesh, plan.outline, fs.slabBottom, fs.slabTop, C, C, slabRooms);

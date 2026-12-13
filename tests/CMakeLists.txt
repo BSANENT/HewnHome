@@ -22,6 +22,10 @@ qt_add_executable(test_plans test_plans.cpp)
 target_link_libraries(test_plans PRIVATE hewn_core Qt6::Test)
 add_test(NAME test_plans COMMAND test_plans)
 
+qt_add_executable(test_terrain test_terrain.cpp)
+target_link_libraries(test_terrain PRIVATE hewn_core Qt6::Test)
+add_test(NAME test_terrain COMMAND test_terrain)
+
 # The real main window, driven by mouse and keyboard. Needs a display (xvfb-run on Linux).
 qt_add_executable(test_ui test_ui.cpp)
 target_link_libraries(test_ui PRIVATE hewn_ui Qt6::Test)

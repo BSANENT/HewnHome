@@ -38,6 +38,7 @@ add_library(hewn_core STATIC
   projectinfo.h projectinfo.cpp
   survey.h survey.cpp
   grading.h grading.cpp
+  terrain.h terrain.cpp
   landscape.h landscape.cpp
   presentation.h presentation.cpp
   electrical.h electrical.cpp

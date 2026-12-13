@@ -32,6 +32,7 @@ struct Level {
     double height = 0.0;     // floor to floor: wall height plus the floor structure above
     bool attic = false;      // a bonus room in the roof trusses (see bonusroom.h)
     bool placedExteriorDims = false;  // its outside dimensions are placed lines (Annotation::autoExterior), not drawn automatically
+    bool split = false;      // a split level: one wing of the house, a half flight up or down (see terrain.h)
 };
 
 // Smart defaults a first-time user never has to touch.
@@ -479,6 +480,9 @@ struct FoundationBeam {
 };
 // Which way the floor joists run.
 enum class JoistRun { Auto, NorthSouth, EastWest };
+// A basement that opens to the yard on one side, where the lot falls away (see terrain.h).
+enum class Walkout { None, Front, Back, Left, Right };
+constexpr Walkout kLastWalkout = Walkout::Right;
 
 // What the house sits on. The foundation plan is drawn from the lowest
 // floor's exterior walls (see foundation.h).
@@ -501,6 +505,10 @@ struct FoundationSettings {
     std::vector<FoundationPost> posts;
     std::vector<FoundationBeam> beams;
     QString autoBeamSize = QStringLiteral("3-2x10");  // the girders worked out automatically
+    // Basement only: the side that opens to the yard, and how far its slab sits above the
+    // ground there. The ground falls across the house to it and the walls step down with it.
+    Walkout walkout = Walkout::None;
+    double walkoutSlabAboveGrade = units::inches(8);
     bool operator==(const FoundationSettings &) const = default;
 };
 
