@@ -141,6 +141,8 @@ struct Opening {
     bool hingeAtEnd = false;    // hinged doors: hinge on the other jamb
     QString header;             // header over the opening (see headerOptions); empty: sized from the span table
     bool grids = false;         // windows: grilles (muntins) dividing the glass
+    QString supplier;           // who it's ordered from; empty: the project's window or door supplier
+    QString model;              // the supplier's product or series name
 };
 
 enum class FloorFinish { VinylPlank, Hardwood, Laminate, Carpet, Tile, Concrete };
@@ -576,6 +578,7 @@ struct ProjectInfo {
     QString snowLoad, windSpeed, seismicCategory, frostDepth;  // empty frost depth: from the foundation
     QString fireDistrict, waterSewer, stormWaterPermit, buildingPermit, siteDisturbance;
     QString designer, designConsultant, builder, engineering;
+    QString windowSupplier, doorSupplier;  // the usual suppliers for the order list
     QString disclaimer;  // shown on the cover under the notes
     std::vector<Revision> revisions;
     bool operator==(const ProjectInfo &) const = default;

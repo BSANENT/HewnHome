@@ -150,6 +150,10 @@ QJsonObject toJson(const Project &p)
             op.insert("header", o.header);
         if (o.grids)
             op.insert("grids", true);
+        if (!o.supplier.isEmpty())
+            op.insert("supplier", o.supplier);
+        if (!o.model.isEmpty())
+            op.insert("model", o.model);
         openings.append(withPhase(op, o.phase));
     }
 
@@ -617,6 +621,8 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         op.hingeAtEnd = o["hingeAtEnd"].toBool(false);
         op.header = o["header"].toString();
         op.grids = o["grids"].toBool(false);
+        op.supplier = o["supplier"].toString();
+        op.model = o["model"].toString();
         openings.push_back(op);
     }
 

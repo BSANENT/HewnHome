@@ -2648,6 +2648,59 @@ private slots:
         QVERIFY(std::abs(p.fixture(cab.id)->position.x - leftMid) < 1.0);
     }
 
+    void windowAndDoorOrder()
+    {
+        Project p = buildTemplate(starterTemplates().front().kind);
+        p.info.windowSupplier = QStringLiteral("Acme Windows");
+        // One window to another supplier splits its schedule line.
+        Opening w;
+        for (const Opening &o : p.openings())
+            if (o.kind == OpeningKind::Window) {
+                w = o;
+                break;
+            }
+        w.supplier = QStringLiteral("Other Glass");
+        w.model = QStringLiteral("Series 5");
+        p.replaceOpening(w);
+        const auto lines = openingOrder(p);
+        int windows = 0, doors = 0, hinged = 0;
+        bool other = false, unassignedDoors = false;
+        for (const OrderLine &l : lines) {
+            (l.kind == OpeningKind::Window ? windows : doors) += l.count;
+            other |= l.supplier == QStringLiteral("Other Glass") && l.model == QStringLiteral("Series 5") && l.count == 1;
+            unassignedDoors |= l.kind == OpeningKind::Door && l.supplier == QStringLiteral("Unassigned");
+            if (!l.handing.isEmpty())
+                hinged += l.count;
+            QVERIFY(l.roWidth >= l.width && l.roHeight >= l.height);
+        }
+        int drawnWindows = 0, drawnDoors = 0;
+        for (const Opening &o : p.openings())
+            (o.kind == OpeningKind::Window ? drawnWindows : drawnDoors)++;
+        QCOMPARE(windows, drawnWindows);
+        QCOMPARE(doors, drawnDoors);
+        QVERIFY(other && unassignedDoors && hinged > 3);
+        // A hinged door flipped to the other side changes hand.
+        for (const Opening &o : p.openings())
+            if (o.kind == OpeningKind::Door && o.doorStyle == DoorStyle::Hinged) {
+                Opening f = o;
+                f.swingFlipped = !f.swingFlipped;
+                QVERIFY(doorHanding(p, o) != doorHanding(p, f));
+                break;
+            }
+        // A prehung 32" x 80" interior door: 34" x 82 1/2".
+        Opening d;
+        d.kind = OpeningKind::Door;
+        d.width = units::inches(32);
+        d.height = units::inches(80);
+        const auto ro = roughOpening(d, false);
+        QVERIFY(std::abs(ro.first - units::inches(34)) < 0.1 && std::abs(ro.second - units::inches(82.5)) < 0.1);
+        QVERIFY(openingOrderCsv(p).contains(QStringLiteral("Other Glass")));
+        Project q;
+        QVERIFY(fromJson(toJson(p), q));
+        QCOMPARE(q.opening(w.id)->supplier, QStringLiteral("Other Glass"));
+        QCOMPARE(q.info.windowSupplier, QStringLiteral("Acme Windows"));
+    }
+
     void houseWizard()
     {
         for (int stories : {1, 2})

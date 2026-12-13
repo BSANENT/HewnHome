@@ -1,6 +1,7 @@
 #include "propertiespanel.h"
 #include "planassist.h"
 #include "electrical.h"
+#include "schedule.h"
 
 #include "cabinets.h"
 #include "refpoints.h"
@@ -1471,6 +1472,56 @@ void PropertiesPanel::showOpening(const Opening &opening)
                      [&](Project &p) { applyWindowsToSide(p, side, like, true); });
             });
             break;
+        }
+    }
+    {
+        // Ordering: who supplies it and which product line, for the order list.
+        const Project &pr = m_doc->project();
+        const units::System system = pr.unitSystem;
+        QStringList known;
+        for (const Opening &o : pr.openings())
+            if (!o.supplier.isEmpty() && !known.contains(o.supplier))
+                known << o.supplier;
+        for (const QString &s : {pr.info.windowSupplier, pr.info.doorSupplier})
+            if (!s.isEmpty() && !known.contains(s))
+                known << s;
+        auto *supplier = new QComboBox(m_form);
+        supplier->setEditable(true);
+        supplier->addItems(known);
+        supplier->setCurrentText(opening.supplier);
+        supplier->lineEdit()->setPlaceholderText(door ? (pr.info.doorSupplier.isEmpty() ? tr("Project's door supplier") : pr.info.doorSupplier)
+                                                      : (pr.info.windowSupplier.isEmpty() ? tr("Project's window supplier") : pr.info.windowSupplier));
+        supplier->setToolTip(tr("Groups the window and door order by supplier. Empty: the supplier set in Project information"));
+        m_layout->addRow(tr("Supplier"), supplier);
+        connect(supplier->lineEdit(), &QLineEdit::editingFinished, this, [this, id, supplier] {
+            const QString v = supplier->currentText().trimmed();
+            if (const Opening *o = m_doc->project().opening(id); o && o->supplier != v)
+                edit(tr("Change supplier"), [&](Project &p) {
+                    Opening op = *p.opening(id);
+                    op.supplier = v;
+                    p.replaceOpening(op);
+                });
+        });
+        auto *model = new QLineEdit(opening.model, m_form);
+        model->setPlaceholderText(tr("Series or product, e.g. 400 Series"));
+        m_layout->addRow(tr("Product"), model);
+        connect(model, &QLineEdit::editingFinished, this, [this, id, model] {
+            const QString v = model->text().trimmed();
+            if (const Opening *o = m_doc->project().opening(id); o && o->model != v)
+                edit(tr("Change product"), [&](Project &p) {
+                    Opening op = *p.opening(id);
+                    op.model = v;
+                    p.replaceOpening(op);
+                });
+        });
+        if (const QString hand = doorHanding(pr, opening); !hand.isEmpty()) {
+            const Wall *w = pr.wall(opening.wallId);
+            const auto ro = roughOpening(opening, w && w->kind == WallKind::Exterior);
+            m_layout->addRow(tr("Order as"), new QLabel(tr("%1, rough opening %2 x %3").arg(hand, units::formatLength(ro.first, system), units::formatLength(ro.second, system)), m_form));
+        } else {
+            const Wall *w = pr.wall(opening.wallId);
+            const auto ro = roughOpening(opening, w && w->kind == WallKind::Exterior);
+            m_layout->addRow(tr("Rough opening"), new QLabel(QStringLiteral("%1 x %2").arg(units::formatLength(ro.first, system), units::formatLength(ro.second, system)), m_form));
         }
     }
     lengthField(tr("From corner"), opening.offset - opening.width / 2, door ? tr("Move door") : tr("Move window"),

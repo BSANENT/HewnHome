@@ -35,6 +35,8 @@ const std::vector<InfoField> &projectInfoFields()
         {"designConsultant", "Design consultant", "Team", &ProjectInfo::designConsultant},
         {"builder", "Builder", "Team", &ProjectInfo::builder},
         {"engineering", "Engineering", "Team", &ProjectInfo::engineering},
+        {"windowSupplier", "Window supplier", "Suppliers", &ProjectInfo::windowSupplier},
+        {"doorSupplier", "Door supplier", "Suppliers", &ProjectInfo::doorSupplier},
     };
     return fields;
 }

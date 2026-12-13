@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <tuple>
 
 namespace hewn {
 
@@ -248,6 +249,106 @@ QString schedulesCsv(const Project &p)
     return out;
 }
 
+std::pair<double, double> roughOpening(const Opening &o, bool exterior)
+{
+    const double in = units::inches(1);
+    if (o.kind == OpeningKind::Window)
+        return {o.width + in / 2, o.height + in / 2};
+    switch (o.doorStyle) {
+    case DoorStyle::Hinged: return {o.width + (exterior ? 2.5 : 2) * in, o.height + 2.5 * in};
+    case DoorStyle::Double: return {o.width + 3 * in, o.height + 2.5 * in};
+    case DoorStyle::Pocket: return {2 * o.width + in, o.height + 4.5 * in};
+    case DoorStyle::Bifold: return {o.width + in / 2, o.height + 1.5 * in};
+    case DoorStyle::Sliding: return {o.width + in / 2, o.height + in / 2};
+    case DoorStyle::Garage: return {o.width, o.height + 1.5 * in};
+    default: return {o.width + 2 * in, o.height + 2.5 * in};
+    }
+}
+
+QString doorHanding(const Project &p, const Opening &o)
+{
+    if (o.kind != OpeningKind::Door || (o.doorStyle != DoorStyle::Hinged && o.doorStyle != DoorStyle::Double))
+        return {};
+    const Wall *w = p.wall(o.wallId);
+    if (!w)
+        return {};
+    const Vec2 dir = (w->end - w->start).normalized();
+    const Vec2 out = o.swingFlipped ? dir.perpendicular() * -1.0 : dir.perpendicular();  // the side it swings toward
+    // Standing on the push side, facing the way it swings.
+    const Vec2 right{out.y, -out.x};
+    const Vec2 hingeDir = o.hingeAtEnd ? dir : dir * -1.0;  // from the middle toward the hinge
+    const bool rh = dot(hingeDir, right) > 0;
+    if (o.doorStyle == DoorStyle::Double)
+        return rh ? QStringLiteral("RH active pair") : QStringLiteral("LH active pair");
+    return rh ? QStringLiteral("RH") : QStringLiteral("LH");
+}
+
+std::vector<OrderLine> openingOrder(const Project &p)
+{
+    std::vector<OrderLine> out;
+    for (const auto &list : {doorSchedule(p), windowSchedule(p)})
+        for (const ScheduleEntry &e : list) {
+            if (e.notes.startsWith(QStringLiteral("Existing")))
+                continue;
+            std::map<QString, size_t> split;  // supplier|handing|model -> line
+            for (Id id : e.openings) {
+                const Opening *o = p.opening(id);
+                if (!o)
+                    continue;
+                QString supplier = o->supplier.trimmed();
+                if (supplier.isEmpty())
+                    supplier = (e.kind == OpeningKind::Door ? p.info.doorSupplier : p.info.windowSupplier).trimmed();
+                if (supplier.isEmpty())
+                    supplier = QStringLiteral("Unassigned");
+                const QString hand = doorHanding(p, *o);
+                const QString key = supplier + QLatin1Char('|') + hand + QLatin1Char('|') + o->model + QLatin1Char('|') + QString::number(o->grids);
+                auto it = split.find(key);
+                if (it == split.end()) {
+                    OrderLine l;
+                    l.supplier = supplier;
+                    l.mark = e.mark;
+                    l.kind = e.kind;
+                    l.product = e.type;
+                    l.model = o->model;
+                    l.width = e.width;
+                    l.height = e.height;
+                    std::tie(l.roWidth, l.roHeight) = roughOpening(*o, e.exterior);
+                    l.handing = hand;
+                    l.exterior = e.exterior;
+                    l.grids = o->grids;
+                    l.locations = e.locations;
+                    l.notes = e.notes;
+                    out.push_back(l);
+                    it = split.emplace(key, out.size() - 1).first;
+                }
+                ++out[it->second].count;
+            }
+        }
+    std::stable_sort(out.begin(), out.end(), [](const OrderLine &a, const OrderLine &b) {
+        if (a.supplier != b.supplier)
+            return a.supplier == QLatin1String("Unassigned") ? false : b.supplier == QLatin1String("Unassigned") ? true : a.supplier < b.supplier;
+        return a.kind != b.kind && a.kind == OpeningKind::Window;
+    });
+    return out;
+}
+
+QString openingOrderCsv(const Project &p)
+{
+    auto q = [](QString s) {
+        s.replace(QLatin1Char('"'), QStringLiteral("\"\""));
+        return QLatin1Char('"') + s + QLatin1Char('"');
+    };
+    auto inches = [](double mm) { return QString::number(mm / 25.4, 'f', 2); };
+    QString csv = QStringLiteral("Supplier,Mark,Qty,Product,Model,Unit width (in),Unit height (in),Rough opening width (in),Rough opening height (in),Handing,Exterior,Grilles,Where,Notes\n");
+    for (const OrderLine &l : openingOrder(p))
+        csv += QStringList{q(l.supplier), l.mark, QString::number(l.count), q(l.product), q(l.model), inches(l.width), inches(l.height),
+                           inches(l.roWidth), inches(l.roHeight), l.handing, l.exterior ? QStringLiteral("Yes") : QStringLiteral("No"),
+                           l.grids ? QStringLiteral("Yes") : QStringLiteral("No"), q(l.locations.join(QStringLiteral("; "))), q(l.notes)}
+                   .join(QLatin1Char(',')) +
+               QLatin1Char('\n');
+    return csv;
+}
+
 std::vector<RoomFinishEntry> roomFinishSchedule(const Project &p)
 {
     std::vector<RoomFinishEntry> out;
@@ -296,7 +397,8 @@ std::vector<std::pair<QString, QString>> schedulePartNames()
             {QStringLiteral("windows"), QObject::tr("Window schedule")},
             {QStringLiteral("rooms"), QObject::tr("Room finish schedule")},
             {QStringLiteral("cabinets"), QObject::tr("Cabinet schedule")},
-            {QStringLiteral("countertops"), QObject::tr("Countertop schedule")}};
+            {QStringLiteral("countertops"), QObject::tr("Countertop schedule")},
+            {QStringLiteral("order"), QObject::tr("Window and door order")}};
 }
 
 namespace {
@@ -368,6 +470,36 @@ QString countertopTable(const Project &p)
     return html + QStringLiteral("</table><p>%1 sq ft of tops in all. Fabricator to template on site after the cabinets are set.</p>").arg(total, 0, 'f', 1);
 }
 
+QString orderTable(const Project &p)
+{
+    const auto lines = openingOrder(p);
+    QString html = QStringLiteral("<h3>Window and door order</h3>");
+    if (lines.empty())
+        return html + QStringLiteral("<p>None drawn.</p>");
+    QString supplier;
+    for (const OrderLine &l : lines) {
+        if (l.supplier != supplier) {
+            if (!supplier.isEmpty())
+                html += QStringLiteral("</table>");
+            supplier = l.supplier;
+            html += QStringLiteral("<p><b>%1</b></p>").arg(escape(supplier)) + kTable + kHead +
+                    QStringLiteral("<th>Mark</th><th>Qty</th><th>Product</th><th>Unit size</th><th>Rough opening</th><th>Hand</th><th>Where</th><th>Notes</th></tr>");
+        }
+        QString product = l.product;
+        if (!l.model.isEmpty())
+            product += QStringLiteral(", ") + l.model;
+        if (l.grids)
+            product += QStringLiteral(", grilles");
+        html += QStringLiteral("<tr><td><b>%1</b></td><td align='center'>%2</td><td>%3</td><td>%4</td><td>%5</td><td>%6</td><td>%7</td><td>%8</td></tr>")
+                    .arg(l.mark)
+                    .arg(l.count)
+                    .arg(escape(product), escape(size(l.width, l.height)), escape(size(l.roWidth, l.roHeight)), l.handing,
+                         escape(l.locations.join(QStringLiteral("; "))), escape(l.notes));
+    }
+    return html + QStringLiteral("</table><p>Handing seen from the push side: hinges on the right = RH. Rough openings are typical; "
+                                 "confirm with each manufacturer's installation guide.</p>");
+}
+
 QString roomTable(const Project &p)
 {
     const auto rooms = roomFinishSchedule(p);
@@ -404,6 +536,8 @@ QString scheduleHtml(const Project &p, const QString &part)
         body = roomTable(p);
     else if (part == QLatin1String("countertops"))
         body = countertopTable(p);
+    else if (part == QLatin1String("order"))
+        body = orderTable(p);
     return QStringLiteral("<html><body style='font-family: sans-serif; font-size: 9pt'>") + body + QStringLiteral("</body></html>");
 }
 

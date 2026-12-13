@@ -56,6 +56,30 @@ QString scheduleHtml(const Project &project, const QString &part);
 // The schedules a layout view can show, as (key, name).
 std::vector<std::pair<QString, QString>> schedulePartNames();
 
+// The window and door order: each schedule line split by supplier and
+// handing, with rough openings, for sending to a supplier.
+struct OrderLine {
+    QString supplier;     // "Unassigned" when none is set
+    QString mark;         // the schedule mark, "W3"
+    OpeningKind kind = OpeningKind::Window;
+    QString product;      // "Double hung window"
+    QString model;
+    double width = 0, height = 0;      // unit size
+    double roWidth = 0, roHeight = 0;  // rough opening
+    QString handing;      // doors: "LH", "RH", "LH active pair"; empty for others
+    bool exterior = false;
+    bool grids = false;
+    int count = 0;
+    QStringList locations;
+    QString notes;
+};
+std::vector<OrderLine> openingOrder(const Project &project);
+// The rough opening the framer leaves for a door or window.
+std::pair<double, double> roughOpening(const Opening &o, bool exterior);
+// Hinged doors: LH or RH, seen from the side it swings away from (the push side).
+QString doorHanding(const Project &project, const Opening &o);
+QString openingOrderCsv(const Project &project);
+
 // The schedules as comma-separated text, for a spreadsheet.
 QString schedulesCsv(const Project &project);
 // The schedules as HTML tables, for the screen and the plan set.

@@ -869,7 +869,10 @@ void MainWindow::createActions()
         dialog.setWindowTitle(tr("Door and window schedules"));
         auto *layout = new QVBoxLayout(&dialog);
         auto *browser = new QTextBrowser(&dialog);
-        browser->setHtml(schedulesHtml(m_doc->project(), displayName()));
+        browser->setHtml(schedulesHtml(m_doc->project(), displayName()).replace(QStringLiteral("</body>"),
+                                                                                  scheduleHtml(m_doc->project(), QStringLiteral("order"))
+                                                                                      .remove(QRegularExpression(QStringLiteral("</?(html|body)[^>]*>"))) +
+                                                                                      QStringLiteral("</body>")));
         layout->addWidget(browser);
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
         QPushButton *csv = buttons->addButton(tr("Save as spreadsheet…"), QDialogButtonBox::ActionRole);
@@ -882,6 +885,18 @@ void MainWindow::createActions()
             QFile f(path);
             if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(schedulesCsv(m_doc->project()).toUtf8()) < 0)
                 QMessageBox::warning(&dialog, tr("Save schedules"), tr("The file could not be saved."));
+        });
+        QPushButton *order = buttons->addButton(tr("Save window and door order…"), QDialogButtonBox::ActionRole);
+        order->setToolTip(tr("By supplier, with handing and rough openings, as a spreadsheet to send"));
+        connect(order, &QPushButton::clicked, &dialog, [this, &dialog] {
+            const QString path = QFileDialog::getSaveFileName(&dialog, tr("Save window and door order"),
+                QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + QLatin1Char('/') + displayName() +
+                    tr(" window and door order.csv"), tr("Spreadsheet (*.csv)"));
+            if (path.isEmpty())
+                return;
+            QFile f(path);
+            if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(openingOrderCsv(m_doc->project()).toUtf8()) < 0)
+                QMessageBox::warning(&dialog, tr("Save window and door order"), tr("The file could not be saved."));
         });
         connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
         layout->addWidget(buttons);
