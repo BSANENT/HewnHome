@@ -367,7 +367,7 @@ LayoutTab::LayoutTab(Document *doc, std::function<std::vector<QImage>()> picture
     m_barScale = new QComboBox(pager);
     m_barScale->setMinimumWidth(170);
     m_barScale->setToolTip(tr("The drawing's scale on this sheet (the selected view's when one is selected). "
-                              "Pick a standard scale or type your own; right-click a view for more."));
+                              "Pick a standard scale or type your own; + and - step it; right-click a view for more."));
     pagerRow->addWidget(m_barScale);
     connect(m_barScale, &QComboBox::activated, this, [this] { chooseScale(m_sheet, scaleTarget(), m_barScale->currentData().toInt()); });
     pagerRow->addSpacing(12);
@@ -1180,7 +1180,14 @@ void LayoutTab::fillScaleCombo(QComboBox *combo, const LayoutView &v) const
         combo->setCurrentIndex(std::max(0, combo->findData(v.scale)));
         return;
     }
-    combo->addItem(tr("Largest that fits"), -1);
+    // Which view this is, to name the scale "largest that fits" came to when it was drawn.
+    QString drawn;
+    const LayoutSettings &ls = m_doc->project().layout;
+    if (m_drawnSheet == m_sheet && m_sheet < int(ls.sheets.size()))
+        for (size_t i = 0; i < ls.sheets[size_t(m_sheet)].views.size() && i < m_drawnScales.size(); ++i)
+            if (&ls.sheets[size_t(m_sheet)].views[i] == &v)
+                drawn = m_drawnScales[i];
+    combo->addItem(drawn.isEmpty() || v.scale != -1 || !v.customScale.isEmpty() ? tr("Largest that fits") : tr("Largest that fits (%1)").arg(drawn), -1);
     const auto scales = layoutScales(m_doc->project().unitSystem);
     for (size_t i = 0; i < scales.size(); ++i)
         combo->addItem(scales[i].label, int(i));
@@ -1227,6 +1234,47 @@ void LayoutTab::chooseScale(int sheet, int view, int choice)
     });
     if (m_view < 0 && view >= 0)
         selectView(view);
+}
+
+void LayoutTab::stepScale(int step)
+{
+    const int view = scaleTarget();
+    const LayoutSettings &l = m_doc->project().layout;
+    if (view < 0)
+        return;
+    const LayoutView &v = l.sheets[size_t(m_sheet)].views[size_t(view)];
+    if (v.kind == LayoutViewKind::Image)
+        return;
+    const auto scales = layoutScales(m_doc->project().unitSystem);
+    // From the scale it is drawn at now, the next standard one (the list runs largest first).
+    double now = 0;
+    DrawingScale custom;
+    if (!v.customScale.isEmpty() && parseDrawingScale(v.customScale, &custom))
+        now = custom.ptPerMm;
+    else if (v.scale >= 0 && v.scale < int(scales.size()))
+        now = scales[size_t(v.scale)].ptPerMm;
+    else if (m_drawnSheet == m_sheet && view < int(m_drawnScales.size()))
+        for (const DrawingScale &s : scales)
+            if (s.label == m_drawnScales[size_t(view)])
+                now = s.ptPerMm;
+    if (now <= 0)
+        return;
+    int pick = -1;
+    if (step > 0) {
+        for (int i = int(scales.size()) - 1; i >= 0; --i)
+            if (scales[size_t(i)].ptPerMm > now * 1.0001) {
+                pick = i;
+                break;
+            }
+    } else {
+        for (int i = 0; i < int(scales.size()); ++i)
+            if (scales[size_t(i)].ptPerMm < now * 0.9999) {
+                pick = i;
+                break;
+            }
+    }
+    if (pick >= 0)
+        chooseScale(m_sheet, view, pick);
 }
 
 void LayoutTab::useScaleForKind(int sheet, int view)
@@ -1404,7 +1452,14 @@ void LayoutCanvas::render()
     QPainter painter(&pm);
     const auto [W, H] = layoutSheetSize(m_tab->m_doc->project().layout);
     painter.fillRect(QRectF(m_offset + QPointF(4, 4), QSizeF(W * m_zoom, H * m_zoom)), QColor(0, 0, 0, 70));  // shadow
-    paintLayoutSheet(painter, m_offset, m_zoom, m_tab->paintContext(), m_tab->m_sheet);
+    std::vector<QString> scales;
+    paintLayoutSheet(painter, m_offset, m_zoom, m_tab->paintContext(), m_tab->m_sheet, &scales);
+    if (scales != m_tab->m_drawnScales || m_tab->m_drawnSheet != m_tab->m_sheet) {
+        // "Largest that fits" names the scale it came to.
+        m_tab->m_drawnScales = scales;
+        m_tab->m_drawnSheet = m_tab->m_sheet;
+        m_tab->refreshViewControls();
+    }
     painter.end();
     m_cache = pm;
     m_cacheZoom = m_zoom;
@@ -1643,6 +1698,11 @@ void LayoutCanvas::keyPressEvent(QKeyEvent *e)
     }
     if (e->key() == Qt::Key_1) {
         zoomActualSize();
+        return;
+    }
+    // + and - step the drawing's scale, like the Scale box.
+    if (e->key() == Qt::Key_Plus || e->key() == Qt::Key_Equal || e->key() == Qt::Key_Minus) {
+        m_tab->stepScale(e->key() == Qt::Key_Minus ? -1 : 1);
         return;
     }
     if (sel < 0) {

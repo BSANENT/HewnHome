@@ -66,6 +66,8 @@ public:
     int scaleTarget() const;
     // Gives every view of the same kind (all the floor plans, say) this view's scale.
     void useScaleForKind(int sheet, int view);
+    // One standard scale larger (+1) or smaller (-1) for the selected view, or the sheet's drawing.
+    void stepScale(int step);
     void showViewMenu(int view, QPoint globalPos);
     // The job's name used on the sheets.
     QString jobTitle() const;
@@ -122,6 +124,8 @@ private:
     QLabel *m_pageLabel = nullptr;
     QLabel *m_zoomLabel = nullptr;
     QComboBox *m_barScale = nullptr;
+    std::vector<QString> m_drawnScales;  // each view's scale on the sheet as last drawn
+    int m_drawnSheet = -1;
     QToolButton *m_prev = nullptr, *m_next = nullptr;
     friend class LayoutCanvas;
 };

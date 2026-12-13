@@ -33,7 +33,9 @@ struct LayoutPaintContext {
 
 // Paints sheet `index` with the sheet's top-left at `origin`, `ptPerInch` (72
 // on paper). Returns each view's frame in the painter's coordinates.
-std::vector<QRectF> paintLayoutSheet(QPainter &painter, QPointF origin, double ptPerInch, const LayoutPaintContext &ctx, int index);
+// `scales`, if given, gets each view's scale as drawn ("" for views not at a scale).
+std::vector<QRectF> paintLayoutSheet(QPainter &painter, QPointF origin, double ptPerInch, const LayoutPaintContext &ctx, int index,
+                                     std::vector<QString> *scales = nullptr);
 
 // The scale a view is drawn at, and its label ("1/4\" = 1'-0\"", "Fit").
 struct LayoutViewScale {

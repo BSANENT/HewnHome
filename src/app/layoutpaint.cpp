@@ -894,7 +894,8 @@ void paintWatermark(QPainter &painter, const QRectF &r, const LayoutTemplate &t,
 
 } // namespace
 
-std::vector<QRectF> paintLayoutSheet(QPainter &painter, QPointF origin, double ptPerInch, const LayoutPaintContext &ctx, int index)
+std::vector<QRectF> paintLayoutSheet(QPainter &painter, QPointF origin, double ptPerInch, const LayoutPaintContext &ctx, int index,
+                                     std::vector<QString> *drawnScales)
 {
     std::vector<QRectF> frames;
     const Project &p = *ctx.project;
@@ -931,6 +932,8 @@ std::vector<QRectF> paintLayoutSheet(QPainter &painter, QPointF origin, double p
         painter.restore();
         if (!scale.isEmpty() && !scales.contains(scale))
             scales << scale;
+        if (drawnScales)
+            drawnScales->push_back(scale);
         const QString title = layoutViewTitle(p, v);
         if (v.showTitle && !title.isEmpty()) {
             ++titled;

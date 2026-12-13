@@ -707,6 +707,10 @@ private slots:
         tab->setCurrentSheet(1);
         QApplication::processEvents();
         QVERIFY(!tab->grab().isNull());
+        tab->selectView(0);
+        tab->stepScale(1);  // from 3/32" one standard scale larger: 1/8"
+        QVERIFY(l.sheets[1].views[0].customScale.isEmpty());
+        QCOMPARE(layoutScales(doc->project().unitSystem)[size_t(l.sheets[1].views[0].scale)].label, QStringLiteral("1/8\" = 1'-0\""));
 
         QAction *send = action(QStringLiteral("Send to plan set"));
         QVERIFY(send);
