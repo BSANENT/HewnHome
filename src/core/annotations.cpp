@@ -8,6 +8,10 @@ namespace hewn {
 
 std::pair<Vec2, Vec2> noteBox(const Annotation &note)
 {
+    if (!note.detail.isEmpty()) {
+        const double r = kDetailBubbleRadius;
+        return {note.start - Vec2{r, r}, note.start + Vec2{r, r}};
+    }
     const QStringList lines = note.text.split(QLatin1Char('\n'));
     qsizetype longest = 1;
     for (const QString &l : lines)

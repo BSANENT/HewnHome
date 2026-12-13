@@ -986,6 +986,26 @@ QStringList detailsOnSheets(const Project &p)
     return out;
 }
 
+std::map<QString, DetailRef> detailRefs(const Project &p)
+{
+    std::map<QString, DetailRef> out;
+    const QStringList ids = detailsOnSheets(p);
+    if (ids.isEmpty())
+        return out;
+    QString first;
+    for (const NumberedSheet &n : numberedSheets(p))
+        if (n.sheet.kind == SheetKind::Details)
+            first = n.number.section(QLatin1Char(' '), 0, 0);
+    for (int i = 0; i < ids.size(); ++i) {
+        DetailRef ref;
+        ref.number = i % kDetailsPerSheet + 1;
+        if (!first.isEmpty())
+            ref.sheet = QStringLiteral("%1-%2").arg(first.at(0)).arg(first.mid(2).toInt() + i / kDetailsPerSheet);
+        out[ids[i]] = ref;
+    }
+    return out;
+}
+
 DetailRef detailRef(const Project &p, const QString &id)
 {
     DetailRef ref;

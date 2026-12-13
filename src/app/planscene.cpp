@@ -1,4 +1,5 @@
 #include "planscene.h"
+#include "details.h"
 
 #include "cabinets.h"
 #include "porch.h"
@@ -163,6 +164,7 @@ void PlanScene::setPrintMode(bool on)
 
 void PlanScene::rebuild(const Project &project)
 {
+    m_detailRefs.reset();
     const auto previous = selectedIds();
     for (QGraphicsItem *item : m_modelItems) {
         removeItem(item);
@@ -2062,12 +2064,51 @@ void PlanScene::addAnnotations(const Project &p)
                 grab->setZValue(30);
                 track(grab, a.id);
             }
-            auto *text = new QGraphicsPathItem(noteText(a));
-            text->setPen(Qt::NoPen);
-            text->setBrush(theme().ink);
-            text->setZValue(31);
-            text->setAcceptedMouseButtons(Qt::NoButton);
-            track(text);
+            if (!a.detail.isEmpty()) {
+                // Detail bubble: the detail's number over the sheet it is on.
+                if (!m_detailRefs)
+                    m_detailRefs = detailRefs(p);
+                const auto it = m_detailRefs->find(a.detail);
+                const DetailRef ref = it == m_detailRefs->end() ? DetailRef{} : it->second;
+                const double r = kDetailBubbleRadius;
+                QPainterPath ring;
+                ring.addEllipse(::toScene(a.start), r, r);
+                ring.moveTo(::toScene(a.start - Vec2{r, 0}));
+                ring.lineTo(::toScene(a.start + Vec2{r, 0}));
+                auto *ri = new QGraphicsPathItem(ring);
+                QPen pen(theme().ink, 1.2);
+                pen.setCosmetic(true);
+                ri->setPen(pen);
+                ri->setBrush(Qt::NoBrush);
+                ri->setZValue(31);
+                ri->setAcceptedMouseButtons(Qt::NoButton);
+                track(ri);
+                Annotation top = a, bottom = a;
+                top.text = ref.number ? QString::number(ref.number) : QStringLiteral("?");
+                top.start = a.start + Vec2{0, r * 0.42};
+                bottom.text = ref.sheet.isEmpty() ? a.detail : ref.sheet;
+                bottom.start = a.start - Vec2{0, r * 0.45};
+                QPainterPath words = noteText(top);
+                QTransform shrink;
+                const QPointF c = ::toScene(bottom.start);
+                shrink.translate(c.x(), c.y());
+                shrink.scale(0.75, 0.75);
+                shrink.translate(-c.x(), -c.y());
+                words.addPath(shrink.map(noteText(bottom)));
+                auto *wi = new QGraphicsPathItem(words);
+                wi->setPen(Qt::NoPen);
+                wi->setBrush(theme().ink);
+                wi->setZValue(31);
+                wi->setAcceptedMouseButtons(Qt::NoButton);
+                track(wi);
+            } else {
+                auto *text = new QGraphicsPathItem(noteText(a));
+                text->setPen(Qt::NoPen);
+                text->setBrush(theme().ink);
+                text->setZValue(31);
+                text->setAcceptedMouseButtons(Qt::NoButton);
+                track(text);
+            }
         } else {
             if (distance(a.start, a.end) < 1.0)
                 continue;

@@ -91,6 +91,8 @@ public:
     void distributeSelection(bool acrossX);
     void spaceSelection(bool acrossX);
     void offsetSelectedWall();
+    // Next click on the plan is what the bubble points at, the one after that where the bubble goes.
+    void startDetailCallout(const QString &detailId);
     // "north", "southeast" and so on, for a direction on the plan.
     static QString compassWord(hewn::Vec2 d);
     // Splits typed wall input into its length and angle: "12' 6\" < 45".
@@ -200,6 +202,8 @@ private:
     // In-progress drawing state.
     std::optional<hewn::Vec2> m_dimEnd;  // a dimension's second point, while its offset is chosen
     hewn::Id m_dimStartRef = 0, m_dimEndRef = 0;
+    QString m_pendingDetail;
+    bool m_noteLeaderWas = false;  // the Note tool places a detail bubble for this detail
     bool m_noteLeader = false;
     std::vector<hewn::Id> m_moveIds;  // point-to-point move: what moves
     bool m_moveCopy = false;  // reference points the dimension's ends sit on

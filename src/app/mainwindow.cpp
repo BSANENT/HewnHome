@@ -593,7 +593,28 @@ void MainWindow::createActions()
     autoDims->setToolTip(tr("Place this floor's outside dimension strings as dimension lines you can move, "
                             "relabel or delete. Click again after changing walls to place them fresh"));
     connect(autoDims, &QAction::triggered, this, [this] { placeExteriorDims(true); });
-    m_options[Tool::Dimension] = {dimension, point, note, leader, autoDims};
+    auto *callout = new QAction(tr("Detail callout"), this);
+    callout->setToolTip(tr("A bubble pointing to a construction detail, with its number and sheet kept up to date"));
+    connect(callout, &QAction::triggered, this, [this] {
+        const Project &p = m_doc->project();
+        QStringList ids = detailsOnSheets(p);
+        for (const QString &id : drawnDetails())
+            if (!ids.contains(id))
+                ids << id;
+        QStringList items;
+        for (const QString &id : ids) {
+            const DetailInfo *info = detailInfo(id);
+            const DetailRef ref = detailRef(p, id);
+            items << QStringLiteral("%1  %2%3").arg(id, info ? info->title : QString(),
+                                                    ref.sheet.isEmpty() ? QString() : QStringLiteral("  (%1/%2)").arg(ref.number).arg(ref.sheet));
+        }
+        bool ok = false;
+        const QString pick = QInputDialog::getItem(this, tr("Detail callout"),
+                                                   tr("Which detail? Ones not on the plan set yet are added to it."), items, 0, false, &ok);
+        if (ok && !pick.isEmpty())
+            m_view->startDetailCallout(pick.section(QLatin1Char(' '), 0, 0));
+    });
+    m_options[Tool::Dimension] = {dimension, point, note, leader, autoDims, callout};
     m_options[Tool::Note] = m_options[Tool::Dimension];
     m_options[Tool::Point] = m_options[Tool::Dimension];
     connect(m_view, &PlanView::toolChanged, this, [dimension, note, point](Tool now) {

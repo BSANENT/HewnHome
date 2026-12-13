@@ -306,7 +306,8 @@ struct Annotation {
     // `endPoint` or riding on a wall or fixture by `host`, `along`, `across`.
     Id startPoint = 0, endPoint = 0;
     bool leader = false;
-    bool autoExterior = false;  // a dimension placed by "Place exterior dimensions"; placing again replaces it
+    bool autoExterior = false;
+    QString detail;  // a note drawn as a detail bubble pointing to this construction detail ("FD-01")  // a dimension placed by "Place exterior dimensions"; placing again replaces it
 };
 
 // What the outside of the house is covered with, and its colours (0xRRGGBB).

@@ -75,6 +75,8 @@ void PlanView::setTool(Tool tool)
 {
     cancelTool();
     emit cursorInfo({});
+    if (tool != Tool::Note)
+        m_pendingDetail.clear();
     m_tool = tool;
     setDragMode(tool == Tool::Select ? QGraphicsView::RubberBandDrag : QGraphicsView::NoDrag);
     viewport()->setCursor(tool == Tool::Select ? Qt::ArrowCursor : Qt::CrossCursor);
@@ -877,6 +879,25 @@ void PlanView::mousePressEvent(QMouseEvent *event)
         }
         const std::optional<Vec2> tip = m_anchor;
         cancelTool();
+        if (!m_pendingDetail.isEmpty()) {
+            const QString id = m_pendingDetail;
+            m_pendingDetail.clear();
+            Annotation bubble = m_doc->project().makeNote(at, id);
+            bubble.detail = id;
+            if (tip && distance(*tip, at) > 1.0) {
+                bubble.leader = true;
+                bubble.end = *tip;
+                attachLeader(m_doc->project(), bubble);
+            }
+            applyEdit(tr("Add detail callout"), [&](Project &p) {
+                p.addAnnotation(bubble);
+                if (!p.details.contains(id))
+                    p.details << id;
+            });
+            setNoteLeader(m_noteLeaderWas);
+            setTool(Tool::Select);
+            return;
+        }
         bool ok = false;
         const QString text = QInputDialog::getMultiLineText(this, tr("Add a note"), tr("Note:"), {}, &ok);
         if (ok)
@@ -1422,6 +1443,15 @@ void PlanView::startPointToPoint(bool copy)
     m_moveIds = ids;
     m_moveCopy = copy;
     emit hintChanged(hintForTool());
+}
+
+void PlanView::startDetailCallout(const QString &detailId)
+{
+    m_noteLeaderWas = m_noteLeader;
+    setTool(Tool::Note);
+    m_noteLeader = true;
+    m_pendingDetail = detailId;
+    emit hintChanged(tr("Click what detail %1 shows, then where its bubble goes. Esc cancels.").arg(detailId));
 }
 
 void PlanView::setNoteLeader(bool on)

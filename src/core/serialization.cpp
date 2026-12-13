@@ -268,6 +268,8 @@ QJsonObject toJson(const Project &p)
             ao.insert("leader", true);
         if (a.autoExterior)
             ao.insert("autoExterior", true);
+        if (!a.detail.isEmpty())
+            ao.insert("detail", a.detail);
         annotations.append(ao);
     }
 
@@ -651,6 +653,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         a.endPoint = idFrom(o["endPoint"]);
         a.leader = o["leader"].toBool();
         a.autoExterior = o["autoExterior"].toBool();
+        a.detail = o["detail"].toString();
         a.start = pointFromJson(o["start"]);
         a.end = pointFromJson(o["end"]);
         a.offset = o["offset"].toDouble();

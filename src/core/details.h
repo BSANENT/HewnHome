@@ -11,6 +11,7 @@
 
 #include <QString>
 #include <QStringList>
+#include <map>
 #include <vector>
 
 namespace hewn {
@@ -56,5 +57,7 @@ struct DetailRef {
     QString sheet;
 };
 DetailRef detailRef(const Project &project, const QString &id);
+// All of them at once (one pass over the plan set).
+std::map<QString, DetailRef> detailRefs(const Project &project);
 
 } // namespace hewn

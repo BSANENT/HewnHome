@@ -12,6 +12,8 @@ constexpr double kNoteTextHeight = 228.6;
 
 // The rectangle a note's text covers, centred on its anchor: min and max corners.
 std::pair<Vec2, Vec2> noteBox(const Annotation &note);
+// Radius of a detail bubble (a note with Annotation::detail set).
+constexpr double kDetailBubbleRadius = kNoteTextHeight * 1.5;
 
 // A note's leader: from the side of its text nearest the tip, to the tip.
 std::pair<Vec2, Vec2> leaderLine(const Annotation &note);

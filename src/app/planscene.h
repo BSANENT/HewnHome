@@ -2,6 +2,9 @@
 // Draws the model as a plan. The scene is rebuilt from the model whenever the
 // document changes; tools draw their previews on top with temporary items.
 #include "model.h"
+#include "details.h"
+#include <map>
+#include <optional>
 
 #include <QGraphicsItem>
 #include <QGraphicsScene>
@@ -58,6 +61,7 @@ public:
     // Short text such as REF or DW, upright, centred on the fixture (empty if none).
     static QPainterPath fixtureText(const hewn::Fixture &fixture);
     static QPainterPath noteText(const hewn::Annotation &note);
+    std::optional<std::map<QString, hewn::DetailRef>> m_detailRefs;  // bubble numbers, worked out once per rebuild
     static QPainterPath stairSymbol(const hewn::Project &project, const hewn::Stair &stair, bool arrow = true);
 
     // Used by PDF export: hide selection highlights while printing.
