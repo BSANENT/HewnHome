@@ -132,10 +132,21 @@ void addRoofFramingToMesh(const Project &p, const RoofModel &roof, Mesh &mesh)
     // sit on the plate at a birdsmouth, trusses on their bottom chord.
     const double depth = roof.memberDepth > 0 ? roof.memberDepth : units::inches(rafters ? 7.25 : 3.5);
     const double chordH = units::inches(3.5);
+    const std::vector<RoofRake> rakes = roofRakes(roof);
+    const double flat = units::inches(1.5);  // a lookout laid flat
+    auto onGable = [&](const RoofMember &mb) {
+        const Vec2 mid = (mb.a + mb.b) * 0.5;
+        for (const RoofRake &r : rakes)
+            if (distance(closestPointOnSegment(mid, r.lowIn, r.highIn), mid) < units::inches(2))
+                return true;
+        return false;
+    };
     for (const RoofMember &mb : members) {
         const Vec2 d = (mb.b - mb.a).normalized();
         const Vec2 a = mb.a + d * 1.0, b = mb.b - d * 1.0;
-        addSlopedBeam(mesh, {a.x, a.y, topAt(a)}, {b.x, b.y, topAt(b)}, t / 2, depth, L);
+        // Trusses: the gable-end truss is dropped so lookouts run over it.
+        const double drop = !rafters && onGable(mb) ? flat : 0.0;
+        addSlopedBeam(mesh, {a.x, a.y, topAt(a) - drop}, {b.x, b.y, topAt(b) - drop}, t / 2, depth, L);
         if (rafters)
             continue;
         // A half truss: bottom chord on the plate from the wall's outside face
@@ -151,6 +162,32 @@ void addRoofFramingToMesh(const Project &p, const RoofModel &roof, Mesh &mesh)
             const double zTop = topAt(tc) - depth, zBot = chord + chordH;
             addSlopedBeam(mesh, {p1.x, p1.y, zBot + chordH / 2}, {tc.x, tc.y, zTop + chordH / 2}, t / 2, chordH, L);
             addSlopedBeam(mesh, {tc.x, tc.y, zTop + chordH / 2}, {p2.x, p2.y, zBot + chordH / 2}, t / 2, chordH, L);
+        }
+    }
+    // Gable overhangs: a barge rafter along the rake carried on lookouts every
+    // 24". With trusses the lookouts lie flat over the dropped gable truss
+    // and run back to the next truss; with rafters they are blocks nailed to
+    // the gable rafter.
+    for (const RoofRake &r : rakes) {
+        const Vec2 along = (r.highOut - r.lowOut);
+        const double len = along.length();
+        if (len < 300)
+            continue;
+        const Vec2 u = along * (1.0 / len);
+        const Vec2 out = (r.lowOut - r.lowIn).normalized();
+        const double reach = distance(r.lowOut, r.lowIn);
+        // Barge rafter (sub-fascia) just inside the rake edge.
+        const Vec2 ba = r.lowOut - out * (t / 2) + u * 5.0, bb = r.highOut - out * (t / 2) - u * 5.0;
+        addSlopedBeam(mesh, {ba.x, ba.y, topAt(ba)}, {bb.x, bb.y, topAt(bb)}, t / 2, depth, L);
+        const double back = rafters ? t / 2 : roofMemberSpacing(RoofFraming::Trusses);
+        for (double x = units::inches(12); x < len - units::inches(6); x += units::inches(24)) {
+            const Vec2 c = r.lowIn + u * x;
+            const Vec2 p0 = c - out * back, p1 = c + out * (reach - t);
+            const Vec3 A{p0.x, p0.y, topAt(p0)}, B{p1.x, p1.y, topAt(p1)};
+            if (rafters)
+                addSlopedBeam(mesh, A, B, t / 2, depth * 0.8, L);  // block, nearly as deep as the rafter
+            else
+                addSlopedBeam(mesh, A, B, units::inches(1.75), flat, L);
         }
     }
     if (rafters) {

@@ -1437,6 +1437,63 @@ QString rafterSize(double run)
     return QStringLiteral("2x12");
 }
 
+namespace {
+// A face edge along its slope that lies on the eave line: a rake, with the
+// gable wall `overhang` in from it.
+bool onEaveLine(const RoofModel &roof, Vec2 p)
+{
+    const Polygon &e = roof.eaves;
+    for (size_t i = 0; i < e.size(); ++i)
+        if (distance(closestPointOnSegment(p, e[i], e[(i + 1) % e.size()]), p) < 2.0)
+            return true;
+    return false;
+}
+// The rake edge of a face at across == `at`, if there is one.
+bool rakeAt(const RoofModel &roof, const RoofFace &f, Vec2 across, double at, Vec2 &a, Vec2 &b)
+{
+    const size_t n = f.outline.size();
+    for (size_t i = 0; i < n; ++i) {
+        const Vec2 p{f.outline[i].x, f.outline[i].y}, q{f.outline[(i + 1) % n].x, f.outline[(i + 1) % n].y};
+        if (distance(p, q) < 100 || std::abs(dot(p, across) - at) > 1.0 || std::abs(dot(q, across) - at) > 1.0)
+            continue;
+        if (onEaveLine(roof, (p + q) * 0.5) && onEaveLine(roof, p * 0.25 + q * 0.75)) {
+            a = p, b = q;
+            return true;
+        }
+    }
+    return false;
+}
+} // namespace
+
+std::vector<RoofRake> roofRakes(const RoofModel &roof)
+{
+    std::vector<RoofRake> out;
+    if (roof.overhang < 50 || roof.simplified)
+        return out;
+    for (const RoofFace &f : roof.faces) {
+        Vec2 g{f.plane.a, f.plane.b};
+        if (g.length() < 1e-6 || f.outline.size() < 3)
+            continue;
+        const Vec2 d = g * (1.0 / g.length());
+        const Vec2 across = d.perpendicular();
+        double lo = 1e18, hi = -1e18;
+        for (const Vec3 &v : f.outline) {
+            lo = std::min(lo, v.x * across.x + v.y * across.y);
+            hi = std::max(hi, v.x * across.x + v.y * across.y);
+        }
+        for (int side = 0; side < 2; ++side) {
+            Vec2 a, b;
+            if (!rakeAt(roof, f, across, side ? hi : lo, a, b))
+                continue;
+            if (dot(b - a, d) < 0)
+                std::swap(a, b);  // a low, b high
+            const Vec2 in = across * (side ? -roof.overhang : roof.overhang);
+            out.push_back({a, b, a + in, b + in});
+        }
+    }
+    return out;
+}
+
 std::vector<RoofMember> roofMembers(const RoofModel &roof, RoofFraming framing)
 {
     const double spacing = roofMemberSpacing(framing);
@@ -1474,8 +1531,34 @@ std::vector<RoofMember> roofMembers(const RoofModel &roof, RoofFraming framing)
             lo = std::min(lo, s);
             hi = std::max(hi, s);
         }
-        for (long k = long(std::ceil((lo + 1.0) / spacing)); k * spacing < hi - 1.0; ++k) {
-            const double s = k * spacing;
+        // A gable's rakes: the end members sit flush with the outside of the
+        // gable walls, the rest on a grid from there; the overhang beyond is
+        // carried by lookouts (see roofRakes).
+        std::vector<double> lines;
+        {
+            Vec2 ra, rb;
+            const bool rakeLo = roof.overhang > 50 && rakeAt(roof, f, across, lo, ra, rb);
+            const bool rakeHi = roof.overhang > 50 && rakeAt(roof, f, across, hi, ra, rb);
+            const double half = units::inches(0.75);
+            const double from = rakeLo ? lo + roof.overhang + half : lo, to = rakeHi ? hi - roof.overhang - half : hi;
+            if (rakeLo || rakeHi) {
+                const double start = rakeLo ? from : (rakeHi ? to : from);
+                if (rakeLo) {
+                    for (double x = from; x < to - 100.0; x += spacing)
+                        lines.push_back(x);
+                    lines.push_back(to);
+                } else {
+                    for (double x = start; x > lo + 100.0; x -= spacing)
+                        lines.push_back(x);
+                }
+            } else {
+                for (long k = long(std::ceil((lo + 1.0) / spacing)); k * spacing < hi - 1.0; ++k)
+                    lines.push_back(k * spacing);
+            }
+        }
+        for (size_t li = 0; li < lines.size(); ++li) {
+            const double s = lines[li];
+            const long k = std::lround(s);
             // Clip the line {p : p.across == s} to the convex face.
             const Vec2 origin = across * s;
             double t0 = 1e18, t1 = -1e18;

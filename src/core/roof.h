@@ -82,6 +82,15 @@ struct RoofMember {
 std::vector<RoofMember> roofMembers(const RoofModel &roof, RoofFraming framing);
 double roofMemberSpacing(RoofFraming framing);
 
+// The overhang of each gable rake: along the gable wall's outside face
+// (lowA up to highB) and along the rake edge (lowOut up to highOut). It is
+// framed with lookouts out to a barge rafter.
+struct RoofRake {
+    Vec2 lowOut, highOut;  // rake edge
+    Vec2 lowIn, highIn;    // over the outside of the gable wall
+};
+std::vector<RoofRake> roofRakes(const RoofModel &roof);
+
 // Height of the roof surface over a plan point; false if no face covers it.
 bool roofHeightAt(const RoofModel &roof, Vec2 p, double &z);
 
