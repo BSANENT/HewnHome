@@ -1,4 +1,5 @@
 #include "plansetdialog.h"
+#include "library.h"
 
 #include "pdfexport.h"
 #include "planset.h"
@@ -86,6 +87,19 @@ PlanSetDialog::PlanSetDialog(const Project &project, QWidget *parent) : QDialog(
     arrows->addWidget(up);
     arrows->addWidget(down);
     arrows->addStretch();
+    auto *preset = new QComboBox(sheetBox);  // permit, framing and client sets (core/library)
+    preset->addItem(tr("Pick a set…"), -1);
+    for (PrintPreset p : {PrintPreset::Permit, PrintPreset::Framing, PrintPreset::Client, PrintPreset::Everything})
+        preset->addItem(printPresetName(p), int(p)), preset->setItemData(preset->count() - 1, printPresetDescription(p), Qt::ToolTipRole);
+    preset->setToolTip(tr("Tick the sheets for the building department, the framing crew or the owner"));
+    connect(preset, &QComboBox::activated, this, [this, preset](int index) {
+        if (const int p = preset->itemData(index).toInt(); p >= 0) {
+            m_settings.sheets = presetSheets(m_project, PrintPreset(p));
+            fillSheets();
+        }
+        preset->setCurrentIndex(0);
+    });
+    arrows->addWidget(preset);
     arrows->addWidget(reset);
     sheetLayout->addLayout(arrows);
     auto *sheetForm = new QFormLayout;
