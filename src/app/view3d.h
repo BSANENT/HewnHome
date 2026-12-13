@@ -100,6 +100,7 @@ protected:
 private:
     void rebuild();
     void fitCamera();
+    void keepCameraSane();
     void upload();
     void ensureShadowMap();
     void drawScene(GLuint target, int w, int h);

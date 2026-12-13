@@ -341,6 +341,32 @@ void View3D::resetCamera()
     update();
 }
 
+// Keeps the orbit camera near the house: after a long session of zooming toward
+// far-off ground and panning, the target could wander kilometres away and leave
+// nothing but sky on screen.
+void View3D::keepCameraSane()
+{
+    auto finite = [](QVector3D v) { return std::isfinite(v.x()) && std::isfinite(v.y()) && std::isfinite(v.z()); };
+    if (!finite(m_target) || !std::isfinite(m_distance) || !std::isfinite(m_yaw) || !std::isfinite(m_pitch)) {
+        fitCamera();
+        return;
+    }
+    m_yaw = std::fmod(m_yaw, 360.0f);
+    m_pitch = std::clamp(m_pitch, 3.0f, 89.0f);
+    QVector3D lo(-20, -20, -5), hi(20, 20, 15);
+    float radius = 20;
+    if (!m_mesh.empty()) {
+        lo = QVector3D(float(m_mesh.min.x), float(m_mesh.min.y), float(m_mesh.min.z)) * float(kMm);
+        hi = QVector3D(float(m_mesh.max.x), float(m_mesh.max.y), float(m_mesh.max.z)) * float(kMm);
+        radius = std::max(20.0f, (hi - lo).length() / 2);
+    }
+    const QVector3D margin(radius, radius, radius * 0.5f);
+    const QVector3D a = lo - margin, b = hi + margin;
+    m_target = QVector3D(std::clamp(m_target.x(), a.x(), b.x()), std::clamp(m_target.y(), a.y(), b.y()),
+                         std::clamp(m_target.z(), a.z(), b.z()));
+    m_distance = std::clamp(m_distance, 1.0f, std::max(60.0f, radius * 6));
+}
+
 void View3D::fitCamera()
 {
     if (m_mesh.empty()) {
@@ -838,6 +864,7 @@ void View3D::mouseMoveEvent(QMouseEvent *event)
         m_yaw -= d.x() * 0.4f;
         m_pitch = std::clamp(m_pitch + d.y() * 0.3f, 3.0f, 89.0f);
     }
+    keepCameraSane();
     update();
 }
 
@@ -865,9 +892,15 @@ void View3D::wheelEvent(QWheelEvent *event)
         const float gz = float(m_mesh.groundZ) * kMm;
         focus = eye + dir * ((gz - eye.z()) / dir.z());  // the ground
     }
+    // Ground near the horizon is very far off: zooming toward it would fling
+    // the camera away, so don't reach further than a few times the distance.
+    const float reach = (focus - eye).length(), maxReach = m_distance * 3;
+    if (reach > maxReach)
+        focus = eye + (focus - eye) * (maxReach / reach);
     // Scale the camera about the focus point: it stays under the mouse.
     m_target = focus + (m_target - focus) * f;
     m_distance = next;
+    keepCameraSane();
     update();
 }
 
