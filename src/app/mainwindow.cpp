@@ -313,6 +313,35 @@ void MainWindow::createActions()
                                           [this] { m_view->centreSelectionBetweenWalls(); });
         centre->setToolTip(tr("Slide the selected door, window or cabinet to the middle of its wall, between the walls on either side"));
     }
+    {
+        QMenu *align = edit->addMenu(tr("Align and space"));
+        align->setToolTipsVisible(true);
+        struct A {
+            QString text;
+            AlignEdge edge;
+        };
+        for (const A &a : std::vector<A>{{tr("Align left edges"), AlignEdge::Left},
+                                         {tr("Align centres, left to right"), AlignEdge::CentreX},
+                                         {tr("Align right edges"), AlignEdge::Right},
+                                         {tr("Align top edges"), AlignEdge::Top},
+                                         {tr("Align centres, top to bottom"), AlignEdge::CentreY},
+                                         {tr("Align bottom edges"), AlignEdge::Bottom}}) {
+            const AlignEdge e = a.edge;
+            align->addAction(a.text, this, [this, e] { m_view->alignSelection(e); });
+            if (e == AlignEdge::Right)
+                align->addSeparator();
+        }
+        align->addSeparator();
+        align->addAction(tr("Space evenly left to right"), this, [this] { m_view->distributeSelection(true); })
+            ->setToolTip(tr("Equal gaps between three or more things; the outer two stay put"));
+        align->addAction(tr("Space evenly top to bottom"), this, [this] { m_view->distributeSelection(false); });
+        align->addAction(tr("Space apart left to right…"), this, [this] { m_view->spaceSelection(true); })
+            ->setToolTip(tr("A gap you type between each, starting from the leftmost"));
+        align->addAction(tr("Space apart top to bottom…"), this, [this] { m_view->spaceSelection(false); });
+        QAction *offset = edit->addAction(tr("Offset wall…"), QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_O), this,
+                                          [this] { m_view->offsetSelectedWall(); });
+        offset->setToolTip(tr("A parallel copy of the selected wall a set distance away, such as a 3' 6\" hall"));
+    }
     edit->addAction(tr("Mirror left to right"), this, [this] { m_view->mirrorSelection(true); });
     edit->addAction(tr("Mirror top to bottom"), this, [this] { m_view->mirrorSelection(false); });
     edit->addAction(tr("Rotate 90° clockwise"), QKeySequence(Qt::CTRL | Qt::Key_R), this, [this] { m_view->rotateSelection(true); });

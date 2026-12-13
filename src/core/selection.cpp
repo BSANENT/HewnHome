@@ -1,5 +1,9 @@
 #include "selection.h"
 
+#include <optional>
+
+#include <set>
+
 #include <algorithm>
 #include <limits>
 #include <unordered_map>
@@ -193,6 +197,131 @@ PointMap rotateQuarter(Vec2 c, bool clockwise)
         const Vec2 d = p - c;
         return clockwise ? c + Vec2{d.y, -d.x} : c + Vec2{-d.y, d.x};
     };
+}
+
+namespace {
+
+struct Piece {
+    Selection sel;
+    Bounds box;
+};
+
+std::vector<Piece> piecesOf(const Project &p, const std::vector<Id> &ids)
+{
+    // Rooms first, so walls and fixtures a room brings aren't also their own pieces.
+    std::vector<Id> order;
+    for (Id id : ids)
+        if (p.room(id))
+            order.push_back(id);
+    for (Id id : ids)
+        if (!p.room(id))
+            order.push_back(id);
+    std::set<Id> taken;
+    std::vector<Piece> out;
+    for (Id id : order) {
+        if (taken.count(id))
+            continue;
+        Selection s = gather(p, {id});
+        auto drop = [&](auto &v) {
+            v.erase(std::remove_if(v.begin(), v.end(), [&](const auto &x) { return taken.count(x.id) > 0; }), v.end());
+            for (const auto &x : v)
+                taken.insert(x.id);
+        };
+        drop(s.walls);
+        drop(s.openings);
+        drop(s.rooms);
+        drop(s.fixtures);
+        drop(s.annotations);
+        drop(s.decks);
+        if (s.empty())
+            continue;
+        out.push_back({s, bounds(s)});
+    }
+    return out;
+}
+
+} // namespace
+
+int alignPieces(Project &p, const std::vector<Id> &ids, AlignEdge edge)
+{
+    const std::vector<Piece> pieces = piecesOf(p, ids);
+    if (pieces.size() < 2)
+        return 0;
+    Bounds all = pieces.front().box;
+    for (const Piece &pc : pieces) {
+        all.min = {std::min(all.min.x, pc.box.min.x), std::min(all.min.y, pc.box.min.y)};
+        all.max = {std::max(all.max.x, pc.box.max.x), std::max(all.max.y, pc.box.max.y)};
+    }
+    int moved = 0;
+    for (const Piece &pc : pieces) {
+        Vec2 d;
+        switch (edge) {
+        case AlignEdge::Left: d.x = all.min.x - pc.box.min.x; break;
+        case AlignEdge::Right: d.x = all.max.x - pc.box.max.x; break;
+        case AlignEdge::CentreX: d.x = all.center().x - pc.box.center().x; break;
+        case AlignEdge::Bottom: d.y = all.min.y - pc.box.min.y; break;
+        case AlignEdge::Top: d.y = all.max.y - pc.box.max.y; break;
+        case AlignEdge::CentreY: d.y = all.center().y - pc.box.center().y; break;
+        }
+        if (std::abs(d.x) < 0.01 && std::abs(d.y) < 0.01)
+            continue;
+        transformInPlace(p, pc.sel, translateBy(d));
+        ++moved;
+    }
+    return moved;
+}
+
+static int spaceOut(Project &p, const std::vector<Id> &ids, bool acrossX, std::optional<double> gap)
+{
+    std::vector<Piece> pieces = piecesOf(p, ids);
+    if (pieces.size() < (gap ? 2u : 3u))
+        return 0;
+    auto lo = [&](const Bounds &b) { return acrossX ? b.min.x : b.min.y; };
+    auto hi = [&](const Bounds &b) { return acrossX ? b.max.x : b.max.y; };
+    std::sort(pieces.begin(), pieces.end(), [&](const Piece &a, const Piece &b) {
+        return (lo(a.box) + hi(a.box)) < (lo(b.box) + hi(b.box));
+    });
+    double step = 0;
+    if (gap)
+        step = *gap;
+    else {
+        double sizes = 0;
+        for (const Piece &pc : pieces)
+            sizes += hi(pc.box) - lo(pc.box);
+        step = (hi(pieces.back().box) - lo(pieces.front().box) - sizes) / double(pieces.size() - 1);
+    }
+    double at = hi(pieces.front().box) + step;
+    int moved = 0;
+    const size_t last = gap ? pieces.size() : pieces.size() - 1;
+    for (size_t i = 1; i < last; ++i) {
+        const double shift = at - lo(pieces[i].box);
+        at += hi(pieces[i].box) - lo(pieces[i].box) + step;
+        if (std::abs(shift) < 0.01)
+            continue;
+        transformInPlace(p, pieces[i].sel, translateBy(acrossX ? Vec2{shift, 0} : Vec2{0, shift}));
+        ++moved;
+    }
+    return moved;
+}
+
+int distributePieces(Project &p, const std::vector<Id> &ids, bool acrossX) { return spaceOut(p, ids, acrossX, std::nullopt); }
+
+int spacePieces(Project &p, const std::vector<Id> &ids, bool acrossX, double gap) { return spaceOut(p, ids, acrossX, gap); }
+
+Id offsetWall(Project &p, Id wallId, double clear, bool left)
+{
+    const Wall *src = p.wall(wallId);
+    if (!src || src->length() < 1 || clear < 0)
+        return 0;
+    Wall w = *src;
+    const Vec2 n = (w.end - w.start).normalized().perpendicular() * (left ? 1.0 : -1.0);
+    const double shift = clear + w.thickness;  // face to face, same thickness
+    w.id = p.nextId();
+    w.start = w.start + n * shift;
+    w.end = w.end + n * shift;
+    w.gableEnd = false;
+    p.addWall(w);
+    return w.id;
 }
 
 } // namespace hewn

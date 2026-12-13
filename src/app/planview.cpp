@@ -2038,6 +2038,109 @@ QPainterPath PlanView::centreMark(const Wall &wall, double offset) const
     return path;
 }
 
+void PlanView::alignSelection(AlignEdge edge)
+{
+    const auto ids = m_scene->selectedIds();
+    int moved = 0;
+    applyEdit(tr("Align"), [&](Project &p) { moved = alignPieces(p, ids, edge); });
+    selectIds(ids);
+    if (!moved)
+        emit hintChanged(ids.size() < 2 ? tr("Select two or more things to line up, then align them.")
+                                        : tr("They're already lined up."));
+}
+
+void PlanView::distributeSelection(bool acrossX)
+{
+    const auto ids = m_scene->selectedIds();
+    int moved = 0;
+    applyEdit(tr("Space evenly"), [&](Project &p) { moved = distributePieces(p, ids, acrossX); });
+    selectIds(ids);
+    if (!moved)
+        emit hintChanged(tr("Select three or more things to space evenly; the first and last stay put."));
+}
+
+void PlanView::spaceSelection(bool acrossX)
+{
+    const auto ids = m_scene->selectedIds();
+    if (ids.size() < 2) {
+        emit hintChanged(tr("Select two or more things to space apart."));
+        return;
+    }
+    const Project &p = m_doc->project();
+    bool ok = false;
+    const QString text = QInputDialog::getText(this, tr("Space apart"),
+                                               acrossX ? tr("Gap between each, left to right (such as 2' or 18\")")
+                                                       : tr("Gap between each, bottom to top (such as 2' or 18\")"),
+                                               QLineEdit::Normal, units::formatLength(units::inches(24), p.unitSystem), &ok);
+    if (!ok)
+        return;
+    const auto gap = units::parseLength(text, p.unitSystem);
+    if (!gap || *gap < 0) {
+        emit hintChanged(tr("Type the gap as a length, such as 2' or 18\"."));
+        return;
+    }
+    applyEdit(tr("Space apart"), [&](Project &q) { spacePieces(q, ids, acrossX, *gap); });
+    selectIds(ids);
+}
+
+void PlanView::offsetSelectedWall()
+{
+    const Project &p = m_doc->project();
+    const Wall *wall = nullptr;
+    for (Id id : m_scene->selectedIds())
+        if (const Wall *w = p.wall(id)) {
+            if (wall) {
+                wall = nullptr;
+                break;
+            }
+            wall = w;
+        }
+    if (!wall) {
+        emit hintChanged(tr("Select one wall to offset."));
+        return;
+    }
+    const Vec2 left = (wall->end - wall->start).normalized().perpendicular();
+    auto side = [](Vec2 d) {
+        return std::abs(d.x) >= std::abs(d.y) ? (d.x > 0 ? tr("To the right") : tr("To the left"))
+                                              : (d.y > 0 ? tr("Up the plan") : tr("Down the plan"));
+    };
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Offset wall"));
+    auto *form = new QFormLayout(&dialog);
+    auto *distance = new QLineEdit(units::formatLength(units::inches(36), p.unitSystem), &dialog);
+    distance->setToolTip(tr("Such as 3' 6\" for a hall, or 30\" for a closet"));
+    form->addRow(tr("Distance"), distance);
+    auto *measure = new QComboBox(&dialog);
+    measure->addItem(tr("Face to face (clear space between)"));
+    measure->addItem(tr("Centre to centre"));
+    form->addRow(tr("Measured"), measure);
+    auto *where = new QComboBox(&dialog);
+    where->addItem(side(left));
+    where->addItem(side(left * -1.0));
+    form->addRow(tr("Which side"), where);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    const auto d = units::parseLength(distance->text(), p.unitSystem);
+    if (!d || *d <= 0) {
+        emit hintChanged(tr("Type the distance as a length, such as 3' 6\"."));
+        return;
+    }
+    const double clear = measure->currentIndex() == 0 ? *d : *d - wall->thickness;
+    if (clear < 0) {
+        emit hintChanged(tr("That's less than the wall's own thickness."));
+        return;
+    }
+    const Id source = wall->id;
+    Id made = 0;
+    applyEdit(tr("Offset wall"), [&](Project &q) { made = offsetWall(q, source, clear, where->currentIndex() == 0); });
+    if (made)
+        selectIds({made});
+}
+
 void PlanView::centreSelectionBetweenWalls()
 {
     const auto ids = m_scene->selectedIds();

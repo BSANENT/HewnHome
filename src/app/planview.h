@@ -87,6 +87,10 @@ public:
     void rotateSelection(bool clockwise);
     // Slides the selected doors, windows and wall cabinets to the middle of their stretch of wall.
     void centreSelectionBetweenWalls();
+    void alignSelection(hewn::AlignEdge edge);
+    void distributeSelection(bool acrossX);
+    void spaceSelection(bool acrossX);
+    void offsetSelectedWall();
     // "north", "southeast" and so on, for a direction on the plan.
     static QString compassWord(hewn::Vec2 d);
     // Splits typed wall input into its length and angle: "12' 6\" < 45".

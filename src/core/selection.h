@@ -46,4 +46,20 @@ PointMap mirrorLeftRight(double centerX);
 PointMap mirrorTopBottom(double centerY);
 PointMap rotateQuarter(Vec2 center, bool clockwise);
 
+// Lining things up. Each picked id is one piece (a room brings its walls and
+// what stands in it); pieces line up by their outlines.
+enum class AlignEdge { Left, CentreX, Right, Top, CentreY, Bottom };
+// Lines up the pieces on the edge of the outermost one (or the middle of them
+// all). Returns how many moved.
+int alignPieces(Project &project, const std::vector<Id> &ids, AlignEdge edge);
+// Spaces the pieces so the gaps between them are equal, keeping the first and
+// last where they are. Needs three or more. Returns how many moved.
+int distributePieces(Project &project, const std::vector<Id> &ids, bool acrossX);
+// Like distributePieces with a set gap between each piece, from the first one.
+int spacePieces(Project &project, const std::vector<Id> &ids, bool acrossX, double gap);
+
+// A copy of a wall, parallel to it, `clear` from its face to the copy's face,
+// to its left (`left`) or right. Returns the new wall's id, or 0.
+Id offsetWall(Project &project, Id wallId, double clear, bool left);
+
 } // namespace hewn

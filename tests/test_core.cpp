@@ -2528,6 +2528,39 @@ private slots:
         QVERIFY(std::abs(p.fixture(cab.id)->position.x - leftMid) < 1.0);
     }
 
+    void alignAndSpace()
+    {
+        Project p;
+        std::vector<Id> ids;
+        const double xs[] = {0, 1000, 5000};
+        const double ys[] = {0, 300, 900};
+        for (int i = 0; i < 3; ++i) {
+            Fixture f = p.makeFixture(FixtureKind::BaseCabinet, {xs[i], ys[i]}, {0, 1});
+            p.addFixture(f);
+            ids.push_back(f.id);
+        }
+        QCOMPARE(alignPieces(p, ids, AlignEdge::Bottom), 2);
+        const double y0 = bounds(gather(p, {ids[0]})).min.y;
+        for (Id id : ids)
+            QVERIFY(std::abs(bounds(gather(p, {id})).min.y - y0) < 0.01);
+        QCOMPARE(distributePieces(p, ids, true), 1);
+        const Bounds a = bounds(gather(p, {ids[0]})), b = bounds(gather(p, {ids[1]})), c = bounds(gather(p, {ids[2]}));
+        QVERIFY(std::abs((b.min.x - a.max.x) - (c.min.x - b.max.x)) < 0.01);
+        spacePieces(p, ids, true, 600);
+        const Bounds b2 = bounds(gather(p, {ids[1]})), c2 = bounds(gather(p, {ids[2]}));
+        QVERIFY(std::abs(b2.min.x - a.max.x - 600) < 0.01);
+        QVERIFY(std::abs(c2.min.x - b2.max.x - 600) < 0.01);
+
+        // Offset a wall 36" clear to its left.
+        const Wall w = p.makeWall({0, 0}, {4000, 0}, WallKind::Interior);
+        p.addWall(w);
+        const Id copy = offsetWall(p, w.id, units::inches(36), true);
+        QVERIFY(copy);
+        const Wall *o = p.wall(copy);
+        QVERIFY(std::abs(o->start.y - (units::inches(36) + w.thickness)) < 0.01);
+        QCOMPARE(o->kind, WallKind::Interior);
+    }
+
     void placedExteriorDimensions()
     {
         const double f = units::feet(1);
