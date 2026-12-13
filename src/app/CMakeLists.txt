@@ -1,5 +1,5 @@
-qt_add_executable(HewnHome
-  main.cpp
+# Everything but main() is a library, so the UI tests can drive the real window.
+add_library(hewn_ui STATIC
   document.h document.cpp
   autosave.h autosave.cpp
   commands.h commands.cpp
@@ -29,6 +29,14 @@ qt_add_executable(HewnHome
   layoutpaint.h layoutpaint.cpp
   layouttab.h layouttab.cpp
 )
+target_include_directories(hewn_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(hewn_ui PUBLIC hewn_core Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets)
+if(TARGET Qt6::Pdf)
+  target_link_libraries(hewn_ui PUBLIC Qt6::Pdf)
+  target_compile_definitions(hewn_ui PUBLIC HEWN_HAVE_PDF)
+endif()
+
+qt_add_executable(HewnHome main.cpp)
 
 # The app icon is made from packaging/macos/icon-1024.png by make-icns.sh (macOS only).
 set(HEWN_ICNS ${PROJECT_SOURCE_DIR}/packaging/macos/HewnHome.icns)
@@ -44,14 +52,10 @@ execute_process(COMMAND git rev-parse --short HEAD WORKING_DIRECTORY ${PROJECT_S
 execute_process(COMMAND git log -1 --format=%cs WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
                 OUTPUT_VARIABLE HEWN_COMMIT_DATE OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
 set(HEWN_RUN "$ENV{GITHUB_RUN_NUMBER}")
-target_compile_definitions(HewnHome PRIVATE HEWN_VERSION="${PROJECT_VERSION}" HEWN_COMMIT="${HEWN_COMMIT}"
+target_compile_definitions(hewn_ui PUBLIC HEWN_VERSION="${PROJECT_VERSION}" HEWN_COMMIT="${HEWN_COMMIT}"
                            HEWN_COMMIT_DATE="${HEWN_COMMIT_DATE}" HEWN_RUN="${HEWN_RUN}")
 
-target_link_libraries(HewnHome PRIVATE hewn_core Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets)
-if(TARGET Qt6::Pdf)
-  target_link_libraries(HewnHome PRIVATE Qt6::Pdf)
-  target_compile_definitions(HewnHome PRIVATE HEWN_HAVE_PDF)
-endif()
+target_link_libraries(HewnHome PRIVATE hewn_ui)
 
 set_target_properties(HewnHome PROPERTIES
   MACOSX_BUNDLE ON
