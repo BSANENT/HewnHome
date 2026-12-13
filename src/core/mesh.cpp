@@ -279,6 +279,7 @@ void addRoofFramingToMesh(const Project &p, const RoofModel &roof, Mesh &mesh)
     };
     // A bonus room: room-in-attic trusses over its length.
     const BonusRoomLayout bonus = !rafters && bonusRoomLevel(p) ? bonusRoomLayout(p) : BonusRoomLayout{};
+    std::vector<const RoofMember *> common;  // trusses to web below
     for (const RoofMember &mb : members) {
         const Vec2 d = (mb.b - mb.a).normalized();
         const Vec2 a = mb.a + d * 1.0, b = mb.b - d * 1.0;
@@ -314,19 +315,67 @@ void addRoofFramingToMesh(const Project &p, const RoofModel &roof, Mesh &mesh)
                 addSlopedBeam(mesh, {knee.x, knee.y, chordTop + chordH}, {outer.x, outer.y, outerTop}, t / 2, chordH, L);
             continue;
         }
-        // A half truss: bottom chord on the plate from the wall's outside face
-        // to the high end, a post there, and Fink webs between.
-        const Vec2 S = mb.b + (mb.a - mb.b).normalized() * std::min(roof.overhang, distance(mb.a, mb.b));
+        if (drop == 0.0)
+            common.push_back(&mb);
+    }
+    // Trusses: pair the two halves that meet at a ridge into one common truss
+    // (one bottom chord wall to wall, Fink webs, no post at the peak); a half
+    // with no partner is a mono truss with a post at its high end.
+    std::vector<bool> used(common.size(), false);
+    auto seat = [&](const RoofMember &mb) {
+        return mb.b + (mb.a - mb.b).normalized() * std::min(roof.overhang, distance(mb.a, mb.b));
+    };
+    auto web = [&](Vec2 from, Vec2 to) {
+        const double zBot = roof.wallTop + chordH, zTop = topAt(to) - depth;
+        if (zTop > zBot + chordH)
+            addSlopedBeam(mesh, {from.x, from.y, zBot + chordH / 2}, {to.x, to.y, zTop + chordH / 2}, t / 2, chordH, L);
+    };
+    for (size_t i = 0; i < common.size(); ++i) {
+        if (used[i])
+            continue;
+        const RoofMember &m1 = *common[i];
+        const Vec2 d1 = (m1.b - m1.a).normalized();
+        size_t partner = common.size();
+        for (size_t j = i + 1; j < common.size() && partner == common.size(); ++j) {
+            const RoofMember &m2 = *common[j];
+            if (!used[j] && distance(m1.a, m2.a) < 30.0 && dot(d1, (m2.b - m2.a).normalized()) < -0.99)
+                partner = j;
+        }
         const double chord = roof.wallTop;
+        if (partner < common.size()) {
+            used[partner] = true;
+            const RoofMember &m2 = *common[partner];
+            const Vec2 S1 = seat(m1), S2 = seat(m2), apex = (m1.a + m2.a) * 0.5;
+            addSlopedBeam(mesh, {S1.x, S1.y, chord + chordH}, {S2.x, S2.y, chord + chordH}, t / 2, chordH, L);
+            const double rise = topAt(apex) - depth - (chord + chordH);
+            if (rise < units::inches(12))
+                continue;
+            const double span = distance(S1, S2);
+            if (span < units::feet(8)) {  // a king post truss
+                addBeam(mesh, apex - d1 * (t / 2), apex + d1 * (t / 2), t / 2, chord + chordH, topAt(apex) - depth, L);
+                continue;
+            }
+            // Fink: from the bottom chord's third points to the peak and to the
+            // middle of each top chord.
+            const Vec2 p1 = S1 + (S2 - S1) * (1.0 / 3.0), p2 = S1 + (S2 - S1) * (2.0 / 3.0);
+            web(p1, (S1 + apex) * 0.5);
+            web(p1, apex - (apex - S1).normalized() * t);
+            web(p2, apex - (apex - S2).normalized() * t);
+            web(p2, (S2 + apex) * 0.5);
+            continue;
+        }
+        // A mono (half) truss: bottom chord from the wall's outside face to the
+        // high end, a post there, and webs between.
+        const Vec2 S = seat(m1), a = m1.a + d1 * 1.0;
         addSlopedBeam(mesh, {S.x, S.y, chord + chordH}, {a.x, a.y, chord + chordH}, t / 2, chordH, L);
         const double rise = topAt(a) - depth - (chord + chordH);
         if (rise > units::inches(6))
-            addBeam(mesh, a - d * (t / 2), a + d * (t / 2), t / 2, chord + chordH, topAt(a) - depth, L);
+            addBeam(mesh, a - d1 * (t / 2), a + d1 * (t / 2), t / 2, chord + chordH, topAt(a) - depth, L);
         if (rise > units::inches(18) && distance(S, a) > units::feet(4)) {
             const Vec2 p1 = S + (a - S) * (1.0 / 3.0), p2 = S + (a - S) * (2.0 / 3.0), tc = S + (a - S) * 0.5;
-            const double zTop = topAt(tc) - depth, zBot = chord + chordH;
-            addSlopedBeam(mesh, {p1.x, p1.y, zBot + chordH / 2}, {tc.x, tc.y, zTop + chordH / 2}, t / 2, chordH, L);
-            addSlopedBeam(mesh, {tc.x, tc.y, zTop + chordH / 2}, {p2.x, p2.y, zBot + chordH / 2}, t / 2, chordH, L);
+            web(p1, tc);
+            web(p2, tc);
+            web(p2, a - (a - S).normalized() * t);
         }
     }
     // Gable overhangs: a barge rafter along the rake carried on lookouts every

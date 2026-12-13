@@ -1695,14 +1695,23 @@ std::vector<RoofMember> roofMembers(const RoofModel &roof, RoofFraming framing)
             const double half = units::inches(0.75);
             const double from = rakeLo ? lo + roof.overhang + half : lo, to = rakeHi ? hi - roof.overhang - half : hi;
             if (rakeLo || rakeHi) {
-                const double start = rakeLo ? from : (rakeHi ? to : from);
+                // Layout from the outside face of the gable wall: an end truss
+                // flush with it, then one every `spacing` measured from that face
+                // (not from the truss centre, and not added up step by step), and
+                // the last bay short if the length is not a multiple of it.
+                const double gap = units::inches(1);
                 if (rakeLo) {
-                    for (double x = from; x < to - 100.0; x += spacing)
-                        lines.push_back(x);
-                    lines.push_back(to);
+                    const double face = from - half;
+                    lines.push_back(from);
+                    for (long k = 1; face + double(k) * spacing < to - (rakeHi ? gap : 1.0); ++k)
+                        lines.push_back(face + double(k) * spacing);
+                    if (rakeHi)
+                        lines.push_back(to);
                 } else {
-                    for (double x = start; x > lo + 100.0; x -= spacing)
-                        lines.push_back(x);
+                    const double face = to + half;
+                    lines.push_back(to);
+                    for (long k = 1; face - double(k) * spacing > lo + 1.0; ++k)
+                        lines.push_back(face - double(k) * spacing);
                 }
             } else {
                 for (long k = long(std::ceil((lo + 1.0) / spacing)); k * spacing < hi - 1.0; ++k)
