@@ -1,6 +1,7 @@
 #include "templates.h"
 #include "electrical.h"
 
+#include "beams.h"
 #include "finishes.h"
 #include "fixtures.h"
 #include "planassist.h"
@@ -327,6 +328,10 @@ void twoStory(Builder &b)
     b.fixture(FixtureKind::DoubleVanity, 18, 18.5);
     p.setActiveLevel(p.levels().front().id);
     p.roof = {true, RoofStyle::Gable, 8, units::inches(12)};
+    // The upstairs joists would span the whole 26' over the open living and
+    // dining room: a beam on the line of the kitchen wall, from the outside
+    // wall to that wall's end, takes them in two 13' spans.
+    addBeamsForLongSpans(p, p.levels().front().id);
 }
 
 void garage(Builder &b)

@@ -1,4 +1,6 @@
 #include "planview.h"
+
+#include "beams.h"
 #include "landscape.h"
 #include "drafting.h"
 #include "plandims.h"
@@ -181,6 +183,8 @@ QString PlanView::hintForTool() const
         return draftingHint();
     case Tool::BumpOut:
         return bumpHint();
+    case Tool::Beam:
+        return beamHint();  // planviewbeams.cpp
     case Tool::ElevationCamera:
         return m_anchor ? tr("Point the way to look and click. Everything behind you is cut away.")
                         : tr("Click where to stand for an elevation: outside the house, or inside it for a cut-away view.");
@@ -191,12 +195,13 @@ QString PlanView::hintForTool() const
 bool PlanView::isDrawingTool() const
 {
     return isWallTool() || isRectTool() || isPolygonTool() || m_tool == Tool::Stairs ||
-           m_tool == Tool::Dimension || m_tool == Tool::ElevationCamera;
+           m_tool == Tool::Dimension || m_tool == Tool::ElevationCamera || m_tool == Tool::Beam;
 }
 
 bool PlanView::drawsLines() const
 {
-    return isWallTool() || isPolygonTool() || m_tool == Tool::Stairs || (m_tool == Tool::Dimension && !m_dimEnd);
+    return isWallTool() || isPolygonTool() || m_tool == Tool::Stairs || (m_tool == Tool::Dimension && !m_dimEnd) ||
+           m_tool == Tool::Beam;
 }
 
 WallKind PlanView::wallKind() const
@@ -426,6 +431,8 @@ void PlanView::updatePreview(const Vec2 &p)
             path.closeSubpath();
         }
         emit cursorInfo(tr("%1 %2").arg(m_moveCopy ? tr("Copy") : tr("Move"), units::formatLength(dv.length(), proj.unitSystem)));
+    } else if (m_tool == Tool::Beam) {
+        path = beamPreview(*m_anchor, p);  // planviewbeams.cpp
     } else if (m_tool == Tool::ElevationCamera) {
         if (distance(*m_anchor, p) > 1.0) {
             // An eye, an arrow the way it looks, and the cut line across it.
@@ -1168,6 +1175,10 @@ void PlanView::commitPoint(Vec2 point)
         }
         setTyped({});
         break;
+    case Tool::Beam:
+        if (commitBeamPoint(point))  // planviewbeams.cpp
+            return;
+        break;
     case Tool::ElevationCamera:
         if (!m_anchor) {
             m_anchor = point;
@@ -1434,6 +1445,10 @@ void PlanView::updateDrag(QMouseEvent *event)
     case HitKind::Landscape:
         siteDrag(d, proj, raw);
         break;
+    case HitKind::FloorBeam:
+    case HitKind::FloorBeamEnd:
+        beamDrag(d, proj, raw);  // planviewbeams.cpp
+        break;
     case HitKind::FoundationPost: {
         FoundationPost *q = foundationPost(proj, d.hit.id);
         if (!q)
@@ -1611,6 +1626,8 @@ void PlanView::endDrag()
     case HitKind::FoundationBeam: text = tr("Move girder"); break;
     case HitKind::FoundationBeamEnd: text = tr("Stretch girder"); break;
     case HitKind::Landscape: text = tr("Move planting"); break;
+    case HitKind::FloorBeam: text = tr("Move beam"); break;
+    case HitKind::FloorBeamEnd: text = tr("Stretch beam"); break;
     case HitKind::None: return;
     }
     m_doc->undoStack()->push(new SnapshotCommand(m_doc, text, std::move(d.before), m_doc->project()));
@@ -1798,6 +1815,8 @@ void PlanView::updateHoverCursor(QPointF viewPos)
     case HitKind::FoundationPost:
     case HitKind::FoundationBeam:
     case HitKind::FoundationBeamEnd: viewport()->setCursor(Qt::ArrowCursor); break;
+    case HitKind::FloorBeam: viewport()->setCursor(Qt::OpenHandCursor); break;
+    case HitKind::FloorBeamEnd: viewport()->setCursor(Qt::SizeAllCursor); break;
     case HitKind::None: {
         // A side of a room: drag it to resize the room (and whatever shares that side).
         Id room = 0;
@@ -2291,6 +2310,18 @@ void PlanView::deleteSelection()
     for (Id id : ids)
         if (foundationBeam(m_doc->project(), id) || foundationPost(m_doc->project(), id))
             supports.push_back(id);
+    // Beams over the floor.
+    std::vector<Id> beams;
+    for (Id id : ids)
+        if (floorBeam(m_doc->project(), id))
+            beams.push_back(id);
+    if (!beams.empty()) {
+        applyEdit(tr("Delete beam"), [&](Project &p) {
+            for (Id id : beams)
+                removeFloorBeam(p, id);
+        });
+        std::erase_if(ids, [&](Id id) { return std::find(beams.begin(), beams.end(), id) != beams.end(); });
+    }
     // Trees, shrubs and landscape lights on the site plan.
     std::vector<Id> plants;
     for (Id id : ids)
