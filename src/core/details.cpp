@@ -617,6 +617,239 @@ void garageWall(const Project &, const Inputs &in, Pen &d)
     (void)in;
 }
 
+
+// ------------------------------------------------------------- batch 2
+
+void wallSection(const Project &p, const Inputs &, Pen &d) { d.d = wallSectionDetail(p); }
+
+void buildingSectionDetail(const Project &p, const Inputs &, Pen &d) { d.d = buildingSection(p, defaultSectionCut(p)); }
+
+void basementWall(const Project &, const Inputs &in, Pen &d)
+{
+    // Outside to the left; finished grade at y = 0, basement floor slab inside.
+    const double t = std::max(in.stemT, I(8)), W = std::max(in.footW, I(20)), T = std::max(in.footT, I(8));
+    const double wallH = I(96), above = I(8);
+    const double footTop = above - wallH, bottom = footTop - T;
+    const double inside = t + I(40);
+    d.rect(SectionPart::Earth, -I(30), bottom - I(8), 0, 0);
+    d.rect(SectionPart::Earth, t, bottom - I(8), inside, footTop - I(4));
+    d.rect(SectionPart::Earth, -I(30), bottom - I(8), inside, bottom);
+    d.rect(SectionPart::Gravel, -I(14), bottom, 0, bottom + I(26));          // drain stone
+    d.rect(SectionPart::Gravel, t, footTop - I(4) - I(4), inside, footTop + I(4) - I(4));
+    d.rect(SectionPart::Concrete, t / 2 - W / 2, bottom, t / 2 + W / 2, footTop);
+    d.rect(SectionPart::Concrete, 0, footTop, t, above);
+    d.rect(SectionPart::Concrete, t, footTop, inside, footTop + I(4));       // slab
+    d.rect(SectionPart::Membrane, -I(0.15), footTop, 0, -I(0.5));            // dampproofing
+    d.rect(SectionPart::Rigid, t, footTop + I(4), t + I(2), above - I(2));   // interior insulation
+    d.rect(SectionPart::Steel, -I(8), bottom + I(3), -I(4), bottom + I(7));  // drain pipe (end)
+    d.line({-I(30), 0}, {0, 0});
+    d.rebarEnds(t / 2 - W / 2 + I(3), t / 2 + W / 2 - I(3), bottom + I(3), 2);
+    d.rect(SectionPart::Steel, t * 0.65 - I(0.25), footTop + I(3), t * 0.65 + I(0.25), above - I(3));
+    d.anchorBolt(I(2.75), above - I(7), above + I(2.5), above + I(1.5));
+    d.rect(SectionPart::LumberEnd, 0, above, I(5.5), above + I(1.5));
+    d.breakY(footTop - I(8), above, inside);
+    d.dim({t + I(14), footTop + I(4)}, {t + I(14), above}, -I(2));
+    d.dim({-I(30), 0}, {-I(30), footTop}, I(3), QStringLiteral("Unbalanced backfill"));
+    d.dim({t / 2 - W / 2, bottom}, {t / 2 + W / 2, bottom}, -I(4));
+    d.note({t / 2 - W / 2 + I(2), bottom + T / 2}, QStringLiteral("Footing %1 x %2, (2) #4 continuous; below frost depth").arg(in.len(W), in.len(T)), true);
+    d.note({t * 0.65, footTop + I(30)}, QStringLiteral("%1 cast concrete wall; vertical bars by Table R404.1.2 for the backfill height and soil").arg(in.len(t)));
+    d.note({-I(0.1), footTop + I(40)}, QStringLiteral("Dampproofing from the top of the footing to finished grade (waterproofing where the water table is high)"), true);
+    d.note({-I(6), bottom + I(5)}, QStringLiteral("4\" perforated drain, holes down, in 6\" of gravel wrapped in filter fabric; to daylight or a sump"), true);
+    d.note({-I(4), bottom + I(20)}, QStringLiteral("Drain stone 12\" up the wall min."), true);
+    d.note({t + I(1), footTop + I(40)}, QStringLiteral("Continuous insulation, R-value per climate zone; foam covered by a thermal barrier"));
+    d.note({inside - I(10), footTop + I(2)}, QStringLiteral("4\" slab on 6 mil vapor retarder on 4\" gravel"));
+    d.note({I(2.75), above + I(1)}, QStringLiteral("Treated sill, 1/2\" anchor bolts at 6' o.c."));
+}
+
+void foundationDrain(const Project &, const Inputs &in, Pen &d)
+{
+    const double W = in.footW, T = in.footT, t = in.stemT;
+    d.rect(SectionPart::Earth, -I(26), -I(10), t + I(10), I(30));
+    d.rect(SectionPart::Gravel, -I(16), -I(2), t / 2 - W / 2, I(16));
+    d.rect(SectionPart::Concrete, t / 2 - W / 2, 0, t / 2 + W / 2, T);
+    d.rect(SectionPart::Concrete, 0, T, t, I(30));
+    d.rect(SectionPart::Steel, -I(9), I(1), -I(5), I(5));
+    d.line({-I(16), I(16)}, {t / 2 - W / 2, I(16)});
+    d.line({-I(16), -I(2)}, {-I(16), I(16)});
+    d.rect(SectionPart::Membrane, -I(0.15), T, 0, I(30));
+    d.breakX(-I(26), t + I(10), I(30));
+    d.dim({-I(16), -I(2)}, {-I(16), I(16)}, -I(3));
+    d.note({-I(7), I(3)}, QStringLiteral("4\" perforated pipe, holes down, top no higher than the top of the footing, sloped to drain"), true);
+    d.note({-I(12), I(12)}, QStringLiteral("Washed gravel 2\" under, 6\" over and 12\" beside the pipe"), true);
+    d.note({-I(14), I(16)}, QStringLiteral("Filter fabric wrapped over the gravel"), true);
+    d.note({-I(0.1), I(24)}, QStringLiteral("Dampproofing to grade"));
+    d.note({t / 2, T / 2}, QStringLiteral("Footing, see foundation details"));
+    d.note({t + I(2), -I(6)}, QStringLiteral("Discharge to daylight, a drywell or a sump pit with a pump"));
+}
+
+// A truss heel over a wall: outside face of the wall at x = 0, top of the plates
+// at y = 0. `heel` is the truss's height at the outside face.
+void trussHeel(const Inputs &in, Pen &d, double heel, bool raised)
+{
+    const double s = in.stud, slope = in.pitch / 12.0;
+    d.rect(SectionPart::Framing, 0, -I(24), s, -I(3));
+    d.rect(SectionPart::LumberEnd, 0, -I(3), s, -I(1.5));
+    d.rect(SectionPart::LumberEnd, 0, -I(1.5), s, 0);
+    d.rect(SectionPart::Board, -I(0.5), -I(24), 0, heel);
+    d.rect(SectionPart::Siding, -I(1.25), -I(24), -I(0.5), heel - I(2));
+    d.rect(SectionPart::Board, s, -I(24), s + I(0.5), 0);
+    d.rect(SectionPart::Board, s + I(0.5), 0, I(48), -I(0.5));  // ceiling drywall
+    d.breakX(-I(1.25), s + I(0.5), -I(24));
+    const double cd = I(3.5), len = I(48);
+    d.rect(SectionPart::Lumber, 0, 0, len, cd);  // bottom chord
+    const double rise = cd / std::cos(std::atan(slope));
+    const double topAt0 = heel;  // underside of the top chord at the wall face
+    const double over = -std::max(in.overhang, I(12));
+    d.shape(SectionPart::Lumber, {{over, topAt0 + slope * over}, {len, topAt0 + slope * len}, {len, topAt0 + slope * len + rise},
+                                  {over, topAt0 + slope * over + rise}});
+    if (raised) {
+        d.rect(SectionPart::Lumber, 0, cd, I(3.5), heel);           // heel post
+        d.rect(SectionPart::Board, -I(0.5), cd, 0, heel);           // heel blocking / sheathing
+    }
+    // Insulation full depth to the wall line, with a baffle under the deck.
+    const double ins = raised ? std::min(heel - I(2), I(16)) : I(16);
+    d.shape(SectionPart::Insulation, {{I(4), cd}, {len, cd}, {len, std::min(cd + ins, topAt0 + slope * len - I(2))},
+                                      {I(4), std::min(cd + ins, topAt0 + slope * I(4) - I(2))}});
+    d.line({I(1), topAt0 + slope * I(1) - I(1.5)}, {len * 0.6, topAt0 + slope * len * 0.6 - I(1.5)});  // baffle
+    d.rect(SectionPart::Board, over, topAt0 + slope * over - I(0.5), I(0), topAt0 + slope * over);  // soffit at the overhang
+    // Roof deck and roofing.
+    d.shape(SectionPart::Board, {{over, topAt0 + slope * over + rise}, {len, topAt0 + slope * len + rise},
+                                 {len, topAt0 + slope * len + rise + I(0.5)}, {over, topAt0 + slope * over + rise + I(0.5)}});
+    d.shape(SectionPart::Roofing, {{over, topAt0 + slope * over + rise + I(0.5)}, {len, topAt0 + slope * len + rise + I(0.5)},
+                                   {len, topAt0 + slope * len + rise + I(0.8)}, {over, topAt0 + slope * over + rise + I(0.8)}});
+    d.breakY(cd, topAt0 + slope * len + rise, len);
+    d.rect(SectionPart::Steel, s + I(0.5), -I(6), s + I(0.65), I(3));
+    d.dim({-I(6), 0}, {-I(6), heel}, -I(2), QStringLiteral("Heel %1").arg(in.len(heel)));
+}
+
+void raisedHeel(const Project &, const Inputs &in, Pen &d)
+{
+    const double heel = I(16);
+    trussHeel(in, d, heel, true);
+    d.note({I(1.75), I(10)}, QStringLiteral("Raised heel truss: heel tall enough for full ceiling insulation at the wall line (R-value per Table N1102.1.3)"));
+    d.note({I(20), I(10)}, QStringLiteral("Ceiling insulation, full depth over the top plate"));
+    d.note({I(10), heel + I(4)}, QStringLiteral("Baffle from the soffit vent up past the insulation, 1\" air space min."));
+    d.note({-I(0.25), I(8)}, QStringLiteral("Heel blocking or sheathing, vented as needed; air seal at the top plate"), true);
+    d.note({in.stud + I(0.6), -I(2)}, QStringLiteral("Uplift connector at each truss, rated per Table R802.11 (___ lb)"));
+    d.note({-std::max(in.overhang, I(12)) / 2, heel - std::max(in.overhang, I(12)) * in.pitch / 24}, QStringLiteral("Vented soffit"), true);
+}
+
+void standardEave(const Project &, const Inputs &in, Pen &d)
+{
+    trussHeel(in, d, I(5.5), false);
+    d.note({I(20), I(10)}, QStringLiteral("Rafter or truss at %1/12. Birdsmouth seat cut no deeper than 1/4 of the rafter depth").arg(in.pitch));
+    d.note({I(30), I(1.75)}, QStringLiteral("Ceiling joist nailed to the rafter heel per Table R802.5.2 (rafter tie)"));
+    d.note({I(8), I(6)}, QStringLiteral("Baffle keeps a 1\" air space from the soffit vent; insulation may be reduced over the wall where allowed"));
+    d.note({in.stud + I(0.6), -I(2)}, QStringLiteral("Uplift connector rated per Table R802.11 (___ lb)"));
+    d.note({-std::max(in.overhang, I(12)) / 2, I(5.5) - std::max(in.overhang, I(12)) * in.pitch / 24}, QStringLiteral("Vented soffit: net free area 1/150 of the attic floor (1/300 balanced with high vents)"), true);
+}
+
+void eaveDripIce(const Project &, const Inputs &in, Pen &d)
+{
+    const double slope = in.pitch / 12.0;
+    const double len = I(40);
+    auto y = [&](double x) { return slope * x; };
+    // Roof deck from the fascia (x = 0) up the slope; fascia below.
+    d.rect(SectionPart::Lumber, -I(1.5), -I(7.25), 0, y(0));        // sub-fascia
+    d.rect(SectionPart::Board, -I(2.25), -I(6.5), -I(1.5), y(0) - I(0.5));  // fascia trim
+    d.shape(SectionPart::Board, {{0, y(0)}, {len, y(len)}, {len, y(len) + I(0.5)}, {0, y(0) + I(0.5)}});
+    d.shape(SectionPart::Steel, {{-I(2.6), y(0) - I(1.5)}, {-I(2.4), y(0) - I(1.5)}, {-I(2.4), y(0) + I(0.55)}, {I(2), y(2) + I(0.55)},
+                                 {I(2), y(2) + I(0.65)}, {-I(2.6), y(0) + I(0.65)}});  // drip edge
+    d.shape(SectionPart::Membrane, {{0, y(0) + I(0.5)}, {len * 0.8, y(len * 0.8) + I(0.5)}, {len * 0.8, y(len * 0.8) + I(0.6)},
+                                    {-I(2.4), y(-I(2.4)) + I(0.6)}, {-I(2.4), y(0) + I(0.55)}});  // ice barrier, under the drip edge
+    d.shape(SectionPart::Roofing, {{-I(1.9), y(0) + I(0.65)}, {len, y(len) + I(0.6)}, {len, y(len) + I(1)}, {-I(1.9), y(0) + I(1.05)}});
+    d.breakY(y(len) - I(1), y(len) + I(2), len);
+    d.dash({I(18), y(I(18)) - I(6)}, {I(18), y(I(18)) + I(3)});
+    d.note({-I(2.5), y(0) - I(1)}, QStringLiteral("Drip edge at the eave under the underlayment (over it at the rake), lapped 2\", nailed 12\" o.c."), true);
+    d.note({len * 0.6, y(len * 0.6) + I(0.55)}, QStringLiteral("Ice barrier from the eave to 24\" inside the exterior wall line where ice dams are a risk (R905.1.2)"));
+    d.note({len * 0.9, y(len * 0.9) + I(0.8)}, QStringLiteral("%1 over underlayment").arg(in.roofing));
+    d.note({I(18), y(I(18)) - I(5)}, QStringLiteral("Line of the exterior wall"));
+    d.note({-I(1.9), -I(4)}, QStringLiteral("Fascia over 2x sub-fascia"), true);
+}
+
+void garageCeiling(const Project &, const Inputs &in, Pen &d)
+{
+    // Garage below, habitable room above. Section across the joists.
+    const double jd = in.joistD;
+    for (double x = 0; x < I(60); x += I(16))
+        d.rect(SectionPart::LumberEnd, x, 0, x + I(1.5), jd);
+    d.rect(SectionPart::Board, -I(4), jd, I(62), jd + I(0.75));
+    d.rect(SectionPart::Board, -I(4), -I(0.625), I(62), 0);
+    d.rect(SectionPart::Insulation, I(1.5), I(0.5), I(16), jd - I(0.5));
+    d.rect(SectionPart::Insulation, I(17.5), I(0.5), I(32), jd - I(0.5));
+    d.breakY(-I(1), jd + I(1), -I(4));
+    d.breakY(-I(1), jd + I(1), I(62));
+    d.note({I(24), -I(0.3)}, QStringLiteral("5/8\" Type X gypsum board on the garage ceiling under habitable rooms, joints taped (Table R302.6)"));
+    d.note({I(8), jd / 2}, QStringLiteral("Insulation between conditioned space and the garage, R-value per climate zone"), true);
+    d.note({I(40), jd / 2}, QStringLiteral("%1 floor joists at %2 o.c.").arg(in.joistName, in.len(in.joistSpacing)));
+    d.note({I(48), jd + I(0.4)}, QStringLiteral("%1 subfloor").arg(in.subfloor));
+    d.note({I(4), -I(0.3)}, QStringLiteral("Walls and beams holding up this ceiling: 1/2\" gypsum board min."), true);
+}
+
+void handrailProfile(const Project &, const Inputs &, Pen &d)
+{
+    // A wall-mounted Type I round rail in section, and its height above the nosing line.
+    d.rect(SectionPart::Framing, I(4), -I(4), I(7.5), I(44));
+    d.rect(SectionPart::Board, I(3.5), -I(4), I(4), I(44));
+    d.breakX(I(3.5), I(7.5), I(44));
+    d.breakX(I(3.5), I(7.5), -I(4));
+    // Round rail, approximated by a polygon.
+    Polygon rail;
+    const double r = I(0.875), cy = I(36) - r, cx = I(3.5) - I(1.5) - r;
+    for (int i = 0; i < 24; ++i)
+        rail.push_back({cx + r * std::cos(i * 2 * 3.14159265 / 24), cy + r * std::sin(i * 2 * 3.14159265 / 24)});
+    d.shape(SectionPart::Lumber, rail);
+    d.rect(SectionPart::Steel, cx - I(0.25), cy - r - I(1.5), cx + I(0.25), cy - r);
+    d.rect(SectionPart::Steel, cx, cy - r - I(1.75), I(3.5), cy - r - I(1.5));
+    d.line({-I(10), 0}, {I(3.5), 0});
+    d.dim({cx + r, cy}, {I(3.5), cy}, I(2.5), QStringLiteral("1 1/2\" min."));
+    d.dim({-I(6), 0}, {-I(6), cy + r}, -I(2), QStringLiteral("34\"-38\""));
+    d.note({cx, cy + r}, QStringLiteral("Type I rail: round 1 1/4\" to 2\" across (or a Type II profile with a finger recess)"), true);
+    d.note({cx, cy - r - I(1)}, QStringLiteral("Bracket to blocking or a stud, rated for 200 lb in any direction"), true);
+    d.note({-I(4), 0}, QStringLiteral("Line of the tread nosings"), true);
+    d.note({I(5.75), I(20)}, QStringLiteral("Wall framing with blocking at the brackets"));
+    d.note({I(3.75), I(40)}, QStringLiteral("Rail continuous the full flight, ends returned to the wall or a newel"));
+}
+
+void joistHanger(const Project &, const Inputs &, Pen &d)
+{
+    // Elevation: ledger on the right (end view), deck joist coming in from the left.
+    d.rect(SectionPart::LumberEnd, 0, -I(9.25), I(1.5), 0);     // ledger
+    d.rect(SectionPart::Board, I(1.5), -I(14), I(2), I(4));     // house sheathing
+    d.rect(SectionPart::Lumber, -I(30), -I(7.25) - I(1), -I(0.1), -I(1));  // joist
+    d.rect(SectionPart::Steel, -I(3), -I(8.4), 0, -I(8.25));    // hanger seat
+    d.rect(SectionPart::Steel, -I(3), -I(8.25), -I(2.85), -I(2));
+    d.rect(SectionPart::Steel, -I(0.15), -I(8.4), 0, -I(1.5));
+    d.rect(SectionPart::Lumber, -I(30), -I(1), I(1.5), 0);      // decking over
+    d.breakY(-I(9), I(0.5), -I(30));
+    d.note({-I(2.9), -I(5)}, QStringLiteral("Joist hanger rated for the joist size and load, fully nailed with the hanger maker's nails"), true);
+    d.note({-I(1.5), -I(8.3)}, QStringLiteral("Joist seated tight in the hanger; no gap over 1/8\" at the ledger"), true);
+    d.note({I(0.75), -I(6)}, QStringLiteral("Treated ledger, bolted to the house rim per DK-01"));
+    d.note({-I(15), -I(4)}, QStringLiteral("Treated deck joist; hangers and fasteners hot-dip galvanized or stainless in treated lumber"));
+}
+
+void windowFlashing(const Project &, const Inputs &, Pen &d)
+{
+    // Elevation from outside: rough opening, sill pan, jamb and head flashing, WRB laps.
+    const double w = I(36.5), h = I(48.5), sill = I(30);
+    d.rect(SectionPart::Board, -I(14), sill - I(14), w + I(14), sill + h + I(16));  // WRB field
+    d.rect(SectionPart::Glass, 0, sill, w, sill + h);
+    d.rect(SectionPart::Membrane, -I(1), sill - I(0.4), w + I(1), sill);              // sill pan
+    d.rect(SectionPart::Membrane, -I(4), sill - I(4), w + I(4), sill - I(0.4));       // sill flashing tape, below the flange
+    d.rect(SectionPart::Rigid, -I(4), sill - I(4), 0, sill + h + I(1));               // jamb flashing
+    d.rect(SectionPart::Rigid, w, sill - I(4), w + I(4), sill + h + I(1));
+    d.rect(SectionPart::Rigid, -I(5), sill + h + I(1), w + I(5), sill + h + I(5));    // head flashing
+    d.dash({-I(14), sill + h + I(8)}, {w + I(14), sill + h + I(8)});                  // WRB flap cut and lapped over
+    d.dash({-I(5), sill + h + I(1)}, {-I(10), sill + h + I(8)});
+    d.dash({w + I(5), sill + h + I(1)}, {w + I(10), sill + h + I(8)});
+    d.note({w / 2, sill - I(0.2)}, QStringLiteral("1. Sloped sill or sill pan with a back dam, turned up the jambs 6\" min."));
+    d.note({w / 2, sill - I(3)}, QStringLiteral("2. Window set in sealant at the head and jambs; leave the sill flange unsealed to drain"));
+    d.note({-I(2), sill + h / 2}, QStringLiteral("3. Jamb flashing over the side flanges, lapping over the sill flashing"), true);
+    d.note({w / 2, sill + h + I(3)}, QStringLiteral("4. Head flashing over the head flange and jamb flashing"));
+    d.note({w + I(8), sill + h + I(8)}, QStringLiteral("5. WRB flap above the head folded down over the head flashing and taped: every lap sheds water outward, shingle style"));
+    d.note({w / 2, sill + h * 0.7}, QStringLiteral("Flanged window; follow the window maker's instructions where they ask for more"));
+}
+
 struct Drawer {
     const char *id;
     std::function<void(const Project &, const Inputs &, Pen &)> draw;
@@ -629,6 +862,9 @@ const std::vector<Drawer> &drawers()
         {"FD-10", anchorSill},        {"FD-13", padFooting},   {"FL-01", sillRimJoist}, {"WF-02", headerOpening},
         {"BR-02", portalFrame},       {"RF-01", trussToPlate}, {"DK-01", deckLedger},   {"DK-06", deckFooting},
         {"ST-01", stairSection},      {"FS-01", garageWall},
+        {"WF-01", wallSection},       {"EG-01", buildingSectionDetail}, {"FD-06", basementWall}, {"FD-17", foundationDrain},
+        {"RF-03", raisedHeel},        {"RF-04", standardEave}, {"EN-12", eaveDripIce},  {"FS-02", garageCeiling},
+        {"ST-04", handrailProfile},   {"DK-10", joistHanger},  {"EN-01", windowFlashing},
     };
     return list;
 }
@@ -694,24 +930,40 @@ QStringList suggestedDetails(const Project &p)
     case FoundationKind::Crawlspace: add("FD-04"); add("FL-01"); add("FD-13"); break;
     case FoundationKind::Basement: add("FD-01"); add("FL-01"); add("FD-13"); break;
     }
+    if (p.foundation.kind == FoundationKind::Basement) {
+        add("FD-06");
+        add("FD-17");
+    }
     add("FD-10");
+    add("WF-01");
+    add("EG-01");
     add("WF-02");
-    if (p.roof.enabled && p.roof.framing == RoofFraming::Trusses)
+    add("EN-01");
+    if (p.roof.enabled && p.roof.framing == RoofFraming::Trusses) {
         add("RF-01");
+        add("RF-03");
+    } else if (p.roof.enabled)
+        add("RF-04");
+    if (p.roof.enabled)
+        add("EN-12");
     const bool garage = std::any_of(p.rooms().begin(), p.rooms().end(), [](const Room &r) { return roomTypeOf(r) == RoomType::Garage; });
     const bool garageDoor = std::any_of(p.openings().begin(), p.openings().end(),
                                         [](const Opening &o) { return o.kind == OpeningKind::Door && o.doorStyle == DoorStyle::Garage; });
     if (garage || garageDoor) {
         add("FS-01");
+        add("FS-02");
         add("BR-02");
     }
     const bool decks = std::any_of(p.decks().begin(), p.decks().end(), [](const Deck &d) { return d.kind == OutdoorKind::Deck; });
     if (decks) {
         add("DK-01");
+        add("DK-10");
         add("DK-06");
     }
-    if (!p.stairs().empty())
+    if (!p.stairs().empty()) {
         add("ST-01");
+        add("ST-04");
+    }
     return ids;
 }
 
