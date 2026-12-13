@@ -171,6 +171,7 @@ protected:
 private:
     QPoint m_lastPressPos;
     const hewn::Vec2 *angleAnchor() const;
+    bool keepsStraight() const;  // the keep-straight snap applies to the current tool
     hewn::SnapResult snap(QPointF viewPos, const hewn::Vec2 *anchor = nullptr) const;
     hewn::SnapResult snapUnlocked(QPointF viewPos, const hewn::Vec2 *anchor) const;  // snap() before the ortho lock
     void updatePreview(const hewn::Vec2 &p);
@@ -343,7 +344,11 @@ private:
         bool active = false;
         int roomEdge = -1;  // dragging a side of room hit.id (no wall on it needed)
         std::vector<hewn::Id> walls;  // the selected walls that move together (hit.id among them)
+        int wallEnd = -1;   // dragging the end handle of wall hit.id: 0 its start, 1 its end
     };
+    // End handles of a selected straight wall: which end (0 start, 1 end) is under p, or -1.
+    int wallEndHandleAt(hewn::Id wall, hewn::Vec2 p) const;
+    void wallEndDrag(const Drag &d, hewn::Project &proj, hewn::Vec2 raw);
     std::optional<Drag> m_drag;
     int m_foundationTool = 0;
     std::optional<hewn::Vec2> m_beamStart;

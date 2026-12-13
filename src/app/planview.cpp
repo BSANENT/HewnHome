@@ -31,6 +31,7 @@
 
 #include <QGraphicsEllipseItem>
 #include <QGraphicsPathItem>
+#include <QGraphicsRectItem>
 #include <QInputDialog>
 #include <QMessageBox>
 #include <QCursor>
@@ -52,6 +53,7 @@ constexpr double kInitialScale = 40.0 / units::kMmPerFoot;  // about 40 px per f
 constexpr double kSnapPixels = 12.0;
 constexpr double kMinScale = 0.005;
 constexpr double kMaxScale = 2.0;
+double crossZ(Vec2 a, Vec2 b) { return a.x * b.y - a.y * b.x; }
 } // namespace
 
 PlanView::PlanView(Document *doc, PlanScene *scene, QWidget *parent)
@@ -229,6 +231,12 @@ WallKind PlanView::wallKind() const
     return m_tool == Tool::InsideWall ? WallKind::Interior : wallTypes().at(size_t(m_wallType)).kind;
 }
 
+bool PlanView::keepsStraight() const
+{
+    // Walls, beams and the sides of rooms; not dimensions or moves, which go where they are put.
+    return m_snapOptions.keepStraight && (isWallTool() || isPolygonTool() || m_tool == Tool::Beam);
+}
+
 const Vec2 *PlanView::angleAnchor() const
 {
     // Only walls lock to 15-degree angles; a room's second corner is free, and so
@@ -250,6 +258,7 @@ SnapSettings PlanView::baseSnap() const
     s.gridSpacing = m_doc->project().defaults.gridSpacing;
     s.tolerance = kSnapPixels / transform().m11();
     s.ortho = false;
+    s.keepStraight = false;  // only lines drawn from a point (snapUnlocked) and wall end handles
     s.preferCentreLine = true;
     return s;
 }
@@ -257,6 +266,14 @@ SnapSettings PlanView::baseSnap() const
 SnapResult PlanView::snap(QPointF viewPos, const Vec2 *anchor) const
 {
     SnapResult r = snapUnlocked(viewPos, anchor);
+    // Keep straight holds with snapping off too: a wall drawn a little off
+    // square is square, until the mouse is clearly off at an angle.
+    if (anchor && !m_snapOn && keepsStraight() && !m_snapOptions.ortho) {
+        const Vec2 raw = toModel(mapToScene(viewPos.toPoint()));
+        SnapSettings s = baseSnap();
+        if (const auto base = straightBase(m_doc->project(), *anchor, raw, s))
+            r = {projectOnOrtho(*anchor, raw, raw, 90.0, *base), SnapKind::Angle};
+    }
     // Ortho lock: from a first point, whatever was snapped to slides onto the
     // nearest ortho line toward the mouse. It holds with snapping off too, as in CAD.
     if (anchor && m_snapOptions.ortho) {
@@ -277,6 +294,7 @@ SnapResult PlanView::snapUnlocked(QPointF viewPos, const Vec2 *anchor) const
         return {raw, SnapKind::None};
     SnapSettings s = baseSnap();
     s.ortho = m_snapOptions.ortho;
+    s.keepStraight = keepsStraight();
     s.preferCentreLine = isWallTool();
     // A custom room closes when you come back to its first corner.
     if (isPolygonTool() && m_points.size() >= 3 && distance(raw, m_points.front()) <= s.tolerance)
@@ -413,7 +431,11 @@ void PlanView::updatePreview(const Vec2 &p)
         if (deg < 0)
             deg += 360;
         const double step = m_snapOptions.ortho ? m_snapOptions.orthoStepDegrees : m_snapOptions.angleStepDegrees;
-        const double nearest = std::round(deg / step) * step;
+        double base = 0;
+        if (!m_snapOptions.ortho && keepsStraight())
+            if (const auto b = straightBase(proj, *m_anchor, p, baseSnap()))
+                base = *b;  // held straight: square, or in line with a wall already drawn
+        const double nearest = base + std::round((deg - base) / (base != 0 ? 90.0 : step)) * (base != 0 ? 90.0 : step);
         if (distance(*m_anchor, p) > 1.0 && std::abs(deg - nearest) < 0.05) {
             const Vec2 u = d.normalized();
             const double reach = units::feet(400);
@@ -1333,6 +1355,15 @@ bool PlanView::beginDrag(QMouseEvent *event)
     if (event->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier | Qt::MetaModifier))
         return false;  // shift-click keeps the usual add-to-selection behaviour
     const Vec2 p = toModel(mapToScene(event->pos()));
+    // The end handles of a selected wall: stretch or shorten it along its line.
+    if (const auto ids = m_scene->selectedIds(); ids.size() == 1)
+        if (const int end = wallEndHandleAt(ids.front(), p); end >= 0) {
+            const Wall *w = m_doc->project().wall(ids.front());
+            Drag d{Hit{HitKind::Corner, w->id, end == 0 ? w->start : w->end}, p, event->pos(), m_doc->project(), false};
+            d.wallEnd = end;
+            m_drag = std::move(d);
+            return true;
+        }
     const Hit hit = hitTest(m_doc->project(), p, kSnapPixels / transform().m11());
     if (hit.kind == HitKind::None)
         return beginRoomEdgeDrag(event);  // a side of a room, walls or not
@@ -1387,6 +1418,13 @@ void PlanView::updateDrag(QMouseEvent *event)
         emit cursorInfo(tr("%1: side moved %2 %3 · now %4").arg(name, dist >= 0 ? tr("out") : tr("in"),
                                                               units::formatLength(std::abs(dist), system),
                                                               units::formatArea(now->area(), system)));
+        m_doc->notifyChanged();
+        showDragReadouts();
+        return;
+    }
+    if (d.wallEnd >= 0) {
+        wallEndDrag(d, proj, raw);
+        clampOpenings(proj);
         m_doc->notifyChanged();
         showDragReadouts();
         return;
@@ -1697,6 +1735,78 @@ bool PlanView::foundationPress(QMouseEvent *event)
     return true;
 }
 
+int PlanView::wallEndHandleAt(Id wallId, Vec2 p) const
+{
+    if (m_tool != Tool::Select || m_scene->mode() != PlanMode::Floor)
+        return -1;
+    const Project &proj = m_doc->project();
+    const Wall *w = proj.wall(wallId);
+    if (!w || w->curve || !proj.onActiveLevel(*w) || w->length() < 1.0)
+        return -1;
+    // The handle, or anywhere on the wall's end within the snap distance.
+    const double reach = std::max(kSnapPixels / transform().m11(), w->thickness / 2);
+    const double ds = distance(p, w->start), de = distance(p, w->end);
+    if (std::min(ds, de) > reach)
+        return -1;
+    return ds <= de ? 0 : 1;
+}
+
+void PlanView::wallEndDrag(const Drag &d, Project &proj, Vec2 raw)
+{
+    const Wall *was = d.before.wall(d.hit.id);
+    if (!was)
+        return;
+    const bool atStart = d.wallEnd == 0;
+    const Vec2 fixed = atStart ? was->end : was->start, end = atStart ? was->start : was->end;
+    const Vec2 u = (end - fixed).normalized();
+    const double ownDeg = std::atan2(u.y, u.x) * 180.0 / M_PI;
+    const Vec2 target = end + (raw - d.pressModel);  // keep where on the handle it was grabbed
+    const auto system = proj.unitSystem;
+
+    SnapSettings s = baseSnap();
+    s.ignoreWalls.push_back(was->id);
+    for (const WallEnd &e : wallEndsAt(proj, end))
+        s.ignoreWalls.push_back(e.wall);
+    s.keepStraight = m_snapOptions.keepStraight;
+    // Along the wall's own line, unless the mouse is clearly off it: then the
+    // end swings free (square, or to another wall's angle, when near one).
+    const double offDeg = std::abs(std::remainder(std::atan2((target - fixed).y, (target - fixed).x) * 180.0 / M_PI - ownDeg, 360.0));
+    const double side = std::abs(crossZ(u, target - fixed));
+    const bool along = m_snapOptions.keepStraight && dot(target - fixed, u) > 0 &&
+                       (offDeg <= s.straightToleranceDegrees || side <= s.tolerance);
+    if (along) {
+        double length = dot(target - fixed, u);
+        if (m_snapOn) {
+            // Snap on the line: wall ends and faces in line, walls it runs into, the grid.
+            SnapSettings onLine = s;
+            onLine.keepStraight = false;
+            onLine.angles = true;
+            onLine.angleStepDegrees = 90.0;
+            onLine.angleBaseDegrees = ownDeg;
+            const Vec2 at = snapPoint(proj, fixed + u * length, onLine, &fixed).point;
+            length = dot(at - fixed, u);
+        }
+        length = std::max(length, units::inches(1));
+        stretchWallEnd(proj, was->id, atStart, length);
+        emit cursorInfo(tr("Wall %1 long (was %2)").arg(units::formatLength(length, system), units::formatLength(was->length(), system)));
+        return;
+    }
+    Vec2 to = target;
+    if (m_snapOn)
+        to = snapPoint(proj, target, s, &fixed).point;
+    else if (s.keepStraight)
+        if (const auto base = straightBase(proj, fixed, target, s))
+            to = projectOnOrtho(fixed, target, target, 90.0, *base);
+    if (distance(to, fixed) < units::inches(1))
+        return;
+    moveCorner(proj, end, to);
+    const Vec2 v = to - fixed;
+    double deg = std::atan2(v.y, v.x) * 180.0 / M_PI;
+    if (deg < 0)
+        deg += 360;
+    emit cursorInfo(tr("Wall %1 long · %2°").arg(units::formatLength(v.length(), system), QString::number(std::round(deg * 10) / 10)));
+}
+
 void PlanView::endDrag()
 {
     Drag d = std::move(*m_drag);
@@ -1709,6 +1819,14 @@ void PlanView::endDrag()
     QString text;
     if (d.roomEdge >= 0) {
         m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Resize room"), std::move(d.before), m_doc->project()));
+        return;
+    }
+    if (d.wallEnd >= 0) {
+        const Wall *was = d.before.wall(d.hit.id), *now = m_doc->project().wall(d.hit.id);
+        const bool along = was && now && std::abs(crossZ((was->end - was->start).normalized(), (now->end - now->start).normalized())) < 1e-6;
+        m_doc->undoStack()->push(new SnapshotCommand(m_doc, along ? tr("Stretch wall") : tr("Move wall end"), std::move(d.before),
+                                                     m_doc->project()));
+        selectOnly(d.hit.id);
         return;
     }
     switch (d.hit.kind) {
@@ -1900,6 +2018,10 @@ void PlanView::updateHoverCursor(QPointF viewPos)
         viewport()->setCursor(h.kind == FoundationHit::BeamEnd ? Qt::SizeAllCursor
                               : h.kind != FoundationHit::None  ? Qt::OpenHandCursor
                                                                : Qt::ArrowCursor);
+        return;
+    }
+    if (const auto ids = m_scene->selectedIds(); ids.size() == 1 && wallEndHandleAt(ids.front(), toModel(mapToScene(viewPos.toPoint()))) >= 0) {
+        viewport()->setCursor(Qt::SizeAllCursor);
         return;
     }
     const Hit hit = hitTest(m_doc->project(), toModel(mapToScene(viewPos.toPoint())), kSnapPixels / transform().m11());
@@ -2779,6 +2901,24 @@ void PlanView::updateSpanDims()
     if (!wall)
         return;
     m_spanWall = wall->id;
+    if (!wall->curve && proj.onActiveLevel(*wall)) {
+        // End handles: drag one to stretch or shorten the wall along its line.
+        for (Vec2 e : {wall->start, wall->end}) {
+            auto *grip = new QGraphicsRectItem(-5.5, -5.5, 11, 11);
+            QPen pen(theme().paper, 1.5);
+            pen.setCosmetic(true);
+            grip->setPen(pen);
+            grip->setBrush(theme().selection);
+            grip->setFlag(QGraphicsItem::ItemIgnoresTransformations);
+            grip->setAcceptedMouseButtons(Qt::NoButton);
+            grip->setPos(toScene(e));
+            grip->setZValue(62);
+            grip->setData(kKindRole, QStringLiteral("wallHandle"));
+            grip->setToolTip(tr("Drag to stretch or shorten the wall; pull clearly off its line to angle it"));
+            m_scene->addItem(grip);
+            m_spanItems.push_back(grip);
+        }
+    }
     const Vec2 ds = (wall->end - wall->start).normalized();
     const Vec2 mid = (wall->start + wall->end) * 0.5;
     const std::vector<WallSpan> spans = wallSpans(proj, wall->id);

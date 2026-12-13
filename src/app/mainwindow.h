@@ -6,6 +6,7 @@
 #include <map>
 #include "planview.h"
 #include "model.h"
+#include "newproject.h"
 
 #include <QMainWindow>
 #include <functional>
@@ -31,7 +32,15 @@ public:
     explicit MainWindow(QWidget *parent = nullptr);
     bool openFile(const QString &path);
     // Offers to recover plans left unsaved by a crash. Call once the window is showing.
-    void offerRecovery();
+    // Offers to recover unsaved work after a crash; true if a plan was recovered.
+    bool offerRecovery();
+    // The guided start (File > New project…): house or pole barn, how it starts, size,
+    // floors and foundation. False if cancelled. `atStartup` words it for the first window.
+    bool newProject(bool atStartup = false);
+    // What the guided start does once it has the answers (also for tests): closes
+    // the project showing, asking to save it first, and opens the new one.
+    bool startNewHouse(const hewn::NewHouseOptions &options, const hewn::HouseBrief &brief = {});
+    bool startNewBarn(const hewn::barn::NewBarnOptions &options);
 
 protected:
     void closeEvent(QCloseEvent *event) override;

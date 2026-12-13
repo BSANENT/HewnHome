@@ -758,6 +758,10 @@ struct CostSettings {
     double contingency = 10.0;     // percent, for surprises
     double salesTax = 0.0;         // percent of materials
     std::map<QString, double> prices;
+    // Build phase for an item, where it was moved from the phase it would
+    // otherwise go in (by material item name; see phases.h).
+    std::map<QString, int> phases;
+    QString priceSource;  // the last supplier price sheet imported: "Smith Lumber.xlsx, Dec 13, 2026"
     bool operator==(const CostSettings &) const = default;
 };
 
