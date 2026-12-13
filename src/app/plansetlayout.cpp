@@ -12,6 +12,7 @@
 #include "planset.h"
 #include "schedule.h"
 #include "wallframingview.h"
+#include "wallsections.h"
 
 #include <QSizeF>
 #include <algorithm>
@@ -162,11 +163,31 @@ LayoutSettings planSetLayout(const Project &project, const QString &jobTitle, bo
             break;
         }
         case SheetKind::Sections: {
+            // The building section with the first wall section beside it, then the
+            // other wall assemblies three to a sheet, as the plan set has them.
+            const std::vector<WallSectionType> types = wallSectionTypes(project);
             const double lw = a.w * 0.58;
-            LayoutView building = view(LayoutViewKind::Section, a.x, a.y, lw, a.h - 0.4);
-            LayoutView wall = view(LayoutViewKind::WallSection, a.x + lw + 12 * pt, a.y, a.w - lw - 12 * pt, a.h - 0.4);
-            building.showTitle = wall.showTitle = true;
-            add(n.number, n.name, {building, wall});
+            LayoutView building = view(LayoutViewKind::Section, a.x, a.y, lw, a.h - 0.55);
+            building.showTitle = true;
+            std::vector<LayoutView> first{building};
+            for (int i = 0; i < kWallSectionsOnFirstSheet && i < std::max(1, int(types.size())); ++i) {
+                LayoutView wall = view(LayoutViewKind::WallSection, a.x + lw + 12 * pt, a.y, a.w - lw - 12 * pt, a.h - 0.55,
+                                       i < int(types.size()) ? types[size_t(i)].key : QString());
+                wall.showTitle = true;
+                first.push_back(wall);
+            }
+            add(pageNumber(n.number, 0), n.name, std::move(first));
+            int page = 1;
+            for (int i = kWallSectionsOnFirstSheet; i < int(types.size()); i += kWallSectionsPerSheet, ++page) {
+                std::vector<LayoutView> views;
+                const double cw = a.w / kWallSectionsPerSheet;
+                for (int j = 0; j < kWallSectionsPerSheet && i + j < int(types.size()); ++j) {
+                    LayoutView wall = view(LayoutViewKind::WallSection, a.x + j * cw + 0.1, a.y, cw - 0.2, a.h - 0.55, types[size_t(i + j)].key);
+                    wall.showTitle = true;
+                    views.push_back(wall);
+                }
+                add(pageNumber(n.number, page), n.name, std::move(views));
+            }
             break;
         }
         case SheetKind::Interiors: {
