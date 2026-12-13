@@ -1,6 +1,7 @@
 #include "grading.h"
 
 #include "foundation.h"
+#include "terrain.h"
 #include "roof.h"
 #include "survey.h"
 #include "units.h"
@@ -268,6 +269,41 @@ GradingPlan gradingPlan(const Project &p, const SitePlan &plan)
     if (!plan.site.swales.empty())
         g.notes << QObject::tr("Swales: shallow grassed channels about 6\" deep with gentle sides, falling at least 1% "
                                "to daylight or a drain, at least 10' from the walls.");
+    // A walkout or split level: spot grades at the house corners, and whether the lot suits it.
+    if (const GroundSlope slope = houseGround(p); slope.on) {
+        for (Vec2 c : fp) {
+            GradeSpot spot;
+            spot.at = c;
+            spot.z = slope.at(c);
+            if (plan.site.floorElevation != 0) {
+                spot.elevation = plan.site.floorElevation + spot.z;
+                spot.hasElevation = true;
+            }
+            g.spots.push_back(spot);
+        }
+        const double fall = slope.z0 - slope.z1;
+        if (const WalkoutInfo w = walkoutInfo(p); w.on)
+            g.notes << QObject::tr("Walkout to the %1: finished grade falls %2 along the sides of the house to the walkout, "
+                                   "then away from it at 5%.")
+                           .arg(w.side, len(p, fall));
+        else
+            g.notes << QObject::tr("Split level: finished grade falls %1 across the house to the lower level.").arg(len(p, fall));
+        const LotFall lot = lotFall(p);
+        if (lot.known && p.foundation.walkout != Walkout::None) {
+            const QString side = walkoutName(p.foundation.walkout).toLower();
+            if (lot.low != p.foundation.walkout && lot.fall > units::feet(2))
+                g.problems << QObject::tr("The walkout is on the %1, but the lot falls toward the %2. Turn the house or move the walkout.")
+                                  .arg(side, walkoutName(lot.low).toLower());
+            else if (lot.fall < fall - units::feet(2))
+                g.problems << QObject::tr("The lot falls %1 toward the %2, but the walkout needs %3: about %4 of digging out at the walkout, "
+                                          "or raise the house.")
+                                  .arg(len(p, std::max(0.0, lot.fall)), side, len(p, fall), len(p, fall - std::max(0.0, lot.fall)));
+            else if (lot.fall > fall + units::feet(3))
+                g.problems << QObject::tr("The lot falls %1 toward the %2, more than the walkout's %3: fill at the walkout or step the yard down "
+                                          "with a retaining wall.")
+                                  .arg(len(p, lot.fall), side, len(p, fall));
+        }
+    }
     return g;
 }
 

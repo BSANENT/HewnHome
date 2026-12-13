@@ -50,8 +50,11 @@ std::optional<std::pair<std::optional<double>, double>> parseBump(const QString 
 QString PlanView::bumpHint() const
 {
     if (!m_bumpWall)
-        return tr("Bump-out: click an outside wall where the bump should be centred. A bay, a box window or a bump for a "
-                  "tub; pull inward for a box-in.");
+        return m_bumpCurve != 0
+                   ? tr("Curved bay: click an outside wall where the bay should be centred. It bows out in a curve%1.")
+                         .arg(m_bumpCurve > 0 ? tr(" of %1 flat sections").arg(m_bumpCurve) : QString())
+                   : tr("Bump-out: click an outside wall where the bump should be centred. A bay, a box window or a bump for a "
+                        "tub; pull inward for a box-in.");
     return tr("Move out from the wall and click, or type the width and how far out, like 8' x 2', and press Return. "
               "Pull into the room for a box-in. Esc to pick another wall.");
 }
@@ -131,13 +134,14 @@ void PlanView::updateBumpPreview(Vec2 p)
     }
     Project trial = proj;
     // The width is outside face to outside face, like the plan's dimension strings.
-    const auto front = bumpOut(trial, m_bumpWall, m_bumpCentre, m_bumpWidth - w->thickness, depth);
+    const bool curved = m_bumpCurve != 0;
+    const auto front = curved ? curvedBay(trial, m_bumpWall, m_bumpCentre, m_bumpWidth - w->thickness, depth, std::max(0, m_bumpCurve))
+                              : bumpOut(trial, m_bumpWall, m_bumpCentre, m_bumpWidth - w->thickness, depth);
     if (!front) {
         emit cursorInfo(tr("Too close to the end of the wall"));
         return;
     }
     QPainterPath path;
-    const Wall *f = trial.wall(*front);
     for (const Wall &t : trial.walls())
         if (!proj.wall(t.id) || t.id == m_bumpWall) {
             QPolygonF poly = scenePoly(t.outline());
@@ -148,6 +152,14 @@ void PlanView::updateBumpPreview(Vec2 p)
                                  QColor(theme().selection.red(), theme().selection.green(), theme().selection.blue(), 60));
     m_preview->setZValue(50);
     m_preview->setData(kKindRole, QStringLiteral("preview"));
+    if (curved) {
+        const auto arc = curveArc(trial, *front);
+        emit cursorInfo(tr("Curved bay %1 x %2, radius %3")
+                            .arg(units::formatLength(m_bumpWidth, proj.unitSystem), units::formatLength(std::abs(depth), proj.unitSystem),
+                                 arc ? units::formatLength(arc->radius, proj.unitSystem) : QString()));
+        return;
+    }
+    const Wall *f = trial.wall(*front);
     emit cursorInfo(tr("%1 %2 x %3 (outside)")
                         .arg(depth > 0 ? tr("Bump-out") : tr("Box-in"), units::formatLength(f->length() + f->thickness, proj.unitSystem),
                              units::formatLength(std::abs(depth), proj.unitSystem)));
@@ -162,15 +174,19 @@ void PlanView::commitBump()
     if (!w)
         return;
     const double centre = m_bumpCentre, width = m_bumpWidth - w->thickness, depth = m_bumpDepth;
+    const int sections = m_bumpCurve;
+    auto bump = [=](Project &p) {
+        return sections != 0 ? curvedBay(p, wall, centre, width, depth, std::max(0, sections)) : bumpOut(p, wall, centre, width, depth);
+    };
     Project trial = m_doc->project();
-    if (!bumpOut(trial, wall, centre, width, depth)) {
+    if (!bump(trial)) {
         emit hintChanged(tr("That bump doesn't fit on the wall. Try a narrower one."));
         return;
     }
     setTyped({});
     clearPreview();
     m_bumpWall = 0;
-    applyEdit(depth > 0 ? tr("Bump out wall") : tr("Box in wall"), [&](Project &p) { bumpOut(p, wall, centre, width, depth); });
+    applyEdit(sections != 0 ? tr("Curved bay") : depth > 0 ? tr("Bump out wall") : tr("Box in wall"), [&](Project &p) { bump(p); });
     emit hintChanged(bumpHint());
 }
 
@@ -180,6 +196,15 @@ void PlanView::cancelBump()
     setTyped({});
     clearPreview();
     emit hintChanged(bumpHint());
+}
+
+void PlanView::setBumpCurve(int sections)
+{
+    m_bumpCurve = sections;
+    if (m_tool != Tool::BumpOut)
+        setTool(Tool::BumpOut);
+    else
+        emit hintChanged(bumpHint());
 }
 
 QString PlanView::bumpEntryText(bool *ok) const
