@@ -31,6 +31,10 @@ struct Level {
 };
 
 // Smart defaults a first-time user never has to touch.
+// How cabinet doors and drawer fronts look.
+enum class CabinetStyle { Shaker, Slab, RaisedPanel, Glass };
+constexpr CabinetStyle kLastCabinetStyle = CabinetStyle::Glass;
+
 struct Defaults {
     double exteriorWallThickness = units::inches(6.5);  // 2x6 framing + sheathing + drywall
     double interiorWallThickness = units::inches(4.5);  // 2x4 framing + drywall both sides
@@ -45,6 +49,7 @@ struct Defaults {
     double stairWidth = units::inches(36);      // IRC minimum clear width
     double maxRiser = units::inches(7.75);      // IRC R311.7.5.1
     double treadDepth = units::inches(10.5);    // comfortable; the IRC minimum is 10"
+    CabinetStyle cabinetDoors = CabinetStyle::Shaker;  // for new cabinets
 };
 
 enum class WallKind { Exterior, Interior };
@@ -180,13 +185,18 @@ enum class FixtureKind {
     CeilingLight, RecessedLight, WallLight, CeilingFan, SmokeAlarm, ExhaustFan,
     QueenBed, KingBed, TwinBed, Sofa, Loveseat, Armchair, DiningTable, CoffeeTable, Desk, Dresser, Nightstand,
     TvConsole, Bookshelf,
+    // The cabinet library (see cabinets.h), and the appliances that go with it.
+    DrawerBase, BlindCornerBase, LazySusanBase, WallBlindCorner, WallCorner, WallOverFridge,
+    OvenCabinet, LinenCabinet, VanityDrawers, RangeHood, Microwave,
 };
-constexpr FixtureKind kLastFixtureKind = FixtureKind::Bookshelf;
+constexpr FixtureKind kLastFixtureKind = FixtureKind::Microwave;
 
 // Outlets, switches, lights and alarms: drawn as symbols, not built in 3D.
 inline bool isElectrical(FixtureKind k) { return int(k) >= int(FixtureKind::Outlet) && int(k) <= int(FixtureKind::ExhaustFan); }
 // Furniture is drawn and shown in 3D but is not building material.
-inline bool isFurniture(FixtureKind k) { return int(k) >= int(FixtureKind::QueenBed); }
+inline bool isFurniture(FixtureKind k) { return int(k) >= int(FixtureKind::QueenBed) && int(k) <= int(FixtureKind::Bookshelf); }
+
+
 
 // A box-shaped item standing on the floor (or hung on the wall, for wall
 // cabinets). `facing` points out of its front, into the room.
@@ -202,6 +212,8 @@ struct Fixture {
     double elevation = 0.0;  // bottom above the floor
     Id layer = 0;
     Phase phase = Phase::New;
+    CabinetStyle cabinetStyle = CabinetStyle::Shaker;  // cabinet doors and drawer fronts
+    bool mirrored = false;  // corner cabinets: the corner (or blind side) on the right instead of the left
 
     Polygon outline() const;  // back-left, back-right, front-right, front-left
 };

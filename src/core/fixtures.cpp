@@ -14,24 +14,50 @@ std::vector<double> ins(std::initializer_list<double> v)
         out.push_back(in(x));
     return out;
 }
+// Every 3" from `from` to `to` inches.
+std::vector<double> steps(int from, int to)
+{
+    std::vector<double> out;
+    for (int w = from; w <= to; w += 3)
+        out.push_back(in(w));
+    return out;
+}
 } // namespace
 
 const std::vector<FixtureSpec> &fixtureCatalog()
 {
     static const std::vector<FixtureSpec> catalog = {
-        {FixtureKind::BaseCabinet, QStringLiteral("Base cabinet"), QStringLiteral("Kitchen"), in(24), in(24), in(36), 0,
-         ins({9, 12, 15, 18, 21, 24, 27, 30, 33, 36})},
-        {FixtureKind::SinkBase, QStringLiteral("Sink base"), QStringLiteral("Kitchen"), in(36), in(24), in(36), 0, ins({30, 33, 36})},
-        {FixtureKind::WallCabinet, QStringLiteral("Wall cabinet"), QStringLiteral("Kitchen"), in(30), in(12), in(30), in(54),
-         ins({9, 12, 15, 18, 21, 24, 27, 30, 33, 36})},
-        {FixtureKind::TallCabinet, QStringLiteral("Pantry cabinet"), QStringLiteral("Kitchen"), in(24), in(24), in(84), 0, ins({18, 24, 30, 36})},
-        {FixtureKind::Island, QStringLiteral("Island"), QStringLiteral("Kitchen"), in(72), in(36), in(36), 0, {}, false},
-        {FixtureKind::Refrigerator, QStringLiteral("Refrigerator"), QStringLiteral("Kitchen"), in(36), in(30), in(70), 0, ins({30, 33, 36})},
-        {FixtureKind::Range, QStringLiteral("Range"), QStringLiteral("Kitchen"), in(30), in(26), in(36), 0, ins({30, 36})},
-        {FixtureKind::Dishwasher, QStringLiteral("Dishwasher"), QStringLiteral("Kitchen"), in(24), in(24), in(34.5), 0, ins({18, 24})},
+        // Cabinets in the usual stock sizes: base cabinets 24" deep and 34 1/2" tall
+        // plus a 1 1/2" top; wall cabinets 12" deep; tall cabinets 84" to 96".
+        {FixtureKind::BaseCabinet, QStringLiteral("Base cabinet"), QStringLiteral("Base cabinets"), in(24), in(24), in(36), 0, steps(9, 48)},
+        {FixtureKind::DrawerBase, QStringLiteral("Drawer base"), QStringLiteral("Base cabinets"), in(18), in(24), in(36), 0, steps(12, 36)},
+        {FixtureKind::SinkBase, QStringLiteral("Sink base"), QStringLiteral("Base cabinets"), in(36), in(24), in(36), 0, ins({24, 27, 30, 33, 36, 42, 48})},
+        {FixtureKind::BlindCornerBase, QStringLiteral("Blind corner base"), QStringLiteral("Base cabinets"), in(42), in(24), in(36), 0, steps(36, 48)},
+        {FixtureKind::LazySusanBase, QStringLiteral("Lazy Susan corner base"), QStringLiteral("Base cabinets"), in(36), in(36), in(36), 0, ins({33, 36})},
+        {FixtureKind::Island, QStringLiteral("Island"), QStringLiteral("Base cabinets"), in(72), in(36), in(36), 0, {}, false},
+        {FixtureKind::WallCabinet, QStringLiteral("Wall cabinet"), QStringLiteral("Wall cabinets"), in(30), in(12), in(30), in(54), steps(9, 48), true,
+         ins({12, 15, 18, 24, 30, 36, 42})},
+        {FixtureKind::WallBlindCorner, QStringLiteral("Wall blind corner"), QStringLiteral("Wall cabinets"), in(27), in(12), in(30), in(54), steps(24, 36), true,
+         ins({30, 36, 42})},
+        {FixtureKind::WallCorner, QStringLiteral("Wall corner, angled"), QStringLiteral("Wall cabinets"), in(24), in(24), in(30), in(54), ins({24}), true,
+         ins({30, 36, 42})},
+        {FixtureKind::WallOverFridge, QStringLiteral("Over-refrigerator cabinet"), QStringLiteral("Wall cabinets"), in(36), in(24), in(15), in(69), ins({30, 33, 36}), true,
+         ins({12, 15, 18, 24})},
+        {FixtureKind::TallCabinet, QStringLiteral("Pantry cabinet"), QStringLiteral("Tall cabinets"), in(24), in(24), in(84), 0, ins({12, 15, 18, 24, 30, 33, 36}), true,
+         ins({84, 90, 96})},
+        {FixtureKind::OvenCabinet, QStringLiteral("Wall oven cabinet"), QStringLiteral("Tall cabinets"), in(30), in(24), in(84), 0, ins({27, 30, 33}), true,
+         ins({84, 90, 96})},
+        {FixtureKind::LinenCabinet, QStringLiteral("Linen cabinet"), QStringLiteral("Tall cabinets"), in(18), in(21), in(84), 0, ins({12, 15, 18, 24}), true,
+         ins({84, 90, 96})},
+        {FixtureKind::Refrigerator, QStringLiteral("Refrigerator"), QStringLiteral("Kitchen appliances"), in(36), in(30), in(70), 0, ins({30, 33, 36})},
+        {FixtureKind::Range, QStringLiteral("Range"), QStringLiteral("Kitchen appliances"), in(30), in(26), in(36), 0, ins({30, 36})},
+        {FixtureKind::Dishwasher, QStringLiteral("Dishwasher"), QStringLiteral("Kitchen appliances"), in(24), in(24), in(34.5), 0, ins({18, 24})},
+        {FixtureKind::RangeHood, QStringLiteral("Range hood"), QStringLiteral("Kitchen appliances"), in(30), in(20), in(6), in(60), ins({30, 36})},
+        {FixtureKind::Microwave, QStringLiteral("Microwave over the range"), QStringLiteral("Kitchen appliances"), in(30), in(16), in(17), in(54), ins({30})},
         {FixtureKind::Toilet, QStringLiteral("Toilet"), QStringLiteral("Bath"), in(20), in(28), in(30), 0, {}},
-        {FixtureKind::Vanity, QStringLiteral("Vanity"), QStringLiteral("Bath"), in(30), in(21), in(34), 0, ins({24, 30, 36, 48})},
-        {FixtureKind::DoubleVanity, QStringLiteral("Double vanity"), QStringLiteral("Bath"), in(60), in(21), in(34), 0, ins({60, 72})},
+        {FixtureKind::Vanity, QStringLiteral("Vanity"), QStringLiteral("Bath"), in(30), in(21), in(34), 0, ins({18, 24, 30, 36, 42, 48}), true, ins({32, 34, 36})},
+        {FixtureKind::DoubleVanity, QStringLiteral("Double vanity"), QStringLiteral("Bath"), in(60), in(21), in(34), 0, ins({60, 72}), true, ins({32, 34, 36})},
+        {FixtureKind::VanityDrawers, QStringLiteral("Vanity drawer base"), QStringLiteral("Bath"), in(18), in(21), in(34), 0, ins({12, 15, 18, 21, 24}), true, ins({32, 34, 36})},
         {FixtureKind::Bathtub, QStringLiteral("Bathtub"), QStringLiteral("Bath"), in(60), in(30), in(20), 0, ins({60, 66, 72})},
         {FixtureKind::Shower, QStringLiteral("Shower"), QStringLiteral("Bath"), in(36), in(36), in(80), 0, ins({32, 36, 42, 48, 60})},
         {FixtureKind::Washer, QStringLiteral("Washer"), QStringLiteral("Laundry and utility"), in(27), in(30), in(38), 0, {}},
@@ -86,6 +112,7 @@ Fixture Project::makeFixture(FixtureKind kind, Vec2 position, Vec2 facing)
     f.depth = s.depth;
     f.height = s.height;
     f.elevation = s.elevation;
+    f.cabinetStyle = defaults.cabinetDoors;
     f.layer = isElectrical(kind) ? electricalLayer() : isFurniture(kind) ? furnitureLayer() : fixtureLayer();
     return f;
 }

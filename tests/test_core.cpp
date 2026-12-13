@@ -1,4 +1,5 @@
 #include <QJsonDocument>
+#include "cabinets.h"
 #include "ceiling.h"
 #include "catalog.h"
 #include "schedule.h"
@@ -2363,6 +2364,70 @@ private slots:
         QVERIFY(resizeDeckRect(p, d.id, 16 * f, 10 * f));
         QVERIFY(std::abs(p.deck(d.id)->area() - 16 * f * 10 * f) < 10.0);
         QVERIFY(!p.deck(d.id)->railing);  // low decks start without a railing
+    }
+
+    void cabinetLibrary()
+    {
+        const double in = units::inches(1);
+        Project p;
+        // Every library item is a fixture, not furniture, and has a shape.
+        for (int k = int(FixtureKind::DrawerBase); k <= int(kLastFixtureKind); ++k) {
+            QVERIFY(!isFurniture(FixtureKind(k)));
+            const Fixture f = p.makeFixture(FixtureKind(k), {0, 0}, {0, -1});
+            QVERIFY(!cabinetShape(f).body.empty());
+        }
+        QVERIFY(fixtureSpec(FixtureKind::BaseCabinet).widths.size() >= 14);  // 9" to 48" by 3"
+        QVERIFY(!fixtureSpec(FixtureKind::WallCabinet).heights.empty());
+
+        // Fronts fill each face edge to edge.
+        auto covered = [](const CabinetFace &face) {
+            double area = 0;
+            for (const CabinetFront &c : face.fronts)
+                area += (c.x1 - c.x0) * (c.z1 - c.z0);
+            return area;
+        };
+        Fixture base = p.makeFixture(FixtureKind::BaseCabinet, {0, 0}, {0, -1});
+        base.width = 36 * in;
+        CabinetShape s = cabinetShape(base);
+        QCOMPARE(s.faces.size(), size_t(1));
+        QVERIFY(std::abs(covered(s.faces[0]) - 36 * in * (s.bodyTop - s.toe)) < 1);
+        int drawers = 0, doors = 0;
+        for (const CabinetFront &c : s.faces[0].fronts)
+            (c.part == FrontPart::Drawer ? drawers : doors) += 1;
+        QCOMPARE(drawers, 2);  // two drawers over a pair of doors on a 36"
+        QCOMPARE(doors, 2);
+
+        // The Lazy Susan is an L with a door each side of the notch; mirroring
+        // moves its corner to the right.
+        Fixture susan = p.makeFixture(FixtureKind::LazySusanBase, {0, 0}, {0, -1});
+        s = cabinetShape(susan);
+        QCOMPARE(s.faces.size(), size_t(2));
+        QCOMPARE(s.outline.size(), size_t(6));
+        QVERIFY(s.outline[0].x < 1);
+        susan.mirrored = true;
+        const CabinetShape m = cabinetShape(susan);
+        double minX = 1e9;
+        for (const CabinetFace &face : m.faces)
+            minX = std::min({minX, face.a.x, face.b.x});
+        QVERIFY(minX < 13 * in);  // the notch is now on the left
+
+        // Built in 3D, with a counter; glass doors show in the elevation.
+        Fixture glass = p.makeFixture(FixtureKind::WallCabinet, {0, 0}, {0, -1});
+        glass.cabinetStyle = CabinetStyle::Glass;
+        Mesh mesh;
+        addCabinetToMesh(glass, 0, mesh);
+        bool hasGlass = false;
+        for (const Triangle &t : mesh.triangles)
+            hasGlass |= t.surface == Surface::Glass;
+        QVERIFY(hasGlass);
+
+        // Style and corner side are saved.
+        susan.cabinetStyle = CabinetStyle::RaisedPanel;
+        p.addFixture(susan);
+        Project loaded;
+        QVERIFY(fromJson(toJson(p), loaded));
+        QCOMPARE(loaded.fixtures().front().cabinetStyle, CabinetStyle::RaisedPanel);
+        QVERIFY(loaded.fixtures().front().mirrored);
     }
 
     void stairShapes()

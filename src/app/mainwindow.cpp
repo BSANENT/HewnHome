@@ -1,4 +1,6 @@
 #include "mainwindow.h"
+
+#include "cabinets.h"
 #include "storypole.h"
 #include "decks.h"
 #include "catalog.h"
@@ -1844,7 +1846,49 @@ void MainWindow::updateOptionsBar(Tool tool)
     } else {
         switch (tool) {
         case Tool::Select: label(tr("Click or drag to pick things. Tap Space from any tool to come back here."), false); break;
-        case Tool::Fixture: label(tr("Pick an item in the Cabinets and fixtures panel, then click to place it."), false); break;
+        case Tool::Fixture: {
+            const FixtureSpec &spec = fixtureSpec(m_view->fixtureKind());
+            if (spec.widths.empty() && spec.heights.empty()) {
+                label(tr("Pick an item in the Cabinets and fixtures panel, then click to place it. R turns it."), false);
+                break;
+            }
+            label(spec.name, false);
+            const auto system = m_doc->project().unitSystem;
+            auto sizeCombo = [&](const QString &name, const std::vector<double> &sizes, double current, double usual, bool width) {
+                bar->addWidget(new QLabel(name, bar));
+                auto *box = new QComboBox(bar);
+                for (double v : sizes) {
+                    box->addItem(system == units::System::Imperial ? QStringLiteral("%1\"").arg(std::lround(v / 25.4)) : units::formatLength(v, system), v);
+                    if (std::abs(v - (current > 0 ? current : usual)) < 1)
+                        box->setCurrentIndex(box->count() - 1);
+                }
+                bar->addWidget(box);
+                connect(box, &QComboBox::activated, this, [this, box, width](int index) {
+                    const double v = box->itemData(index).toDouble();
+                    if (width)
+                        m_view->setFixtureSize(v, m_view->fixtureHeight());
+                    else
+                        m_view->setFixtureSize(m_view->fixtureWidth(), v);
+                });
+            };
+            if (!spec.widths.empty())
+                sizeCombo(tr(" Width "), spec.widths, m_view->fixtureWidth(), spec.width, true);
+            if (!spec.heights.empty())
+                sizeCombo(tr("  Height "), spec.heights, m_view->fixtureHeight(), spec.height, false);
+            if (isCabinet(spec.kind)) {
+                bar->addWidget(new QLabel(tr("  Doors "), bar));
+                auto *style = new QComboBox(bar);
+                for (int i = 0; i <= int(kLastCabinetStyle); ++i)
+                    style->addItem(cabinetStyleName(CabinetStyle(i)));
+                style->setCurrentIndex(int(m_doc->project().defaults.cabinetDoors));
+                bar->addWidget(style);
+                connect(style, &QComboBox::activated, this, [this](int index) {
+                    m_doc->project().defaults.cabinetDoors = CabinetStyle(index);  // a drawing default, not an edit
+                });
+            }
+            label(tr("R turns it. Change any of it later in Details."), false);
+            break;
+        }
         case Tool::Deck: label(tr("Height and railing are in Details once it's placed."), false); break;
         default: break;
         }

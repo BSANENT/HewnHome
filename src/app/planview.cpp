@@ -486,6 +486,8 @@ void PlanView::showPresetPreview(const Vec2 &corner)
 
 void PlanView::setFixtureKind(FixtureKind kind)
 {
+    if (kind != m_fixtureKind)
+        m_fixtureWidth = m_fixtureHeight = 0;
     m_fixtureKind = kind;
     setTool(Tool::Fixture);
 }
@@ -502,6 +504,11 @@ Fixture PlanView::fixtureAt(const Vec2 &cursor) const
     f.depth = spec.depth;
     f.height = spec.height;
     f.elevation = spec.elevation;
+    f.cabinetStyle = proj.defaults.cabinetDoors;
+    if (m_fixtureWidth > 0)
+        f.width = m_fixtureWidth;
+    if (m_fixtureHeight > 0)
+        f.height = m_fixtureHeight;
     f.layer = isElectrical(m_fixtureKind) ? proj.electricalLayer() : isFurniture(m_fixtureKind) ? proj.furnitureLayer() : proj.fixtureLayer();
     // R turns it a quarter at a time (Shift+R back). Unturned, it backs up
     // against a wall it is near; turned, it goes exactly as turned.

@@ -179,8 +179,8 @@ QJsonObject toJson(const Project &p)
                                   {"layer", idStr(s.layer)}});
 
     QJsonArray fixtures;
-    for (const Fixture &f : p.fixtures())
-        fixtures.append(withPhase(QJsonObject{{"id", idStr(f.id)},
+    for (const Fixture &f : p.fixtures()) {
+        QJsonObject fo = withPhase(QJsonObject{{"id", idStr(f.id)},
                                     {"level", idStr(f.level)},
                                     {"kind", int(f.kind)},
                                     {"position", pointToJson(f.position)},
@@ -189,7 +189,13 @@ QJsonObject toJson(const Project &p)
                                     {"depth", f.depth},
                                     {"height", f.height},
                                     {"elevation", f.elevation},
-                                    {"layer", idStr(f.layer)}}, f.phase));
+                                    {"layer", idStr(f.layer)}}, f.phase);
+        if (f.cabinetStyle != CabinetStyle::Shaker)
+            fo.insert("cabinetStyle", int(f.cabinetStyle));
+        if (f.mirrored)
+            fo.insert("mirrored", true);
+        fixtures.append(fo);
+    }
 
     QJsonArray decks;
     for (const Deck &d : p.decks()) {
@@ -564,6 +570,8 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         f.elevation = o["elevation"].toDouble();
         f.layer = idFrom(o["layer"]);
         f.phase = phaseFrom(o["phase"]);
+        f.cabinetStyle = CabinetStyle(std::clamp(o["cabinetStyle"].toInt(0), 0, int(kLastCabinetStyle)));
+        f.mirrored = o["mirrored"].toBool(false);
         fixtures.push_back(f);
     }
 

@@ -122,7 +122,7 @@ const Price kPriceBook[] = {
     {"Baseboard, 16'", 16.0}, {"Door casing sets", 30.0}, {"Window casing sets", 35.0}, {"Joint compound", 20.0},
     {"Drywall tape", 8.0}, {"Primer", 28.0}, {"Ceiling paint", 32.0}, {"Wall paint", 42.0}, {"Exterior paint", 55.0},
     // Appliances and plumbing fixtures
-    {"Refrigerator", 1800.0}, {"Range", 950.0}, {"Dishwasher", 750.0}, {"Washer", 850.0}, {"Dryer", 800.0},
+    {"Refrigerator", 1800.0}, {"Range hood", 350.0}, {"Microwave over the range", 450.0}, {"Range", 950.0}, {"Dishwasher", 750.0}, {"Washer", 850.0}, {"Dryer", 800.0},
     {"Water heater", 1300.0}, {"Toilet", 280.0}, {"Bathtub", 550.0}, {"Shower", 950.0}, {"Countertop", 95.0},
     // Demolition, priced installed (labour included)
     {"Remove exterior wall", 22.0}, {"Remove interior wall", 9.0}, {"Remove door", 75.0}, {"Remove window", 110.0},
@@ -193,7 +193,9 @@ double typicalUnitPrice(const MaterialLine &l)
         };
         static const PerInch cabinets[] = {
             {"Base cabinet,", 9.0}, {"Sink base,", 8.0}, {"Wall cabinet,", 6.5}, {"Pantry cabinet,", 14.0},
-            {"Island,", 11.0}, {"Double vanity,", 13.0}, {"Vanity,", 12.0},
+            {"Island,", 11.0}, {"Double vanity,", 13.0}, {"Vanity drawer base,", 13.0}, {"Vanity,", 12.0},
+            {"Drawer base,", 12.0}, {"Blind corner base,", 9.0}, {"Lazy Susan corner base,", 15.0}, {"Wall blind corner,", 7.0},
+            {"Wall corner, angled,", 10.0}, {"Over-refrigerator cabinet,", 6.0}, {"Wall oven cabinet,", 16.0}, {"Linen cabinet,", 12.0},
         };
         for (const PerInch &c : cabinets)
             if (item.startsWith(QLatin1String(c.name)))

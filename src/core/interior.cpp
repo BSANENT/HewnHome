@@ -1,5 +1,6 @@
 #include "interior.h"
 
+#include "cabinets.h"
 #include "finishes.h"
 #include "fixtures.h"
 #include "units.h"
@@ -72,6 +73,81 @@ struct Draw {
         line(c, counter + in(12), c + in(5), counter + in(9));
     }
 };
+
+// A cabinet from its shape: the box, toe kick, counter and backsplash, and the
+// doors and drawers on the faces turned toward the viewer. `xOf` maps a plan
+// point to the elevation's x; `toward` points from the wall at the viewer.
+template <typename XOf>
+void drawCabinet(Draw &dr, const Fixture &f, XOf xOf, Vec2 toward)
+{
+    const CabinetShape s = cabinetShape(f);
+    const double E = f.elevation;
+    double xl = 1e18, xr = -1e18;
+    for (Vec2 p : s.outline) {
+        const double x = xOf(cabinetToPlan(f, p));
+        xl = std::min(xl, x);
+        xr = std::max(xr, x);
+    }
+    dr.rect(s.appliance ? ElevPart::Appliance : ElevPart::Cabinet, xl, E, xr, E + s.bodyTop);
+    if (s.toe > 0)
+        dr.line(xl, E + s.toe, xr, E + s.toe);
+    if (!s.counter.empty()) {
+        dr.rect(ElevPart::Counter, xl, E + s.bodyTop, xr, E + f.height);
+        dr.rect(ElevPart::Backsplash, xl, E + f.height, xr, E + f.height + in(4));
+    }
+    auto box = [&](double x0, double z0, double x1, double z1) {
+        dr.line(x0, z0, x1, z0);
+        dr.line(x1, z0, x1, z1);
+        dr.line(x1, z1, x0, z1);
+        dr.line(x0, z1, x0, z0);
+    };
+    for (const CabinetFace &face : s.faces) {
+        if (dot(cabinetDirToPlan(f, face.normal), toward) < 0.6)
+            continue;
+        const double pa = xOf(cabinetToPlan(f, face.a)), pb = xOf(cabinetToPlan(f, face.b));
+        const double len = face.length(), dir = pb >= pa ? 1.0 : -1.0;
+        for (const CabinetFront &c : face.fronts) {
+            const double g = in(1.0 / 16);
+            const double xa = pa + (pb - pa) * c.x0 / len, xb = pa + (pb - pa) * c.x1 / len;
+            const double x0 = std::min(xa, xb) + g, x1 = std::max(xa, xb) - g, z0 = E + c.z0 + g, z1 = E + c.z1 - g;
+            const double w = x1 - x0, h = z1 - z0;
+            if (c.part == FrontPart::Oven || c.part == FrontPart::Microwave) {
+                dr.rect(ElevPart::Appliance, x0, z0, x1, z1);
+                const double m = in(2.5);
+                if (c.part == FrontPart::Oven) {
+                    dr.rect(ElevPart::Glass, x0 + m, z0 + m, x1 - m, z1 - in(6));
+                    dr.line(x0 + in(3), z1 - in(3.5), x1 - in(3), z1 - in(3.5));
+                    dr.text((x0 + x1) / 2, z0 + in(4), QStringLiteral("OVEN"), in(2.5));
+                } else {
+                    dr.rect(ElevPart::Glass, dir > 0 ? x0 + m : x0 + w * 0.3, z0 + m, dir > 0 ? x0 + w * 0.7 : x1 - m, z1 - m);
+                    dr.text((x0 + x1) / 2, z1 + in(2), QStringLiteral("MICROWAVE"), in(2.5));
+                }
+                continue;
+            }
+            box(x0, z0, x1, z1);
+            if (c.part == FrontPart::Blind)
+                continue;
+            const CabinetStyle style = c.part != FrontPart::Door && f.cabinetStyle == CabinetStyle::Glass ? CabinetStyle::Shaker : f.cabinetStyle;
+            const double rail = std::min({in(2.25), w / 4, h / 4});
+            if (style == CabinetStyle::Glass)
+                dr.rect(ElevPart::Glass, x0 + rail, z0 + rail, x1 - rail, z1 - rail);
+            if (style != CabinetStyle::Slab)
+                box(x0 + rail, z0 + rail, x1 - rail, z1 - rail);
+            if (style == CabinetStyle::RaisedPanel && w > 4 * rail && h > 4 * rail)
+                box(x0 + rail + in(0.75), z0 + rail + in(0.75), x1 - rail - in(0.75), z1 - rail - in(0.75));
+            if (c.part == FrontPart::Drawer) {
+                const double l = std::clamp(w / 3, in(3), in(8)), zc = h <= in(8) ? (z0 + z1) / 2 : z1 - in(2.5);
+                dr.line((x0 + x1) / 2 - l / 2, zc, (x0 + x1) / 2 + l / 2, zc);
+            } else if (c.part == FrontPart::Door) {
+                const bool hingeRight = c.hinge * dir > 0;
+                const double hx = hingeRight ? x0 + in(1.75) : x1 - in(1.75);
+                const double l = std::min(in(4), h / 3);
+                const double zA = (z0 + z1) / 2 > in(48) ? z0 + in(2) : z1 - in(2) - l;
+                dr.line(hx, zA, hx, zA + l);
+            }
+        }
+    }
+}
 
 } // namespace
 
@@ -180,7 +256,8 @@ std::vector<InteriorElevation> interiorElevations(const Project &p)
                 auto upperOver = [&](double x0, double x1) {
                     double bottom = -1;
                     for (const Fixture *f : on)
-                        if (f->kind == K::WallCabinet) {
+                        if (f->kind == K::WallCabinet || f->kind == K::WallOverFridge || f->kind == K::WallBlindCorner ||
+                            f->kind == K::RangeHood || f->kind == K::Microwave) {
                             const double c = xOf(f->position);
                             if (c + f->width / 2 > x0 + in(1) && c - f->width / 2 < x1 - in(1))
                                 bottom = f->elevation;
@@ -203,15 +280,15 @@ std::vector<InteriorElevation> interiorElevations(const Project &p)
                     case K::BaseCabinet:
                     case K::SinkBase:
                     case K::Vanity:
-                    case K::DoubleVanity: {
+                    case K::DoubleVanity:
+                    case K::DrawerBase:
+                    case K::BlindCornerBase:
+                    case K::LazySusanBase:
+                    case K::VanityDrawers: {
                         const double top = H;
                         anyBase = true;
-                        dr.rect(ElevPart::Cabinet, x0, 0, x1, top - in(1.5));
-                        dr.line(x0, in(4), x1, in(4));
-                        const bool sink = f->kind != K::BaseCabinet;
-                        dr.cabinetFace(x0, x1, in(4), top - in(1.5), true, false);
-                        dr.rect(ElevPart::Counter, x0, top - in(1.5), x1, top);
-                        dr.rect(ElevPart::Backsplash, x0, top, x1, top + in(4));
+                        drawCabinet(dr, *f, xOf, inward);
+                        const bool sink = f->kind == K::SinkBase || f->kind == K::Vanity || f->kind == K::DoubleVanity;
                         if (f->kind == K::DoubleVanity) {
                             dr.faucet(x0 + (x1 - x0) / 4, top);
                             dr.faucet(x1 - (x1 - x0) / 4, top);
@@ -224,24 +301,27 @@ std::vector<InteriorElevation> interiorElevations(const Project &p)
                             dr.text((x0 + x1) / 2, (top + in(8) + mTop) / 2, QStringLiteral("MIRROR"));
                             dr.circle((x0 + x1) / 2, mTop + in(5), in(2.5));  // light over the mirror
                         }
-                        if (sink)
-                            dr.text((x0 + x1) / 2, top / 2 - in(4), f->kind == K::SinkBase ? QStringLiteral("SINK") : QStringLiteral("VANITY"));
                         break;
                     }
                     case K::WallCabinet:
+                    case K::WallBlindCorner:
+                    case K::WallCorner:
+                    case K::WallOverFridge:
                         anyUpper = true;
                         upperBottom = E;
                         upperTop = std::max(upperTop, E + H);
-                        dr.rect(ElevPart::Cabinet, x0, E, x1, E + H);
-                        dr.cabinetFace(x0, x1, E, E + H, false, true);
+                        drawCabinet(dr, *f, xOf, inward);
                         break;
                     case K::TallCabinet:
-                        dr.rect(ElevPart::Cabinet, x0, 0, x1, H);
-                        dr.line(x0, in(4), x1, in(4));
-                        dr.line(x0, H * 0.55, x1, H * 0.55);
-                        dr.cabinetFace(x0, x1, in(4), H * 0.55, false, false);
-                        dr.cabinetFace(x0, x1, H * 0.55, H, false, true);
-                        dr.text((x0 + x1) / 2, H * 0.75, QStringLiteral("PANTRY"));
+                    case K::OvenCabinet:
+                    case K::LinenCabinet:
+                        drawCabinet(dr, *f, xOf, inward);
+                        break;
+                    case K::RangeHood:
+                    case K::Microwave:
+                        drawCabinet(dr, *f, xOf, inward);
+                        if (f->kind == K::RangeHood)
+                            dr.text((x0 + x1) / 2, E + H / 2 - in(1.2), QStringLiteral("HOOD"), in(2.5));
                         break;
                     case K::Refrigerator: {
                         dr.rect(ElevPart::Appliance, x0 + in(0.5), 0, x1 - in(0.5), H);
@@ -264,7 +344,12 @@ std::vector<InteriorElevation> interiorElevations(const Project &p)
                             dr.circle(x0 + (x1 - x0) * (k + 1) / 6, in(32), in(0.9));
                         dr.text((x0 + x1) / 2, in(5), QStringLiteral("RANGE"));
                         const double over = upperOver(x0, x1);
-                        if (over > 0) {
+                        bool vented = false;  // a hood or microwave of its own is drawn already
+                        for (const Fixture *g : on)
+                            if ((g->kind == K::RangeHood || g->kind == K::Microwave) && std::abs(xOf(g->position) - c) < in(6))
+                                vented = true;
+                        if (vented) {
+                        } else if (over > 0) {
                             dr.rect(ElevPart::Hood, x0, over - in(6), x1, over);
                         } else {
                             const double c2 = (x0 + x1) / 2;

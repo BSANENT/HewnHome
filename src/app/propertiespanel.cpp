@@ -1,4 +1,6 @@
 #include "propertiespanel.h"
+
+#include "cabinets.h"
 #include "refpoints.h"
 #include "ceiling.h"
 #include "porch.h"
@@ -449,12 +451,80 @@ void PropertiesPanel::showFixture(const Fixture &fixture)
         f.depth = v;
         p.replaceFixture(f);
     }, units::inches(6));
-    lengthField(tr("Height"), fixture.height, tr("Change height"), [id](Project &p, double v) {
+    auto setHeight = [id](Project &p, double v) {
         Fixture f = *p.fixture(id);
         f.height = v;
         p.replaceFixture(f);
-    }, units::inches(6));
-    if (fixture.kind == FixtureKind::WallCabinet)
+    };
+    if (!spec.heights.empty()) {
+        auto *height = new QComboBox(m_form);
+        int current = -1;
+        for (double h : spec.heights) {
+            height->addItem(system == units::System::Imperial ? QStringLiteral("%1\"").arg(std::lround(h / 25.4)) : units::formatLength(h, system), h);
+            if (std::abs(h - fixture.height) < 1)
+                current = height->count() - 1;
+        }
+        if (current < 0) {
+            height->addItem(units::formatLength(fixture.height, system), fixture.height);
+            current = height->count() - 1;
+        }
+        height->setCurrentIndex(current);
+        m_layout->addRow(tr("Height"), height);
+        connect(height, &QComboBox::currentIndexChanged, this, [this, height, setHeight](int index) {
+            const double v = height->itemData(index).toDouble();
+            edit(tr("Change height"), [&](Project &p) { setHeight(p, v); });
+        });
+    } else {
+        lengthField(tr("Height"), fixture.height, tr("Change height"), setHeight, units::inches(4));
+    }
+    if (isCabinet(fixture.kind)) {
+        auto *style = new QComboBox(m_form);
+        for (int i = 0; i <= int(kLastCabinetStyle); ++i)
+            style->addItem(cabinetStyleName(CabinetStyle(i)));
+        style->setCurrentIndex(int(fixture.cabinetStyle));
+        style->setToolTip(tr("How the doors and drawer fronts look"));
+        m_layout->addRow(tr("Doors"), style);
+        connect(style, &QComboBox::activated, this, [this, id](int index) {
+            edit(tr("Change cabinet doors"), [&](Project &p) {
+                Fixture f = *p.fixture(id);
+                f.cabinetStyle = CabinetStyle(index);
+                p.replaceFixture(f);
+                p.defaults.cabinetDoors = f.cabinetStyle;  // new cabinets follow
+            });
+        });
+        auto *all = new QPushButton(tr("Use on all cabinets"), m_form);
+        all->setToolTip(tr("Give every cabinet in the house these doors"));
+        m_layout->addRow(QString(), all);
+        connect(all, &QPushButton::clicked, this, [this, id] {
+            edit(tr("Change all cabinet doors"), [&](Project &p) {
+                const CabinetStyle st = p.fixture(id)->cabinetStyle;
+                std::vector<Fixture> change;
+                for (const Fixture &f : p.fixtures())
+                    if (isCabinet(f.kind) && f.cabinetStyle != st)
+                        change.push_back(f);
+                for (Fixture f : change) {
+                    f.cabinetStyle = st;
+                    p.replaceFixture(f);
+                }
+                p.defaults.cabinetDoors = st;
+            });
+        });
+    }
+    if (isCornerCabinet(fixture.kind)) {
+        auto *corner = new QComboBox(m_form);
+        corner->addItems({tr("On the left"), tr("On the right")});
+        corner->setCurrentIndex(fixture.mirrored ? 1 : 0);
+        corner->setToolTip(tr("Which side the corner (or the blind part) is on, as you face the cabinet"));
+        m_layout->addRow(tr("Corner"), corner);
+        connect(corner, &QComboBox::activated, this, [this, id](int index) {
+            edit(tr("Change corner side"), [&](Project &p) {
+                Fixture f = *p.fixture(id);
+                f.mirrored = index == 1;
+                p.replaceFixture(f);
+            });
+        });
+    }
+    if (fixture.elevation > units::inches(12) || fixture.kind == FixtureKind::WallCabinet)
         lengthField(tr("Bottom above floor"), fixture.elevation, tr("Change cabinet height"), [id](Project &p, double v) {
             Fixture f = *p.fixture(id);
             f.elevation = v;

@@ -11,6 +11,7 @@ add_library(hewn_core STATIC
   roof.h roof.cpp
   materials.h materials.cpp
   fixtures.h fixtures.cpp
+  cabinets.h cabinets.cpp
   annotations.h annotations.cpp
   decks.h decks.cpp
   finishes.h finishes.cpp

@@ -32,6 +32,10 @@ public:
     void setRoomPreset(int index);
     void setFurnishPresets(bool on) { m_furnish = on; }
     hewn::FixtureKind fixtureKind() const { return m_fixtureKind; }
+    // Size for the next items placed (0: the catalog's usual size).
+    void setFixtureSize(double width, double height) { m_fixtureWidth = width; m_fixtureHeight = height; }
+    double fixtureWidth() const { return m_fixtureWidth; }
+    double fixtureHeight() const { return m_fixtureHeight; }
     // Hand-drawn roof planes: click the corners, the first side is the eave it slopes up from.
     double roofPlanePitch() const { return m_roofPlanePitch; }
     // The Outdoor tool: decks and porches, patios, walks and driveways, by two corners or any shape.
@@ -149,6 +153,7 @@ private:
     PlanScene *m_scene;
     Tool m_tool = Tool::Select;
     hewn::FixtureKind m_fixtureKind = hewn::FixtureKind::BaseCabinet;
+    double m_fixtureWidth = 0, m_fixtureHeight = 0;
     bool m_buildWalls = true;
     int m_wallType = 0;
     hewn::DoorStyle m_doorStyle = hewn::DoorStyle::Hinged;

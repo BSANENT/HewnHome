@@ -1,4 +1,6 @@
 #include "planscene.h"
+
+#include "cabinets.h"
 #include "porch.h"
 #include "plandims.h"
 #include "ceiling.h"
@@ -853,7 +855,32 @@ QPainterPath PlanScene::fixtureSymbol(const Fixture &f)
     const double in = units::inches(1);
     QPainterPath s;
     s.addRect(0, 0, w, d);
-    switch (f.kind) {
+    const bool library = int(f.kind) >= int(FixtureKind::DrawerBase);  // drawn from its cabinet shape
+    if (library && (isCabinet(f.kind) || f.kind == FixtureKind::RangeHood || f.kind == FixtureKind::Microwave)) {
+        // The cabinet frame runs left to right as you face it; this one from the cabinet's own left.
+        const CabinetShape shape = cabinetShape(f);
+        auto at = [w](Vec2 p) { return QPointF(w - p.x, p.y); };
+        s = QPainterPath();
+        QPolygonF outline;
+        for (Vec2 p : shape.outline)
+            outline << at(p);
+        s.addPolygon(outline);
+        s.closeSubpath();
+        if (f.elevation > units::inches(12)) {
+            // Up on the wall: crossed, like other wall cabinets.
+            const QRectF r = outline.boundingRect();
+            s.moveTo(r.topLeft());
+            s.lineTo(r.bottomRight());
+            s.moveTo(r.topRight());
+            s.lineTo(r.bottomLeft());
+        } else {
+            for (const CabinetFace &face : shape.faces) {  // the door line
+                s.moveTo(at(face.a));
+                s.lineTo(at(face.b));
+            }
+        }
+    }
+    switch (library ? FixtureKind::Refrigerator : f.kind) {  // (Refrigerator: nothing more to draw)
     case FixtureKind::BaseCabinet:
     case FixtureKind::Island:
         s.moveTo(0, d - 1.5 * in);  // cabinet face under the counter's front edge
@@ -1999,13 +2026,15 @@ void PlanScene::addFixtures(const Project &p)
         if (f.level == p.activeLevel() && p.isLayerVisible(f.layer))
             order.push_back(&f);
     std::stable_sort(order.begin(), order.end(), [](const Fixture *a, const Fixture *b) {
-        auto rank = [](const Fixture *f) { return isElectrical(f->kind) ? 2 : f->kind == FixtureKind::WallCabinet ? 1 : 0; };
+        auto rank = [](const Fixture *f) { return isElectrical(f->kind) ? 2 : f->elevation > units::inches(40) ? 1 : 0; };
         return rank(a) < rank(b);
     });
     double z = 5;
     for (const Fixture *f : order) {
         m_cadLayer = dxfFixtureLayer(f->kind);
-        const bool wall = f->kind == FixtureKind::WallCabinet;
+        // Up on the wall over other things: dashed and see-through.
+        const bool wall = f->kind == FixtureKind::WallCabinet || f->kind == FixtureKind::WallBlindCorner || f->kind == FixtureKind::WallCorner ||
+                          f->kind == FixtureKind::WallOverFridge || f->kind == FixtureKind::RangeHood || f->kind == FixtureKind::Microwave;
         const bool removing = f->phase == Phase::Demolish;
         auto *hit = new SelectablePolygon(toScene(f->outline()),
                                           wall || removing || isElectrical(f->kind) ? QColor(0, 0, 0, 0) : theme().fixtureFill,

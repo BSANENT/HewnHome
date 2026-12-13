@@ -15,6 +15,7 @@ struct FixtureSpec {
     double width, depth, height, elevation;
     std::vector<double> widths;  // standard widths to choose from (empty: any)
     bool againstWall = true;     // islands stand free
+    std::vector<double> heights = {};  // standard heights to choose from (empty: any)
 };
 
 const std::vector<FixtureSpec> &fixtureCatalog();

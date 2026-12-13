@@ -1,4 +1,6 @@
 #include "materials.h"
+
+#include "cabinets.h"
 #include "ceiling.h"
 #include "porch.h"
 #include "catalog.h"
@@ -374,10 +376,15 @@ std::vector<MaterialLine> materialsList(const Project &p)
     for (const auto &[key, n] : fixtureCounts)
         add(QStringLiteral("Cabinets and fixtures"), key.second, n, QStringLiteral("pcs"));
     double counterLf = 0;
-    for (const Fixture &f : p.fixtures())
-        if (isNew(f.phase) && (f.kind == FixtureKind::BaseCabinet || f.kind == FixtureKind::SinkBase || f.kind == FixtureKind::Dishwasher ||
-            f.kind == FixtureKind::Island))
+    for (const Fixture &f : p.fixtures()) {
+        if (!isNew(f.phase))
+            continue;
+        if (f.kind == FixtureKind::LazySusanBase)
+            counterLf += ft(f.width + f.depth - units::inches(25));  // both legs of the L
+        else if (f.kind == FixtureKind::Dishwasher ||
+                 (hasCountertop(f.kind) && f.kind != FixtureKind::Vanity && f.kind != FixtureKind::DoubleVanity && f.kind != FixtureKind::VanityDrawers))
             counterLf += ft(f.width);
+    }
     add(QStringLiteral("Cabinets and fixtures"), QStringLiteral("Countertop"), std::round(counterLf * 10) / 10,
         QStringLiteral("lin ft"), QStringLiteral("Over base cabinets, the dishwasher and the island"));
 
