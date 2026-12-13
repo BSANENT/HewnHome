@@ -187,7 +187,7 @@ SectionDrawing buildingSection(const Project &p, const SectionCut &cut)
                 const double along = dot(mid - w.start, wd);
                 std::vector<std::pair<double, double>> gaps;
                 for (const Opening &o : p.openings()) {
-                    if (o.wallId != w.id || std::abs(along - o.offset) >= o.width / 2)
+                    if (o.wallId != w.id || std::abs(along - o.offset) >= o.width / 2 || (o.kind == OpeningKind::Door && o.doorStyle == DoorStyle::Niche))
                         continue;
                     gaps.push_back({o.sill, o.sill + o.height});
                     if (o.kind == OpeningKind::Window) {

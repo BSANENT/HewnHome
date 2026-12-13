@@ -7,6 +7,7 @@
 #include "mesh.h"
 #include "model.h"
 #include "roof.h"
+#include "schedule.h"
 #include "serialization.h"
 #include "units.h"
 #include "validate.h"
@@ -246,6 +247,80 @@ private slots:
         for (const Fixture &f : back2.fixtures())
             kinds += isFireplace(f.kind) || isBuiltIn(f.kind) ? 1 : 0;
         QCOMPARE(kinds, 4);
+        VERIFY_VALID(p);
+    }
+
+    void doorlessOpenings()
+    {
+        Project p = box();
+        const Wall inner = p.walls()[4];
+        QCOMPARE(inner.kind, WallKind::Interior);
+        auto put = [&](DoorStyle st, double at) {
+            Opening o = p.makeOpening(inner.id, OpeningKind::Door, at);
+            o.width = typicalWidth(o.doorStyle);
+            setDoorStyle(o, st, p.defaults);
+            p.addOpening(o);
+            return o;
+        };
+        const Opening cased = put(DoorStyle::Cased, ft(10));
+        const Opening pass = put(DoorStyle::PassThrough, ft(16));
+        const Opening niche = put(DoorStyle::Niche, ft(22));
+        QCOMPARE(cased.width, in(48));
+        QCOMPARE(openingBottom(cased), 0.0);
+        QCOMPARE(pass.sill, in(36));
+        QCOMPARE(openingBottom(pass), in(36));
+        QCOMPARE(pass.sill + pass.height, in(80));
+        QCOMPARE(niche.sill, in(48));
+        QVERIFY(nicheDepth(inner) > in(2) && nicheDepth(inner) < inner.thickness);
+        // Back to a door: the floor again.
+        Opening back = pass;
+        setDoorStyle(back, DoorStyle::Hinged, p.defaults);
+        QCOMPARE(back.sill, 0.0);
+        QCOMPARE(back.height, p.defaults.doorHeight);
+
+        // Not on the door schedule; on the materials list as trim, not doors.
+        for (const ScheduleEntry &e : doorSchedule(p))
+            QVERIFY(!e.type.contains(QStringLiteral("Cased")) && !e.type.contains(QStringLiteral("Niche")));
+        QStringList items, doors;
+        for (const MaterialLine &l : materialsList(p)) {
+            items << l.item;
+            if (l.category == QStringLiteral("Doors and windows"))
+                doors << l.item;
+        }
+        QVERIFY(items.contains(QStringLiteral("Cased opening, 48\" x 80\"")));
+        QVERIFY(items.contains(QStringLiteral("Pass-through, 36\" x 44\"")));
+        QVERIFY(items.contains(QStringLiteral("Wall niche, 14 1/2\" x 24\"")));
+        QVERIFY(!doors.join(QLatin1Char('|')).contains(QStringLiteral("Cased")));
+
+        // In 3D the wall closes behind the niche and below the pass-through.
+        const Mesh mesh = buildMesh(p);
+        const Vec2 dir = (inner.end - inner.start).normalized();
+        auto wallAt = [&](double along, double z) {
+            const Vec2 c = inner.start + dir * along;
+            for (const Triangle &t : mesh.triangles) {
+                if (t.surface != Surface::Wall || std::abs(t.normal.z) > 0.1)
+                    continue;
+                double x0 = 1e18, x1 = -1e18, y0 = 1e18, y1 = -1e18, z0 = 1e18, z1 = -1e18;
+                for (const Vec3 &v : t.p) {
+                    x0 = std::min(x0, v.x), x1 = std::max(x1, v.x), y0 = std::min(y0, v.y), y1 = std::max(y1, v.y);
+                    z0 = std::min(z0, v.z), z1 = std::max(z1, v.z);
+                }
+                if (c.x >= x0 - inner.thickness && c.x <= x1 + inner.thickness && c.y >= y0 - 1 && c.y <= y1 + 1 && z >= z0 && z <= z1)
+                    return true;
+            }
+            return false;
+        };
+        QVERIFY(wallAt(ft(22), in(60)));   // the back of the niche
+        QVERIFY(wallAt(ft(16), in(20)));   // under the pass-through
+        QVERIFY(!wallAt(ft(16), in(60)));  // through the pass-through
+        QVERIFY(!wallAt(ft(10), in(40)));  // through the cased opening
+
+        Project loaded;
+        QVERIFY(fromJson(toJson(p), loaded));
+        int found = 0;
+        for (const Opening &o : loaded.openings())
+            found += isDoorless(o.doorStyle) ? 1 : 0;
+        QCOMPARE(found, 3);
         VERIFY_VALID(p);
     }
 

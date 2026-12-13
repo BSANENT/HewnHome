@@ -506,7 +506,8 @@ void MainWindow::createActions()
     for (int i = 0; i <= int(kLastDoorStyle); ++i) {
         const DoorStyle st = DoorStyle(i);
         QAction *a = option(doorStyles, doorStyleName(st),
-                            tr("%1 door, %2 wide").arg(doorStyleName(st), units::formatLength(typicalWidth(st), units::System::Imperial)),
+                            isDoorless(st) ? tr("%1, %2 wide: one click in a wall").arg(doorStyleName(st), units::formatLength(typicalWidth(st), units::System::Imperial))
+                                           : tr("%1 door, %2 wide").arg(doorStyleName(st), units::formatLength(typicalWidth(st), units::System::Imperial)),
                             i == 0 ? QKeySequence(Qt::Key_D) : QKeySequence(), [this, st] { m_view->setDoorStyle(st); });
         a->setChecked(i == 0);
         doorMenu->addAction(a);

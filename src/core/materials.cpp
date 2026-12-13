@@ -251,7 +251,7 @@ std::vector<MaterialLine> materialsList(const Project &p)
         for (size_t i = 0; isNew(r.phase) && i < r.boundary.size(); ++i)
             baseboard += distance(r.boundary[i], r.boundary[(i + 1) % r.boundary.size()]);
     for (const Opening &o : p.openings())
-        if (o.kind == OpeningKind::Door && isNew(o.phase)) {
+        if (o.kind == OpeningKind::Door && openingBottom(o) <= 0 && isNew(o.phase)) {
             const Wall *w = p.wall(o.wallId);
             baseboard -= o.width * (w && w->kind == WallKind::Interior ? 2 : 1);
         }
@@ -264,6 +264,8 @@ std::vector<MaterialLine> materialsList(const Project &p)
         const Wall *w = p.wall(o.wallId);
         if (!isNew(o.phase) || (w && w->phase == Phase::Demolish))
             continue;
+        if (o.kind == OpeningKind::Door && o.doorStyle == DoorStyle::Niche)
+            continue;  // drywall returns, no casing
         if (o.kind == OpeningKind::Door)
             doorCasings += w && w->kind == WallKind::Interior ? 2 : 1;
         else
@@ -357,18 +359,28 @@ std::vector<MaterialLine> materialsList(const Project &p)
             QStringLiteral("Two coats over %1 sq ft").arg(formatQuantity(std::round(sqftWall))));
 
     // ---- Doors and windows, grouped by style and size
-    std::map<QString, int> openingCounts;
+    std::map<QString, int> openingCounts, doorless;
     for (const Opening &o : p.openings()) {
         const Wall *host = p.wall(o.wallId);
         if (!isNew(o.phase) || (host && host->phase == Phase::Demolish))
             continue;
         const QString size = QStringLiteral("%1 x %2").arg(bareInches(o.width), bareInches(o.height));
+        if (o.kind == OpeningKind::Door && isDoorless(o.doorStyle)) {
+            ++doorless[QStringLiteral("%1, %2").arg(o.doorStyle == DoorStyle::Niche ? QStringLiteral("Wall niche") : doorStyleName(o.doorStyle), size)];
+            continue;
+        }
         const QString name = o.kind == OpeningKind::Door ? QStringLiteral("%1 door, %2").arg(doorStyleName(o.doorStyle), size)
                                                          : QStringLiteral("%1 window, %2").arg(windowStyleName(o.windowStyle), size);
         ++openingCounts[name];
     }
     for (const auto &[name, n] : openingCounts)
         add(QStringLiteral("Doors and windows"), name, n, QStringLiteral("pcs"));
+    // Openings with no door: jambs (and a stool for a pass-through), or a niche's framing and drywall returns.
+    for (const auto &[name, n] : doorless)
+        add(trim, name, n, QStringLiteral("pcs"),
+            name.startsWith(QLatin1String("Wall niche")) ? QStringLiteral("Blocking, drywall returns and corner bead")
+            : name.startsWith(QLatin1String("Pass-through")) ? QStringLiteral("Jamb kit and a stool; casing counted above")
+                                                             : QStringLiteral("Jamb kit; casing counted above"));
 
     // ---- Cabinets, appliances and fixtures, grouped by kind and width
     std::map<std::pair<int, QString>, int> fixtureCounts;

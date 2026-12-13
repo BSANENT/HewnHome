@@ -785,6 +785,29 @@ QPainterPath PlanScene::openingSymbol(const Wall &w, const Opening &o)
 
     const Vec2 out = o.swingFlipped ? n * -1.0 : n;
     switch (o.doorStyle) {
+    case DoorStyle::Cased:
+        // An open doorway: the head above shown dashed across it.
+        for (const double side : {half, -half})
+            for (double s = 0; s < o.width; s += units::inches(6)) {
+                const double e = std::min(s + units::inches(3), o.width);
+                line(path, a + dir * s + n * side, a + dir * e + n * side);
+            }
+        break;
+    case DoorStyle::PassThrough:
+        // The stool at counter height, below the cut: its edges past both faces.
+        line(path, a + n * (half + units::inches(1.5)), b + n * (half + units::inches(1.5)));
+        line(path, a - n * (half + units::inches(1.5)), b - n * (half + units::inches(1.5)));
+        break;
+    case DoorStyle::Niche: {
+        // The back of the recess, and its open face dashed.
+        const double depth = nicheDepth(w);
+        line(path, a + out * (half - depth), b + out * (half - depth));
+        for (double s = 0; s < o.width; s += units::inches(3)) {
+            const double e = std::min(s + units::inches(1.5), o.width);
+            line(path, a + dir * s + out * half, a + dir * e + out * half);
+        }
+        break;
+    }
     case DoorStyle::Hinged:
         if (o.hingeAtEnd)
             swing(path, b, dir * -1.0, out, o.width);
@@ -2878,15 +2901,23 @@ void PlanScene::addOpenings(const Project &p)
         const Vec2 b = c + dir * (o.width / 2);
         const double t = w->thickness / 2 + 2.0;
 
-        // Clear the wall where the opening is.
+        // Clear the wall where the opening is; a niche only as deep as its recess.
         Polygon gap{a + n * t, b + n * t, b - n * t, a - n * t};
+        const bool niche = o.kind == OpeningKind::Door && o.doorStyle == DoorStyle::Niche;
+        const Vec2 open = o.swingFlipped ? n * -1.0 : n;
+        if (niche) {
+            const double back = w->thickness / 2 - nicheDepth(*w);
+            gap = {a + open * t, b + open * t, b + open * back, a + open * back};
+        }
         auto *gapItem = new SelectablePolygon(toScene(gap), theme().paper, theme().selectionFill);
         gapItem->setPen(pen);
         gapItem->setZValue(12);
-        gapItem->setToolTip(QObject::tr("%1 %2, %3 wide")
-                                .arg(o.kind == OpeningKind::Door ? doorStyleName(o.doorStyle) : windowStyleName(o.windowStyle),
-                                     o.kind == OpeningKind::Door ? QObject::tr("door") : QObject::tr("window"),
-                                     units::formatLength(o.width, p.unitSystem)));
+        gapItem->setToolTip(o.kind == OpeningKind::Door && isDoorless(o.doorStyle)
+                                ? QObject::tr("%1, %2 wide").arg(doorStyleName(o.doorStyle), units::formatLength(o.width, p.unitSystem))
+                                : QObject::tr("%1 %2, %3 wide")
+                                      .arg(o.kind == OpeningKind::Door ? doorStyleName(o.doorStyle) : windowStyleName(o.windowStyle),
+                                           o.kind == OpeningKind::Door ? QObject::tr("door") : QObject::tr("window"),
+                                           units::formatLength(o.width, p.unitSystem)));
         track(gapItem, o.id);
 
         const bool removing = o.phase == Phase::Demolish || w->phase == Phase::Demolish;
@@ -2907,8 +2938,8 @@ void PlanScene::addOpenings(const Project &p)
             const double half = w->thickness / 2;
             QPainterPath strong;
             for (const Vec2 end : {a, b}) {
-                strong.moveTo(::toScene(end + n * half));
-                strong.lineTo(::toScene(end - n * half));
+                strong.moveTo(::toScene(end + (niche ? open : n) * half));
+                strong.lineTo(::toScene(end - (niche ? open * (nicheDepth(*w) - half) : n * half)));
             }
             if (o.kind == OpeningKind::Window) {
                 const double g = std::max(half * 0.35, units::inches(0.75));

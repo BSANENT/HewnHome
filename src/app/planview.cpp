@@ -177,6 +177,8 @@ QString PlanView::hintForTool() const
         return m_anchor ? tr("Click where that point should go.")
                         : tr("Click a point on the sketch, like a corner, then click where it should go.");
     case Tool::Door:
+        if (isDoorless(m_doorStyle))
+            return tr("%1: point at a wall to see where it goes, then click. Pick another style above.").arg(doorStyleName(m_doorStyle));
         return tr("%1 door: point at a wall to see where it goes, then click. Pick another style above.").arg(doorStyleName(m_doorStyle));
     case Tool::Window:
         return tr("%1 window: point at a wall to see where it goes, then click. Pick another style above.").arg(windowStyleName(m_windowStyle));
@@ -715,10 +717,8 @@ std::optional<Opening> PlanView::openingAt(const Vec2 &p, QString *problem)
         o.wallId = best->id;
         o.offset = 0;
     } else if (kind == OpeningKind::Door) {
-        o.doorStyle = m_doorStyle;
-        o.width = typicalWidth(m_doorStyle);
-        if (m_doorStyle == DoorStyle::Garage)
-            o.height = std::max(o.height, units::feet(7));
+        o.width = typicalWidth(o.doorStyle);
+        hewn::setDoorStyle(o, m_doorStyle, proj.defaults);
     } else {
         o.windowStyle = m_windowStyle;
         o.width = typicalWidth(m_windowStyle);

@@ -112,7 +112,7 @@ void addOpeningUnit(Mesh &mesh, const Wall &w, const Opening &o)
     const double half = w.thickness / 2;
     const double in = units::inches(1);
     const double a = o.offset - o.width / 2, b = o.offset + o.width / 2;
-    const double bottom = o.kind == OpeningKind::Door ? 0.0 : o.sill;
+    const double bottom = openingBottom(o);
     const double top = o.sill + o.height;
     auto box = [&](double a0, double a1, double z0, double z1, double depth, double halfDepth, Surface s, unsigned color = 0) {
         const size_t from = mesh.triangles.size();
@@ -129,6 +129,15 @@ void addOpeningUnit(Mesh &mesh, const Wall &w, const Opening &o)
         box(a0 + rail, a1 - rail, z0, z0 + rail, depth, halfDepth, s, color);
         box(a0 + rail, a1 - rail, z1 - rail, z1, depth, halfDepth, s, color);
     };
+    if (o.kind == OpeningKind::Door && o.doorStyle == DoorStyle::Niche) {
+        // A recess into one face: drywall returns on its sides and head, and a painted shelf for a sill.
+        const double depth = nicheDepth(w), s = o.swingFlipped ? -1.0 : 1.0, at = s * (half - depth / 2);
+        box(a, b, bottom, bottom + 0.75 * in, s * (half - depth / 2 + 0.5 * in), depth / 2 + 0.5 * in, Surface::Trim);
+        box(a, a + 0.5 * in, bottom, top, at, depth / 2, Surface::Wall);
+        box(b - 0.5 * in, b, bottom, top, at, depth / 2, Surface::Wall);
+        box(a, b, top - 0.5 * in, top, at, depth / 2, Surface::Wall);
+        return;
+    }
     // Jambs line the opening, wall face to wall face.
     const double jamb = 0.75 * in;
     box(a, a + jamb, bottom, top, 0, half, Surface::Trim);
@@ -189,6 +198,12 @@ void addOpeningUnit(Mesh &mesh, const Wall &w, const Opening &o)
         return;
     }
 
+    if (o.kind == OpeningKind::Door && isDoorless(o.doorStyle)) {
+        // Cased openings: just the jambs and head. A pass-through adds a stool to set things on.
+        if (o.doorStyle == DoorStyle::PassThrough)
+            box(a - 2 * in, b + 2 * in, bottom - 1.25 * in, bottom, 0, half + 1.5 * in, Surface::Trim);
+        return;
+    }
     // Doors sit against the stop on the side they swing to.
     const double slabHalf = 0.875 * in;
     const double side = o.swingFlipped ? -1.0 : 1.0;
@@ -215,6 +230,10 @@ void addOpeningUnit(Mesh &mesh, const Wall &w, const Opening &o)
         }
     };
     switch (o.doorStyle) {
+    case DoorStyle::Cased:
+    case DoorStyle::PassThrough:
+    case DoorStyle::Niche:
+        break;
     case DoorStyle::Hinged: {
         box(a0, a1, z0, zTop - 0.125 * in, stopDepth, slabHalf, Surface::Trim, slabColor);
         panels(a0, a1, stopDepth, slabColor);
@@ -909,6 +928,11 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
                 addWallBox(mesh, w.start, dir, half, cursor, a, 0, height);           // solid up to the opening
                 addWallBox(mesh, w.start, dir, half, a, b, 0, o.sill);                // below a window
                 addWallBox(mesh, w.start, dir, half, a, b, o.sill + o.height, height);  // above the head
+                if (o.kind == OpeningKind::Door && o.doorStyle == DoorStyle::Niche) {
+                    // The back of a niche: what is left of the wall behind the recess.
+                    const double left = w.thickness - nicheDepth(w), s = o.swingFlipped ? 1.0 : -1.0;
+                    addWallBox(mesh, w.start + dir.perpendicular() * (s * (half - left / 2)), dir, left / 2, a, b, o.sill, o.sill + o.height);
+                }
                 addOpeningUnit(mesh, w, o);
                 cursor = b;
             }
@@ -939,8 +963,10 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
                 const double trim = units::inches(3.5), proud = units::inches(1);
                 const Vec2 o = w.start + out * (half + proud / 2);
                 for (const Opening &op : openings) {
+                    if (op.kind == OpeningKind::Door && op.doorStyle == DoorStyle::Niche)
+                        continue;
                     const double a = op.offset - op.width / 2, b = op.offset + op.width / 2;
-                    const double bottom = op.kind == OpeningKind::Door ? 0.0 : op.sill;
+                    const double bottom = openingBottom(op);
                     const double top = op.sill + op.height;
                     addWallBox(mesh, o, dir, proud / 2, a - trim, b + trim, top, top + trim, Surface::Trim);
                     addWallBox(mesh, o, dir, proud / 2, a - trim, a, bottom, top, Surface::Trim);

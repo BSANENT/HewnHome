@@ -279,7 +279,7 @@ std::vector<FramePiece> wallFramePieces(const Project &p, const Wall &w, const s
         // Cripples above the header on the 16" layout, and below a window's
         // rough sill on the layout and against each jack.
         const double in0 = hd.from + t, in1 = hd.to - t;
-        const bool window = o->kind == OpeningKind::Window;
+        const bool window = openingBottom(*o) > 0;  // windows, pass-throughs and niches have a rough sill
         const double sill = o->sill - units::inches(0.5);
         const bool sillHere = window && sill > 2 * t;
         if (sillHere)
@@ -413,7 +413,7 @@ WallFramingElevation wallFramingElevation(const Project &p, const Wall &w)
             continue;
         const double half = o->width / 2 + units::inches(0.5);
         const double a = X(o->offset - half), b = X(o->offset + half);
-        const bool door = o->kind == OpeningKind::Door;
+        const bool door = openingBottom(*o) <= 0;
         const double z0 = door ? kStudThickness : o->sill - units::inches(0.5);
         const double z1 = std::min(o->sill + o->height + units::inches(0.5), w.height - 2 * kStudThickness - 10);
         e.openings.push_back({std::min(a, b), std::max(a, b), z0, z1, door});

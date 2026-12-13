@@ -136,6 +136,8 @@ const Price kPriceBook[] = {
     {"4\" backsplash", 22.0}, {"Backsplash tile", 9.0}, {"Finished end panel, base", 85.0}, {"Finished end panel, wall", 60.0},
     {"Finished end panel, tall", 160.0}, {"Crown molding, 8'", 34.0}, {"Light rail molding, 8'", 24.0}, {"Scribe molding, 8'", 9.0},
     {"Toe kick skin, 8'", 15.0},
+    // Openings with no door (see materials.cpp)
+    {"Cased opening, ", 85.0}, {"Pass-through, ", 120.0}, {"Wall niche, ", 60.0},
     // Closets, built-ins and fireplaces (see builtins.cpp)
     {"Closet shelf, ", 3.5}, {"Closet rod", 2.5}, {"1x4 closet cleat", 0.9}, {"Shelf and rod brackets", 6.0}, {"Rod sockets", 4.0},
     {"Closet shelf tower", 220.0}, {"Built-in bookcase", 950.0}, {"Built-in bench", 480.0}, {"Bench cushion", 120.0},

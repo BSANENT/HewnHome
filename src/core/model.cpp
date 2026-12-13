@@ -37,6 +37,9 @@ QString doorStyleName(DoorStyle s)
     case DoorStyle::Pocket: return QStringLiteral("Pocket");
     case DoorStyle::Bifold: return QStringLiteral("Bifold closet");
     case DoorStyle::Garage: return QStringLiteral("Overhead garage");
+    case DoorStyle::Cased: return QStringLiteral("Cased opening");
+    case DoorStyle::PassThrough: return QStringLiteral("Pass-through");
+    case DoorStyle::Niche: return QStringLiteral("Niche");
     }
     return {};
 }
@@ -61,6 +64,9 @@ double typicalWidth(DoorStyle s)
     case DoorStyle::Pocket: return units::inches(30);
     case DoorStyle::Bifold: return units::inches(48);
     case DoorStyle::Garage: return units::feet(16);
+    case DoorStyle::Cased: return units::inches(48);
+    case DoorStyle::PassThrough: return units::inches(36);
+    case DoorStyle::Niche: return units::inches(14.5);
     }
     return units::inches(32);
 }
@@ -698,6 +704,36 @@ void Project::setContents(std::vector<Layer> layers, std::vector<Wall> walls, st
         renumberLevels();
         m_activeLevel = level(activeLevel) ? activeLevel : m_levels.front().id;
     }
+}
+
+void setDoorStyle(Opening &o, DoorStyle style, const Defaults &d)
+{
+    if (std::abs(o.width - typicalWidth(o.doorStyle)) < 1.0)
+        o.width = typicalWidth(style);
+    const bool wasRaised = o.doorStyle == DoorStyle::PassThrough || o.doorStyle == DoorStyle::Niche;
+    o.doorStyle = style;
+    switch (style) {
+    case DoorStyle::PassThrough:
+        o.sill = units::inches(36);
+        o.height = units::inches(44);
+        break;
+    case DoorStyle::Niche:
+        o.sill = units::inches(48);
+        o.height = units::inches(24);
+        break;
+    default:
+        o.sill = 0;
+        if (wasRaised)
+            o.height = d.doorHeight;
+        if (style == DoorStyle::Garage)
+            o.height = std::max(o.height, units::feet(7));
+        break;
+    }
+}
+
+double nicheDepth(const Wall &w)
+{
+    return std::clamp(w.thickness - units::inches(1.5), units::inches(1), units::inches(3.5));
 }
 
 } // namespace hewn

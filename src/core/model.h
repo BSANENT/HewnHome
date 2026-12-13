@@ -113,8 +113,13 @@ struct Wall {
 };
 
 enum class OpeningKind { Door, Window };
-enum class DoorStyle { Hinged, Double, Sliding, Pocket, Bifold, Garage };
-constexpr DoorStyle kLastDoorStyle = DoorStyle::Garage;
+// The last three are openings with no door in them: a cased opening (trimmed, full
+// height), a pass-through (counter height up to head height) and a niche (a
+// recess into one face of the wall, not through it). New styles go at the end:
+// files store the number.
+enum class DoorStyle { Hinged, Double, Sliding, Pocket, Bifold, Garage, Cased, PassThrough, Niche };
+constexpr DoorStyle kLastDoorStyle = DoorStyle::Niche;
+inline bool isDoorless(DoorStyle s) { return s == DoorStyle::Cased || s == DoorStyle::PassThrough || s == DoorStyle::Niche; }
 enum class WindowStyle { Fixed, Sliding, Casement, DoubleHung };
 
 QString doorStyleName(DoorStyle s);
@@ -145,6 +150,19 @@ struct Opening {
     QString supplier;           // who it's ordered from; empty: the project's window or door supplier
     QString model;              // the supplier's product or series name
 };
+
+// Where an opening starts above the floor: doors at the floor, windows,
+// pass-throughs and niches at their sill.
+inline double openingBottom(const Opening &o)
+{
+    return o.kind == OpeningKind::Door && o.doorStyle != DoorStyle::PassThrough && o.doorStyle != DoorStyle::Niche ? 0.0 : o.sill;
+}
+// Switches a door's style. The width follows if it was the old style's usual one;
+// pass-throughs (36" up to 80") and niches (14 1/2" x 24" at 48") take their
+// usual sill and height, and doors coming back from them start at the floor again.
+void setDoorStyle(Opening &o, DoorStyle style, const Defaults &defaults);
+// A niche's depth into the wall from its open face: a stud bay, less 1/2" for the back.
+double nicheDepth(const Wall &w);
 
 enum class FloorFinish { VinylPlank, Hardwood, Laminate, Carpet, Tile, Concrete };
 

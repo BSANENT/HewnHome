@@ -1497,9 +1497,7 @@ void PropertiesPanel::showOpening(const Opening &opening)
             Opening o = *p.opening(id);
             // If the width was the usual one for the old style, switch to the usual one for the new style.
             if (door) {
-                if (std::abs(o.width - typicalWidth(o.doorStyle)) < 1.0)
-                    o.width = typicalWidth(DoorStyle(index));
-                o.doorStyle = DoorStyle(index);
+                hewn::setDoorStyle(o, DoorStyle(index), p.defaults);
             } else {
                 if (std::abs(o.width - typicalWidth(o.windowStyle)) < 1.0)
                     o.width = typicalWidth(WindowStyle(index));
@@ -1509,6 +1507,18 @@ void PropertiesPanel::showOpening(const Opening &opening)
         });
     });
 
+    if (door && opening.doorStyle == DoorStyle::Niche) {
+        auto *flip = new QPushButton(tr("Open to the other side"), m_form);
+        flip->setToolTip(tr("Which face of the wall the niche is recessed into"));
+        m_layout->addRow(tr("Recessed"), flip);
+        connect(flip, &QPushButton::clicked, this, [this, id] {
+            edit(tr("Flip niche"), [&](Project &p) {
+                Opening o = *p.opening(id);
+                o.swingFlipped = !o.swingFlipped;
+                p.replaceOpening(o);
+            });
+        });
+    }
     if (door && (opening.doorStyle == DoorStyle::Hinged || opening.doorStyle == DoorStyle::Double ||
                  opening.doorStyle == DoorStyle::Bifold)) {
         auto *flips = new QWidget(m_form);
@@ -1551,7 +1561,7 @@ void PropertiesPanel::showOpening(const Opening &opening)
                     o.height = v;
                     p.replaceOpening(o);
                 });
-    if (!door)
+    if (!door || opening.doorStyle == DoorStyle::PassThrough || opening.doorStyle == DoorStyle::Niche)
         lengthField(tr("Sill height"), opening.sill, tr("Change sill height"),
                     [id](Project &p, double v) {
                         Opening o = *p.opening(id);

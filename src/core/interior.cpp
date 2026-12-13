@@ -265,6 +265,11 @@ std::vector<InteriorElevation> interiorElevations(const Project &p)
                         if (o.kind == OpeningKind::Window) {
                             dr.rect(ElevPart::Glass, x0, o.sill, x1, o.sill + o.height);
                             dr.line((x0 + x1) / 2, o.sill, (x0 + x1) / 2, o.sill + o.height);
+                        } else if (isDoorless(o.doorStyle)) {
+                            dr.rect(ElevPart::Opening, x0, o.sill, x1, o.sill + o.height);
+                            if (o.doorStyle != DoorStyle::Cased)
+                                dr.text((x0 + x1) / 2, o.sill + o.height / 2,
+                                        o.doorStyle == DoorStyle::Niche ? QStringLiteral("NICHE") : QStringLiteral("PASS-THROUGH"), in(2.5));
                         } else {
                             dr.rect(ElevPart::Opening, x0, 0, x1, o.height);
                             dr.circle(x1 - in(3), in(36), in(1.2));
