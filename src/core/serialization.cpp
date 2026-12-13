@@ -107,6 +107,8 @@ QJsonObject toJson(const Project &p)
         }
         if (w.kneeWall)
             wo.insert("kneeWall", true);
+        if (w.hideDimension)
+            wo.insert("hideDim", true);
         if (!w.sides[0].isDefault() || !w.sides[1].isDefault()) {
             QJsonArray sides;
             for (const WallSide &sd : w.sides) {
@@ -421,6 +423,7 @@ QJsonObject toJson(const Project &p)
          }()},
         {"details", QJsonArray::fromStringList(p.details)},
         {"detailNote", p.detailNote},
+        {"sectionCut", p.sectionCutSet ? QJsonValue(QJsonArray{pointToJson(p.sectionCutA), pointToJson(p.sectionCutB)}) : QJsonValue()},
         {"layerSets", [&] {
              QJsonArray sets;
              for (const auto &[name, hidden] : p.layerSets) {
@@ -504,6 +507,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         w.kind = o["kind"].toString() == QLatin1String("interior") ? WallKind::Interior : WallKind::Exterior;
         w.layer = idFrom(o["layer"]);
         w.level = idFrom(o["level"]);
+        w.hideDimension = o["hideDim"].toBool();
         w.phase = phaseFrom(o["phase"]);
         {
             const QString role = o["roofRole"].toString();
@@ -873,6 +877,14 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         if (!v.toString().isEmpty() && !project.details.contains(v.toString()))
             project.details << v.toString();
     project.detailNote = json.value("detailNote").toString();
+    {
+        const QJsonArray cut = json.value("sectionCut").toArray();
+        project.sectionCutSet = cut.size() == 2;
+        if (project.sectionCutSet) {
+            project.sectionCutA = pointFromJson(cut[0]);
+            project.sectionCutB = pointFromJson(cut[1]);
+        }
+    }
     project.layerSets.clear();
     for (const QJsonValue &v : json.value("layerSets").toArray()) {
         const QJsonObject o = v.toObject();

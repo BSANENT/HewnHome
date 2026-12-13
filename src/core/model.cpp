@@ -410,7 +410,7 @@ double Project::roomAreaOnLevel(Id levelId) const
 void Project::createDefaultLayers()
 {
     m_layers.clear();
-    for (const char *name : {"Walls", "Doors and windows", "Rooms", "Dimensions", "Stairs", "Roof", "Cabinets and fixtures", "Notes", "Electrical", "Decks and porches", "Furniture"})
+    for (const char *name : {"Walls", "Doors and windows", "Rooms", "Dimensions", "Stairs", "Roof", "Cabinets and fixtures", "Notes", "Electrical", "Decks and porches", "Furniture", "Plumbing", "Section marks", "Roof notes"})
         m_layers.push_back(Layer{nextId(), QString::fromLatin1(name)});
 }
 
@@ -674,6 +674,17 @@ void Project::setContents(std::vector<Layer> layers, std::vector<Wall> walls, st
         m_layers.push_back(Layer{this->nextId(), QStringLiteral("Decks and porches")});
     if (m_layers.size() == 10)
         m_layers.push_back(Layer{this->nextId(), QStringLiteral("Furniture")});
+    if (m_layers.size() == 11) {
+        // Files from before trade layers: plumbing fixtures move to their own layer.
+        m_layers.push_back(Layer{this->nextId(), QStringLiteral("Plumbing")});
+        for (Fixture &f : m_fixtures)
+            if (isPlumbingFixture(f.kind) && f.layer == fixtureLayer())
+                f.layer = plumbingLayer();
+    }
+    if (m_layers.size() == 12)
+        m_layers.push_back(Layer{this->nextId(), QStringLiteral("Section marks")});
+    if (m_layers.size() == 13)
+        m_layers.push_back(Layer{this->nextId(), QStringLiteral("Roof notes")});
     m_levels = std::move(levels);
     if (m_levels.empty()) {
         // Files from before storeys existed: everything is on the first floor.

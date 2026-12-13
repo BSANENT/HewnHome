@@ -130,7 +130,7 @@ Fixture Project::makeFixture(FixtureKind kind, Vec2 position, Vec2 facing)
     f.height = s.height;
     f.elevation = s.elevation;
     f.cabinetStyle = defaults.cabinetDoors;
-    f.layer = isElectrical(kind) ? electricalLayer() : isFurniture(kind) ? furnitureLayer() : fixtureLayer();
+    f.layer = layerForFixture(kind);
     return f;
 }
 

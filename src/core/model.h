@@ -99,6 +99,7 @@ struct Wall {
     // the roof is one slope, high over this wall or with its eave here.
     RoofRole roofRole = RoofRole::Auto;
     bool kneeWall = false;  // a bonus room's knee wall, rebuilt with the room
+    bool hideDimension = false;  // its automatic length dimension was deleted from the plan
 
     double length() const { return distance(start, end); }
     // The four corners of the wall's footprint (centre-line +/- half thickness).
@@ -220,6 +221,19 @@ FixtureKind plumbingRole(FixtureKind k);
 inline bool isElectrical(FixtureKind k) { return int(k) >= int(FixtureKind::Outlet) && int(k) <= int(FixtureKind::ExhaustFan); }
 // Furniture is drawn and shown in 3D but is not building material.
 inline bool isFurniture(FixtureKind k) { return int(k) >= int(FixtureKind::QueenBed) && int(k) <= int(FixtureKind::Bookshelf); }
+// Fixtures on the plumbing trade's layer (vanities and sink bases stay with the cabinets).
+inline bool isPlumbingFixture(FixtureKind k)
+{
+    switch (k) {
+    case FixtureKind::Toilet: case FixtureKind::WallHungToilet: case FixtureKind::Bidet: case FixtureKind::Bathtub:
+    case FixtureKind::Shower: case FixtureKind::TubShower: case FixtureKind::FreestandingTub: case FixtureKind::WalkInShower:
+    case FixtureKind::NeoAngleShower: case FixtureKind::PedestalSink: case FixtureKind::WallSink: case FixtureKind::Washer:
+    case FixtureKind::WaterHeater:
+        return true;
+    default:
+        return false;
+    }
+}
 
 
 
@@ -542,6 +556,9 @@ public:
     PlanDimensionSettings planDims;
     // Saved layer sets: a name and the layers it hides (layers added later show).
     std::map<QString, std::vector<Id>> layerSets;
+    // The building section's cut line when moved by hand (otherwise worked out from the house).
+    bool sectionCutSet = false;
+    Vec2 sectionCutA, sectionCutB;
     // Construction details on the plan set's details sheets (details.h), in order,
     // and the note those sheets carry (empty: the standard one).
     QStringList details;
@@ -618,6 +635,14 @@ public:
     Id electricalLayer() const { return m_layers.at(8).id; }
     Id furnitureLayer() const { return m_layers.at(10).id; }
     Id deckLayer() const { return m_layers.at(9).id; }
+    Id plumbingLayer() const { return m_layers.at(11).id; }   // toilets, tubs, showers, sinks, washer, water heater
+    Id sectionMarkLayer() const { return m_layers.at(12).id; }
+    Id roofNoteLayer() const { return m_layers.at(13).id; }   // the roof's style and pitch notes on the plan
+    // The layer a new fixture of this kind goes on.
+    Id layerForFixture(FixtureKind k) const
+    {
+        return isElectrical(k) ? electricalLayer() : isFurniture(k) ? furnitureLayer() : isPlumbingFixture(k) ? plumbingLayer() : fixtureLayer();
+    }
 
     // Factories that apply the defaults. They do not add the object.
     Wall makeWall(Vec2 start, Vec2 end, WallKind kind = WallKind::Exterior);

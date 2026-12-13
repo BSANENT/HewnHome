@@ -15,6 +15,17 @@ constexpr double kSame = 1.0;  // 1 mm: points this close are the same corner
 
 Hit hitTest(const Project &project, Vec2 p, double tolerance)
 {
+    // A note's arrow tip and words sit on top of whatever they point at, so
+    // they are picked first: an arrow on a wall drags the arrow, not the wall.
+    for (auto it = project.annotations().rbegin(); it != project.annotations().rend(); ++it) {
+        if (it->kind != AnnotationKind::Note || it->level != project.activeLevel() || !project.isLayerVisible(it->layer))
+            continue;
+        const bool onTip = it->leader && distance(p, it->end) <= tolerance + kNoteTextHeight * 0.6;
+        const auto [lo, hi] = noteBox(*it);
+        const bool onWords = p.x >= lo.x && p.x <= hi.x && p.y >= lo.y && p.y <= hi.y;
+        if (onTip || onWords)
+            return {HitKind::Annotation, it->id, {}};
+    }
     for (const Wall &w : project.walls()) {
         if (!project.isLayerVisible(w.layer) || !project.onActiveLevel(w))
             continue;

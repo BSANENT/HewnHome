@@ -598,21 +598,22 @@ void MainWindow::createActions()
     QAction *dimension = option(annotateKinds, tr("Dimension"), tr("Measure between any two points and show it on the plan (M)"),
                                 QKeySequence(Qt::Key_M), [this] { m_view->setTool(Tool::Dimension); });
     QAction *note = option(annotateKinds, tr("Note"), tr("Write a note on the plan, like \"New 200 A panel\" (T)"),
-                           QKeySequence(Qt::Key_T), [this] { m_view->setTool(Tool::Note); });
+                           QKeySequence(Qt::Key_T), [this] {
+                               m_view->setNoteLeader(false);
+                               m_view->setTool(Tool::Note);
+                           });
+    QAction *leader = option(annotateKinds, tr("Arrow note"),
+                             tr("A note with an arrow: click where the arrow points, click where the words go, "
+                                "then type. Drag the arrow's tip or the words to move either one later (Shift+T)"),
+                             QKeySequence(Qt::SHIFT | Qt::Key_T), [this] {
+                                 m_view->setNoteLeader(true);
+                                 m_view->setTool(Tool::Note);
+                             });
     QAction *point = option(annotateKinds, tr("Reference point"),
                             tr("Place a point to measure to: a mark on a wall, a cabinet's centre line, any spot. "
                                "Dimensions to it follow it when things move (Shift+M)"),
                             QKeySequence(Qt::SHIFT | Qt::Key_M), [this] { m_view->setTool(Tool::Point); });
     dimension->setChecked(true);
-    auto *leader = new QAction(tr("With arrow"), this);
-    leader->setCheckable(true);
-    leader->setToolTip(tr("Notes: click what the note points to first, then where its words go, for a leader line "
-                          "and arrow. The arrow follows a wall, cabinet or reference point it lands on"));
-    connect(leader, &QAction::toggled, this, [this, note](bool on) {
-        m_view->setNoteLeader(on);
-        if (on)
-            note->trigger();
-    });
     auto *autoDims = new QAction(tr("Auto exterior dimensions"), this);
     autoDims->setToolTip(tr("Place this floor's outside dimension strings as dimension lines you can move, "
                             "relabel or delete. Click again after changing walls to place them fresh"));
@@ -638,7 +639,7 @@ void MainWindow::createActions()
         if (ok && !pick.isEmpty())
             m_view->startDetailCallout(pick.section(QLatin1Char(' '), 0, 0));
     });
-    m_options[Tool::Dimension] = {dimension, point, note, leader, autoDims, callout};
+    m_options[Tool::Dimension] = {dimension, note, leader, point, autoDims, callout};
     m_options[Tool::Note] = m_options[Tool::Dimension];
     m_options[Tool::Point] = m_options[Tool::Dimension];
     connect(m_view, &PlanView::toolChanged, this, [dimension, note, point](Tool now) {
@@ -1334,10 +1335,10 @@ void MainWindow::createLayersPanel()
     setRow->addWidget(dropSet);
     column->addLayout(setRow);
     m_layers = new QListWidget(box);
-    m_layers->setMinimumHeight(170);
-    m_layers->setMaximumHeight(170);  // a short list; leave the rest of the column for Details
+    m_layers->setMinimumHeight(215);
+    m_layers->setMaximumHeight(215);  // a short list; leave the rest of the column for Details
     column->addWidget(m_layers);
-    box->setMaximumHeight(210);
+    box->setMaximumHeight(255);
     dock->setWidget(box);
     addDockWidget(Qt::RightDockWidgetArea, dock);
 
@@ -1348,12 +1349,27 @@ void MainWindow::createLayersPanel()
         Project &p = m_doc->project();
         std::vector<Id> hidden;
         const QString name = data.toString();
+        std::optional<PlanMode> mode;
         if (name.startsWith(QLatin1Char('*'))) {
             const QString which = name.mid(1);
+            mode = PlanMode::Floor;
             if (which == QLatin1String("permit"))
                 hidden = {p.furnitureLayer()};
             else if (which == QLatin1String("electrical"))
                 hidden = {p.furnitureLayer(), p.deckLayer()};
+            // Trade sheets: the layers that trade needs, on the drawing worked out for it.
+            else if (which == QLatin1String("trade:framing"))
+                hidden = {p.furnitureLayer(), p.electricalLayer(), p.plumbingLayer(), p.fixtureLayer(), p.roomLayer()}, mode = PlanMode::Framing;
+            else if (which == QLatin1String("trade:foundation"))
+                hidden = {p.furnitureLayer(), p.electricalLayer(), p.fixtureLayer(), p.roomLayer()}, mode = PlanMode::Foundation;
+            else if (which == QLatin1String("trade:plumbing"))
+                hidden = {p.furnitureLayer(), p.electricalLayer(), p.deckLayer()}, mode = PlanMode::Plumbing;
+            else if (which == QLatin1String("trade:hvac"))
+                hidden = {p.furnitureLayer(), p.electricalLayer(), p.plumbingLayer(), p.deckLayer()}, mode = PlanMode::Hvac;
+            else if (which == QLatin1String("trade:electrical"))
+                hidden = {p.furnitureLayer(), p.plumbingLayer(), p.deckLayer()};
+            else if (which == QLatin1String("trade:site"))
+                hidden = {p.furnitureLayer(), p.electricalLayer(), p.plumbingLayer(), p.fixtureLayer()}, mode = PlanMode::Site;
             else if (which == QLatin1String("furniture"))
                 hidden = {p.dimensionLayer(), p.electricalLayer(), p.noteLayer()};
             else if (which == QLatin1String("walls"))
@@ -1364,8 +1380,10 @@ void MainWindow::createLayersPanel()
             hidden = it->second;
         for (const Layer &l : std::vector<Layer>(p.layers()))
             p.setLayerVisible(l.id, std::find(hidden.begin(), hidden.end(), l.id) == hidden.end());
+        if (mode && (*mode != PlanMode::Floor || name.startsWith(QLatin1String("*trade:"))))
+            setPlanMode(*mode);
         refresh();
-        m_layerSets->setCurrentIndex(index);
+        m_layerSets->setCurrentIndex(m_layerSets->findData(name));
     });
     connect(saveSet, &QToolButton::clicked, this, [this] {
         bool ok = false;
@@ -2694,6 +2712,13 @@ void MainWindow::refresh()
         m_layerSets->addItem(tr("Electrical"), QStringLiteral("*electrical"));
         m_layerSets->addItem(tr("Furniture layout"), QStringLiteral("*furniture"));
         m_layerSets->addItem(tr("Walls and openings"), QStringLiteral("*walls"));
+        m_layerSets->insertSeparator(m_layerSets->count());
+        m_layerSets->addItem(tr("Trade: Framing"), QStringLiteral("*trade:framing"));
+        m_layerSets->addItem(tr("Trade: Foundation"), QStringLiteral("*trade:foundation"));
+        m_layerSets->addItem(tr("Trade: Plumbing"), QStringLiteral("*trade:plumbing"));
+        m_layerSets->addItem(tr("Trade: HVAC"), QStringLiteral("*trade:hvac"));
+        m_layerSets->addItem(tr("Trade: Electrical"), QStringLiteral("*trade:electrical"));
+        m_layerSets->addItem(tr("Trade: Site"), QStringLiteral("*trade:site"));
         if (!p.layerSets.empty())
             m_layerSets->insertSeparator(m_layerSets->count());
         for (const auto &[name, hidden] : p.layerSets)

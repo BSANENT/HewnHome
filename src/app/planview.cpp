@@ -1,4 +1,6 @@
 #include "planview.h"
+#include "plandims.h"
+#include "section.h"
 #include <QContextMenuEvent>
 #include "refpoints.h"
 #include "annotations.h"
@@ -570,7 +572,7 @@ Fixture PlanView::fixtureAt(const Vec2 &cursor) const
         f.width = m_fixtureWidth;
     if (m_fixtureHeight > 0)
         f.height = m_fixtureHeight;
-    f.layer = isElectrical(m_fixtureKind) ? proj.electricalLayer() : isFurniture(m_fixtureKind) ? proj.furnitureLayer() : proj.fixtureLayer();
+    f.layer = proj.layerForFixture(m_fixtureKind);
     // R turns it a quarter at a time (Shift+R back). Unturned, it backs up
     // against a wall it is near; turned, it goes exactly as turned.
     for (int k = 0; k < m_fixtureTurns; ++k)
@@ -1727,6 +1729,23 @@ void PlanView::mouseReleaseEvent(QMouseEvent *event)
         return;
     }
     QGraphicsView::mouseReleaseEvent(event);
+    // The section cut dragged across the house: it moves square to its line.
+    for (QGraphicsItem *item : m_scene->items())
+        if (item->data(kAutoDimRole).toString() == QLatin1String("section") && item->pos() != QPointF()) {
+            const QPointF moved = item->pos();
+            const SectionCut cut = defaultSectionCut(m_doc->project());
+            if (!cut.valid())
+                break;
+            const Vec2 look = (cut.b - cut.a).normalized().perpendicular();
+            const double by = dot(Vec2{moved.x(), -moved.y()}, look);
+            applyEdit(tr("Move section cut"), [&](Project &p) {
+                p.sectionCutSet = true;
+                p.sectionCutA = cut.a + look * by;
+                p.sectionCutB = cut.b + look * by;
+            });
+            emit cursorInfo(tr("Moved the section cut %1").arg(units::formatLength(std::abs(by), m_doc->project().unitSystem)));
+            break;
+        }
 }
 
 void PlanView::mouseDoubleClickEvent(QMouseEvent *event)
@@ -1859,6 +1878,57 @@ void PlanView::zoomToFit()
 
 void PlanView::deleteSelection()
 {
+    // Automatic dimensions: a wall's is hidden; an outside string's turns the
+    // floor's outside dimensions into dimension lines, less the deleted one.
+    QStringList autoDims;
+    std::vector<Id> hideLayers;
+    for (QGraphicsItem *item : m_scene->selectedItems()) {
+        const QString key = item->data(kAutoDimRole).toString();
+        if (key == QLatin1String("section"))
+            hideLayers.push_back(m_doc->project().sectionMarkLayer());
+        else if (key == QLatin1String("roofnote"))
+            hideLayers.push_back(m_doc->project().roofNoteLayer());
+        else if (!key.isEmpty())
+            autoDims << key;
+    }
+    if (!hideLayers.empty()) {
+        // Section marks and roof notes are not drawn objects: deleting one hides its layer.
+        applyEdit(tr("Hide on plan"), [&](Project &p) {
+            for (Id id : hideLayers)
+                p.setLayerVisible(id, false);
+        });
+        emit cursorInfo(tr("Hidden. Turn it back on in the Layers list."));
+    }
+    if (!autoDims.isEmpty()) {
+        applyEdit(tr("Delete dimension"), [&](Project &p) {
+            const Id level = p.activeLevel();
+            bool placedNow = false;
+            for (const QString &key : autoDims) {
+                if (key.startsWith(QLatin1String("wall:"))) {
+                    if (const Wall *w = p.wall(key.mid(5).toULongLong())) {
+                        Wall c = *w;
+                        c.hideDimension = true;
+                        p.replaceWall(c);
+                    }
+                    continue;
+                }
+                const QStringList v = key.mid(4).split(QLatin1Char(','));
+                if (v.size() != 4)
+                    continue;
+                const Vec2 a{v[0].toDouble(), v[1].toDouble()}, b{v[2].toDouble(), v[3].toDouble()};
+                if (!placedNow) {
+                    placeExteriorDimensions(p, level);
+                    placedNow = true;
+                }
+                for (const Annotation &an : p.annotations())
+                    if (an.level == level && an.autoExterior && distance(an.start, a) < 1.0 && distance(an.end, b) < 1.0) {
+                        p.removeAnnotation(an.id);
+                        break;
+                    }
+            }
+        });
+        emit cursorInfo(tr("Deleted %n dimension(s)", nullptr, int(autoDims.size())));
+    }
     const auto ids = m_scene->selectedIds();
     if (ids.empty())
         return;

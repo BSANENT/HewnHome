@@ -261,6 +261,13 @@ void unplaceExteriorDimensions(Project &p, Id level)
             old.push_back(a.id);
     for (Id id : old)
         p.removeAnnotation(id);
+    // Deleted wall dimensions come back too.
+    for (const Wall &w : std::vector<Wall>(p.walls()))
+        if (w.level == level && w.hideDimension) {
+            Wall c = w;
+            c.hideDimension = false;
+            p.replaceWall(c);
+        }
     if (const Level *l = p.level(level)) {
         Level next = *l;
         next.placedExteriorDims = false;

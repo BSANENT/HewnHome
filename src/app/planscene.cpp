@@ -244,9 +244,23 @@ void PlanScene::addTrace(const Project &p)
     m_traceItem = item;
 }
 
+namespace {
+// Plan marks that are not model objects but can still be picked: Delete hides
+// their layer, and a movable one reports where it was dragged (see PlanView).
+void makeHideable(QGraphicsItem *item, const QString &key, const QString &tip)
+{
+    item->setFlag(QGraphicsItem::ItemIsSelectable);
+    item->setAcceptedMouseButtons(Qt::LeftButton);
+    item->setData(kAutoDimRole, key);
+    item->setToolTip(tip);
+}
+} // namespace
+
 void PlanScene::addSectionMark(const Project &p)
 {
     // Where the building section (Sections sheet, drawing A) cuts, with arrows the way it looks.
+    if (!p.isLayerVisible(p.sectionMarkLayer()))
+        return;
     const SectionCut cut = defaultSectionCut(p);
     if (!cut.valid() || !roofLevel(p) ||
         std::none_of(p.walls().begin(), p.walls().end(), [&](const Wall &w) { return w.level == p.activeLevel(); }))
@@ -269,16 +283,22 @@ void PlanScene::addSectionMark(const Project &p)
     heavy.setCosmetic(true);
     QPen thin(theme().ink, 1.0);
     thin.setCosmetic(true);
+    // One group, so it selects, drags (across the house) and deletes as one.
+    auto *group = new QGraphicsItemGroup;
     for (auto [path, pen, brush] : {std::tuple{line, heavy, QBrush(Qt::NoBrush)}, std::tuple{arrows, thin, QBrush(theme().ink)},
                                     std::tuple{bubbles, thin, QBrush(Qt::NoBrush)}}) {
         auto *item = new QGraphicsPathItem(path);
         item->setPen(pen);
         item->setBrush(brush);
-        item->setZValue(40);
-        item->setAcceptedMouseButtons(Qt::NoButton);
         item->setData(kKindRole, QStringLiteral("sectionmark"));
-        track(item);
+        group->addToGroup(item);
     }
+    group->setZValue(40);
+    group->setData(kKindRole, QStringLiteral("sectionmark"));
+    makeHideable(group, QStringLiteral("section"),
+                 QObject::tr("Section A cut: drag to move it across the house, Delete to hide section marks (Section marks layer)"));
+    group->setFlag(QGraphicsItem::ItemIsMovable);
+    track(group);
 }
 
 void PlanScene::addFloorBelow(const Project &p)
@@ -2213,10 +2233,13 @@ void PlanScene::addRoof(const Project &p)
         arrows.moveTo(::toScene(tip + in * head + side * (head / 2)));
         arrows.lineTo(::toScene(tip));
         arrows.lineTo(::toScene(tip + in * head - side * (head / 2)));
-        auto *pitch = new LabelItem({QObject::tr("%1 in 12").arg(c.pitch)});
-        pitch->setPos(::toScene(centre + side * units::inches(24)));
-        pitch->setZValue(25);
-        track(pitch);
+        if (p.isLayerVisible(p.roofNoteLayer())) {
+            auto *pitch = new LabelItem({QObject::tr("%1 in 12").arg(c.pitch)});
+            pitch->setPos(::toScene(centre + side * units::inches(24)));
+            pitch->setZValue(25);
+            makeHideable(pitch, QStringLiteral("roofnote"), QObject::tr("Roof note: select and press Delete to hide roof notes"));
+            track(pitch);
+        }
     }
     if (!arrows.isEmpty()) {
         auto *arrowItem = new QGraphicsPathItem(arrows);
@@ -2244,7 +2267,7 @@ void PlanScene::addRoof(const Project &p)
 
     // Slope note at the eave line's lowest edge, outside the walls, like a roof plan.
     // A quarter of the way across, so the centred label stays inside the drawing (and clear of the middle dimension).
-    if (roof.eaves.empty() || !p.roof.enabled)
+    if (roof.eaves.empty() || !p.roof.enabled || !p.isLayerVisible(p.roofNoteLayer()))
         return;
     double minX = roof.eaves.front().x, maxX = minX, minY = roof.eaves.front().y;
     for (Vec2 v : roof.eaves) {
@@ -2256,6 +2279,8 @@ void PlanScene::addRoof(const Project &p)
     auto *label = new LabelItem({QObject::tr("%1 roof, %2 in 12").arg(roofStyleName(p.roof.style)).arg(p.roof.pitch)});
     label->setPos(::toScene(low + Vec2{0, -units::inches(30)}));
     label->setZValue(25);
+    makeHideable(label, QStringLiteral("roofnote"),
+                 QObject::tr("Roof note: select and press Delete to hide roof notes (Roof notes layer)"));
     track(label);
 }
 
@@ -2391,6 +2416,42 @@ void PlanScene::addOpenings(const Project &p)
     }
 }
 
+namespace {
+// An automatic dimension made selectable: a band along its line to click, shaded when selected.
+class DimensionHit : public QGraphicsPathItem {
+public:
+    using QGraphicsPathItem::QGraphicsPathItem;
+    void paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidget *) override
+    {
+        if (parentItem() && parentItem()->isSelected())
+            painter->fillPath(path(), theme().selectionFill);
+    }
+};
+} // namespace
+
+void makeDimensionSelectable(QGraphicsItemGroup *g, Vec2 a, Vec2 b, double offset, const QString &key)
+{
+    const Vec2 dir = (b - a).normalized(), n = dir.perpendicular();
+    const Vec2 a2 = a + n * offset, b2 = b + n * offset;
+    const double w = 220.0;
+    QPainterPath band;
+    band.addPolygon(QPolygonF{::toScene(a2 - n * w * 0.5), ::toScene(b2 - n * w * 0.5), ::toScene(b2 + n * w * 1.5),
+                              ::toScene(a2 + n * w * 1.5)});
+    if (offset < 0) {
+        band = QPainterPath();
+        band.addPolygon(QPolygonF{::toScene(a2 + n * w * 0.5), ::toScene(b2 + n * w * 0.5), ::toScene(b2 - n * w * 1.5),
+                                  ::toScene(a2 - n * w * 1.5)});
+    }
+    band.closeSubpath();
+    auto *hit = new DimensionHit(band);
+    hit->setPen(Qt::NoPen);
+    g->addToGroup(hit);
+    g->setFlag(QGraphicsItem::ItemIsSelectable);
+    g->setAcceptedMouseButtons(Qt::LeftButton);
+    g->setData(kAutoDimRole, key);
+    g->setToolTip(QObject::tr("Automatic dimension: select and press Delete to remove it"));
+}
+
 QGraphicsItemGroup *PlanScene::makeDimension(Vec2 a, Vec2 b, double offset, const QString &text)
 {
     auto *group = new QGraphicsItemGroup;
@@ -2460,11 +2521,17 @@ void PlanScene::addDimensions(const Project &p)
     const bool placed = here && here->placedExteriorDims;
     const auto strings = placed ? std::vector<DimensionString>{} : planDimensionStrings(p, p.activeLevel());
     if (!strings.empty())
-        for (const ExteriorDimension &d : exteriorDimensions(p, p.activeLevel()))
-            track(makeDimension(d.start, d.end, d.offset, units::formatLength(distance(d.start, d.end), p.unitSystem)));
+        for (const ExteriorDimension &d : exteriorDimensions(p, p.activeLevel())) {
+            // Selectable, so it can be deleted: that places this floor's outside
+            // dimensions as dimension lines and removes this one.
+            QGraphicsItemGroup *g = makeDimension(d.start, d.end, d.offset, units::formatLength(distance(d.start, d.end), p.unitSystem));
+            makeDimensionSelectable(g, d.start, d.end, d.offset,
+                                    QStringLiteral("ext:%1,%2,%3,%4").arg(d.start.x).arg(d.start.y).arg(d.end.x).arg(d.end.y));
+            track(g);
+        }
 
     for (const Wall &w : p.walls()) {
-        if (w.length() < 1.0 || !p.onActiveLevel(w) || w.phase == Phase::Demolish)
+        if (w.length() < 1.0 || !p.onActiveLevel(w) || w.phase == Phase::Demolish || w.hideDimension)
             continue;
         if ((placed || !strings.empty()) && w.kind == WallKind::Exterior)
             continue;  // the strings, or the placed dimensions, cover them
@@ -2502,6 +2569,8 @@ void PlanScene::addDimensions(const Project &p)
                 clear = std::max(clear, farthest);
         }
         const double offset = side * (clear + units::inches(18));
-        track(makeDimension(w.start, w.end, offset, units::formatLength(w.length(), p.unitSystem)));
+        QGraphicsItemGroup *g = makeDimension(w.start, w.end, offset, units::formatLength(w.length(), p.unitSystem));
+        makeDimensionSelectable(g, w.start, w.end, offset, QStringLiteral("wall:%1").arg(w.id));
+        track(g);
     }
 }

@@ -173,7 +173,7 @@ private slots:
         const Wall in = p.makeWall({0, 0}, {1000, 0}, WallKind::Interior);
         QVERIFY(ext.thickness > in.thickness);
         QCOMPARE(units::formatLength(ext.height), QStringLiteral("9' 0\""));
-        QCOMPARE(p.layers().size(), size_t(11));
+        QCOMPARE(p.layers().size(), size_t(14));
     }
 
     void saveAndLoadRoundTrip()
@@ -1121,7 +1121,7 @@ private slots:
         QVERIFY(isFurniture(FixtureKind::Sofa) && !isElectrical(FixtureKind::Sofa));
         QVERIFY(isElectrical(FixtureKind::ExhaustFan) && !isFurniture(FixtureKind::ExhaustFan));
         Project p;
-        QCOMPARE(p.layers().size(), size_t(11));
+        QCOMPARE(p.layers().size(), size_t(14));
         QCOMPARE(p.makeFixture(FixtureKind::QueenBed, {0, 0}, {0, -1}).layer, p.furnitureLayer());
 
         const double f = units::feet(1);
@@ -2528,6 +2528,30 @@ private slots:
         QVERIFY(centreBetweenWalls(p, cab.id));
         const double leftMid = (p.wall(ids[3])->thickness / 2 + 12 * f - inner->thickness / 2) / 2;
         QVERIFY(std::abs(p.fixture(cab.id)->position.x - leftMid) < 1.0);
+    }
+
+    void tradeLayersAndSectionCut()
+    {
+        Project p;
+        QCOMPARE(p.layers().size(), size_t(14));
+        QCOMPARE(p.layerForFixture(FixtureKind::Toilet), p.plumbingLayer());
+        QCOMPARE(p.layerForFixture(FixtureKind::Vanity), p.fixtureLayer());
+        QCOMPARE(p.layerForFixture(FixtureKind::Outlet), p.electricalLayer());
+        p.sectionCutSet = true;
+        p.sectionCutA = {100, 200};
+        p.sectionCutB = {100, 9000};
+        Wall w = p.makeWall({0, 0}, {5000, 0});
+        w.hideDimension = true;
+        p.addWall(w);
+        QTemporaryDir dir;
+        const QString path = dir.filePath("t.hewn");
+        QVERIFY(saveProject(p, path));
+        Project loaded;
+        QVERIFY(loadProject(path, loaded));
+        QVERIFY(loaded.sectionCutSet);
+        QCOMPARE(defaultSectionCut(loaded).b.y, 9000.0);
+        QVERIFY(loaded.walls().front().hideDimension);
+        QCOMPARE(loaded.layers().size(), size_t(14));
     }
 
     void eaveReturnFramingAndLayout()

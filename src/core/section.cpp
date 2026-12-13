@@ -114,6 +114,8 @@ SectionCut defaultSectionCut(const Project &p)
         return defaultSectionCut(asBuilt(p));
     if (p.levels().empty())
         return {};
+    if (p.sectionCutSet && distance(p.sectionCutA, p.sectionCutB) > 100)
+        return {p.sectionCutA, p.sectionCutB};
     const Polygon outline = exteriorOutline(p, p.levels().front().id);
     if (outline.size() < 3)
         return {};
