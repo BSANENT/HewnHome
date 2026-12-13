@@ -112,7 +112,8 @@ Mesh barnMesh(const PoleBarn &b, const MeshOptions &opt)
             const double wl = wallLength(b, w);
             const Vec2 in = inwardOf(w);
             const Vec2 outOff = in * (-t);
-            std::vector<double> cuts{0, wl};
+            // The steel runs past each end by its own depth so the corners close.
+            std::vector<double> cuts{-t, wl + t};
             if (isEndwall(w))
                 cuts.push_back(wl / 2);
             for (const Opening &o : b.openings)
@@ -163,12 +164,31 @@ Mesh barnMesh(const PoleBarn &b, const MeshOptions &opt)
                     B.quad(p0 + inv, p1 + inv, p2 + inv, p3 + inv, Vec3{in.x, in.y, 0}, Surface::Siding, c);
                 }
             }
-            // Corner trim and the wainscot trim line
-            const Vec2 c0 = wallPoint(b, w, 0) + outOff, c1 = wallPoint(b, w, wl) + outOff;
+            // Corner trim on both ends (with the next wall's, it makes an L), and the
+            // wainscot trim, which stops at doors.
+            const Vec2 c0 = wallPoint(b, w, -t) + outOff, c1 = wallPoint(b, w, wl + t) + outOff;
             const Vec2 dir = (c1 - c0).normalized();
-            B.member(P(c0 + dir * inches(2) - in * inches(0.5), 0), P(c0 + dir * inches(2) - in * inches(0.5), e + heel), Vec3{dir.x, dir.y, 0}, Vec3{in.x, in.y, 0}, inches(4), inches(1), Surface::Trim, b.colors.trim);
-            if (b.wainscotHeight > 0)
-                B.member(P(c0 - in * inches(0.6), b.wainscotHeight), P(c1 - in * inches(0.6), b.wainscotHeight), Z, Vec3{in.x, in.y, 0}, inches(1.5), inches(1), Surface::Trim, b.colors.trim);
+            for (Vec2 c : {c0 + dir * inches(2), c1 - dir * inches(2)})
+                B.member(P(c - in * inches(0.5), 0), P(c - in * inches(0.5), e + heel), Vec3{dir.x, dir.y, 0}, Vec3{in.x, in.y, 0}, inches(4), inches(1),
+                         Surface::Trim, b.colors.trim);
+            if (b.wainscotHeight > 0) {
+                std::vector<std::pair<double, double>> gaps;
+                for (const Opening &o : b.openings)
+                    if (o.wall == w && openingBottom(o) < b.wainscotHeight + inches(1.5) && openingBottom(o) + o.height > b.wainscotHeight)
+                        gaps.push_back({o.offset - inches(2), o.offset + o.width + inches(2)});
+                std::sort(gaps.begin(), gaps.end());
+                double at = -t;
+                auto run = [&](double a, double z) {
+                    if (z - a > inches(1))
+                        B.member(P(wallPoint(b, w, a) + outOff - in * inches(0.6), b.wainscotHeight), P(wallPoint(b, w, z) + outOff - in * inches(0.6), b.wainscotHeight), Z,
+                                 Vec3{in.x, in.y, 0}, inches(1.5), inches(1), Surface::Trim, b.colors.trim);
+                };
+                for (auto [a, z] : gaps) {
+                    run(at, a);
+                    at = std::max(at, z);
+                }
+                run(at, wl + t);
+            }
             // Doors and windows
             for (const Opening &o : b.openings) {
                 if (o.wall != w)
