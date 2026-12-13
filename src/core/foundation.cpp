@@ -110,8 +110,8 @@ FloorSystem floorSystem(const Project &p)
         s.slabTop = 0;
         s.slabBottom = -f.slabThickness;
         s.wallTop = 0;
-        s.footingBottom = s.grade - f.frostDepth;
-        s.footingTop = s.footingBottom + f.footingDepth;
+        s.footingTop = s.wallTop - f.wallHeight;
+        s.footingBottom = s.footingTop - f.footingDepth;
         break;
     case FoundationKind::Crawlspace:
     case FoundationKind::Basement:
@@ -121,17 +121,23 @@ FloorSystem floorSystem(const Project &p)
         s.wallTop = s.joistBottom - kSillThickness;
         s.grade = s.wallTop - f.stemHeight;
         if (f.kind == FoundationKind::Crawlspace) {
-            s.footingBottom = s.grade - f.frostDepth;
-            s.footingTop = s.footingBottom + f.footingDepth;
+            s.footingTop = s.wallTop - f.wallHeight;
+            s.footingBottom = s.footingTop - f.footingDepth;
+            // A tall frost wall with little of it above grade: the inside is dug out to give
+            // the usual 24" under the joists (codes want 18"), but not below the footing.
+            s.crawlFloor = std::clamp(s.joistBottom - kCrawlHeadroom, std::min(s.grade, s.footingTop + units::inches(4)), s.grade);
         } else {
             s.slab = true;
             s.footingTop = s.wallTop - f.basementWallHeight;
             s.footingBottom = s.footingTop - f.footingDepth;
             s.slabBottom = s.footingTop;
             s.slabTop = s.slabBottom + f.slabThickness;
+            s.crawlFloor = s.slabTop;
         }
         break;
     }
+    if (f.kind != FoundationKind::Crawlspace && f.kind != FoundationKind::Basement)
+        s.crawlFloor = s.grade;
     return s;
 }
 
@@ -673,7 +679,11 @@ QStringList foundationNotes(const Project &p, const FoundationPlan &plan)
     case FoundationKind::Crawlspace:
         notes << QStringLiteral("%1 concrete stem wall on %2 x %3 footing, two #4 bars continuous")
                      .arg(len(f.wallThickness), len(f.footingWidth), len(f.footingDepth))
-              << QStringLiteral("Stem wall %1 above grade, #4 verticals at 48\" on centre").arg(len(f.stemHeight));
+              << QStringLiteral("Stem wall %1 tall, #4 verticals at 48\" on centre, top %2 above grade")
+                     .arg(len(fs.wallTop - fs.footingTop), len(f.stemHeight));
+        if (fs.crawlFloor < fs.grade - 1)
+            notes << QStringLiteral("Dig the crawlspace %1 below grade inside for %2 under the joists")
+                         .arg(len(fs.grade - fs.crawlFloor), len(fs.joistBottom - fs.crawlFloor));
         break;
     case FoundationKind::Basement:
         notes << QStringLiteral("%1 poured concrete basement walls, %2 tall, on %3 x %4 footing")
@@ -866,7 +876,7 @@ void addFoundationMaterials(const Project &p, std::vector<MaterialLine> &lines)
         for (const FoundationPost &q : plan.posts)
             ++postCount[q.kind];
         const double postHeight = std::max(units::inches(8), (fs.joistBottom - units::inches(9.25)) -
-                                                                (f.kind == FoundationKind::Basement ? fs.slabTop : fs.grade - units::inches(2)));
+                                                                (f.kind == FoundationKind::Basement ? fs.slabTop : fs.crawlFloor - units::inches(2)));
         for (const auto &[kind, count] : postCount) {
             switch (kind) {
             case SupportKind::CmuPier:
@@ -1096,7 +1106,9 @@ void addFoundationToMesh(const Project &p, Mesh &mesh, bool subfloor)
     // Sill on the wall, the rim joist around the outside (sided like the wall above),
     // joists between, and the subfloor over all of it; none of it under a slab room.
     const Polygon sillInner = offsetPolygon(plan.outline, -units::inches(5.5));
-    addRing(mesh, plan.outline, sillInner, fs.wallTop, topsFor(plan.outline, fs.joistBottom), L, L);
+    // Sheathing, wrap and siding come down over the sill and rim to the top of the
+    // foundation, so the outside face is sided, not bare lumber.
+    addRing(mesh, plan.outline, sillInner, fs.wallTop, topsFor(plan.outline, fs.joistBottom), L, Surface::Siding);
     const Polygon rimInner = offsetPolygon(plan.outline, -units::inches(1.5));
     std::vector<double> rimTops = topsFor(plan.outline, fs.joistTop);
     for (double &t : rimTops)
@@ -1204,7 +1216,7 @@ void addFoundationToMesh(const Project &p, Mesh &mesh, bool subfloor)
         const Vec2 u{1, 0};
         const double half = q.padSize / 2;
         const bool basement = f.kind == FoundationKind::Basement;
-        const double padTop = basement ? fs.slabBottom : fs.grade - units::inches(2);
+        const double padTop = basement ? fs.slabBottom : fs.crawlFloor - units::inches(2);
         addBeam(mesh, c - u * half, c + u * half, half, padTop - q.padDepth, padTop, C);
         const double base = basement ? fs.slabTop : padTop;
         switch (q.kind) {

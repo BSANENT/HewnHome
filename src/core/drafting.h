@@ -33,13 +33,13 @@ bool touchesWalls(const Project &project, Id level, const Polygon &poly, double 
 
 // The Room tool takes a drawn or typed size as the outside of the walls it
 // builds, the way a builder reads "a 36 x 36 box". A room drawn on its own is
-// moved in by half the exterior wall thickness, so its walls' centre lines sit
-// there and their outside faces land on the outline drawn. A room drawn against
+// moved in so its walls' outside faces (the outside of the studs, with framing
+// dimensions; the finish otherwise) land on the outline drawn. A room drawn against
 // walls that are already there keeps the outline (it shares their centre lines).
 Polygon roomOutlineForOutsideFaces(const Project &project, const Polygon &drawn);
 
 // The Wall tool: once a run of exterior walls closes back on its start, slides
-// each wall in by half its thickness so the outside faces sit on the lines that
+// each wall in so the outside faces (as the plan measures them) sit on the lines that
 // were drawn or typed. Only for a closed loop of exterior walls that touches no
 // other wall. Rooms on the old centre lines follow. Returns true if it moved them.
 bool insetClosedRun(Project &project, const std::vector<Id> &run);

@@ -1,6 +1,7 @@
 #include "plandims.h"
 
 #include "foundation.h"
+#include "framing.h"
 #include "roof.h"
 #include "units.h"
 
@@ -13,7 +14,125 @@ namespace {
 
 Vec2 rot(Vec2 p, double c, double s) { return {p.x * c - p.y * s, p.x * s + p.y * c}; }
 
+double cross(Vec2 a, Vec2 b) { return a.x * b.y - a.y * b.x; }
+
+double segDistance(Vec2 p, Vec2 a, Vec2 b)
+{
+    const Vec2 ab = b - a;
+    const double t = std::clamp(dot(p - a, ab) / std::max(1e-9, dot(ab, ab)), 0.0, 1.0);
+    return distance(p, a + ab * t);
+}
+
 } // namespace
+
+double dimensionFaceOffset(const Project &p, const Wall &w)
+{
+    if (p.planDims.face == DimensionFace::Finish)
+        return w.thickness / 2;
+    return std::min(w.thickness, studDepthFor(w)) / 2;
+}
+
+FaceSpan wallFaceSpan(const Project &p, const Wall &w, double side)
+{
+    FaceSpan out;
+    const double len = w.length();
+    if (len < 1.0)
+        return out;
+    const Vec2 dir = (w.end - w.start) * (1.0 / len), n = dir.perpendicular() * (side >= 0 ? 1.0 : -1.0);
+    const Vec2 origin = w.start + n * dimensionFaceOffset(p, w);
+    double ts[2] = {0.0, len};
+    for (int end = 0; end < 2; ++end) {
+        const Vec2 pt = end ? w.end : w.start;
+        const Vec2 inward = end ? dir * -1.0 : dir;  // into this wall's body
+        std::vector<const Wall *> meet;
+        for (const Wall &o : p.walls()) {
+            if (o.id == w.id || o.level != w.level || o.length() < 1.0 || o.phase == Phase::Demolish)
+                continue;
+            const Vec2 od = (o.end - o.start).normalized();
+            if (std::abs(cross(od, dir)) < 0.17)
+                continue;  // parallel: not a stop
+            if (segDistance(pt, o.start, o.end) <= o.thickness / 2 + 1.0)
+                meet.push_back(&o);
+        }
+        if (meet.empty())
+            continue;
+        // A tee when the walls met run on past this end both ways; else a corner.
+        const Vec2 ref = (meet.front()->end - meet.front()->start).normalized();
+        double lo = 0, hi = 0;
+        for (const Wall *o : meet)
+            for (Vec2 q : {o->start, o->end}) {
+                const double a = dot(q - pt, ref);
+                lo = std::min(lo, a), hi = std::max(hi, a);
+            }
+        const bool tee = lo < -1.0 && hi > 1.0;
+        const Wall &o = *meet.front();
+        const Vec2 od = (o.end - o.start).normalized();
+        Vec2 on = od.perpendicular();
+        if (dot(on, inward) < 0)
+            on = on * -1.0;  // toward this wall's body
+        bool towardBody = true;
+        if (!tee) {
+            // At a corner the face being measured meets the other wall's face on the
+            // same side: the inside face meets its inside face, the outside its outside.
+            const Vec2 far = distance(o.start, pt) > distance(o.end, pt) ? o.start : o.end;
+            towardBody = dot(far - pt, n) > 0;
+        }
+        const Vec2 facePt = o.start + on * ((towardBody ? 1.0 : -1.0) * dimensionFaceOffset(p, o));
+        const double den = dot(dir, on);
+        if (std::abs(den) < 1e-9)
+            continue;
+        ts[end] = dot(facePt - origin, on) / den;
+    }
+    out.a = origin + dir * ts[0];
+    out.b = origin + dir * ts[1];
+    out.length = std::max(0.0, ts[1] - ts[0]);
+    return out;
+}
+
+OpeningBounds openingBounds(const Project &p, const Opening &op)
+{
+    OpeningBounds b;
+    const Wall *w = p.wall(op.wallId);
+    if (!w || w->length() < 1.0)
+        return b;
+    const double len = w->length();
+    const Vec2 dir = (w->end - w->start) * (1.0 / len), n = dir.perpendicular();
+    const double rough = op.width / 2 + units::inches(0.5);
+    b.roStart = op.offset - rough;
+    b.roEnd = op.offset + rough;
+    b.before = 0;
+    b.after = len;
+    bool haveBefore = false, haveAfter = false;
+    for (const Wall &o : p.walls()) {
+        if (o.id == w->id || o.level != w->level || o.length() < 1.0 || o.phase == Phase::Demolish)
+            continue;
+        const Vec2 od = (o.end - o.start).normalized();
+        const double across = dot(od, n);
+        if (std::abs(across) < 0.2)
+            continue;
+        const double t = -dot(o.start - w->start, n) / across;  // along o to where it crosses this centre line
+        if (t < -w->thickness / 2 - 1.0 || t > o.length() + w->thickness / 2 + 1.0)
+            continue;
+        const double along = dot(o.start + od * t - w->start, dir);
+        const double half = dimensionFaceOffset(p, o) / std::abs(across);
+        const double fullHalf = o.thickness / 2 / std::abs(across);
+        if (along < -fullHalf - 1.0 || along > len + fullHalf + 1.0)
+            continue;
+        // An exterior wall's corner: measure from the outside of the corner.
+        const bool corner = w->kind == WallKind::Exterior && o.kind == WallKind::Exterior &&
+                            (std::abs(along) < fullHalf + 1.0 || std::abs(along - len) < fullHalf + 1.0);
+        if (along <= op.offset) {
+            const double face = corner ? along - half : along + half;
+            if (face <= b.roStart + 1.0 && (!haveBefore || face > b.before))
+                b.before = face, haveBefore = true;
+        } else {
+            const double face = corner ? along + half : along - half;
+            if (face >= b.roEnd - 1.0 && (!haveAfter || face < b.after))
+                b.after = face, haveAfter = true;
+        }
+    }
+    return b;
+}
 
 std::vector<DimensionString> planDimensionStrings(const Project &p, Id level, bool always)
 {
@@ -24,15 +143,18 @@ std::vector<DimensionString> planDimensionStrings(const Project &p, Id level, bo
     const Polygon centre = exteriorOutline(p, level);
     if (centre.size() < 4)
         return out;
-    double thick = 0;
+    double thick = 0, faceOut = 0;
     int n = 0;
     for (const Wall &w : p.walls())
         if (w.level == level && w.kind == WallKind::Exterior) {
             thick += w.thickness;
+            faceOut += dimensionFaceOffset(p, w);
             ++n;
         }
     thick = n ? thick / n : p.defaults.exteriorWallThickness;
-    const Polygon face = offsetPolygon(centre, thick / 2);  // the outside face
+    faceOut = n ? faceOut / n : thick / 2;
+    // The outside face: of the studs (framing dimensions) or of the finish.
+    const Polygon face = offsetPolygon(centre, faceOut);
     if (face.size() != centre.size())
         return out;
 
@@ -80,7 +202,8 @@ std::vector<DimensionString> planDimensionStrings(const Project &p, Id level, bo
         sides[k].walls.push_back(along(k, a));
         sides[k].walls.push_back(along(k, b));
     }
-    // Interior walls that end on an exterior wall: their centre lines.
+    // Interior walls that end on an exterior wall: one face of each, the same
+    // face every time (the one toward the low end of the string), never the centre.
     const Polygon centreLocal = [&] {
         Polygon l;
         for (Vec2 v : centre)
@@ -102,7 +225,7 @@ std::vector<DimensionString> planDimensionStrings(const Project &p, Id level, bo
                 // Only if the wall runs square to this side, so its centre is a point on the string.
                 const Vec2 wd = rot((w.end - w.start).normalized(), c, -s);
                 if (std::abs(dot(wd, sides[k].out)) > 0.99)
-                    sides[k].walls.push_back(along(k, le));
+                    sides[k].walls.push_back(along(k, le) - dimensionFaceOffset(p, w));
                 break;
             }
         }
@@ -224,7 +347,9 @@ std::vector<ExteriorDimension> exteriorDimensions(const Project &p, Id level, bo
         double side = dot(mid - middle, n) >= 0 ? 1.0 : -1.0;
         if (plus != minus)
             side = plus ? -1.0 : 1.0;
-        out.push_back({w.start, w.end, side * (w.thickness / 2 + units::inches(18))});
+        // Along the outside face, corner to corner; the line stays 18" past the finish.
+        const FaceSpan f = wallFaceSpan(p, w, side);
+        out.push_back({f.a, f.b, side * (w.thickness / 2 - dimensionFaceOffset(p, w) + units::inches(18))});
     }
     return out;
 }

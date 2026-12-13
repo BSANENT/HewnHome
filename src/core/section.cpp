@@ -261,8 +261,8 @@ SectionDrawing buildingSection(const Project &p, const SectionCut &cut)
                       .arg(units::formatLength(f.slabThickness, units::System::Imperial),
                            f.kind == FoundationKind::Basement ? QStringLiteral("basement slab") : QStringLiteral("slab")));
     } else {
-        b.rect(SectionPart::Earth, sx0, deep, sx1, grade);
-        b.line({sx0, grade}, {sx1, grade});
+        b.rect(SectionPart::Earth, sx0, deep, sx1, sys.crawlFloor);
+        b.line({sx0, sys.crawlFloor}, {sx1, sys.crawlFloor});
     }
     if (sys.framed) {
         b.rect(SectionPart::Lumber, sx0, sys.joistBottom, sx1, sys.joistTop);
@@ -502,9 +502,9 @@ SectionDrawing wallSectionDetail(const Project &p)
                           .arg(units::formatLength(f.slabThickness, units::System::Imperial),
                                f.kind == FoundationKind::Basement ? QStringLiteral("basement slab") : QStringLiteral("slab")));
         } else {
-            b.rect(SectionPart::Earth, stem1, deep, W, grade);
-            b.line({stem1, grade}, {W, grade});
-            b.callout({W - units::feet(1), grade}, QStringLiteral("6 mil vapor barrier on the crawlspace ground"));
+            b.rect(SectionPart::Earth, stem1, deep, W, sys.crawlFloor);
+            b.line({stem1, sys.crawlFloor}, {W, sys.crawlFloor});
+            b.callout({W - units::feet(1), sys.crawlFloor}, QStringLiteral("6 mil vapor barrier on the crawlspace ground"));
         }
         if (sys.framed) {
             wallBottom = sys.wallTop + in(0.5);
