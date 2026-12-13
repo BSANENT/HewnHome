@@ -713,7 +713,6 @@ void MainWindow::createActions()
     finishAction->setIconText(tr("Finishes"));
     fixtures->setIconText(tr("Cabinets"));
     QAction *poleBarn = new QAction(tr("Pole Barn"), this);
-    poleBarn->setToolTip(tr("Open the Pole Barn section: post-frame buildings with their own plans and materials"));
     poleBarn->setToolTip(tr("Switch to Pole Barn mode: post-frame buildings with their own plans, 3D and materials"));
     connect(poleBarn, &QAction::triggered, this, [this] { setPoleBarnMode(true); });
     roofPlane->setIconText(tr("Roof Plane"));
