@@ -65,6 +65,18 @@ const std::vector<FixtureSpec> &fixtureCatalog()
         {FixtureKind::VanityDrawers, QStringLiteral("Vanity drawer base"), QStringLiteral("Bath"), in(18), in(21), in(34), 0, ins({12, 15, 18, 21, 24}), true, ins({32, 34, 36})},
         {FixtureKind::Bathtub, QStringLiteral("Bathtub"), QStringLiteral("Bath"), in(60), in(30), in(20), 0, ins({60, 66, 72})},
         {FixtureKind::Shower, QStringLiteral("Shower"), QStringLiteral("Bath"), in(36), in(36), in(80), 0, ins({32, 36, 42, 48, 60})},
+        {FixtureKind::TubShower, QStringLiteral("Tub and shower"), QStringLiteral("Bath"), in(60), in(32), in(20), 0, ins({60, 66, 72})},
+        {FixtureKind::FreestandingTub, QStringLiteral("Freestanding tub"), QStringLiteral("Bath"), in(66), in(32), in(24), 0, ins({55, 60, 66, 72}), false},
+        {FixtureKind::WalkInShower, QStringLiteral("Walk-in shower"), QStringLiteral("Bath"), in(60), in(36), in(80), 0, ins({48, 54, 60, 72})},
+        {FixtureKind::NeoAngleShower, QStringLiteral("Neo-angle shower"), QStringLiteral("Bath"), in(38), in(38), in(80), 0, ins({36, 38, 42})},
+        {FixtureKind::WallHungToilet, QStringLiteral("Wall-hung toilet"), QStringLiteral("Bath"), in(15), in(22), in(16), 0, {}},
+        {FixtureKind::Bidet, QStringLiteral("Bidet"), QStringLiteral("Bath"), in(15), in(24), in(15), 0, {}},
+        {FixtureKind::PedestalSink, QStringLiteral("Pedestal sink"), QStringLiteral("Bath"), in(22), in(18), in(34), 0, ins({20, 22, 24, 27})},
+        {FixtureKind::WallSink, QStringLiteral("Wall-mount sink"), QStringLiteral("Bath"), in(20), in(17), in(34), 0, ins({16, 18, 20, 24})},
+        {FixtureKind::MedicineCabinet, QStringLiteral("Medicine cabinet"), QStringLiteral("Bath"), in(16), in(5), in(26), in(48), ins({15, 16, 20, 24, 30, 36})},
+        {FixtureKind::TowelBar, QStringLiteral("Towel bar"), QStringLiteral("Bath"), in(24), in(3), in(2), in(42), ins({18, 24, 30, 36})},
+        {FixtureKind::GrabBar, QStringLiteral("Grab bar"), QStringLiteral("Bath"), in(36), in(3), in(2), in(34), ins({18, 24, 32, 36, 42})},
+        {FixtureKind::PaperHolder, QStringLiteral("Paper holder"), QStringLiteral("Bath"), in(7), in(4), in(4), in(26), {}},
         {FixtureKind::Washer, QStringLiteral("Washer"), QStringLiteral("Laundry and utility"), in(27), in(30), in(38), 0, {}},
         {FixtureKind::Dryer, QStringLiteral("Dryer"), QStringLiteral("Laundry and utility"), in(27), in(30), in(38), 0, {}},
         {FixtureKind::WaterHeater, QStringLiteral("Water heater"), QStringLiteral("Laundry and utility"), in(24), in(24), in(60), 0, {}},
@@ -120,6 +132,17 @@ Fixture Project::makeFixture(FixtureKind kind, Vec2 position, Vec2 facing)
     f.cabinetStyle = defaults.cabinetDoors;
     f.layer = isElectrical(kind) ? electricalLayer() : isFurniture(kind) ? furnitureLayer() : fixtureLayer();
     return f;
+}
+
+FixtureKind plumbingRole(FixtureKind k)
+{
+    switch (k) {
+    case FixtureKind::WallHungToilet: return FixtureKind::Toilet;
+    case FixtureKind::FreestandingTub: case FixtureKind::TubShower: return FixtureKind::Bathtub;
+    case FixtureKind::WalkInShower: case FixtureKind::NeoAngleShower: return FixtureKind::Shower;
+    case FixtureKind::PedestalSink: case FixtureKind::WallSink: case FixtureKind::Bidet: return FixtureKind::Vanity;
+    default: return k;
+    }
 }
 
 bool placeAgainstWall(const Project &project, Fixture &f, Vec2 cursor, double reach)

@@ -369,7 +369,7 @@ std::vector<MaterialLine> materialsList(const Project &p)
         if (isElectrical(f.kind) || isFurniture(f.kind) || !isNew(f.phase))
             continue;
         const FixtureSpec &spec = fixtureSpec(f.kind);
-        const QString name = f.kind == FixtureKind::Toilet ? spec.name
+        const QString name = f.kind == FixtureKind::Toilet || f.kind == FixtureKind::WallHungToilet || f.kind == FixtureKind::Bidet || f.kind == FixtureKind::PaperHolder ? spec.name
                                                              : QStringLiteral("%1, %2 wide").arg(spec.name, bareInches(f.width));
         ++fixtureCounts[{int(f.kind), name}];
     }

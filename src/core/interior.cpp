@@ -433,6 +433,64 @@ std::vector<InteriorElevation> interiorElevations(const Project &p)
                         dr.line(x0 + in(10), in(76), x0 + in(10), in(80));
                         dr.text((x0 + x1) / 2, in(30), QStringLiteral("SHOWER"));
                         break;
+                    case K::TubShower:
+                        dr.rect(ElevPart::Tile, x0, H, x1, std::min(e.height, in(84)));
+                        dr.rect(ElevPart::Fixture, x0, 0, x1, H);
+                        dr.circle(x0 + in(14), in(32), in(2));
+                        dr.line(x0 + in(14), in(72), x0 + in(14), in(76));
+                        dr.line(x0 + in(14), in(72), x0 + in(18), in(70));
+                        dr.line(x0, in(78), x1, in(78));  // curtain rod
+                        dr.text((x0 + x1) / 2, H / 2, QStringLiteral("TUB/SHOWER"));
+                        dr.text((x0 + x1) / 2, in(60), QStringLiteral("TILE TO 7' 0\""), in(2.5));
+                        break;
+                    case K::FreestandingTub:
+                        dr.poly(ElevPart::Fixture, {{x0 + in(6), 0}, {x1 - in(6), 0}, {x1 - in(2), in(6)}, {x1, H}, {x0, H}, {x0 + in(2), in(6)}});
+                        dr.line(x1 - in(10), H, x1 - in(10), H + in(14));  // floor-mount filler
+                        dr.line(x1 - in(10), H + in(14), x1 - in(16), H + in(12));
+                        dr.text((x0 + x1) / 2, H / 2, QStringLiteral("TUB"));
+                        break;
+                    case K::WalkInShower:
+                    case K::NeoAngleShower:
+                        dr.rect(ElevPart::Tile, x0, in(4), x1, std::min(e.height, in(84)));
+                        dr.rect(ElevPart::Fixture, x0, 0, x1, in(3));
+                        dr.rect(ElevPart::Glass, x0 + in(1), in(3), f->kind == K::WalkInShower ? x0 + (x1 - x0) * 0.6 : x1 - in(1), in(76));
+                        dr.circle(x0 + in(10), in(42), in(2));
+                        dr.line(x0 + in(10), in(76), x0 + in(10), in(80));
+                        dr.text((x0 + x1) / 2, in(30), QStringLiteral("SHOWER"));
+                        break;
+                    case K::PedestalSink:
+                        dr.poly(ElevPart::Fixture, {{c - in(4), 0}, {c + in(4), 0}, {c + in(3), H - in(6)}, {c - in(3), H - in(6)}});
+                        dr.rect(ElevPart::Fixture, x0, H - in(6), x1, H);
+                        dr.line(c, H, c, H + in(4));
+                        dr.line(c, H + in(4), c + in(3), H + in(3));
+                        break;
+                    case K::WallSink:
+                        dr.poly(ElevPart::Fixture, {{x0, H}, {x1, H}, {x1 - in(2), H - in(7)}, {x0 + in(2), H - in(7)}});
+                        dr.line(c, H, c, H + in(4));
+                        dr.line(c, H + in(4), c + in(3), H + in(3));
+                        break;
+                    case K::WallHungToilet:
+                        dr.poly(ElevPart::Fixture, {{c - in(7), in(7)}, {c + in(7), in(7)}, {c + in(8), H}, {c - in(8), H}});
+                        dr.line(c - in(8), H + in(1.5), c + in(8), H + in(1.5));
+                        dr.rect(ElevPart::Device, c - in(4.5), in(38), c + in(4.5), in(45));  // flush plate
+                        break;
+                    case K::Bidet:
+                        dr.poly(ElevPart::Fixture, {{c - in(4), 0}, {c + in(4), 0}, {c + in(7), in(8)}, {c + in(7.5), H}, {c - in(7.5), H}, {c - in(7), in(8)}});
+                        break;
+                    case K::MedicineCabinet:
+                        dr.rect(ElevPart::Cabinet, x0, E, x1, E + H);
+                        dr.rect(ElevPart::Glass, x0 + in(1), E + in(1), x1 - in(1), E + H - in(1));
+                        break;
+                    case K::TowelBar:
+                    case K::GrabBar:
+                        dr.rect(ElevPart::Device, x0, E + H / 2 - in(1), x0 + in(2), E + H / 2 + in(1));
+                        dr.rect(ElevPart::Device, x1 - in(2), E + H / 2 - in(1), x1, E + H / 2 + in(1));
+                        dr.line(x0 + in(2), E + H / 2, x1 - in(2), E + H / 2);
+                        break;
+                    case K::PaperHolder:
+                        dr.rect(ElevPart::Device, x0, E, x1, E + H);
+                        dr.circle(c, E + H / 2, in(2));
+                        break;
                     case K::Washer:
                     case K::Dryer:
                         dr.rect(ElevPart::Appliance, x0 + in(0.5), 0, x1 - in(0.5), H);

@@ -882,7 +882,8 @@ QPainterPath PlanScene::fixtureSymbol(const Fixture &f)
             }
         }
     }
-    switch (library ? FixtureKind::Refrigerator : f.kind) {  // (Refrigerator: nothing more to draw)
+    const bool cabinetLibrary = library && (isCabinet(f.kind) || f.kind == FixtureKind::RangeHood || f.kind == FixtureKind::Microwave);
+    switch (cabinetLibrary ? FixtureKind::Refrigerator : f.kind) {  // (Refrigerator: nothing more to draw)
     case FixtureKind::BaseCabinet:
     case FixtureKind::Island:
         s.moveTo(0, d - 1.5 * in);  // cabinet face under the counter's front edge
@@ -931,6 +932,60 @@ QPainterPath PlanScene::fixtureSymbol(const Fixture &f)
         s.moveTo(w, 0);
         s.lineTo(0, d);
         s.addEllipse(QPointF(w / 2, d / 2), 1.5 * in, 1.5 * in);
+        break;
+    case FixtureKind::TubShower:
+        s.addRoundedRect(3 * in, 3 * in, w - 6 * in, d - 6 * in, 8 * in, 8 * in);
+        s.addEllipse(QPointF(7 * in, d / 2), 1.2 * in, 1.2 * in);
+        s.moveTo(0, d - 2.5 * in);  // curtain rod
+        s.lineTo(w, d - 2.5 * in);
+        break;
+    case FixtureKind::FreestandingTub:
+        s = QPainterPath();
+        s.addRoundedRect(0, 0, w, d, d / 2, d / 2);
+        s.addRoundedRect(3 * in, 3 * in, w - 6 * in, d - 6 * in, d / 2 - 3 * in, d / 2 - 3 * in);
+        s.addEllipse(QPointF(w / 2, d / 2), 1.2 * in, 1.2 * in);
+        break;
+    case FixtureKind::WalkInShower:
+        s.moveTo(0, 0);
+        s.lineTo(w, d);
+        s.moveTo(w, 0);
+        s.lineTo(0, d);
+        s.addEllipse(QPointF(w / 2, d / 2), 1.5 * in, 1.5 * in);
+        s.addRect(QRectF(w - w * 0.6, d - 0.5 * in, w * 0.6, 0.5 * in));  // the glass panel
+        break;
+    case FixtureKind::NeoAngleShower: {
+        // The plan frame runs from the fixture's own left as you face it, like cabinets.
+        const double cut = std::min(w, d) * 0.42;
+        auto at = [&](double x, double y) { return QPointF(f.mirrored ? w - x : x, y); };
+        s = QPainterPath();
+        QPolygonF pan{at(0, 0), at(w, 0), at(w, d - cut), at(w - cut, d), at(0, d)};
+        pan << pan.first();
+        s.addPolygon(pan);
+        s.addEllipse(at(w / 2 - in * 2, d / 2 - in * 2), 1.5 * in, 1.5 * in);
+        s.moveTo(at(w - cut * 0.5, d - cut * 0.5));  // door swing hint
+        s.lineTo(at(w - cut * 0.5 + cut * 0.4, d - cut * 0.5 + cut * 0.4));
+        break;
+    }
+    case FixtureKind::PedestalSink:
+    case FixtureKind::WallSink:
+        s = QPainterPath();
+        s.addRoundedRect(0, 0, w, d, 4 * in, 4 * in);
+        s.addEllipse(QPointF(w / 2, d / 2 + in), std::min(7 * in, w / 2 - 2 * in), std::min(5.5 * in, d / 2 - 2 * in));
+        break;
+    case FixtureKind::WallHungToilet:
+    case FixtureKind::Bidet:
+        s = QPainterPath();
+        s.addRoundedRect(w / 2 - 6 * in, 0, 12 * in, 3 * in, in, in);
+        s.addEllipse(QRectF(w / 2 - 7.5 * in, 1 * in, 15 * in, d - in));
+        if (f.kind == FixtureKind::Bidet)
+            s.addEllipse(QPointF(w / 2, 4 * in), in, in);
+        break;
+    case FixtureKind::MedicineCabinet:
+    case FixtureKind::TowelBar:
+    case FixtureKind::GrabBar:
+    case FixtureKind::PaperHolder:
+        s = QPainterPath();
+        s.addRect(QRectF(0, 0, w, d));
         break;
     case FixtureKind::Washer:
     case FixtureKind::Dryer:

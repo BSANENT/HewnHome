@@ -197,8 +197,15 @@ enum class FixtureKind {
     DrawerBase, BlindCornerBase, LazySusanBase, WallBlindCorner, WallCorner, WallOverFridge,
     OvenCabinet, LinenCabinet, VanityDrawers, RangeHood, Microwave,
     BaseFiller, WallFiller, TallFiller,
+    // More of the bath.
+    FreestandingTub, TubShower, WalkInShower, NeoAngleShower, PedestalSink, WallSink, WallHungToilet, Bidet,
+    MedicineCabinet, TowelBar, GrabBar, PaperHolder,
 };
-constexpr FixtureKind kLastFixtureKind = FixtureKind::TallFiller;
+constexpr FixtureKind kLastFixtureKind = FixtureKind::PaperHolder;
+
+// What a plumbing fixture is plumbed as: a wall-hung toilet as a toilet, a
+// pedestal sink as a vanity, and so on. Other kinds are returned as they are.
+FixtureKind plumbingRole(FixtureKind k);
 
 // Outlets, switches, lights and alarms: drawn as symbols, not built in 3D.
 inline bool isElectrical(FixtureKind k) { return int(k) >= int(FixtureKind::Outlet) && int(k) <= int(FixtureKind::ExhaustFan); }

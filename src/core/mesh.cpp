@@ -861,6 +861,104 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
                 box(0, f.depth, 0, units::inches(3), Surface::Porcelain);
                 box(f.depth - 8, f.depth, units::inches(3), units::inches(76), Surface::Glass);
                 break;
+            case FixtureKind::TubShower: {
+                // A tub with a shower over it: curtain rod across the front, head on the back wall.
+                const double in = units::inches(1);
+                box(0, f.depth, 0, f.height, Surface::Porcelain);
+                box(f.depth - 3 * in, f.depth - 2 * in, 78 * in, 79 * in, Surface::Appliance, 0);
+                const Vec2 o = f.position - fw * (f.depth / 2) - side * (f.width / 2);
+                addWallBox(mesh, o + fw * (3 * in), side, 1.5 * in, 6 * in, 9 * in, base + 72 * in, base + 74 * in, Surface::Appliance);
+                break;
+            }
+            case FixtureKind::FreestandingTub: {
+                // An oval-ish tub: a narrower base under a full-size rim.
+                const double in = units::inches(1);
+                box(3 * in, f.depth - 3 * in, 0, 4 * in, Surface::Porcelain, 6 * in);
+                box(in, f.depth - in, 4 * in, f.height - 2 * in, Surface::Porcelain, 2 * in);
+                box(0, f.depth, f.height - 2 * in, f.height, Surface::Porcelain, in);
+                break;
+            }
+            case FixtureKind::WalkInShower: {
+                // A low pan and one fixed glass panel over part of the open front.
+                const double in = units::inches(1);
+                box(0, f.depth, 0, 2 * in, Surface::Porcelain);
+                const Vec2 o = f.position + fw * (f.depth / 2 - 4) - side * (f.width / 2);
+                addWallBox(mesh, o, side, 4, 0, f.width * 0.6, base + 2 * in, base + 78 * in, Surface::Glass);
+                break;
+            }
+            case FixtureKind::NeoAngleShower: {
+                // Walls on the back and one side; glass on the other side, the angled door and the front.
+                const double in = units::inches(1), cut = std::min(f.width, f.depth) * 0.42;
+                const double w = f.width, d = f.depth;
+                auto at = [&](double x, double y) {
+                    if (f.mirrored)
+                        x = w - x;
+                    return f.position - fw * (d / 2) - side * (w / 2) + side * x + fw * y;
+                };
+                const Polygon pan{at(0, 0), at(w, 0), at(w, d - cut), at(w - cut, d), at(0, d)};
+                const size_t from = mesh.triangles.size();
+                for (size_t i = 1; i + 1 < pan.size(); ++i) {
+                    Vec3 a{pan[0].x, pan[0].y, base + 3 * in}, b{pan[i].x, pan[i].y, base + 3 * in}, c{pan[i + 1].x, pan[i + 1].y, base + 3 * in};
+                    if (cross(b - a, c - a).z < 0)
+                        std::swap(b, c);
+                    mesh.triangles.push_back({{a, b, c}, {0, 0, 1}, Surface::Porcelain});
+                }
+                (void)from;
+                const std::pair<Vec2, Vec2> glass[] = {{at(w, 0), at(w, d - cut)}, {at(w, d - cut), at(w - cut, d)}, {at(w - cut, d), at(0, d)}};
+                for (const auto &[a, b] : glass) {
+                    const double len = distance(a, b);
+                    if (len < 1)
+                        continue;
+                    const Vec2 u = (b - a) * (1.0 / len);
+                    addWallBox(mesh, a, u, 3 * in, 0, len, base, base + 3 * in, Surface::Porcelain);  // curb
+                    addWallBox(mesh, a, u, 4, 0, len, base + 3 * in, base + 76 * in, Surface::Glass);
+                }
+                break;
+            }
+            case FixtureKind::PedestalSink: {
+                const double in = units::inches(1);
+                box(in, 8 * in, 0, f.height - 6 * in, Surface::Porcelain, std::max(0.0, f.width / 2 - 3.5 * in));
+                box(0, f.depth, f.height - 6 * in, f.height, Surface::Porcelain);
+                box(0, 2 * in, f.height, f.height + 3 * in, Surface::Appliance, f.width / 2 - in);  // faucet
+                break;
+            }
+            case FixtureKind::WallSink: {
+                const double in = units::inches(1);
+                box(0, f.depth, f.height - 7 * in, f.height, Surface::Porcelain);
+                box(0, 2 * in, f.height, f.height + 3 * in, Surface::Appliance, f.width / 2 - in);
+                break;
+            }
+            case FixtureKind::WallHungToilet: {
+                // The bowl hangs off the wall, clear of the floor, with a flush plate above.
+                const double in = units::inches(1);
+                box(0, f.depth, 7 * in, f.height, Surface::Porcelain, in);
+                box(0, in, 38 * in, 45 * in, Surface::Appliance, f.width / 2 - 4.5 * in);
+                break;
+            }
+            case FixtureKind::Bidet: {
+                const double in = units::inches(1);
+                box(3 * in, f.depth - 2 * in, 0, 8 * in, Surface::Porcelain, 3.5 * in);
+                box(0, f.depth, 8 * in, f.height, Surface::Porcelain, in);
+                break;
+            }
+            case FixtureKind::MedicineCabinet:
+                box(0, f.depth - 6, 0, f.height, Surface::Cabinet);
+                box(f.depth - 6, f.depth, units::inches(0.5), f.height - units::inches(0.5), Surface::Glass, units::inches(0.5));
+                break;
+            case FixtureKind::TowelBar:
+            case FixtureKind::GrabBar: {
+                // Two posts off the wall and the bar between them.
+                const double in = units::inches(1), r = f.kind == FixtureKind::GrabBar ? 0.75 * in : 0.4 * in;
+                const double zc = f.height / 2;
+                box(0, f.depth, zc - in, zc + in, Surface::Appliance, 0);
+                box(0, f.depth, zc - in, zc + in, Surface::Appliance, f.width - 2 * in);
+                box(f.depth - 2 * r - 0.5 * in, f.depth - 0.5 * in, zc - r, zc + r, Surface::Appliance, in);
+                break;
+            }
+            case FixtureKind::PaperHolder:
+                box(0, units::inches(1), 0, f.height, Surface::Appliance);
+                box(units::inches(1), f.depth, units::inches(0.5), f.height - units::inches(0.5), Surface::Fabric, units::inches(1.5));
+                break;
             case FixtureKind::QueenBed:
             case FixtureKind::KingBed:
             case FixtureKind::TwinBed:

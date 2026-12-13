@@ -124,6 +124,9 @@ const Price kPriceBook[] = {
     // Appliances and plumbing fixtures
     {"Refrigerator", 1800.0}, {"Range hood", 350.0}, {"Microwave over the range", 450.0}, {"Range", 950.0}, {"Dishwasher", 750.0}, {"Washer", 850.0}, {"Dryer", 800.0},
     {"Water heater", 1300.0}, {"Toilet", 280.0}, {"Bathtub", 550.0}, {"Shower", 950.0},
+    {"Tub and shower", 750.0}, {"Freestanding tub", 1400.0}, {"Walk-in shower", 1800.0}, {"Neo-angle shower", 1100.0},
+    {"Wall-hung toilet", 650.0}, {"Bidet", 450.0}, {"Pedestal sink", 220.0}, {"Wall-mount sink", 180.0}, {"Medicine cabinet", 160.0},
+    {"Towel bar", 30.0}, {"Grab bar", 45.0}, {"Paper holder", 20.0},
     {"Countertop, quartz", 95.0}, {"Countertop, granite", 85.0}, {"Countertop, laminate", 35.0}, {"Countertop, butcher block", 60.0},
     {"Countertop, solid surface", 75.0}, {"Countertop", 95.0}, {"Vanity top, laminate", 35.0}, {"Vanity top", 85.0},
     {"4\" backsplash", 22.0}, {"Backsplash tile", 9.0}, {"Finished end panel, base", 85.0}, {"Finished end panel, wall", 60.0},
@@ -304,7 +307,7 @@ CostEstimate estimateCost(const Project &p, const std::vector<MaterialLine> &lin
     for (const Fixture &f : p.fixtures()) {
         if (f.phase != Phase::New)
             continue;
-        switch (f.kind) {
+        switch (plumbingRole(f.kind)) {
         case FixtureKind::DoubleVanity: plumbing += 2; break;
         case FixtureKind::Toilet: case FixtureKind::Vanity: case FixtureKind::Bathtub: case FixtureKind::Shower:
         case FixtureKind::SinkBase: case FixtureKind::Dishwasher: case FixtureKind::Washer: case FixtureKind::WaterHeater:

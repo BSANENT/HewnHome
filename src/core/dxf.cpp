@@ -182,6 +182,7 @@ QString dxfFixtureLayer(FixtureKind k)
         return QStringLiteral("I-FURN");
     if (isElectrical(k))
         return QStringLiteral("E-DEVC");
+    k = plumbingRole(k);
     if (k == K::Toilet || k == K::Vanity || k == K::DoubleVanity || k == K::Bathtub || k == K::Shower || k == K::WaterHeater ||
         k == K::Washer || k == K::SinkBase)
         return QStringLiteral("P-FIXT");

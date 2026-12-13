@@ -20,7 +20,7 @@ double Run::length() const
 
 int drainageUnits(FixtureKind k)
 {
-    switch (k) {
+    switch (plumbingRole(k)) {
     case FixtureKind::Toilet: return 3;
     case FixtureKind::Bathtub:
     case FixtureKind::Shower:
@@ -35,6 +35,7 @@ int drainageUnits(FixtureKind k)
 
 bool needsColdWater(FixtureKind k)
 {
+    k = plumbingRole(k);
     if (k == FixtureKind::Refrigerator || k == FixtureKind::WaterHeater)
         return true;  // ice maker; the heater's cold inlet
     return drainageUnits(k) > 0 && k != FixtureKind::Dishwasher;
@@ -42,6 +43,7 @@ bool needsColdWater(FixtureKind k)
 
 bool needsHotWater(FixtureKind k)
 {
+    k = plumbingRole(k);
     return drainageUnits(k) > 0 && k != FixtureKind::Toilet;
 }
 
@@ -148,7 +150,7 @@ MepPlan plumbingPlan(const Project &p, Id level)
         if (drainageUnits(f->kind) > 0) {
             drained.push_back(f);
             dfu += drainageUnits(f->kind);
-            toilets += f->kind == FixtureKind::Toilet;
+            toilets += plumbingRole(f->kind) == FixtureKind::Toilet;
         }
     // Stacks coming down from the floors above land on the lowest floor's drain.
     std::vector<Vec2> stacksFromAbove;
@@ -194,8 +196,9 @@ MepPlan plumbingPlan(const Project &p, Id level)
         for (const Fixture *f : drained) {
             const Vec2 s = serviceAt(*f);
             const Vec2 onMain = alongX ? Vec2{s.x, line} : Vec2{line, s.y};
-            const QString size = f->kind == FixtureKind::Toilet ? QStringLiteral("3\"")
-                                 : f->kind == FixtureKind::Washer || f->kind == FixtureKind::Shower ? QStringLiteral("2\"")
+            const FixtureKind role = plumbingRole(f->kind);
+            const QString size = role == FixtureKind::Toilet ? QStringLiteral("3\"")
+                                 : role == FixtureKind::Washer || role == FixtureKind::Shower ? QStringLiteral("2\"")
                                                                                                      : QStringLiteral("1 1/2\"");
             plan.runs.push_back({RunKind::Drain, {s, onMain}, size});
         }
@@ -229,7 +232,7 @@ MepPlan plumbingPlan(const Project &p, Id level)
         if (f->kind == FixtureKind::WaterHeater)
             continue;
         const Vec2 s = serviceAt(*f);
-        const QString size = f->kind == FixtureKind::Bathtub ? QStringLiteral("3/4\" PEX") : QStringLiteral("1/2\" PEX");
+        const QString size = plumbingRole(f->kind) == FixtureKind::Bathtub ? QStringLiteral("3/4\" PEX") : QStringLiteral("1/2\" PEX");
         if (needsColdWater(f->kind))
             plan.runs.push_back({RunKind::Cold, elbow(source - offset, s - offset, alongX), size});
         if (needsHotWater(f->kind))

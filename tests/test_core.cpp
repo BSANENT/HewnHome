@@ -2526,12 +2526,39 @@ private slots:
         QVERIFY(std::abs(p.fixture(cab.id)->position.x - leftMid) < 1.0);
     }
 
+    void bathFixtures()
+    {
+        const double f = units::feet(1);
+        const FixtureKind kinds[] = {FixtureKind::FreestandingTub, FixtureKind::TubShower, FixtureKind::WalkInShower,
+                                     FixtureKind::NeoAngleShower, FixtureKind::PedestalSink, FixtureKind::WallSink,
+                                     FixtureKind::WallHungToilet, FixtureKind::Bidet, FixtureKind::MedicineCabinet,
+                                     FixtureKind::TowelBar, FixtureKind::GrabBar, FixtureKind::PaperHolder};
+        for (FixtureKind k : kinds) {
+            Project p;
+            QCOMPARE(fixtureSpec(k).kind, k);
+            QCOMPARE(fixtureSpec(k).group, QStringLiteral("Bath"));
+            p.addFixture(p.makeFixture(k, {5 * f, 5 * f}, {0, -1}));
+            QVERIFY2(!buildMesh(p).triangles.empty(), qPrintable(fixtureSpec(k).name));  // built in 3D
+            QVERIFY(!isCabinet(k));
+        }
+        // Plumbed as what they are: drains and water where they need them.
+        QCOMPARE(plumbingRole(FixtureKind::WallHungToilet), FixtureKind::Toilet);
+        QCOMPARE(plumbingRole(FixtureKind::NeoAngleShower), FixtureKind::Shower);
+        QCOMPARE(plumbingRole(FixtureKind::PedestalSink), FixtureKind::Vanity);
+        QVERIFY(drainageUnits(FixtureKind::FreestandingTub) > 0);
+        QVERIFY(!needsHotWater(FixtureKind::WallHungToilet) && needsColdWater(FixtureKind::WallHungToilet));
+        QVERIFY(drainageUnits(FixtureKind::TowelBar) == 0);
+        // Accessories hang on the wall at their usual heights.
+        QVERIFY(isWallHung(FixtureKind::MedicineCabinet) && isWallHung(FixtureKind::GrabBar));
+        QVERIFY(fixtureSpec(FixtureKind::GrabBar).elevation > units::inches(30));
+    }
+
     void cabinetLibrary()
     {
         const double in = units::inches(1);
         Project p;
         // Every library item is a fixture, not furniture, and has a shape.
-        for (int k = int(FixtureKind::DrawerBase); k <= int(kLastFixtureKind); ++k) {
+        for (int k = int(FixtureKind::DrawerBase); k <= int(FixtureKind::TallFiller); ++k) {
             QVERIFY(!isFurniture(FixtureKind(k)));
             const Fixture f = p.makeFixture(FixtureKind(k), {0, 0}, {0, -1});
             QVERIFY(!cabinetShape(f).body.empty());

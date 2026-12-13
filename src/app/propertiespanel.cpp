@@ -576,7 +576,7 @@ void PropertiesPanel::showFixture(const Fixture &fixture)
             });
         });
     }
-    if (isCornerCabinet(fixture.kind)) {
+    if (isCornerCabinet(fixture.kind) || fixture.kind == FixtureKind::NeoAngleShower) {
         auto *corner = new QComboBox(m_form);
         corner->addItems({tr("On the left"), tr("On the right")});
         corner->setCurrentIndex(fixture.mirrored ? 1 : 0);

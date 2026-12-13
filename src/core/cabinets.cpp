@@ -106,7 +106,8 @@ bool isCabinet(FixtureKind k)
 bool isWallHung(FixtureKind k)
 {
     return k == K::WallCabinet || k == K::WallBlindCorner || k == K::WallCorner || k == K::WallOverFridge || k == K::WallFiller ||
-           k == K::RangeHood || k == K::Microwave;
+           k == K::RangeHood || k == K::Microwave || k == K::MedicineCabinet || k == K::TowelBar || k == K::GrabBar ||
+           k == K::PaperHolder;
 }
 
 bool takesCrown(FixtureKind k)
