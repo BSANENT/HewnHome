@@ -578,14 +578,18 @@ private slots:
         QCOMPARE(undo->index(), steps);
     }
 
-    // Pole Barn mode: switch over, place doors, undo, draw every drawing,
-    // export the plan set, and back to the house with it untouched.
+    // Pole Barn mode: a window is a house plan or a pole barn, never both.
+    // Starting a barn closes the house plan; place doors, undo, draw every
+    // drawing, export the plan set; going back closes the barn.
     void poleBarn()
     {
         loadTemplate(StarterTemplate::Garage);
-        const QByteArray house = jsonBytes(doc->project());
-        w->setPoleBarnMode(true);
+        QVERIFY(!doc->project().walls().empty());
+        QVERIFY(w->switchProjectType(true));
         QApplication::processEvents();
+        QVERIFY(w->isPoleBarnMode());
+        QVERIFY(doc->project().walls().empty());  // the house plan was closed
+        QVERIFY(!doc->isModified());
         auto *ws = w->findChild<PoleBarnWorkspace *>();
         QVERIFY(ws && ws->isVisible());
         const size_t openings = ws->barn().openings.size();
@@ -610,13 +614,15 @@ private slots:
         QVERIFY2(PoleBarnWorkspace::exportPdf(ws->barn(), dir.filePath(QStringLiteral("barn.pdf")), &error), qPrintable(error));
         QVERIFY(QFileInfo(dir.filePath(QStringLiteral("barn.pdf"))).size() > 10000);
 
-        w->setPoleBarnMode(false);
+        // Back to a house: the unsaved barn asks first (the guard answers Discard), then is closed.
+        QVERIFY(w->switchProjectType(false));
         QApplication::processEvents();
+        QVERIFY(guard->seen.join(QLatin1Char(' ')).contains(QStringLiteral("Start a house plan?")));
+        guard->seen.clear();
+        QVERIFY(!w->isPoleBarnMode());
         QVERIFY(view->isVisible());
-        QCOMPARE(jsonBytes(doc->project()), house);
-        w->setPoleBarnMode(true);
-        QCOMPARE(ws->barn().openings.size(), openings + 1);  // each mode keeps its own work
-        w->setPoleBarnMode(false);
+        QVERIFY(!ws->isModified());
+        QCOMPARE(ws->barn().openings.size(), openings);  // a fresh barn waits for next time
     }
 
     // The 3D view draws the house, not a blank or washed-out picture, and
