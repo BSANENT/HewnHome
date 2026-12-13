@@ -52,9 +52,12 @@ struct RoofModel {
     double overhang = 0;    // from the outside face of the walls to the eave line
     RoofStyle style = RoofStyle::Hip;
     EaveReturn eaveReturn = EaveReturn::Flush;
-    // Where a higher roof ends above a lower one: the top edge of the step wall
-    // under it, for a rake board.
-    std::vector<std::array<Vec3, 2>> stepEdges;
+    // A higher roof's rake overhang over a lower roof that runs on under it:
+    // the roof edge (two points) and the wall face under it (two points), at
+    // the higher roof's surface. For its fascia and soffit.
+    std::vector<std::array<Vec3, 4>> stepRakes;
+    // Eave edges of a lower roof carried on under a higher overhang: top of the fascia.
+    std::vector<std::array<Vec3, 2>> stepEaves;
     bool simplified = false;  // angled walls: the roof follows the convex outline
     bool valid() const { return !faces.empty(); }
     double surfaceArea() const;  // area of the roof surface itself, along the slope

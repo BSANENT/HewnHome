@@ -949,9 +949,30 @@ RoofModel buildRoof(const Project &p)
     }
 
     // Steps: where a higher roof's edge stands over a lower roof (a taller
-    // block's gable end above a lower block beside it), wall it in down to the
-    // lower roof, sided like the gable, with a rake board along the top.
+    // block's gable end above a lower block beside it). The lower roof runs on
+    // under the higher one's overhang, back to the wall, and the wall above it
+    // is sided like the gable. The higher roof's rake overhang carries on over
+    // it and dies into the lower roof where they meet.
     if (units.size() > 1) {
+        // How far in from a roof edge point (local frame) the face of a wall on
+        // this storey is, if one runs under it about an overhang in: tells an
+        // overhang edge from a split within one roof. 0: none.
+        auto wallFaceIn = [&](Vec2 q, Vec2 out) {
+            if (overhang <= 10)
+                return 0.0;
+            for (const Wall &w : p.walls()) {
+                if (w.level != m.level)
+                    continue;
+                const Vec2 a = rotate(w.start, cs, -sn), b = rotate(w.end, cs, -sn);
+                if (std::abs(dot((b - a).normalized(), out)) > 0.05)
+                    continue;  // not parallel to the edge
+                const Vec2 c = closestPointOnSegment(q, a, b);
+                const double in = dot(q - c, out) - w.thickness / 2;  // from the wall's face out to q
+                if (std::abs(in - overhang) < 120.0 && distance(c + out * dot(q - c, out), q) < 1.0)
+                    return in;
+            }
+            return 0.0;
+        };
         for (size_t ui = 0; ui < units.size(); ++ui) {
             const Unit &u = units[ui];
             for (size_t ei = 0; ei < u.poly.size(); ++ei) {
@@ -960,38 +981,113 @@ RoofModel buildRoof(const Project &p)
                     continue;
                 const Vec2 along = (b - a).normalized();
                 const Vec2 out{along.y, -along.x};  // outside this ccw unit
-                const int steps = std::clamp(int(distance(a, b) / 100.0), 2, 400);
-                std::vector<double> hi(size_t(steps) + 1), lo(size_t(steps) + 1);
-                std::vector<char> ok(size_t(steps) + 1, 0);
-                for (int k = 0; k <= steps; ++k) {
-                    const double t = std::clamp(double(k) / steps, 0.002, 0.998);
-                    const Vec2 q = a + (b - a) * t;
+                // An edge out at the overhang: the step and the lower roof go back to the wall.
+                // In line with the exterior wall faces, so the gable above runs on flush.
+                const bool atOverhang = wallFaceIn((a + b) * 0.5, out) > 0;
+                const double toWall = atOverhang ? overhang : 0.0;
+                const Vec2 back = out * -toWall;   // from the roof edge in to the wall face
+                struct Sample {
+                    bool ok = false;
+                    double hi = 0, lo = 0, hiIn = 0, loIn = 0;
+                    int lower = -1;
+                };
+                auto eval = [&](double t) {
+                    Sample sm;
+                    const Vec2 q = a + (b - a) * std::clamp(t, 0.002, 0.998);
                     if (onEaves(q))
-                        continue;
+                        return sm;
                     const Vec2 qi = q - out * 2.0, qo = q + out * 2.0;
                     const double zu = u.height(qi).first;
                     if (topAt(qi).first > zu + 1.0)
-                        continue;  // another roof covers this edge
+                        return sm;  // another roof covers this edge
                     double zo = -1e18;
+                    int vo = -1;
                     for (size_t vi = 0; vi < units.size(); ++vi)
-                        if (vi != ui && units[vi].contains(qo))
-                            zo = std::max(zo, units[vi].height(qo).first);
-                    if (zo < -1e17 || zu - zo < 20.0)
-                        continue;
-                    hi[size_t(k)] = zu;
-                    lo[size_t(k)] = zo;
-                    ok[size_t(k)] = 1;
+                        if (vi != ui && units[vi].contains(qo) && units[vi].height(qo).first > zo) {
+                            zo = units[vi].height(qo).first;
+                            vo = int(vi);
+                        }
+                    if (vo < 0 || zu - zo < 20.0)
+                        return sm;
+                    const Vec2 w = q + back;
+                    sm = {true, zu, zo, u.height(w).first, 0, vo};
+                    sm.loIn = std::min(units[size_t(vo)].height(w).first, sm.hiIn);
+                    return sm;
+                };
+                // Sample along the edge, then find where the step starts and stops exactly.
+                const int steps = std::clamp(int(distance(a, b) / 100.0), 2, 400);
+                std::vector<double> ts;
+                std::vector<Sample> ss;
+                for (int k = 0; k <= steps; ++k) {
+                    const double t = double(k) / steps;
+                    const Sample sm = eval(t);
+                    if (k > 0 && sm.ok != ss.back().ok) {
+                        double lo = ts.back(), hi = t;  // ok at one end only
+                        const bool okLo = ss.back().ok;
+                        for (int it = 0; it < 24; ++it) {
+                            const double mid = (lo + hi) / 2;
+                            ((eval(mid).ok == okLo) ? lo : hi) = mid;
+                        }
+                        const double tb = okLo ? lo : hi;
+                        Sample edge = eval(tb);
+                        if (!edge.ok)
+                            edge = okLo ? ss.back() : sm;  // keep the run's heights
+                        edge.ok = true;
+                        // The run ends (or starts) exactly at the boundary, with a break on the far side.
+                        if (okLo) {
+                            ts.push_back(tb), ss.push_back(edge);
+                            ts.push_back(tb), ss.push_back(Sample{});
+                        } else {
+                            ts.push_back(tb), ss.push_back(Sample{});
+                            ts.push_back(tb), ss.push_back(edge);
+                        }
+                    }
+                    ts.push_back(t);
+                    ss.push_back(sm);
                 }
-                for (int k = 0; k < steps; ++k) {
-                    if (!ok[size_t(k)] || !ok[size_t(k) + 1])
+                for (size_t k = 0; k + 1 < ts.size(); ++k) {
+                    const Sample &s0 = ss[k], &s1 = ss[k + 1];
+                    if (!s0.ok || !s1.ok || ts[k + 1] - ts[k] < 1e-9)
                         continue;
-                    const Vec2 p0 = toModel(a + (b - a) * (double(k) / steps)), p1 = toModel(a + (b - a) * (double(k + 1) / steps));
-                    const Vec3 A{p0.x, p0.y, lo[size_t(k)]}, B{p1.x, p1.y, lo[size_t(k) + 1]};
-                    const Vec3 C{p1.x, p1.y, hi[size_t(k) + 1]}, D{p0.x, p0.y, hi[size_t(k)]};
-                    // Facing out of the higher roof.
+                    const Vec2 l0 = a + (b - a) * ts[k], l1 = a + (b - a) * ts[k + 1];
+                    const Vec2 p0 = toModel(l0 + back), p1 = toModel(l1 + back);
+                    // The wall over the lower roof, at the wall face, up under the higher roof.
+                    const Vec3 A{p0.x, p0.y, s0.loIn}, B{p1.x, p1.y, s1.loIn};
+                    const Vec3 C{p1.x, p1.y, s1.hiIn}, D{p0.x, p0.y, s0.hiIn};
                     m.gableEnds.push_back({A, B, C});
                     m.gableEnds.push_back({A, C, D});
-                    m.stepEdges.push_back({D, C});
+                    if (atOverhang) {
+                        const Vec2 e0 = toModel(l0), e1 = toModel(l1);
+                        m.stepRakes.push_back({Vec3{e0.x, e0.y, s0.hi}, Vec3{e1.x, e1.y, s1.hi}, D, C});
+                    }
+                    // The lower roof carried on under the overhang to that wall.
+                    if (atOverhang && s0.lower == s1.lower) {
+                        const Unit &v = units[size_t(s0.lower)];
+                        const RoofPlane pl = v.planes[size_t(v.height((l0 + l1) * 0.5 + out * 2.0).second)];
+                        RoofFace face;
+                        for (Vec2 c : {l0 + back, l1 + back, l1, l0}) {
+                            const Vec2 mc = toModel(c);
+                            face.outline.push_back({mc.x, mc.y, pl.at(c)});
+                        }
+                        if (signedArea(Polygon{l0 + back, l1 + back, l1, l0}) < 0)
+                            std::reverse(face.outline.begin(), face.outline.end());
+                        const Vec2 g = rotate({pl.a, pl.b}, cs, sn);
+                        face.plane = {g.x, g.y, pl.c};
+                        m.faces.push_back(face);
+                        // Where the run meets the lower roof's eave, carry its fascia back to the wall.
+                        for (const auto &[at, first] : {std::pair{l0, k == 0 || !ss[k - 1].ok}, std::pair{l1, k + 2 >= ss.size() || !ss[k + 2].ok}}) {
+                            if (!first)
+                                continue;
+                            bool eave = false;
+                            const Vec2 probe = at + out * 40.0;
+                            for (size_t i = 0; i < local.size() && !eave; ++i)
+                                eave = distance(closestPointOnSegment(probe, local[i], local[(i + 1) % local.size()]), probe) < 10.0;
+                            if (!eave)
+                                continue;
+                            const Vec2 e0 = toModel(at), e1 = toModel(at + back);
+                            m.stepEaves.push_back({Vec3{e0.x, e0.y, pl.at(at)}, Vec3{e1.x, e1.y, pl.at(at + back)}});
+                        }
+                    }
                 }
             }
         }
@@ -1251,16 +1347,32 @@ void addRoofToMesh(const RoofModel &roof, Mesh &mesh)
         // The back of it, for looking out from inside.
         mesh.triangles.push_back({{t[0], t[2], t[1]}, n * -1.0, Surface::Wall});
     }
-    // A rake board along the top of each step wall.
-    for (const auto &s : roof.stepEdges) {
-        const Vec3 A{s[0].x, s[0].y, s[0].z - kFascia}, B{s[1].x, s[1].y, s[1].z - kFascia};
-        Vec3 n = normalize(cross(B - A, s[0] - A));
-        const Vec3 off = n * 19.0;
-        const Vec3 a0 = A + off, b0 = B + off, b1 = s[1] + off, a1 = s[0] + off;
-        mesh.triangles.push_back({{a0, b0, b1}, n, Surface::Fascia});
-        mesh.triangles.push_back({{a0, b1, a1}, n, Surface::Fascia});
-        mesh.triangles.push_back({{A, B, b0}, {0, 0, -1}, Surface::Fascia});
-        mesh.triangles.push_back({{A, b0, a0}, {0, 0, -1}, Surface::Fascia});
+    // A higher roof's rake running on over a lower roof: fascia and soffit,
+    // until it dies into the lower roof.
+    for (const auto &r : roof.stepRakes) {
+        const Vec3 e0 = r[0], e1 = r[1], w0 = r[2], w1 = r[3];
+        const Vec3 d0{e0.x, e0.y, e0.z - kFascia}, d1{e1.x, e1.y, e1.z - kFascia};
+        const Vec3 wd0{w0.x, w0.y, w0.z - kFascia}, wd1{w1.x, w1.y, w1.z - kFascia};
+        // The fascia on the edge, like the rest of the rake's.
+        const Vec3 out = normalize(Vec3{e0.x - w0.x, e0.y - w0.y, 0});
+        mesh.triangles.push_back({{d0, d1, e1}, out, Surface::Fascia});
+        mesh.triangles.push_back({{d0, e1, e0}, out, Surface::Fascia});
+        mesh.triangles.push_back({{d0, e1, d1}, out * -1.0, Surface::Fascia});
+        mesh.triangles.push_back({{d0, e0, e1}, out * -1.0, Surface::Fascia});
+        // Soffit from the fascia back to the wall, parallel to the roof.
+        mesh.triangles.push_back({{d0, wd0, wd1}, {0, 0, -1}, Surface::Fascia});
+        mesh.triangles.push_back({{d0, wd1, d1}, {0, 0, -1}, Surface::Fascia});
+        mesh.triangles.push_back({{d0, wd1, wd0}, {0, 0, 1}, Surface::Fascia});
+        mesh.triangles.push_back({{d0, d1, wd1}, {0, 0, 1}, Surface::Fascia});
+    }
+
+    for (const auto &e : roof.stepEaves) {
+        const Vec3 A{e[0].x, e[0].y, e[0].z - kFascia}, B{e[1].x, e[1].y, e[1].z - kFascia};
+        const Vec3 n = normalize(cross(B - A, e[0] - A));
+        mesh.triangles.push_back({{A, B, e[1]}, n, Surface::Fascia});
+        mesh.triangles.push_back({{A, e[1], e[0]}, n, Surface::Fascia});
+        mesh.triangles.push_back({{A, e[1], B}, n * -1.0, Surface::Fascia});
+        mesh.triangles.push_back({{A, e[0], e[1]}, n * -1.0, Surface::Fascia});
     }
 
     auto quad = [&](Vec3 a, Vec3 b, Vec3 c, Vec3 d) {

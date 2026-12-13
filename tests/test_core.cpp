@@ -2223,10 +2223,17 @@ private slots:
             const Wall *w = p.wall(g.wall);
             QVERIFY(!(std::abs(w->start.y - 5 * f) < 1 && std::abs(w->end.y - 5 * f) < 1));
         }
-        // The step between the roofs is walled in, with a rake board on top.
-        QVERIFY(!r.stepEdges.empty());
-        for (const auto &e : r.stepEdges)
-            QVERIFY(std::abs(e[0].x - 28.8 * f) < 0.2 * f);
+        // The lower roof runs on under the main roof's overhang back to the
+        // wall face, and the step is walled in there, not out at the overhang.
+        const double face = 27.5 * f + p.defaults.exteriorWallThickness / 2;  // flush with the exterior wall below
+        bool stepAtWall = false, roofToWall = false;
+        for (const auto &t : r.gableEnds)
+            stepAtWall |= std::abs(t[0].x - face) < 5 && std::abs(t[1].x - face) < 5 && t[0].y > 5 * f && t[2].z > t[0].z + 100;
+        for (const RoofFace &rf : r.faces)
+            for (const Vec3 &v : rf.outline)
+                roofToWall |= std::abs(v.x - face) < 5 && v.y > 6 * f && v.y < 23 * f;
+        QVERIFY(stepAtWall);
+        QVERIFY(roofToWall);
 
         // Each rake-to-eave detail adds its own trim.
         size_t last = 0;
