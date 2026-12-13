@@ -615,7 +615,7 @@ void MainWindow::createActions()
     connect(m_view, &PlanView::toolChanged, this, &MainWindow::updateOptionsBar);
 
     // ---- View
-    QMenu *view = menuBar()->addMenu(tr("&View"));
+    QMenu *view = m_viewMenu = menuBar()->addMenu(tr("&View"));
     view->addAction(tr("Zoom &in"), QKeySequence::ZoomIn, this, [this] { m_view->zoomBy(1.25); });
     view->addAction(tr("Zoom &out"), QKeySequence::ZoomOut, this, [this] { m_view->zoomBy(0.8); });
     QAction *fit = view->addAction(tr("&Fit plan to window"), this, [this] { m_view->zoomToFit(); });
@@ -2226,6 +2226,17 @@ void MainWindow::createStepBar()
     bar->setMovable(false);
     m_steps = new StepBar(bar);
     bar->addWidget(m_steps);
+    // The steps help new users; anyone can hide them, and the choice is remembered.
+    QAction *show = bar->toggleViewAction();
+    show->setText(tr("Show &Steps"));
+    show->setToolTip(tr("The guided steps through a plan: rooms, doors and windows, floors, kitchen and bath, roof, plan set"));
+    m_viewMenu->insertAction(m_viewMenu->actions().value(3), show);
+    bar->setVisible(QSettings().value(QStringLiteral("showSteps"), true).toBool());
+    connect(show, &QAction::triggered, this, [](bool on) { QSettings().setValue(QStringLiteral("showSteps"), on); });
+    connect(m_steps, &StepBar::hideRequested, this, [bar] {
+        bar->hide();
+        QSettings().setValue(QStringLiteral("showSteps"), false);
+    });
     auto choose = [this](StepBar::Step step) {
         switch (step) {
         case StepBar::Rooms: m_view->setTool(Tool::Room); break;

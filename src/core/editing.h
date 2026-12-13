@@ -76,4 +76,8 @@ int splitRoomsAlong(Project &project, Vec2 a, Vec2 b, double tolerance = 1.0);
 // the skew is too large to be a slip (an angled wall drawn on purpose).
 std::optional<Vec2> squaredClosingCorner(Vec2 prevStart, Vec2 prevEnd, Vec2 close, double maxSkewDegrees = 10.0);
 
+// The smallest area closed in by walls (centre lines) on a storey around
+// `at`, counter-clockwise; nothing if the walls there don't close.
+std::optional<Polygon> enclosedArea(const Project &project, Id level, Vec2 at);
+
 } // namespace hewn

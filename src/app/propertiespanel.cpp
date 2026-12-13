@@ -867,6 +867,17 @@ void PropertiesPanel::showRoom(const Room &room)
         });
     });
 
+    auto *label = new QCheckBox(tr("Show label on plan"), m_form);
+    label->setChecked(room.showLabel);
+    m_layout->addRow(QString(), label);
+    connect(label, &QCheckBox::toggled, this, [this, id](bool on) {
+        edit(on ? tr("Show room label") : tr("Hide room label"), [&](Project &p) {
+            Room r = *p.room(id);
+            r.showLabel = on;
+            p.replaceRoom(r);
+        });
+    });
+
     if (room.level == foundationLevel(m_doc->project())) {
         auto *base = new QComboBox(m_form);
         base->addItem(tr("Automatic (slab for garages and porches)"), int(RoomFloor::Auto));

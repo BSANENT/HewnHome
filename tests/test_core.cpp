@@ -2389,6 +2389,29 @@ private slots:
         QVERIFY(!squaredClosingCorner({30 * f, 20 * f}, {10 * f, 20 * f}, {0, 0}));  // an angled wall on purpose
     }
 
+    void enclosedRooms()
+    {
+        const double f = units::feet(1);
+        Project p;
+        const Vec2 c[] = {{0, 0}, {30 * f, 0}, {30 * f, 20 * f}, {0, 20 * f}};
+        for (int i = 0; i < 4; ++i)
+            p.addWall(p.makeWall(c[i], c[(i + 1) % 4]));
+        p.addWall(p.makeWall({12 * f, 0}, {12 * f, 20 * f}, WallKind::Interior));  // splits the box in two
+        const auto left = enclosedArea(p, p.activeLevel(), {5 * f, 10 * f});
+        QVERIFY(left);
+        QVERIFY(std::abs(std::abs(area(*left)) - 12 * f * 20 * f) < f * f);
+        const auto right = enclosedArea(p, p.activeLevel(), {20 * f, 10 * f});
+        QVERIFY(right);
+        QVERIFY(std::abs(std::abs(area(*right)) - 18 * f * 20 * f) < f * f);
+        QVERIFY(!enclosedArea(p, p.activeLevel(), {40 * f, 10 * f}));  // outside the walls
+
+        // An open run of walls encloses nothing.
+        Project open;
+        open.addWall(open.makeWall({0, 0}, {30 * f, 0}));
+        open.addWall(open.makeWall({30 * f, 0}, {30 * f, 20 * f}));
+        QVERIFY(!enclosedArea(open, open.activeLevel(), {10 * f, 5 * f}));
+    }
+
     void cabinetLibrary()
     {
         const double in = units::inches(1);

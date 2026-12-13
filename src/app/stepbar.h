@@ -28,6 +28,7 @@ signals:
     // The user picked a step, or pressed its action button.
     void stepChosen(StepBar::Step step);
     void actionRequested(StepBar::Step step);
+    void hideRequested();
 
 private:
     void update();

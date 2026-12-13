@@ -12,6 +12,15 @@
 #include "presets.h"
 #include "stairs.h"
 #include "trace.h"
+#include "editing.h"
+#include "finishes.h"
+#include "foundation.h"
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QLineEdit>
 
 #include <QGraphicsEllipseItem>
 #include <QGraphicsPathItem>
@@ -1516,7 +1525,82 @@ void PlanView::mouseDoubleClickEvent(QMouseEvent *event)
         finishCustomRoom();
         return;
     }
+    if (m_tool == Tool::Select && event->button() == Qt::LeftButton) {
+        const Vec2 at = toModel(mapToScene(event->position().toPoint()));
+        if (editRoomAt(at))
+            return;
+    }
     QGraphicsView::mouseDoubleClickEvent(event);
+}
+
+// Double-click inside a room, or inside walls that close all the way around,
+// to name the room, set its type and show or hide its label.
+bool PlanView::editRoomAt(Vec2 at)
+{
+    Project &proj = m_doc->project();
+    const Id level = proj.activeLevel();
+    const Room *hit = nullptr;
+    for (const Room &r : proj.rooms())
+        if (r.level == level && r.boundary.size() >= 3 && containsPoint(r.boundary, at)
+            && (!hit || std::abs(r.area()) < std::abs(hit->area())))
+            hit = &r;
+    std::optional<Polygon> enclosed;
+    if (!hit) {
+        enclosed = enclosedArea(proj, level, at);
+        if (!enclosed)
+            return false;
+    }
+    Room room = hit ? *hit : proj.makeRoom(*enclosed);
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(hit ? tr("Room") : tr("New room"));
+    auto *form = new QFormLayout(&dialog);
+    auto *name = new QLineEdit(room.name, &dialog);
+    form->addRow(tr("Name"), name);
+    auto *type = new QComboBox(&dialog);
+    const RoomType current = room.type == RoomType::Unset && hit ? roomTypeOf(room) : room.type;
+    type->addItem(tr("(not set)"), int(RoomType::Unset));
+    for (int i = 1; i <= int(kLastRoomType); ++i)
+        type->addItem(roomTypeName(RoomType(i)), i);
+    type->setCurrentIndex(std::max(0, type->findData(int(current))));
+    form->addRow(tr("Type"), type);
+    auto *base = new QComboBox(&dialog);
+    base->addItem(tr("Automatic (slab for garages and porches)"), int(RoomFloor::Auto));
+    base->addItem(tr("House floor"), int(RoomFloor::House));
+    base->addItem(tr("Concrete slab, stepped down"), int(RoomFloor::Slab));
+    base->setCurrentIndex(std::max(0, base->findData(int(room.floorKind))));
+    form->addRow(tr("Built on"), base);
+    auto *label = new QCheckBox(tr("Show the room's label on the plan"), &dialog);
+    label->setChecked(room.showLabel);
+    form->addRow(QString(), label);
+    // Picking a type names an unnamed room after it.
+    connect(type, &QComboBox::activated, &dialog, [name, type, base, room] {
+        const auto t = RoomType(type->currentData().toInt());
+        if (t != RoomType::Unset && (name->text().trimmed().isEmpty() || name->text() == room.name))
+            name->setText(roomTypeName(t));
+        Q_UNUSED(base);
+    });
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    name->setFocus();
+    name->selectAll();
+    if (dialog.exec() != QDialog::Accepted)
+        return true;
+
+    const auto t = RoomType(type->currentData().toInt());
+    if (t != room.type && t != RoomType::Unset)
+        room.floor = usualFloorForType(t);
+    room.type = t;
+    room.name = name->text().trimmed();
+    room.floorKind = RoomFloor(base->currentData().toInt());
+    room.showLabel = label->isChecked();
+    if (hit)
+        applyEdit(tr("Edit room"), [&](Project &p) { p.replaceRoom(room); });
+    else
+        applyEdit(tr("Add room"), [&](Project &p) { p.addRoom(room); });
+    return true;
 }
 
 void PlanView::showEvent(QShowEvent *event)

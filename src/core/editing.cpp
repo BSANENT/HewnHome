@@ -4,6 +4,7 @@
 #include "stairs.h"
 
 #include <algorithm>
+#include <set>
 #include <cmath>
 
 namespace hewn {
@@ -382,6 +383,112 @@ std::optional<Vec2> squaredClosingCorner(Vec2 prevStart, Vec2 prevEnd, Vec2 clos
     if (skew > maxSkewDegrees)
         return std::nullopt;
     return corner;
+}
+
+std::optional<Polygon> enclosedArea(const Project &p, Id level, Vec2 at)
+{
+    constexpr double tol = 5.0;
+    std::vector<std::pair<Vec2, Vec2>> segs;
+    for (const Wall &w : p.walls())
+        if (w.level == level && distance(w.start, w.end) > tol)
+            segs.push_back({w.start, w.end});
+    if (segs.size() < 3)
+        return std::nullopt;
+    // Split every wall where another meets or crosses it.
+    std::vector<Vec2> verts;
+    auto vertex = [&](Vec2 v) {
+        for (size_t i = 0; i < verts.size(); ++i)
+            if (distance(verts[i], v) < tol)
+                return i;
+        verts.push_back(v);
+        return verts.size() - 1;
+    };
+    std::vector<std::pair<size_t, size_t>> edges;
+    for (size_t i = 0; i < segs.size(); ++i) {
+        const auto [a, b] = segs[i];
+        const Vec2 d = b - a;
+        const double len2 = dot(d, d);
+        std::vector<double> ts{0.0, 1.0};
+        for (size_t j = 0; j < segs.size(); ++j) {
+            if (j == i)
+                continue;
+            const auto [c, e] = segs[j];
+            for (Vec2 q : {c, e}) {  // an end of the other wall on this one
+                const double t = dot(q - a, d) / len2;
+                if (t > 0 && t < 1 && distance(a + d * t, q) < tol)
+                    ts.push_back(t);
+            }
+            const Vec2 f = e - c;
+            const double den = d.x * f.y - d.y * f.x;
+            if (std::abs(den) < 1e-9)
+                continue;
+            const double t = ((c.x - a.x) * f.y - (c.y - a.y) * f.x) / den;
+            const double u = ((c.x - a.x) * d.y - (c.y - a.y) * d.x) / den;
+            if (t > 0 && t < 1 && u >= -1e-9 && u <= 1 + 1e-9)
+                ts.push_back(t);
+        }
+        std::sort(ts.begin(), ts.end());
+        for (size_t k = 1; k < ts.size(); ++k) {
+            const size_t va = vertex(a + d * ts[k - 1]), vb = vertex(a + d * ts[k]);
+            if (va != vb && std::none_of(edges.begin(), edges.end(), [&](auto e) {
+                    return (e.first == va && e.second == vb) || (e.first == vb && e.second == va);
+                }))
+                edges.push_back({va, vb});
+        }
+    }
+    // Each vertex's neighbours by angle.
+    std::vector<std::vector<size_t>> around(verts.size());
+    for (auto [a, b] : edges) {
+        around[a].push_back(b);
+        around[b].push_back(a);
+    }
+    auto angle = [&](size_t from, size_t to) { return std::atan2(verts[to].y - verts[from].y, verts[to].x - verts[from].x); };
+    for (size_t v = 0; v < verts.size(); ++v)
+        std::sort(around[v].begin(), around[v].end(), [&](size_t x, size_t y) { return angle(v, x) < angle(v, y); });
+    // Trace faces keeping to the left: each closed walk is one face.
+    std::set<std::pair<size_t, size_t>> used;
+    std::optional<Polygon> best;
+    double bestArea = 1e300;
+    for (auto [a0, b0] : edges)
+        for (auto [s, t] : {std::pair{a0, b0}, std::pair{b0, a0}}) {
+            if (used.count({s, t}))
+                continue;
+            Polygon face;
+            size_t u = s, v = t;
+            for (size_t guard = 0; guard < 4 * edges.size() + 8; ++guard) {
+                used.insert({u, v});
+                face.push_back(verts[u]);
+                // At v, turn as far left as possible: the neighbour just clockwise of the way back.
+                const auto &n = around[v];
+                const size_t back = size_t(std::find(n.begin(), n.end(), u) - n.begin());
+                const size_t next = n[(back + n.size() - 1) % n.size()];
+                u = v;
+                v = next;
+                if (u == s && v == t)
+                    break;
+            }
+            if (face.size() < 3 || signedArea(face) <= 1.0 || !containsPoint(face, at))
+                continue;
+            const double a = signedArea(face);
+            if (a < bestArea) {
+                bestArea = a;
+                best = face;
+            }
+        }
+    if (best) {
+        // Drop points in the middle of straight runs.
+        Polygon clean;
+        const Polygon &f = *best;
+        for (size_t i = 0; i < f.size(); ++i) {
+            const Vec2 pr = f[(i + f.size() - 1) % f.size()], c = f[i], nx = f[(i + 1) % f.size()];
+            const double cr = (c.x - pr.x) * (nx.y - c.y) - (c.y - pr.y) * (nx.x - c.x);
+            if (std::abs(cr) > 1e-6 * distance(pr, c) * distance(c, nx) + 1e-9)
+                clean.push_back(c);
+        }
+        if (clean.size() >= 3)
+            return clean;
+    }
+    return best;
 }
 
 } // namespace hewn

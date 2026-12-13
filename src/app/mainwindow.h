@@ -94,6 +94,7 @@ private:
     const hewn::Room *roomAt(const View3D::Pick &pick) const;
     void setPickedColour(unsigned rgb);
     class StepBar *m_steps = nullptr;
+    QMenu *m_viewMenu = nullptr;
     QAction *m_addFloorAbove = nullptr;
     bool m_planSetSaved = false;
     QListWidget *m_fixtureList = nullptr;

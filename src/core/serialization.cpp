@@ -161,6 +161,8 @@ QJsonObject toJson(const Project &p)
         }
         if (r.type != RoomType::Unset)
             room.insert("type", QString::fromLatin1(roomTypeKey(r.type)));
+        if (!r.showLabel)
+            room.insert("showLabel", false);
         if (r.floorKind != RoomFloor::Auto)
             room.insert("floorKind", r.floorKind == RoomFloor::House ? "house" : "slab");
         if (r.stepDown >= 0)
@@ -517,6 +519,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         if (o.contains("floor"))
             r.floor = floorFinishFromKey(o["floor"].toString());
         r.type = roomTypeFromKey(o["type"].toString());
+        r.showLabel = o["showLabel"].toBool(true);
         const QString fk = o["floorKind"].toString();
         r.floorKind = fk == QLatin1String("house") ? RoomFloor::House : fk == QLatin1String("slab") ? RoomFloor::Slab : RoomFloor::Auto;
         r.stepDown = o.contains("stepDown") ? std::clamp(o["stepDown"].toDouble(), 0.0, units::feet(6)) : -1.0;

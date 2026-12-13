@@ -63,6 +63,12 @@ StepBar::StepBar(QWidget *parent) : QWidget(parent)
         }
     }
     row->addStretch(1);
+    auto *hide = new QToolButton(this);
+    hide->setText(QStringLiteral("\u00d7"));
+    hide->setAutoRaise(true);
+    hide->setToolTip(tr("Hide the steps. Bring them back from View > Show Steps."));
+    connect(hide, &QToolButton::clicked, this, &StepBar::hideRequested);
+    row->addWidget(hide);
     outer->addLayout(row);
 
     auto *line = new QHBoxLayout;

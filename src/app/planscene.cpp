@@ -548,6 +548,8 @@ void PlanScene::addRooms(const Project &p)
                 track(item);
             }
         }
+        if (!r.showLabel)
+            continue;
         auto *label = new LabelItem(lines);
         label->setBold(true);
         label->setPos(::toScene(centroid(r.boundary)));

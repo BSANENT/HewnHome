@@ -161,6 +161,7 @@ struct Room {
     RoomType type = RoomType::Unset;
     RoomFloor floorKind = RoomFloor::Auto;
     double stepDown = -1;  // slab floors: how far below the house floor; negative for the usual
+    bool showLabel = true;  // the room's name and area on the plan
 
     double area() const { return hewn::area(boundary); }
 };

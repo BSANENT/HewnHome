@@ -115,6 +115,7 @@ private:
     void cancelTool();
     void finishRoom();
     void finishCustomRoom();
+    bool editRoomAt(hewn::Vec2 at);
     bool isDrawingTool() const;
     bool isWallTool() const { return m_tool == Tool::Wall || m_tool == Tool::InsideWall; }
     bool isRectTool() const { return m_tool == Tool::Room || m_tool == Tool::Deck; }
