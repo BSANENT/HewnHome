@@ -8,6 +8,7 @@
 #include <QLabel>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QTimer>
 #include <QVBoxLayout>
 
 using namespace hewn;
@@ -135,7 +136,17 @@ TutorialPanel::TutorialPanel(Document *doc, QWidget *parent) : QDockWidget(tr("T
         emit blankPlanRequested();
         restart();
     });
-    connect(doc, &Document::changed, this, &TutorialPanel::check);
+    // Some steps run the plan checker, which takes a while on a big plan: only
+    // while the tutorial is open, and once per burst of edits.
+    connect(doc, &Document::changed, this, [this] {
+        if (!isVisible() || m_checkQueued)
+            return;
+        m_checkQueued = true;
+        QTimer::singleShot(0, this, [this] {
+            m_checkQueued = false;
+            check();
+        });
+    });
     connect(this, &QDockWidget::visibilityChanged, this, [this](bool on) {
         // Catch up on what was drawn while it was closed (the resize step waits for a real change).
         if (on && m_current < int(m_steps.size()) && m_steps[size_t(m_current)].title != tr("Resize a room by its side"))

@@ -748,6 +748,32 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
     Mesh mesh;
     const Id foundation = foundationLevel(p);
     std::map<Id, Polygon> outlines;  // outside outline of each floor, for which side of a wall is outside
+    // Rooms with their bounding boxes, so finding the room at a point skips
+    // most rooms without the full test (walls times triangles times rooms adds up).
+    struct RoomBox {
+        const Room *room;
+        double x0, y0, x1, y1;
+    };
+    std::vector<RoomBox> roomBoxes;
+    for (const Room &r : p.rooms()) {
+        if (r.boundary.empty())
+            continue;
+        RoomBox b{&r, r.boundary[0].x, r.boundary[0].y, r.boundary[0].x, r.boundary[0].y};
+        for (Vec2 v : r.boundary) {
+            b.x0 = std::min(b.x0, v.x);
+            b.y0 = std::min(b.y0, v.y);
+            b.x1 = std::max(b.x1, v.x);
+            b.y1 = std::max(b.y1, v.y);
+        }
+        roomBoxes.push_back(b);
+    }
+    auto roomAt = [&](Id level, Vec2 at) -> const Room * {
+        for (const RoomBox &b : roomBoxes)
+            if (b.room->level == level && at.x >= b.x0 && at.x <= b.x1 && at.y >= b.y0 && at.y <= b.y1 &&
+                containsPoint(b.room->boundary, at))
+                return b.room;
+        return nullptr;
+    };
     if (p.isLayerVisible(p.wallLayer())) {
         for (const Wall &w : p.walls()) {
             const double len = w.length();
@@ -870,11 +896,8 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
                 const Vec2 c{(t.p[0].x + t.p[1].x + t.p[2].x) / 3 + t.normal.x * 60,
                              (t.p[0].y + t.p[1].y + t.p[2].y) / 3 + t.normal.y * 60};
                 unsigned roomPaint = Room{}.wallColor;
-                for (const Room &r : p.rooms())
-                    if (r.level == w.level && containsPoint(r.boundary, c)) {
-                        roomPaint = r.wallColor;
-                        break;
-                    }
+                if (const Room *r = roomAt(w.level, c))
+                    roomPaint = r->wallColor;
                 const WallSide &sd = w.sides[k];
                 t.color = face ? wallSidePaint(sd, roomPaint) : roomPaint;
                 if (face) {

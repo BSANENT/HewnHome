@@ -32,6 +32,7 @@ signals:
 
 private:
     void check();
+    bool m_checkQueued = false;
     void showStep();
     Document *m_doc;
     std::vector<Step> m_steps;

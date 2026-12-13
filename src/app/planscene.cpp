@@ -650,7 +650,7 @@ void PlanScene::addWalls(const Project &p)
     // joined walls read as one continuous wall.
     // Remodels: new walls are solid, existing walls a light grey, and walls
     // coming out are dashed outlines with no fill, as on a demolition plan.
-    QPainterPath merged[2];  // new, existing
+    std::vector<QPainterPath> pieces[2];  // new, existing
     QPen dashed(theme().ink, 1.2, Qt::DashLine);
     dashed.setCosmetic(true);
     for (const Wall &w : p.walls()) {
@@ -682,7 +682,24 @@ void PlanScene::addWalls(const Project &p)
         QPainterPath path;
         path.addPolygon(poly);
         path.closeSubpath();
-        merged[w.phase == Phase::Existing ? 1 : 0] = merged[w.phase == Phase::Existing ? 1 : 0].united(path);
+        pieces[w.phase == Phase::Existing ? 1 : 0].push_back(std::move(path));
+    }
+    // Union in pairs, like a tournament: adding walls one by one to a growing
+    // outline is quadratic and took seconds on large plans.
+    QPainterPath merged[2];
+    for (int i = 0; i < 2; ++i) {
+        std::vector<QPainterPath> &v = pieces[i];
+        while (v.size() > 1) {
+            std::vector<QPainterPath> next;
+            next.reserve(v.size() / 2 + 1);
+            for (size_t k = 0; k + 1 < v.size(); k += 2)
+                next.push_back(v[k].united(v[k + 1]));
+            if (v.size() % 2)
+                next.push_back(std::move(v.back()));
+            v = std::move(next);
+        }
+        if (!v.empty())
+            merged[i] = std::move(v.front());
     }
     for (int i = 0; i < 2; ++i) {
         if (merged[i].isEmpty())

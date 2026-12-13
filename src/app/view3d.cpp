@@ -282,9 +282,15 @@ View3D::View3D(Document *doc, QWidget *parent) : QOpenGLWidget(parent), m_doc(do
     setFocusPolicy(Qt::StrongFocus);
     m_walkTimer.setInterval(16);
     connect(&m_walkTimer, &QTimer::timeout, this, &View3D::walkTick);
+    m_changeTimer.setSingleShot(true);
+    connect(&m_changeTimer, &QTimer::timeout, this, qOverload<>(&QWidget::update));
     connect(doc, &Document::changed, this, [this] {
         m_dirty = true;
-        update();
+        // Quick rebuilds draw at once; slow ones wait for the edits to pause.
+        if (m_lastRebuildMs < 30)
+            update();
+        else
+            m_changeTimer.start(int(std::min<qint64>(m_lastRebuildMs * 2, 400)));
     });
 }
 
@@ -510,9 +516,12 @@ void View3D::ensureShadowMap()
 void View3D::drawScene(GLuint target, int w, int h)
 {
     if (m_dirty) {
+        QElapsedTimer t;
+        t.start();
         rebuild();
         upload();
         m_dirty = false;
+        m_lastRebuildMs = t.elapsed();
     }
     // The sun's view of the house, for shadows.
     const QVector3D L = sunDirection();

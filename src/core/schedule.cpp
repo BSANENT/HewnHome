@@ -70,9 +70,12 @@ std::vector<ScheduleEntry> schedule(const Project &p, OpeningKind kind)
             const Vec2 n = dir.perpendicular();
             const Vec2 c = w->start + dir * o.offset;
             QStringList sides;
+            std::vector<const Room *> sideRooms;
             for (double s : {1.0, -1.0})
-                if (const Room *r = roomAt(p, level.id, c + n * (s * (w->thickness / 2 + units::inches(12)))))
+                if (const Room *r = roomAt(p, level.id, c + n * (s * (w->thickness / 2 + units::inches(12))))) {
                     sides << r->name;
+                    sideRooms.push_back(r);
+                }
             QString where = sides.isEmpty() ? QStringLiteral("Outside") : sides.join(QStringLiteral(" / "));
             if (exterior && sides.size() == 1)
                 where = sides.front();
@@ -85,11 +88,8 @@ std::vector<ScheduleEntry> schedule(const Project &p, OpeningKind kind)
             if (!e.notes.isEmpty())
                 notes << e.notes;
             bool garage = false, wet = false, sleeping = false;
-            for (const QString &name : sides) {
-                RoomType t = roomTypeFromName(name);
-                for (const Room &r : p.rooms())
-                    if (r.name == name && r.level == level.id)
-                        t = roomTypeOf(r);
+            for (const Room *r : sideRooms) {
+                const RoomType t = roomTypeOf(*r);
                 garage |= t == RoomType::Garage;
                 wet |= t == RoomType::Bathroom;
                 sleeping |= t == RoomType::Bedroom;

@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 # A newer push makes an older run pointless; cancel it to keep the macOS queue short.
 concurrency:
@@ -11,8 +12,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The Mac build is the one that ships: Apple clang with Homebrew Qt, and every
+  # test including the UI tests, which drive the real window on the runner's display.
   macos:
     runs-on: macos-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
@@ -22,4 +26,36 @@ jobs:
       - name: Build
         run: cmake --build --preset macos-debug
       - name: Test
-        run: ctest --preset macos-debug
+        run: ctest --preset macos-debug --timeout 900
+
+  # Quicker than the Mac, and catches what clang rejects (narrowing, for one)
+  # and what gcc warns about, before it gets to the Mac build.
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [gcc, clang]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build qt6-base-dev libgl1-mesa-dev libgl1-mesa-dri xvfb \
+            libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 \
+            libxcb-xinerama0 libxcb-render-util0 libxcb-image0 clang
+      - name: Configure
+        run: |
+          if [ "${{ matrix.compiler }}" = clang ]; then
+            export CXX=clang++
+            FLAGS="-Werror=c++11-narrowing -Werror=return-type -Werror=uninitialized"
+          else
+            FLAGS="-Werror=narrowing -Werror=return-type"
+          fi
+          cmake --preset linux-debug -DCMAKE_CXX_FLAGS="$FLAGS"
+      - name: Build
+        run: cmake --build --preset linux-debug
+      - name: Test
+        # The UI tests need a display with OpenGL: a virtual one, drawn by Mesa.
+        run: QT_QPA_PLATFORM=xcb xvfb-run -a -s "-screen 0 1920x1200x24" ctest --preset linux-debug --timeout 900

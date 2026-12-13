@@ -755,7 +755,12 @@ public:
     bool removeDeck(Id id);
     bool replaceDeck(const Deck &d);
     const Deck *deck(Id id) const;
-    void setDecks(std::vector<Deck> decks) { m_decks = std::move(decks); }
+    void setDecks(std::vector<Deck> decks)
+    {
+        m_decks = std::move(decks);
+        for (const Deck &d : m_decks)
+            reserveId(d.id);
+    }
 
     const std::vector<Annotation> &annotations() const { return m_annotations; }
     Annotation makeNote(Vec2 at, const QString &text);
@@ -765,7 +770,12 @@ public:
     bool removeAnnotation(Id id);
     bool replaceAnnotation(const Annotation &a);
     const Annotation *annotation(Id id) const;
-    void setAnnotations(std::vector<Annotation> annotations) { m_annotations = std::move(annotations); }
+    void setAnnotations(std::vector<Annotation> annotations)
+    {
+        m_annotations = std::move(annotations);
+        for (const Annotation &a : m_annotations)
+            reserveId(a.id);
+    }
 
     // The floor being drawn on. New walls and rooms go here, and the plan shows it.
     Id activeLevel() const { return m_activeLevel; }
@@ -788,6 +798,16 @@ public:
     bool renameLevel(Id id, const QString &name);
 
     Id nextId() { return m_nextId++; }
+    // The id nextId() will hand out, without using it.
+    Id peekNextId() const { return m_nextId; }
+    // Makes sure nextId() never hands out `id` (or anything below it) again.
+    // Every add* call does this, so an object put back by undo or redo can't
+    // share its id with one made later.
+    void reserveId(Id id)
+    {
+        if (id >= m_nextId)
+            m_nextId = id + 1;
+    }
 
     // Built-in layers created with every new project.
     Id wallLayer() const { return m_layers.at(0).id; }

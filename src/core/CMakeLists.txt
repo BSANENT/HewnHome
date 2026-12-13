@@ -49,6 +49,7 @@ add_library(hewn_core STATIC
   remodel.h remodel.cpp
   polebarn.h polebarn.cpp
   polebarnmesh.h polebarnmesh.cpp
+  validate.h validate.cpp
 )
 target_include_directories(hewn_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # The core only uses QtCore (JSON, strings). No widgets, no GUI.

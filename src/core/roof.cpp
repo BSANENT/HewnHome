@@ -2413,6 +2413,22 @@ bool roofHeightAt(const RoofModel &roof, Vec2 p, double &z)
             found = true;
         }
     }
+    if (found)
+        return true;
+    // A point right on a hip, valley or ridge can fall outside both faces it
+    // touches by a rounding error. Take the faces it lies on the edge of.
+    for (const RoofFace &f : roof.faces) {
+        for (size_t i = 0; i < f.outline.size(); ++i) {
+            const Vec2 a{f.outline[i].x, f.outline[i].y};
+            const Vec2 b{f.outline[(i + 1) % f.outline.size()].x, f.outline[(i + 1) % f.outline.size()].y};
+            if (distance(p, closestPointOnSegment(p, a, b)) < 0.5) {
+                const double h = f.plane.at(p);
+                z = found ? std::max(z, h) : h;
+                found = true;
+                break;
+            }
+        }
+    }
     return found;
 }
 
