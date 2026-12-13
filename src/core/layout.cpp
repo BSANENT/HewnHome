@@ -298,6 +298,8 @@ QJsonObject viewToJson(const LayoutView &v)
         o.insert("page", v.page);
     if (!v.customScale.isEmpty())
         o.insert("customScale", v.customScale);
+    if (!v.layerSet.isEmpty())
+        o.insert("layerSet", v.layerSet);
     return o;
 }
 LayoutView viewFromJson(const QJsonObject &o)
@@ -315,6 +317,7 @@ LayoutView viewFromJson(const QJsonObject &o)
     v.showTitle = o["showTitle"].toBool(true);
     v.page = std::max(-1, o["page"].toInt(-1));
     v.customScale = o["customScale"].toString();
+    v.layerSet = o["layerSet"].toString();
     return v;
 }
 } // namespace

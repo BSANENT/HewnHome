@@ -1,4 +1,6 @@
 #include "layouttab.h"
+#include "layersets.h"
+#include "layersetui.h"
 #include "schedule.h"
 
 #include "commands.h"
@@ -290,6 +292,9 @@ LayoutTab::LayoutTab(Document *doc, std::function<std::vector<QImage>()> picture
     viewForm->addRow(tr("Scale"), m_scale);
     m_level = new QComboBox(m_viewBox);
     viewForm->addRow(tr("Floor"), m_level);
+    m_layerSet = new QComboBox(m_viewBox);
+    m_layerSet->setToolTip(tr("Which layers this drawing shows: a layer set (Permit, Client copy, Electrical...) or the layers showing on screen"));
+    viewForm->addRow(tr("Layers"), m_layerSet);
     auto *cropRow = new QHBoxLayout;
     auto *resetCrop = new QPushButton(tr("Centre"), m_viewBox);
     resetCrop->setToolTip(tr("Undo the cropping: centre the drawing in its frame again (Shift-drag inside a view to crop)"));
@@ -323,6 +328,10 @@ LayoutTab::LayoutTab(Document *doc, std::function<std::vector<QImage>()> picture
             viewEdit(tr("Show view title"), [on](LayoutView &v) { v.showTitle = on; });
     });
     connect(m_scale, &QComboBox::activated, this, [this] { chooseScale(m_sheet, m_view, m_scale->currentData().toInt()); });
+    connect(m_layerSet, &QComboBox::activated, this, [this, viewEdit] {
+        const QString set = m_layerSet->currentData().toString();
+        viewEdit(tr("Change view layers"), [set](LayoutView &v) { v.layerSet = set; });
+    });
     connect(m_level, &QComboBox::activated, this, [this, viewEdit] {
         const Id level = m_level->currentData().toULongLong();
         viewEdit(tr("Change view floor"), [level](LayoutView &v) { v.level = level; });
@@ -1363,10 +1372,14 @@ void LayoutTab::refreshViewControls()
         const Id level = v->level ? v->level : (p.levels().empty() ? 0 : p.levels().front().id);
         m_level->setCurrentIndex(std::max(0, m_level->findData(QVariant::fromValue<qulonglong>(level))));
         m_level->setEnabled(isPlanKind(v->kind) && p.levels().size() > 1);
+        const QString usual = defaultSheetLayerSet(v->kind);
+        fillLayerSetCombo(m_layerSet, p, usual.isEmpty() ? tr("As on screen") : tr("Usual (%1)").arg(layerSetName(p, usual)), v->layerSet);
+        m_layerSet->setEnabled(isPlanKind(v->kind));
     } else {
         m_viewTitle->clear();
         m_scale->clear();
         m_level->clear();
+        m_layerSet->clear();
     }
     if (m_barScale) {
         const int t = scaleTarget();
