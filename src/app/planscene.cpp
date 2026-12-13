@@ -17,6 +17,7 @@
 #include "roof.h"
 #include "foundation.h"
 #include "site.h"
+#include "survey.h"
 #include "section.h"
 #include "dxf.h"
 #include "framing.h"
@@ -1591,6 +1592,37 @@ void PlanScene::addSite(const Project &p)
             const Vec2 at = plan.lot[i] + (middle - plan.lot[i]).normalized() * units::feet(4);
             label({QStringLiteral("× ") + elevation(s.cornerElevations[i])}, at, {1, 0}, text * 0.9, false);
         }
+    // Survey shots: a small cross with the elevation (thinned when there are many).
+    if (!s.surveyPoints.empty()) {
+        QPen shot(theme().faintInk, 0.8);
+        shot.setCosmetic(true);
+        const size_t step = std::max<size_t>(1, s.surveyPoints.size() / 250);
+        for (size_t i = 0; i < s.surveyPoints.size(); i += step) {
+            const SurveyPoint &sp = s.surveyPoints[i];
+            const double r = units::inches(9);
+            QPainterPath cross;
+            cross.moveTo(::toScene(sp.at + Vec2{-r, 0}));
+            cross.lineTo(::toScene(sp.at + Vec2{r, 0}));
+            cross.moveTo(::toScene(sp.at + Vec2{0, -r}));
+            cross.lineTo(::toScene(sp.at + Vec2{0, r}));
+            pathItem(cross, shot, Qt::NoBrush, 0.7);
+            if (step == 1 || i % (step * 3) == 0)
+                label({elevation(sp.z)}, sp.at + Vec2{units::feet(1.5), units::feet(1)}, {1, 0}, text * 0.7, false, 2);
+        }
+        if (s.benchmarkSet)
+            label({QObject::tr("BM %1").arg(elevation(s.benchmarkElevation))}, s.benchmarkAt + Vec2{0, units::feet(2)}, {1, 0}, text * 0.85, true);
+        const HouseGrades g = houseGrades(p);
+        Vec2 middleOfHouse;
+        for (const auto &c : g.corners)
+            middleOfHouse = middleOfHouse + c.first;
+        if (!g.corners.empty())
+            middleOfHouse = middleOfHouse * (1.0 / double(g.corners.size()));
+        if (g.valid)
+            for (const auto &[at, z] : g.corners) {
+                const Vec2 out = (at - middleOfHouse).normalized();
+                label({QObject::tr("EG %1").arg(elevation(z))}, at + out * units::feet(3), {1, 0}, text * 0.8, false, 2);
+            }
+    }
     if (!plan.buildable.empty()) {
         pathItem(shape(plan.buildable), dashed, Qt::NoBrush, 1);
         const Vec2 b = plan.buildable.front();

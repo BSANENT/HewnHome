@@ -4,6 +4,7 @@
 #include "drawingtab.h"
 #include "layouttab.h"
 #include "projectinfodialog.h"
+#include "sitesurvey.h"
 #include "polebarnworkspace.h"
 
 #include "cabinets.h"
@@ -2473,6 +2474,17 @@ void MainWindow::createFloorControls()
     menu->addAction(tr("Site and lot…"), this, &MainWindow::editSite)
         ->setToolTip(tr("Lot size, setbacks, where the house sits and which way is north"));
     menu->addAction(tr("Show site plan"), this, [this] { setPlanMode(PlanMode::Site); });
+    menu->addAction(tr("Import survey points…"), this, [this] {
+        if (importSurveyFile(m_doc, this))
+            setPlanMode(PlanMode::Site);
+    })->setToolTip(tr("A surveyor's point file (CSV in PNEZD order, or DXF) for the ground and its contours"));
+    menu->addAction(tr("Ground from USGS by address…"), this, [this] {
+        if (lookupUsgsElevations(m_doc, this))
+            setPlanMode(PlanMode::Site);
+    })->setToolTip(tr("Looks up ground elevations over the lot from the USGS 3D Elevation Program (US addresses)"));
+    menu->addAction(tr("Grades and floor height…"), this, [this] { editSiteGrades(m_doc, this); })
+        ->setToolTip(tr("Ground at the house corners, a benchmark, and a suggested finished floor elevation"));
+    menu->addAction(tr("Clear survey"), this, [this] { clearSurvey(m_doc, this); });
     menu->addAction(tr("Foundation…"), this, &MainWindow::editFoundation)
         ->setToolTip(tr("Slab or crawlspace, footing sizes and frost depth"));
     menu->addAction(tr("Show foundation plan"), this, [this] { setPlanMode(PlanMode::Foundation); });
@@ -2616,7 +2628,9 @@ void MainWindow::createToolbarMenus()
     insertAfter(findTool(tr("Stairs")), floors);
 
     QAction *site = dropDown(tr("Terrain"), "terrain", tr("The lot, terrain and site plan: lot lines, setbacks, grades and the plot plan"),
-                             {QStringLiteral("Site and lot"), QStringLiteral("Show site plan"), QStringLiteral("-"), QStringLiteral("Export plot plan")});
+                             {QStringLiteral("Site and lot"), QStringLiteral("Show site plan"), QStringLiteral("-"), QStringLiteral("Import survey points"),
+                              QStringLiteral("Ground from USGS by address"), QStringLiteral("Grades and floor height"), QStringLiteral("Clear survey"),
+                              QStringLiteral("-"), QStringLiteral("Export plot plan")});
     QAction *foundation = findTool(tr("Foundation"));
     insertAfter(foundation, site);
     if (foundation) {

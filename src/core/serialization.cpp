@@ -386,6 +386,14 @@ QJsonObject toJson(const Project &p)
                                       a.append(QJsonObject{{"line", e.line}, {"width", e.width}, {"label", e.label}});
                                   return a;
                               }()},
+                             {"surveyPoints", [&] {
+                                  QJsonArray a;
+                                  for (const SurveyPoint &sp : p.site.surveyPoints)
+                                      a.append(QJsonArray{sp.at.x, sp.at.y, sp.z, sp.code});
+                                  return a;
+                              }()},
+                             {"surveySource", p.site.surveySource},
+                             {"benchmark", p.site.benchmarkSet ? QJsonValue(QJsonArray{p.site.benchmarkAt.x, p.site.benchmarkAt.y, p.site.benchmarkElevation}) : QJsonValue()},
                              {"cornerElevations", [&] {
                                   QJsonArray a;
                                   for (double z : p.site.cornerElevations)
@@ -796,6 +804,17 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         }
         for (const QJsonValue &v : o.value("cornerElevations").toArray())
             st.cornerElevations.push_back(v.toDouble());
+        for (const QJsonValue &v : o.value("surveyPoints").toArray()) {
+            const QJsonArray a = v.toArray();
+            if (a.size() >= 3)
+                st.surveyPoints.push_back({{a[0].toDouble(), a[1].toDouble()}, a[2].toDouble(), a.size() > 3 ? a[3].toString() : QString()});
+        }
+        st.surveySource = o.value("surveySource").toString();
+        if (const QJsonArray b = o.value("benchmark").toArray(); b.size() == 3) {
+            st.benchmarkSet = true;
+            st.benchmarkAt = {b[0].toDouble(), b[1].toDouble()};
+            st.benchmarkElevation = b[2].toDouble();
+        }
         st.contourInterval = len("contourInterval", st.contourInterval, 10.0, units::feet(100));
         st.floorElevation = o.value("floorElevation").toDouble(0);
         const QJsonObject services = o.value("services").toObject();

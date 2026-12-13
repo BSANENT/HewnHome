@@ -29,6 +29,7 @@ qt_add_executable(HewnHome
   layoutpaint.h layoutpaint.cpp
   layouttab.h layouttab.cpp
   projectinfodialog.h projectinfodialog.cpp
+  sitesurvey.h sitesurvey.cpp
 )
 
 # The app icon is made from packaging/macos/icon-1024.png by make-icns.sh (macOS only).
@@ -48,7 +49,7 @@ set(HEWN_RUN "$ENV{GITHUB_RUN_NUMBER}")
 target_compile_definitions(HewnHome PRIVATE HEWN_VERSION="${PROJECT_VERSION}" HEWN_COMMIT="${HEWN_COMMIT}"
                            HEWN_COMMIT_DATE="${HEWN_COMMIT_DATE}" HEWN_RUN="${HEWN_RUN}")
 
-target_link_libraries(HewnHome PRIVATE hewn_core Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets)
+target_link_libraries(HewnHome PRIVATE hewn_core Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Network)
 if(TARGET Qt6::Pdf)
   target_link_libraries(HewnHome PRIVATE Qt6::Pdf)
   target_compile_definitions(HewnHome PRIVATE HEWN_HAVE_PDF)

@@ -30,6 +30,7 @@ add_library(hewn_core STATIC
   costs.h costs.cpp
   foundation.h foundation.cpp
   projectinfo.h projectinfo.cpp
+  survey.h survey.cpp
   framing.h framing.cpp
   mep.h mep.cpp
   presets.h presets.cpp

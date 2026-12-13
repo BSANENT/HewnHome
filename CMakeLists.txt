@@ -9,7 +9,7 @@ if(APPLE)
   set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS version")
 endif()
 
-find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets Test)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets Network Test)
 # Qt PDF lets a PDF sketch be traced. Without it, photos and scans still work.
 find_package(Qt6 6.4 QUIET OPTIONAL_COMPONENTS Pdf)
 qt_standard_project_setup()

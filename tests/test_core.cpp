@@ -38,6 +38,7 @@
 #include <QTemporaryDir>
 #include "trace.h"
 #include "site.h"
+#include "survey.h"
 #include "section.h"
 #include "layout.h"
 #include "interior.h"
@@ -2529,6 +2530,52 @@ private slots:
         QVERIFY(centreBetweenWalls(p, cab.id));
         const double leftMid = (p.wall(ids[3])->thickness / 2 + 12 * f - inner->thickness / 2) / 2;
         QVERIFY(std::abs(p.fixture(cab.id)->position.x - leftMid) < 1.0);
+    }
+
+    void surveyPointsAndGrades()
+    {
+        // A CSV in PNEZD order with a header, in feet: a plane rising 1' per 10' east.
+        QString csv = QStringLiteral("P,N,E,Z,D\n");
+        int n = 1;
+        for (int i = 0; i <= 10; ++i)
+            for (int j = 0; j <= 10; ++j)
+                csv += QStringLiteral("%1,%2,%3,%4,GS\n").arg(n++).arg(5000 + j * 20).arg(1000 + i * 20).arg(100.0 + i * 2.0);
+        QString order, error;
+        const auto raw = parseSurveyCsv(csv, 304.8, &order, &error);
+        QCOMPARE(int(raw.size()), 121);
+        QVERIFY(!order.isEmpty());
+        QCOMPARE(raw[1].code, QStringLiteral("GS"));
+        // No header: still read as PNEZD.
+        QCOMPARE(int(parseSurveyCsv(QStringLiteral("1,500,200,98.5,TP\n2,520,200,99\n3,500,230,97\n"), 304.8).size()), 3);
+        QCOMPARE(int(delaunay({{0, 0}, {10, 0}, {0, 10}, {10, 10}}).size()), 2);
+
+        Project p = buildTemplate(starterTemplates().front().kind);
+        p.site.placed = true;
+        const SitePlan plan = sitePlan(p);
+        Vec2 c;
+        for (Vec2 v : plan.lot)
+            c = c + v;
+        c = c * (1.0 / double(plan.lot.size()));
+        p.site.surveyPoints = placeSurveyPoints(raw, p.site, c);
+        QCOMPARE(int(p.site.surveyPoints.size()), 121);
+        // The ground at the lot centre is the middle of the plane.
+        const auto mid = groundElevation(p.site, c);
+        QVERIFY(mid);
+        QVERIFY(std::abs(*mid - units::feet(110)) < units::inches(1));
+        // East is uphill: contours run north-south, every foot.
+        p.site.contourInterval = units::feet(1);
+        const auto lines = surveyContours(p.site, units::feet(1));
+        QVERIFY(lines.size() >= 18);
+        // Grades at the house: a floor above the highest corner.
+        const HouseGrades g = houseGrades(p);
+        QVERIFY(g.valid);
+        QVERIFY(g.highest > g.lowest);
+        QVERIFY(g.suggestedFloor > g.highest);
+        QVERIFY(g.suggestedGarage < g.suggestedFloor);
+        // Saved and read back.
+        Project q;
+        QVERIFY(fromJson(toJson(p), q));
+        QCOMPARE(q.site.surveyPoints.size(), p.site.surveyPoints.size());
     }
 
     void editableFoundationSupports()

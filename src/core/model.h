@@ -452,6 +452,14 @@ struct LotCourse {
     double distance = 0;  // mm
     bool operator==(const LotCourse &) const = default;
 };
+// A surveyed ground shot: where it is on the plan, its elevation, and the
+// surveyor's code ("TOPO", "IP", "EP").
+struct SurveyPoint {
+    Vec2 at;
+    double z = 0;  // mm, the survey's datum
+    QString code;
+    bool operator==(const SurveyPoint &) const = default;
+};
 // A strip along a lot line that can't be built on: utilities, drainage, access.
 struct Easement {
     int line = 0;         // which lot line, counting from the front
@@ -479,6 +487,13 @@ struct SiteSettings {
     std::vector<double> cornerElevations;
     double contourInterval = units::feet(1);
     double floorElevation = 0;  // finished floor elevation; 0: not given
+    // Survey shots (imported, or looked up by address): when there are three or
+    // more, the ground and its contours come from them instead of the corners.
+    std::vector<SurveyPoint> surveyPoints;
+    QString surveySource;       // "survey.csv", "USGS 3DEP"
+    Vec2 benchmarkAt;           // a known elevation on the site
+    double benchmarkElevation = 0;
+    bool benchmarkSet = false;
     bool showWater = false, showSewer = false, showGas = false, showElectric = false;  // service lines from the street
     bool operator==(const SiteSettings &) const = default;
 };

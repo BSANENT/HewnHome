@@ -1,4 +1,5 @@
 #include "site.h"
+#include "survey.h"
 
 #include "foundation.h"
 #include "materials.h"
@@ -362,8 +363,11 @@ SitePlan sitePlan(const Project &p)
                 plan.easements.push_back({{e.a, e.b, e.b + in * es.width, e.a + in * es.width},
                                           es.label.isEmpty() ? QStringLiteral("%1 easement").arg(len(p, es.width)) : es.label});
             }
-        // Contours from the corner grades, on a fan of triangles from the first corner.
-        if (s.cornerElevations.size() == n && s.contourInterval > 0) {
+        // Contours from the survey's ground, or from the corner grades on a fan of triangles from the first corner.
+        if (s.surveyPoints.size() >= 3 && s.contourInterval > 0) {
+            for (const ContourLine &c : surveyContours(s, s.contourInterval))
+                plan.contours.push_back({c.segments, c.elevation, c.major});
+        } else if (s.cornerElevations.size() == n && s.contourInterval > 0) {
             const double lo = *std::min_element(s.cornerElevations.begin(), s.cornerElevations.end());
             const double hi = *std::max_element(s.cornerElevations.begin(), s.cornerElevations.end());
             const double step = s.contourInterval;
