@@ -41,8 +41,19 @@ struct DownspoutFlow {
     bool ok = true;  // the ground falls along `out` for the next 5'
 };
 
+// Finished grade at a corner of the house where the ground isn't level (a walkout
+// or split level, see terrain.h): its height from the first floor, and its elevation
+// when the finished floor elevation is known.
+struct GradeSpot {
+    Vec2 at;
+    double z = 0;
+    double elevation = 0;
+    bool hasElevation = false;
+};
+
 struct GradingPlan {
     std::vector<DrainageArrow> arrows;
+    std::vector<GradeSpot> spots;
     std::vector<DownspoutFlow> downspouts;
     std::vector<DrivewaySlope> driveways;
     QStringList notes, problems;

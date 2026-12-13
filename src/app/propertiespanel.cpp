@@ -1,6 +1,7 @@
 #include "propertiespanel.h"
 
 #include "curvedwalls.h"
+#include "deckframingview.h"
 #include "landscape.h"
 #include "planassist.h"
 #include "electrical.h"
@@ -418,11 +419,12 @@ void PropertiesPanel::showDeck(const Deck &deck)
             }, units::inches(2));
         return;
     }
-    lengthField(tr("Above ground"), deck.height, tr("Change deck height"), [id](Project &p, double v) {
-        Deck d = *p.deck(id);
-        d.height = v;
-        p.replaceDeck(d);
-    }, 0.0);
+    if (!deckAgainstHouse(proj, deck))
+        lengthField(tr("Above ground"), deck.height, tr("Change deck height"), [id](Project &p, double v) {
+            Deck d = *p.deck(id);
+            d.height = v;
+            p.replaceDeck(d);
+        }, 0.0);
 
     auto *railing = new QCheckBox(tr("Railing on the open sides"), m_form);
     railing->setChecked(deck.railing);
@@ -434,18 +436,37 @@ void PropertiesPanel::showDeck(const Deck &deck)
             p.replaceDeck(d);
         });
     });
-    if (!deck.railing && deck.height >= kGuardHeight) {
+    const DeckPlan plan = deckPlan(proj, deck);
+    if (!deck.railing && plan.highest >= kGuardHeight) {
         auto *warn = new QLabel(tr("Decks 30\" or more above the ground need a railing at least 36\" high."), m_form);
         warn->setWordWrap(true);
         warn->setStyleSheet(QStringLiteral("color: #fcd34d;"));
         m_layout->addRow(QString(), warn);
     }
 
-    const DeckFraming f = deckFraming(proj, deck);
-    m_layout->addRow(tr("Framing"), new QLabel(tr("%n joist(s) at 16\", ", nullptr, f.joists) +
-                                                  tr("%n post(s)", nullptr, f.posts), m_form));
-    m_layout->addRow(tr("Ledger"), new QLabel(f.ledger > 0 ? units::formatLength(f.ledger, system) + tr(" against the house")
-                                                           : tr("Free-standing"), m_form));
+    if (plan.valid) {
+        if (deckAgainstHouse(proj, deck))
+            m_layout->addRow(tr("Above ground"), new QLabel(tr("%1 at most").arg(units::formatLength(plan.highest, system)), m_form));
+        m_layout->addRow(tr("Joists"), new QLabel(tr("%1 at %2 on centre").arg(plan.joistSize, units::formatInches(plan.spacing, system)), m_form));
+        m_layout->addRow(tr("Beam"), new QLabel(tr("%1 on %n %2 post(s)", nullptr, int(plan.posts.size())).arg(plan.beamName, plan.postSize), m_form));
+        m_layout->addRow(tr("Ledger"), new QLabel(plan.ledgered ? tr("%1 with %n lag screw(s)", nullptr, plan.ledgerFasteners).arg(plan.joistSize)
+                                                                : tr("Free-standing"), m_form));
+        if (!plan.stairs.empty())
+            m_layout->addRow(tr("Stairs"), new QLabel(tr("%n stair(s), %1 risers", nullptr, int(plan.stairs.size())).arg(plan.stairs.front().risers), m_form));
+        if (!plan.problems.isEmpty()) {
+            auto *warn = new QLabel(plan.problems.join(QStringLiteral("\n")), m_form);
+            warn->setWordWrap(true);
+            warn->setStyleSheet(QStringLiteral("color: #fcd34d;"));
+            m_layout->addRow(QString(), warn);
+        }
+    }
+    auto *builder = new QPushButton(tr("Deck builder…"), m_form);
+    builder->setToolTip(tr("Joists, beams, posts, boards, railing and stairs, with the framing plan"));
+    m_layout->addRow(QString(), builder);
+    connect(builder, &QPushButton::clicked, this, [this, id] {
+        DeckBuilderDialog dialog(m_doc, id, window());
+        dialog.exec();
+    });
 }
 
 void PropertiesPanel::showAnnotation(const Annotation &a)

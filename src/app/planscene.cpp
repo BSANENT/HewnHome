@@ -18,6 +18,7 @@
 #include "fixtures.h"
 #include "roof.h"
 #include "foundation.h"
+#include "terrain.h"
 #include "site.h"
 #include "survey.h"
 #include "grading.h"
@@ -1531,6 +1532,74 @@ void PlanScene::addFoundation(const Project &p)
     }
     pathItem(bolts, thin, Qt::NoBrush, 7);
 
+    // A walkout's stepped walls: a tick across the wall at each step and the top of
+    // the concrete along each stretch; and split level wings with their own footing.
+    auto alongText = [&](const QString &label, Vec2 a, Vec2 b, double h, double outward) {
+        Vec2 along = (b - a).normalized();
+        if (along.x < -1e-6 || (std::abs(along.x) < 1e-6 && along.y < 0))
+            along = along * -1.0;
+        const Vec2 out = (b - a).normalized().perpendicular() * -1.0;  // counter-clockwise outline: outside on the right
+        const Vec2 mid = (a + b) * 0.5 + out * outward;
+        QPainterPath text = modelText({label}, QPointF(0, 0), h);
+        QTransform t;
+        t.translate(::toScene(mid).x(), ::toScene(mid).y());
+        t.rotate(-std::atan2(along.y, along.x) * 180.0 / M_PI);
+        t.translate(-text.boundingRect().width() / 2, -text.boundingRect().height() / 2);
+        pathItem(t.map(text), Qt::NoPen, theme().ink, 6);
+    };
+    if (const std::vector<FoundationRun> runs = foundationRuns(p, plan); !runs.empty()) {
+        const FloorSystem fs = floorSystem(p);
+        QPainterPath ticks;
+        for (size_t i = 0; i < runs.size(); ++i) {
+            const FoundationRun &r = runs[i], &next = runs[(i + 1) % runs.size()];
+            const Vec2 dir = (r.b - r.a).normalized(), in = dir.perpendicular();
+            if (distance(r.b, next.a) < 1 && (std::abs(r.wallTop - next.wallTop) > 1 || std::abs(r.footingBottom - next.footingBottom) > 1)) {
+                ticks.moveTo(::toScene(r.b - in * units::inches(10)));
+                ticks.lineTo(::toScene(r.b + in * (f.wallThickness + units::inches(10))));
+            }
+            if (distance(r.a, r.b) >= units::feet(3) && r.wallTop < fs.wallTop - 1)
+                alongText(QObject::tr("T/W %1").arg(units::formatLength(r.wallTop, p.unitSystem)), r.a, r.b, units::inches(6),
+                          units::inches(9));
+        }
+        pathItem(ticks, ink, Qt::NoBrush, 6);
+        if (const auto facing = walkoutFacing(p)) {
+            // The walkout side: the run furthest along the way it faces.
+            const FoundationRun *best = nullptr;
+            for (const FoundationRun &r : runs)
+                if (!best || dot((r.a + r.b) * 0.5, *facing) > dot((best->a + best->b) * 0.5, *facing) + 1)
+                    best = &r;
+            if (best)
+                alongText(QObject::tr("WALKOUT: FINISHED GRADE %1, SLAB %2")
+                              .arg(units::formatLength(best->grade, p.unitSystem), units::formatLength(fs.slabTop, p.unitSystem)),
+                          best->a, best->b, units::inches(9), units::feet(4.2));
+        }
+    }
+    for (const FoundationWing &w : foundationWings(p)) {
+        QPainterPath o;
+        o.addPolygon(poly(w.wallOuter));
+        QPainterPath in;
+        in.addPolygon(poly(w.wallInner));
+        if (w.slab) {
+            pathItem(o, ink, concrete, 2);
+            pathItem(in, hidden, Qt::NoBrush, 3);
+        } else {
+            pathItem(o.subtracted(in), ink, QBrush(concrete.darker(125), Qt::SolidPattern), 3);
+        }
+        const Level *l = p.level(w.level);
+        const Vec2 c = labelPoint(w.outline);
+        const QString what = w.slab ? QObject::tr("%1 SLAB AT %2").arg(units::formatLength(f.slabThickness, units::System::Imperial),
+                                                                    units::formatLength(w.floor, p.unitSystem))
+                                    : QObject::tr("STEM WALLS, FLOOR AT %1").arg(units::formatLength(w.floor, p.unitSystem));
+        pathItem(modelText({(l ? l->name : QObject::tr("Split level")).toUpper(), what}, ::toScene(c) - QPointF(units::feet(4), 0),
+                           units::inches(11), true),
+                 Qt::NoPen, theme().ink, 8);
+        for (size_t i = 0; i < w.outline.size(); ++i) {
+            const Vec2 a = w.outline[i], b = w.outline[(i + 1) % w.outline.size()];
+            if (distance(a, b) >= units::feet(1))
+                track(makeDimension(a, b, -units::feet(2.5), units::formatLength(distance(a, b), p.unitSystem)));
+        }
+    }
+
     // Overall dimensions, outside the outline.
     for (size_t i = 0; i < plan.outline.size(); ++i) {
         const Vec2 a = plan.outline[i], b = plan.outline[(i + 1) % plan.outline.size()];
@@ -1821,6 +1890,24 @@ void PlanScene::addSite(const Project &p)
                       d, text * 0.85, true, 9);
             }
         }
+        // Spot grades at the house corners on a walkout or split level.
+        if (showDrainage)
+            for (const GradeSpot &sp : g.spots) {
+                QPainterPath x;
+                const QPointF c = ::toScene(sp.at);
+                const double r = units::inches(6);
+                x.moveTo(c + QPointF(-r, -r));
+                x.lineTo(c + QPointF(r, r));
+                x.moveTo(c + QPointF(-r, r));
+                x.lineTo(c + QPointF(r, -r));
+                QPen pen(theme().ink, 1.0);
+                pen.setCosmetic(true);
+                pathItem(x, pen, Qt::NoBrush, 7);
+                const QString t = sp.hasElevation ? QObject::tr("FG %1").arg(units::formatLength(sp.elevation, p.unitSystem))
+                                                  : QObject::tr("FG %1").arg(units::formatLength(sp.z, p.unitSystem));
+                const Vec2 out = (sp.at - centroid(plan.footprint)).normalized();
+                label({t}, sp.at + out * units::feet(2.2), {1, 0}, text * 0.6, true, 7);
+            }
         // Downspouts: a small circle where the water lands and an arrow the way it runs.
         if (showDrainage)
             for (const DownspoutFlow &ds : g.downspouts) {
