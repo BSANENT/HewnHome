@@ -3,6 +3,7 @@
 // bearing wall, header and clearance overlays, and the check before printing.
 // The model work is in core/planassist.
 #include "mainwindow.h"
+#include "icons.h"
 
 #include "checkerpanel.h"
 #include "commands.h"
@@ -77,6 +78,7 @@ void MainWindow::createPlanAssistTools()
     bump->setShortcutContext(Qt::WindowShortcut);
     bump->setToolTip(tr("Click a wall and pull a stretch of it out for a bay or bump, or in for a box-in; type 8' x 2' for an exact size (Shift+B)"));
     connect(bump, &QAction::triggered, this, [this] { m_view->setTool(Tool::BumpOut); });
+    bump->setIcon(toolIcon(QStringLiteral("bumpout")));
     connect(m_view, &PlanView::toolChanged, this, [bump](Tool t) { bump->setChecked(t == Tool::BumpOut); });
     addAction(bump);
     m_options[Tool::Wall].push_back(nullptr);
@@ -87,9 +89,11 @@ void MainWindow::createPlanAssistTools()
     auto *kitchen = new QAction(tr("Kitchen layout…"), this);
     kitchen->setToolTip(tr("Lay out cabinets and appliances in the selected kitchen: one wall, galley, L or U, with an island when it fits"));
     connect(kitchen, &QAction::triggered, this, &MainWindow::kitchenLayout);
+    kitchen->setIcon(toolIcon(QStringLiteral("layout-kitchen")));
     auto *bath = new QAction(tr("Bath layout…"), this);
     bath->setToolTip(tr("Lay out the tub or shower, toilet and vanity for the selected bath's size (5x8, 8x10 and so on) with code clearances"));
     connect(bath, &QAction::triggered, this, &MainWindow::bathLayout);
+    bath->setIcon(toolIcon(QStringLiteral("layout-bath")));
     m_options[Tool::Fixture].push_back(nullptr);
     m_options[Tool::Fixture].push_back(kitchen);
     m_options[Tool::Fixture].push_back(bath);
@@ -123,7 +127,7 @@ void MainWindow::createPlanAssistTools()
     });
 
     // --- One-click annotate.
-    auto *annotate = new QAction(tr("Annotate plan"), this);
+    auto *annotate = new QAction(toolIcon(QStringLiteral("annotate-plan")), tr("Annotate plan"), this);
     annotate->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_A));
     annotate->setToolTip(tr("Room names and sizes, door and window tags and the outside dimension strings, all at once (Ctrl+Alt+A)"));
     connect(annotate, &QAction::triggered, this, [this] {

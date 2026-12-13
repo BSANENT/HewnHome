@@ -43,6 +43,8 @@
 #include <QToolButton>
 #include <QUndoStack>
 #include <QtTest>
+#include <QToolBar>
+#include <QWidgetAction>
 
 #include <set>
 
@@ -228,6 +230,30 @@ private slots:
         delete w;
         w = nullptr;
         checkNoDialogs();
+    }
+
+    // Every version on the options bar has an icon, and the Floor picker is on that bar at any tool.
+    void optionsBarHasIcons()
+    {
+        auto *bar = w->findChild<QToolBar *>(QStringLiteral("optionsBar"));
+        QVERIFY(bar);
+        for (Tool t : {Tool::Wall, Tool::Room, Tool::Door, Tool::Window, Tool::Stairs, Tool::Deck, Tool::Dimension, Tool::RoofPlane}) {
+            view->setTool(t);
+            QApplication::processEvents();
+            int buttons = 0;
+            bool floorPicker = false;
+            for (QAction *a : bar->actions()) {
+                if (auto *wa = qobject_cast<QWidgetAction *>(a))
+                    if (QWidget *box = bar->widgetForAction(wa))
+                        floorPicker = floorPicker || box->findChild<QComboBox *>() != nullptr;
+                if (a->isSeparator() || qobject_cast<QWidgetAction *>(a))
+                    continue;
+                ++buttons;
+                QVERIFY2(!a->icon().isNull(), qPrintable(QStringLiteral("no icon for \"%1\" (tool %2)").arg(a->text()).arg(int(t))));
+            }
+            QVERIFY2(buttons >= 4, qPrintable(QStringLiteral("tool %1 has %2 buttons").arg(int(t)).arg(buttons)));
+            QVERIFY(floorPicker);
+        }
     }
 
     // Two clicks with the Room tool: a room with its four walls, one undo step.

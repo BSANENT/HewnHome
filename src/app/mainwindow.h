@@ -22,6 +22,7 @@ class QDockWidget;
 class QActionGroup;
 class QComboBox;
 class QToolBar;
+class QWidgetAction;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -33,6 +34,7 @@ public:
 
 protected:
     void closeEvent(QCloseEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 
 public:
     // Pole Barn mode: the window shows the Pole Barn workspace instead of the house.
@@ -89,6 +91,9 @@ private:
     void createSketchMenu();
     void createRemodelMenu();
     void updateOptionsBar(Tool tool);
+    // In a narrow window the tool bars drop their labels (icons only, names on the hover cards) rather than run off the edge.
+    void fitToolbars();
+    int m_toolsFullWidth = 0;
     void setDarkPlanColours(bool dark);
     void markSelection(hewn::Phase phase);
     void importSketch();
@@ -164,6 +169,7 @@ private:
     QLabel *m_totals = nullptr;
     QComboBox *m_floors = nullptr;
     QComboBox *m_planMode = nullptr;
+    QWidgetAction *m_viewControls = nullptr;  // Floor and Show, at the right of the options bar
     bool m_updatingLayers = false;
     // Pole Barn mode
     class PoleBarnWorkspace *m_barn = nullptr;
