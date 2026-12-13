@@ -363,4 +363,25 @@ int splitRoomsAlong(Project &project, Vec2 a, Vec2 b, double tolerance)
     return splits;
 }
 
+std::optional<Vec2> squaredClosingCorner(Vec2 prevStart, Vec2 prevEnd, Vec2 close, double maxSkewDegrees)
+{
+    const Vec2 run = prevEnd - prevStart;
+    const double len = run.length();
+    if (len < 1.0 || distance(prevEnd, close) < 1.0)
+        return std::nullopt;
+    const Vec2 dir = run * (1.0 / len);
+    // Where the closing wall would leave the previous wall's line square.
+    const Vec2 corner = prevStart + dir * dot(close - prevStart, dir);
+    const double shift = distance(corner, prevEnd);
+    if (shift < 0.5)
+        return std::nullopt;  // already square
+    const double closing = distance(corner, close);
+    if (closing < 1.0 || dot(corner - prevStart, dir) < 1.0)
+        return std::nullopt;
+    const double skew = std::atan2(shift, closing) * 180.0 / 3.14159265358979;
+    if (skew > maxSkewDegrees)
+        return std::nullopt;
+    return corner;
+}
+
 } // namespace hewn

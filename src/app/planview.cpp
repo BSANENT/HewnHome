@@ -261,6 +261,8 @@ void PlanView::cancelTool()
 {
     setTyped({});
     m_anchor.reset();
+    m_chainStart.reset();
+    m_chainWalls.clear();
     m_dimEnd.reset();
     m_points.clear();
     clearPreview();
@@ -814,17 +816,25 @@ void PlanView::mousePressEvent(QMouseEvent *event)
     commitPoint(effectivePoint());
 }
 
-void PlanView::commitPoint(const Vec2 &point)
+void PlanView::commitPoint(Vec2 point)
 {
     Project &proj = m_doc->project();
     switch (m_tool) {
     case Tool::Wall:
-    case Tool::InsideWall:
+    case Tool::InsideWall: {
         if (!m_anchor) {
             m_anchor = point;
-        } else if (distance(*m_anchor, point) > 1.0) {
-        {
-            Wall wall = proj.makeWall(*m_anchor, point, wallKind());
+            m_chainStart = point;
+            m_chainWalls.clear();
+            setTyped({});
+            break;
+        }
+        if (distance(*m_anchor, point) <= 1.0) {
+            setTyped({});
+            break;
+        }
+        auto makeWall = [&](Vec2 a, Vec2 b) {
+            Wall wall = proj.makeWall(a, b, wallKind());
             if (m_tool == Tool::Wall) {
                 const WallType &type = wallTypes().at(size_t(m_wallType));
                 if (type.thickness > 0)
@@ -832,23 +842,57 @@ void PlanView::commitPoint(const Vec2 &point)
                 if (type.height > 0)
                     wall.height = type.height;
             }
-            // A wall drawn clean across a room splits it into two rooms.
-            Project trial = proj;
-            if (splitRoomsAlong(trial, wall.start, wall.end, wall.thickness / 2 + 1.0) > 0) {
-                Project before = proj;
-                proj.addWall(wall);
-                splitRoomsAlong(proj, wall.start, wall.end, wall.thickness / 2 + 1.0);
-                m_doc->notifyChanged();
-                m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Draw wall and split room"), std::move(before), proj));
-            } else {
-                m_doc->undoStack()->push(new AddWallCommand(m_doc, wall));
+            return wall;
+        };
+        // Coming back to where the walls started closes the shape and ends the run.
+        // Within 18" counts: angle snapping can hold the click a few inches off the start.
+        const bool closing = m_chainStart && m_chainWalls.size() >= 2 && distance(point, *m_chainStart) < units::inches(18);
+        if (closing) {
+            point = *m_chainStart;
+            // Keep it square: a slightly short wall is stretched to line up, rather than the
+            // closing wall going in at an angle.
+            const Wall *prev = proj.wall(m_chainWalls.back());
+            if (prev && distance(prev->end, *m_anchor) < 1.0) {
+                if (const auto corner = squaredClosingCorner(prev->start, prev->end, point)) {
+                    const Id prevId = prev->id;
+                    const double change = distance(prev->start, *corner) - prev->length();
+                    const Wall closingWall = makeWall(*corner, point);
+                    applyEdit(tr("Close walls square"), [&](Project &p) {
+                        Wall w = *p.wall(prevId);
+                        w.end = *corner;
+                        p.replaceWall(w);
+                        p.addWall(closingWall);
+                    });
+                    emit cursorInfo(tr("Closed square: the last wall was %1 %2 to line up")
+                                        .arg(change > 0 ? tr("stretched") : tr("shortened"),
+                                             units::formatLength(std::abs(change), proj.unitSystem)));
+                    cancelTool();
+                    return;
+                }
             }
         }
-            // Chain: the next wall starts where this one ended.
-            m_anchor = point;
+        const Wall wall = makeWall(*m_anchor, point);
+        // A wall drawn clean across a room splits it into two rooms.
+        Project trial = proj;
+        if (splitRoomsAlong(trial, wall.start, wall.end, wall.thickness / 2 + 1.0) > 0) {
+            Project before = proj;
+            proj.addWall(wall);
+            splitRoomsAlong(proj, wall.start, wall.end, wall.thickness / 2 + 1.0);
+            m_doc->notifyChanged();
+            m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Draw wall and split room"), std::move(before), proj));
+        } else {
+            m_doc->undoStack()->push(new AddWallCommand(m_doc, wall));
         }
+        if (closing) {
+            cancelTool();
+            return;
+        }
+        // Chain: the next wall starts where this one ended.
+        m_chainWalls.push_back(wall.id);
+        m_anchor = point;
         setTyped({});
         break;
+    }
     case Tool::Dimension:
         if (!m_anchor) {
             m_anchor = point;

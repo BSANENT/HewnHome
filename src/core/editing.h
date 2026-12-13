@@ -68,4 +68,12 @@ std::vector<std::pair<Vec2, Vec2>> uncoveredStretches(const Project &project, Ve
 // count as on it. Returns how many rooms were split.
 int splitRoomsAlong(Project &project, Vec2 a, Vec2 b, double tolerance = 1.0);
 
+// Closing a chain of walls back to its start: if the closing wall (from the
+// previous wall's end to `close`) is within `maxSkewDegrees` of square to the
+// previous wall, returns where the previous wall should end instead so the
+// closing wall is exactly square to it (the previous wall is stretched or
+// shortened along its own line). Nothing when it is already square, or when
+// the skew is too large to be a slip (an angled wall drawn on purpose).
+std::optional<Vec2> squaredClosingCorner(Vec2 prevStart, Vec2 prevEnd, Vec2 close, double maxSkewDegrees = 10.0);
+
 } // namespace hewn

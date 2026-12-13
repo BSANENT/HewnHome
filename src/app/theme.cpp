@@ -160,6 +160,12 @@ void applyTheme(QApplication &app)
         QPushButton:default:hover { background: %10; border-color: %10; }
         QLineEdit, QComboBox { border: 1px solid %1; border-radius: 5px; padding: 3px 6px; background: %8; }
         QLineEdit:focus, QComboBox:focus { border-color: %5; }
+        QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox { color: %3; }
+        QComboBox { combobox-popup: 0; }
+        QComboBox QAbstractItemView { background: %8; color: %3; border: 1px solid %1; outline: none;
+                                      selection-background-color: %5; selection-color: %6; }
+        QComboBox QAbstractItemView::item { color: %3; background: %8; padding: 3px 6px; min-height: 18px; }
+        QComboBox QAbstractItemView::item:hover, QComboBox QAbstractItemView::item:selected { background: %5; color: %6; }
         QListWidget, QTableWidget { border: 1px solid %1; background: %8; }
         QHeaderView::section { background: %4; color: %3; border: none; border-right: 1px solid %1; padding: 4px; }
         QTabBar::tab { background: %2; color: %7; padding: 6px 14px; border: 1px solid %1; border-bottom: none; }

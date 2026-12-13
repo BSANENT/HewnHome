@@ -128,7 +128,7 @@ private:
     hewn::Fixture fixtureAt(const hewn::Vec2 &cursor) const;  // where the fixture tool would put it
     void showFixturePreview(const hewn::Vec2 &cursor);
     void showPresetPreview(const hewn::Vec2 &corner);
-    void commitPoint(const hewn::Vec2 &p);
+    void commitPoint(hewn::Vec2 p);
     double dimensionOffset(const hewn::Vec2 &cursor) const;
 
     // Typed lengths: while drawing, the user can type a length (walls) or a
@@ -176,6 +176,8 @@ private:
     std::vector<hewn::Id> m_moveIds;  // point-to-point move: what moves
     bool m_moveCopy = false;  // reference points the dimension's ends sit on
     std::optional<hewn::Vec2> m_anchor;  // wall start, room first corner, or last custom-room corner
+    std::optional<hewn::Vec2> m_chainStart;  // where a run of walls began
+    std::vector<hewn::Id> m_chainWalls;      // the walls drawn in this run
     hewn::Polygon m_points;              // custom-room corners placed so far
     QGraphicsPathItem *m_preview = nullptr;
     QGraphicsItemGroup *m_previewDim = nullptr;

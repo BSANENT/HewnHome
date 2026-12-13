@@ -2371,6 +2371,17 @@ private slots:
         QVERIFY(!p.deck(d.id)->railing);  // low decks start without a railing
     }
 
+    void closingWallsSquare()
+    {
+        const double f = units::feet(1);
+        // A 30' x 20' box whose third wall came up 6" short: the last wall is stretched, not angled.
+        const auto corner = squaredClosingCorner({30 * f, 20 * f}, {0.5 * f, 20 * f}, {0, 0});
+        QVERIFY(corner);
+        QVERIFY(distance(*corner, Vec2{0, 20 * f}) < 0.01);
+        QVERIFY(!squaredClosingCorner({30 * f, 20 * f}, {0, 20 * f}, {0, 0}));       // already square
+        QVERIFY(!squaredClosingCorner({30 * f, 20 * f}, {10 * f, 20 * f}, {0, 0}));  // an angled wall on purpose
+    }
+
     void cabinetLibrary()
     {
         const double in = units::inches(1);
