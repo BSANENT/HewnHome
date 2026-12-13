@@ -807,7 +807,8 @@ private slots:
         // Back to a house: the unsaved barn asks first (the guard answers Discard), then is closed.
         QVERIFY(w->switchProjectType(false));
         QApplication::processEvents();
-        QVERIFY(guard->seen.join(QLatin1Char(' ')).contains(QStringLiteral("Start a house plan?")));
+        // macOS leaves message box titles off, so look for the question's words.
+        QVERIFY(guard->seen.join(QLatin1Char(' ')).contains(QStringLiteral("starting a house plan closes the pole barn")));
         guard->seen.clear();
         QVERIFY(!w->isPoleBarnMode());
         QVERIFY(view->isVisible());
