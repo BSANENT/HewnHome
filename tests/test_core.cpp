@@ -1968,6 +1968,52 @@ private slots:
         QVERIFY(sided);
     }
 
+    // A garage teed into the side of the house with its front stepped back: the
+    // piece of the house wall past the garage is outside, so it is sided (and its
+    // gable above), and it stands on the house floor, not down at the garage slab.
+    void sidingOnHouseWallPastGarage()
+    {
+        const auto cases = roofCases();
+        auto it = std::find_if(cases.begin(), cases.end(), [](const RoofCase &c) { return c.name == QLatin1String("step-garage-slab"); });
+        QVERIFY(it != cases.end());
+        const Project &p = it->project;
+        const double f = units::feet(1);
+        const Room &garage = p.rooms().front();
+        QVERIFY(roomOnSlab(p, garage));
+        const double drop = roomStepDown(p, garage);
+        QVERIFY(drop > 1);
+        MeshOptions o;
+        o.furniture = false;
+        const Mesh m = buildMesh(p, 0, o);
+        const double face = 40 * f + p.walls().front().thickness / 2;
+        bool sidedPast = false, bareOutside = false, droppedPast = false, sidedInHouse = false, sidedInGarage = false, gableEast = false, gableWest = false;
+        for (const Triangle &t : m.triangles) {
+            const Vec3 c = (t.p[0] + t.p[1] + t.p[2]) * (1.0 / 3);
+            if (std::abs(t.normal.x) < 0.9 || std::abs(c.x - face) > 2 && std::abs(c.x - (face - p.walls().front().thickness)) > 2)
+                continue;
+            const bool east = t.normal.x > 0 && std::abs(c.x - face) < 2;
+            if (east && c.y > 0 && c.y < 6 * f && c.z < 2000) {
+                sidedPast |= t.surface == Surface::Siding;
+                bareOutside |= t.surface == Surface::Wall;
+                droppedPast |= (t.surface == Surface::Siding || t.surface == Surface::Wall) && std::min({t.p[0].z, t.p[1].z, t.p[2].z}) < -drop + 1;
+            }
+            if (t.normal.x < 0 && c.y > 8 * f && c.y < 32 * f && c.z < 2000)
+                sidedInHouse |= t.surface == Surface::Siding;
+            if (east && c.y > 8 * f && c.y < 32 * f && c.z < 2000)
+                sidedInGarage |= t.surface == Surface::Siding;
+            // Above the walls: the gable end over the garage roof faces the garage side.
+            if (c.z > p.walls().front().height + 100 && t.surface == Surface::Siding)
+                (t.normal.x > 0 ? gableEast : gableWest) = true;
+        }
+        QVERIFY(sidedPast);
+        QVERIFY(!bareOutside);
+        QVERIFY(!droppedPast);
+        QVERIFY(!sidedInHouse);
+        QVERIFY(!sidedInGarage);
+        QVERIFY(gableEast);
+        QVERIFY(!gableWest);
+    }
+
     void roomTypesAndGarageSlab()
     {
         QVERIFY(roomTypeFromName(QStringLiteral("Primary bath")) == RoomType::Bathroom);
