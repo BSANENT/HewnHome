@@ -4,6 +4,7 @@
 #include "framing.h"
 #include "model.h"
 #include "planassist.h"
+#include "sitehazards.h"
 #include "spans.h"
 #include "templates.h"
 #include "units.h"
@@ -172,6 +173,49 @@ private slots:
         for (const SpanCheck &c : spanChecks(p))
             if (c.kind == SpanKind::Rafters || c.kind == SpanKind::CeilingJoists)
                 QVERIFY2(c.ok(), qPrintable(c.summary(units::System::Imperial)));
+    }
+    // ---- Design loads by address.
+    void geocodeAndSeismicReplies()
+    {
+        const QByteArray census = R"({"result":{"input":{},"addressMatches":[{"matchedAddress":"1437 BANNOCK ST, DENVER, CO, 80202",
+            "coordinates":{"x":-104.99,"y":39.74},"addressComponents":{"state":"CO","city":"DENVER","zip":"80202"}}]}})";
+        const GeoMatch g = parseCensusGeocode(census);
+        QVERIFY(g.ok);
+        QCOMPARE(g.state, QStringLiteral("CO"));
+        QVERIFY(std::abs(g.lat - 39.74) < 1e-9 && std::abs(g.lon + 104.99) < 1e-9);
+        QVERIFY(!parseCensusGeocode(R"({"result":{"addressMatches":[]}})").ok);
+        const QByteArray usgs = R"({"request":{"date":"x"},"response":{"data":{"pgam":0.2,"ss":0.212,"s1":0.06,"sms":0.339,"sm1":0.144,
+            "sds":0.226,"sd1":0.096,"sdc":"B"}}})";
+        const SeismicResult r = parseUsgsSeismic(usgs);
+        QVERIFY(r.ok);
+        QCOMPARE(r.sds, 0.226);
+        QCOMPARE(ircSeismicCategory(r.sds), QStringLiteral("B"));
+        QCOMPARE(ircSeismicCategory(0.6), QStringLiteral("D0"));
+        QCOMPARE(ircSeismicCategory(1.4), QStringLiteral("E"));
+        QVERIFY(usgsSeismicUrl(39.74, -104.99).toString().contains(QStringLiteral("siteClass=D")));
+    }
+    void suggestionsFillProjectInfo()
+    {
+        GeoMatch g;
+        g.ok = true, g.state = QStringLiteral("CO");
+        SeismicResult r;
+        r.ok = true, r.sds = 0.226;
+        const auto s = suggestDesignLoads(g, r);
+        QCOMPARE(int(s.size()), 4);
+        Project p;
+        applyLoadSuggestions(p, s);
+        QCOMPARE(p.info.seismicCategory, QStringLiteral("B"));
+        QCOMPARE(p.info.snowLoad, QStringLiteral("30 psf"));
+        QCOMPARE(p.info.windSpeed, QStringLiteral("110 mph"));
+        QCOMPARE(p.info.climateZone, QStringLiteral("5B"));
+        QCOMPARE(designLoads(p).groundSnow, 30.0);  // and the span checks read it
+        // Every state and DC is there.
+        for (const char *a : {"AL", "AK", "AZ", "CA", "DC", "FL", "ME", "TX", "WY"})
+            QVERIFY(stateDesignValues(QString::fromLatin1(a)));
+        QVERIFY(!stateDesignValues(QStringLiteral("ZZ")));
+        p.info.address = QStringLiteral("12 Elm St");
+        p.info.cityStateZip = QStringLiteral("Golden, CO 80401");
+        QCOMPARE(siteAddressLine(p), QStringLiteral("12 Elm St, Golden, CO 80401"));
     }
 };
 
