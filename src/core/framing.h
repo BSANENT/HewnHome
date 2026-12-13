@@ -56,6 +56,8 @@ struct WallFraming {
 QString headerSize(double roughWidth, bool exterior);
 
 WallFraming wallFraming(const Project &project, const Wall &wall);
+// The stud depth a wall is framed with: 5 1/2" for walls 6" thick or more, else 3 1/2".
+double studDepthFor(const Wall &wall);
 
 // Every piece of one wall's framing, laid out as the wall elevation and the
 // 3D framing view show it. Along the wall from its start, up from its bottom.

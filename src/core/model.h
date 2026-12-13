@@ -489,14 +489,17 @@ enum class JoistRun { Auto, NorthSouth, EastWest };
 // floor's exterior walls (see foundation.h).
 struct FoundationSettings {
     FoundationKind kind = FoundationKind::Slab;
-    double footingWidth = units::inches(16);
+    double footingWidth = units::inches(24);
     double footingDepth = units::inches(8);  // thickness of the footing
-    double frostDepth = units::inches(30);   // bottom of footing below grade
-    double stemHeight = units::inches(24);   // crawlspace and basement: top of the wall above grade
+    // Footings go at least this far below grade: a monolithic slab's thickened edge goes
+    // down to it; a foundation wall shallower than it is flagged.
+    double frostDepth = units::inches(30);
+    double stemHeight = units::inches(6);    // crawlspace and basement: top of the wall above grade
+    double wallHeight = units::inches(48);   // crawlspace and stem-wall slab: top of footing to top of wall
     double slabThickness = units::inches(4);
     double wallThickness = units::inches(8);  // stem or basement wall
     double basementWallHeight = units::inches(96);  // basement: top of footing to top of wall
-    double slabAboveGrade = units::inches(8);  // slab kinds: top of slab above grade
+    double slabAboveGrade = units::inches(6);  // slab kinds: top of slab above grade
     // The framed floor over a crawlspace or basement.
     FloorJoist joist = FloorJoist::TwoBy10;
     double joistSpacing = units::inches(16);
@@ -718,11 +721,16 @@ struct RemodelSettings {
 
 // Automatic dimension strings around the outside of each floor plan: openings,
 // walls and jogs, and the overall size, each a string of its own.
+// What automatic dimensions measure to: the face of the studs (a framer's
+// dimensions) or the finished face of the wall. Never the centre line.
+enum class DimensionFace { Framing, Finish };
+
 struct PlanDimensionSettings {
     bool on = true;        // off: one dimension per exterior wall, as before
     bool openings = true;  // centres of windows and doors
     bool walls = true;     // corners, jogs and interior walls meeting the exterior
     bool overall = true;
+    DimensionFace face = DimensionFace::Framing;
     bool operator==(const PlanDimensionSettings &) const = default;
 };
 
