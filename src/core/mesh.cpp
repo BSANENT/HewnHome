@@ -79,6 +79,25 @@ void addSlopedBeam(Mesh &m, Vec3 a, Vec3 b, double halfWidth, double depth, Surf
     addQuad(m, bRd, bLd, bL, bR, s);    // end
 }
 
+// A board from a to b (centres of its top face) lying in a sloped plane: its
+// top face in the plane, `halfWidth` either side across it and `depth` down
+// along the plane's normal `n` (pointing up), like a lookout on a pitched roof.
+void addPlaneBeam(Mesh &m, Vec3 a, Vec3 b, Vec3 n, double halfWidth, double depth, Surface s)
+{
+    const Vec3 axis = b - a;
+    if (std::abs(axis.x) + std::abs(axis.y) + std::abs(axis.z) < 1.0)
+        return;
+    const Vec3 side = normalize(cross(n, axis)) * halfWidth, down = n * -depth;
+    const Vec3 aL = a + side, aR = a - side, bL = b + side, bR = b - side;
+    const Vec3 aLd = aL + down, aRd = aR + down, bLd = bL + down, bRd = bR + down;
+    addQuad(m, aR, bR, bL, aL, s);
+    addQuad(m, aLd, bLd, bRd, aRd, s);
+    addQuad(m, aRd, bRd, bR, aR, s);
+    addQuad(m, bLd, aLd, aL, bL, s);
+    addQuad(m, aLd, aRd, aR, aL, s);
+    addQuad(m, bRd, bLd, bL, bR, s);
+}
+
 // Studs, plates, headers, jacks, kings, cripples and rough sills for one wall,
 // from z = 0 (its bottom) to `height`.
 // What fills a door or window opening, shut: jambs, the door slabs or sashes,
@@ -398,10 +417,18 @@ void addRoofFramingToMesh(const Project &p, const RoofModel &roof, Mesh &mesh)
             const Vec2 c = r.lowIn + u * x;
             const Vec2 p0 = c - out * back, p1 = c + out * (reach - t);
             const Vec3 A{p0.x, p0.y, topAt(p0)}, B{p1.x, p1.y, topAt(p1)};
-            if (rafters)
+            if (rafters) {
                 addSlopedBeam(mesh, A, B, t / 2, depth * 0.8, L);  // block, nearly as deep as the rafter
-            else
-                addSlopedBeam(mesh, A, B, units::inches(1.75), flat, L);
+                continue;
+            }
+            // A flat 2x4 lying in the roof plane at the pitch, flush with the
+            // top chords, from the first common truss out to the barge rafter.
+            const Vec2 up = c + u * 100.0;
+            const Vec3 U{u.x * 100.0, u.y * 100.0, topAt(up) - topAt(c)};
+            Vec3 n = normalize(cross(Vec3{out.x, out.y, 0}, U));
+            if (n.z < 0)
+                n = n * -1.0;
+            addPlaneBeam(mesh, A, B, n, units::inches(1.75), flat, L);
         }
     }
     if (rafters) {
