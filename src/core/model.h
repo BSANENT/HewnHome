@@ -477,6 +477,47 @@ struct PlanSetSettings {
     bool operator==(const PlanSetSettings &) const = default;
 };
 
+// Layout: sheets of paper with views of the drawings placed on them, at a
+// chosen scale and cropped by their frame, plus a border and title block from
+// a template that can be saved and reused. Sizes on the sheet are in inches
+// from its top-left corner. See layout.h.
+enum class LayoutViewKind { Plan, Site, Foundation, Framing, Plumbing, Hvac, Elevation, Section, WallSection, Detail,
+                            Picture3D, Schedules, Notes, SheetList, Text, Image };
+constexpr LayoutViewKind kLastLayoutViewKind = LayoutViewKind::Image;
+struct LayoutView {
+    LayoutViewKind kind = LayoutViewKind::Plan;
+    Id level = 0;        // plans: which floor (0: the first)
+    QString arg;         // elevation: S N E W; detail: its id; text: the words; image: PNG, base64
+    double x = 1, y = 1, w = 10, h = 8;  // the frame on the sheet, inches
+    int scale = -1;      // an index into the standard scales; -1: the largest that fits; -2: stretch to fit
+    double panX = 0, panY = 0;  // the drawing moved within its frame, paper inches (cropping)
+    QString title;       // empty: the usual name
+    bool showTitle = true;
+    bool operator==(const LayoutView &) const = default;
+};
+struct LayoutSheet {
+    QString number, title;  // "A1", "Floor plan"
+    std::vector<LayoutView> views;
+    bool operator==(const LayoutSheet &) const = default;
+};
+struct LayoutTemplate {
+    QString name = QStringLiteral("Standard");
+    bool border = true;
+    double margin = 0.5;              // inches, all round
+    bool titleBlockRight = true;      // a strip down the right edge (false: across the bottom)
+    double titleBlockSize = 2.75;     // its width (right) or height (bottom), inches
+    QString firmName, firmLine2;      // shown at the top of the title block
+    bool showSheetList = false;       // a sheet index in the title block
+    bool operator==(const LayoutTemplate &) const = default;
+};
+struct LayoutSettings {
+    QString paper = QStringLiteral("archD");  // see layoutPapers()
+    bool landscape = true;
+    LayoutTemplate tmpl;
+    std::vector<LayoutSheet> sheets;          // empty: not laid out yet
+    bool operator==(const LayoutSettings &) const = default;
+};
+
 // How a cost estimate is priced: a region's cost factor, markups, and any
 // unit prices typed in for this job (by material item name). See costs.h.
 struct CostSettings {
@@ -552,6 +593,7 @@ public:
     std::vector<TraceImage> traces;
     std::vector<CustomRoofPlane> roofPlanes;  // at most one per floor
     PlanSetSettings planSet;
+    LayoutSettings layout;
     StoryPoleSettings storyPole;
     PlanDimensionSettings planDims;
     // Saved layer sets: a name and the layers it hides (layers added later show).

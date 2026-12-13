@@ -1,0 +1,303 @@
+#include "layout.h"
+
+#include "details.h"
+#include "units.h"
+
+#include <QJsonArray>
+
+namespace hewn {
+
+const std::vector<LayoutPaper> &layoutPapers()
+{
+    static const std::vector<LayoutPaper> list = {
+        {QStringLiteral("archA"), QStringLiteral("ARCH A  9 x 12"), 9, 12},
+        {QStringLiteral("archB"), QStringLiteral("ARCH B  12 x 18"), 12, 18},
+        {QStringLiteral("archC"), QStringLiteral("ARCH C  18 x 24"), 18, 24},
+        {QStringLiteral("archD"), QStringLiteral("ARCH D  24 x 36"), 24, 36},
+        {QStringLiteral("archE1"), QStringLiteral("ARCH E1  30 x 42"), 30, 42},
+        {QStringLiteral("archE"), QStringLiteral("ARCH E  36 x 48"), 36, 48},
+        {QStringLiteral("letter"), QStringLiteral("Letter (ANSI A)  8.5 x 11"), 8.5, 11},
+        {QStringLiteral("legal"), QStringLiteral("Legal  8.5 x 14"), 8.5, 14},
+        {QStringLiteral("ansiB"), QStringLiteral("Tabloid (ANSI B)  11 x 17"), 11, 17},
+        {QStringLiteral("ansiC"), QStringLiteral("ANSI C  17 x 22"), 17, 22},
+        {QStringLiteral("ansiD"), QStringLiteral("ANSI D  22 x 34"), 22, 34},
+        {QStringLiteral("ansiE"), QStringLiteral("ANSI E  34 x 44"), 34, 44},
+    };
+    return list;
+}
+
+const LayoutPaper &layoutPaper(const QString &key)
+{
+    for (const LayoutPaper &p : layoutPapers())
+        if (p.key == key)
+            return p;
+    return layoutPapers()[3];
+}
+
+std::pair<double, double> layoutSheetSize(const LayoutSettings &s)
+{
+    const LayoutPaper &p = layoutPaper(s.paper);
+    return s.landscape ? std::pair{p.height, p.width} : std::pair{p.width, p.height};
+}
+
+namespace {
+struct KindInfo {
+    LayoutViewKind kind;
+    const char *key;
+    const char *name;
+};
+const KindInfo kKinds[] = {
+    {LayoutViewKind::Plan, "plan", "Floor plan"},           {LayoutViewKind::Site, "site", "Site plan"},
+    {LayoutViewKind::Foundation, "foundation", "Foundation plan"}, {LayoutViewKind::Framing, "framing", "Framing plan"},
+    {LayoutViewKind::Plumbing, "plumbing", "Plumbing plan"}, {LayoutViewKind::Hvac, "hvac", "Heating and cooling plan"},
+    {LayoutViewKind::Elevation, "elevation", "Elevation"},  {LayoutViewKind::Section, "section", "Building section"},
+    {LayoutViewKind::WallSection, "wallSection", "Typical wall section"}, {LayoutViewKind::Detail, "detail", "Construction detail"},
+    {LayoutViewKind::Picture3D, "picture3d", "3D view"},    {LayoutViewKind::Schedules, "schedules", "Door and window schedules"},
+    {LayoutViewKind::Notes, "notes", "General notes"},      {LayoutViewKind::SheetList, "sheetList", "Sheet index"},
+    {LayoutViewKind::Text, "text", "Text"},                 {LayoutViewKind::Image, "image", "Picture or drawing"},
+};
+} // namespace
+
+QString layoutViewKindName(LayoutViewKind kind)
+{
+    for (const KindInfo &k : kKinds)
+        if (k.kind == kind)
+            return QObject::tr(k.name);
+    return {};
+}
+
+QString layoutViewKindKey(LayoutViewKind kind)
+{
+    for (const KindInfo &k : kKinds)
+        if (k.kind == kind)
+            return QString::fromLatin1(k.key);
+    return QStringLiteral("plan");
+}
+
+LayoutViewKind layoutViewKindFromKey(const QString &key)
+{
+    for (const KindInfo &k : kKinds)
+        if (key == QLatin1String(k.key))
+            return k.kind;
+    return LayoutViewKind::Plan;
+}
+
+QString layoutViewTitle(const Project &p, const LayoutView &v)
+{
+    if (!v.title.trimmed().isEmpty())
+        return v.title.trimmed();
+    auto levelName = [&](const QString &what) {
+        const Level *l = p.level(v.level ? v.level : (p.levels().empty() ? 0 : p.levels().front().id));
+        return p.levels().size() > 1 && l ? QStringLiteral("%1 %2").arg(l->name, what) : what;
+    };
+    switch (v.kind) {
+    case LayoutViewKind::Plan: return levelName(QObject::tr("floor plan"));
+    case LayoutViewKind::Framing: return levelName(QObject::tr("framing plan"));
+    case LayoutViewKind::Plumbing: return levelName(QObject::tr("plumbing plan"));
+    case LayoutViewKind::Hvac: return levelName(QObject::tr("heating and cooling plan"));
+    case LayoutViewKind::Elevation: {
+        const QString f = v.arg.toUpper();
+        return f == QLatin1String("N") ? QObject::tr("Back elevation") : f == QLatin1String("E") ? QObject::tr("Right elevation")
+               : f == QLatin1String("W") ? QObject::tr("Left elevation") : QObject::tr("Front elevation");
+    }
+    case LayoutViewKind::Detail: {
+        for (const DetailInfo &d : detailCatalog())
+            if (d.id == v.arg)
+                return QStringLiteral("%1  %2").arg(d.id, d.title);
+        return v.arg;
+    }
+    case LayoutViewKind::Text:
+    case LayoutViewKind::Image: return {};
+    default: return layoutViewKindName(v.kind);
+    }
+}
+
+LayoutRect layoutTitleBlockArea(const LayoutSettings &s)
+{
+    const auto [W, H] = layoutSheetSize(s);
+    const double m = s.tmpl.margin, t = s.tmpl.titleBlockSize;
+    return s.tmpl.titleBlockRight ? LayoutRect{W - m - t, m, t, H - 2 * m} : LayoutRect{m, H - m - t, W - 2 * m, t};
+}
+
+LayoutRect layoutDrawingArea(const LayoutSettings &s)
+{
+    const auto [W, H] = layoutSheetSize(s);
+    const double m = s.tmpl.margin + 0.25, t = s.tmpl.titleBlockSize;
+    return s.tmpl.titleBlockRight ? LayoutRect{m, m, W - 2 * m - t, H - 2 * m} : LayoutRect{m, m, W - 2 * m, H - 2 * m - t};
+}
+
+void refitLayoutViews(LayoutSettings &s, const LayoutSettings &before)
+{
+    const LayoutRect a = layoutDrawingArea(before), b = layoutDrawingArea(s);
+    if (a.w <= 0 || a.h <= 0 || (a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h))
+        return;
+    const double kx = b.w / a.w, ky = b.h / a.h;
+    for (LayoutSheet &sheet : s.sheets)
+        for (LayoutView &v : sheet.views) {
+            v.x = b.x + (v.x - a.x) * kx, v.y = b.y + (v.y - a.y) * ky;
+            v.w *= kx, v.h *= ky;
+            v.panX *= kx, v.panY *= ky;
+        }
+}
+
+std::vector<LayoutSheet> defaultLayoutSheets(const Project &p, const LayoutSettings &s)
+{
+    std::vector<LayoutSheet> out;
+    const LayoutRect a = layoutDrawingArea(s);
+    auto full = [&](LayoutViewKind kind, Id level = 0, const QString &arg = {}) {
+        LayoutView v;
+        v.kind = kind, v.level = level, v.arg = arg;
+        v.x = a.x, v.y = a.y, v.w = a.w, v.h = a.h - 0.6;
+        return v;
+    };
+    // Cells of a grid in the drawing area.
+    auto cell = [&](LayoutViewKind kind, int col, int row, int cols, int rows, const QString &arg = {}) {
+        LayoutView v;
+        v.kind = kind, v.arg = arg;
+        const double cw = a.w / cols, ch = a.h / rows;
+        v.x = a.x + col * cw + 0.15, v.y = a.y + row * ch + 0.15, v.w = cw - 0.3, v.h = ch - 0.75;
+        return v;
+    };
+    int n = 0;
+    auto sheet = [&](const QString &prefix, const QString &title, std::vector<LayoutView> views) {
+        int count = 1;
+        for (const LayoutSheet &sh : out)
+            if (sh.number.startsWith(prefix))
+                ++count;
+        out.push_back({QStringLiteral("%1%2").arg(prefix).arg(count), title, std::move(views)});
+        ++n;
+    };
+    {
+        LayoutView v = cell(LayoutViewKind::Picture3D, 0, 0, 2, 1);
+        LayoutView list = cell(LayoutViewKind::SheetList, 1, 0, 2, 2);
+        LayoutView notes = cell(LayoutViewKind::Notes, 1, 1, 2, 2);
+        sheet(QStringLiteral("G"), QObject::tr("Cover, sheet index and notes"), {v, list, notes});
+    }
+    sheet(QStringLiteral("C"), QObject::tr("Site plan"), {full(LayoutViewKind::Site)});
+    for (const Level &l : p.levels())
+        sheet(QStringLiteral("A"), p.levels().size() > 1 ? QObject::tr("%1 floor plan").arg(l.name) : QObject::tr("Floor plan"),
+              {full(LayoutViewKind::Plan, l.id)});
+    sheet(QStringLiteral("A"), QObject::tr("Elevations"),
+          {cell(LayoutViewKind::Elevation, 0, 0, 2, 2, QStringLiteral("S")), cell(LayoutViewKind::Elevation, 1, 0, 2, 2, QStringLiteral("N")),
+           cell(LayoutViewKind::Elevation, 0, 1, 2, 2, QStringLiteral("W")), cell(LayoutViewKind::Elevation, 1, 1, 2, 2, QStringLiteral("E"))});
+    sheet(QStringLiteral("A"), QObject::tr("Sections"), {cell(LayoutViewKind::Section, 0, 0, 3, 1), [&] {
+              LayoutView v = cell(LayoutViewKind::WallSection, 2, 0, 3, 1);
+              return v;
+          }()});
+    {
+        // The building section across two thirds, the wall section in the last third.
+        LayoutSheet &sh = out.back();
+        sh.views[0].w = a.w * 2 / 3 - 0.3;
+    }
+    sheet(QStringLiteral("A"), QObject::tr("Door and window schedules"), {full(LayoutViewKind::Schedules)});
+    sheet(QStringLiteral("S"), QObject::tr("Foundation plan"), {full(LayoutViewKind::Foundation)});
+    for (const Level &l : p.levels())
+        sheet(QStringLiteral("S"), p.levels().size() > 1 ? QObject::tr("%1 framing plan").arg(l.name) : QObject::tr("Framing plan"),
+              {full(LayoutViewKind::Framing, l.id)});
+    const QStringList details = detailsOnSheets(p);
+    for (int i = 0; i < details.size(); i += 6) {
+        std::vector<LayoutView> views;
+        for (int j = 0; j < 6 && i + j < details.size(); ++j)
+            views.push_back(cell(LayoutViewKind::Detail, j % 3, j / 3, 3, 2, details[i + j]));
+        sheet(QStringLiteral("S"), QObject::tr("Construction details"), std::move(views));
+    }
+    for (const Level &l : p.levels()) {
+        LayoutView pl = full(LayoutViewKind::Plumbing, l.id);
+        sheet(QStringLiteral("P"), p.levels().size() > 1 ? QObject::tr("%1 plumbing plan").arg(l.name) : QObject::tr("Plumbing plan"), {pl});
+    }
+    for (const Level &l : p.levels()) {
+        LayoutView hv = full(LayoutViewKind::Hvac, l.id);
+        sheet(QStringLiteral("M"), p.levels().size() > 1 ? QObject::tr("%1 heating and cooling plan").arg(l.name)
+                                                         : QObject::tr("Heating and cooling plan"), {hv});
+    }
+    (void)n;
+    return out;
+}
+
+namespace {
+QJsonObject viewToJson(const LayoutView &v)
+{
+    QJsonObject o{{"kind", layoutViewKindKey(v.kind)}, {"x", v.x}, {"y", v.y}, {"w", v.w}, {"h", v.h}, {"scale", v.scale}};
+    if (v.level)
+        o.insert("level", QString::number(v.level));
+    if (!v.arg.isEmpty())
+        o.insert("arg", v.arg);
+    if (v.panX != 0 || v.panY != 0)
+        o.insert("pan", QJsonArray{v.panX, v.panY});
+    if (!v.title.isEmpty())
+        o.insert("title", v.title);
+    if (!v.showTitle)
+        o.insert("showTitle", false);
+    return o;
+}
+LayoutView viewFromJson(const QJsonObject &o)
+{
+    LayoutView v;
+    v.kind = layoutViewKindFromKey(o["kind"].toString());
+    v.level = o["level"].toString().toULongLong();
+    v.arg = o["arg"].toString();
+    v.x = o["x"].toDouble(1), v.y = o["y"].toDouble(1), v.w = o["w"].toDouble(10), v.h = o["h"].toDouble(8);
+    v.scale = o["scale"].toInt(-1);
+    const QJsonArray pan = o["pan"].toArray();
+    if (pan.size() == 2)
+        v.panX = pan[0].toDouble(), v.panY = pan[1].toDouble();
+    v.title = o["title"].toString();
+    v.showTitle = o["showTitle"].toBool(true);
+    return v;
+}
+} // namespace
+
+QJsonObject layoutTemplateToJson(const LayoutTemplate &t, const QString &paper, bool landscape)
+{
+    return QJsonObject{{"name", t.name}, {"border", t.border}, {"margin", t.margin}, {"titleBlockRight", t.titleBlockRight},
+                       {"titleBlockSize", t.titleBlockSize}, {"firmName", t.firmName}, {"firmLine2", t.firmLine2},
+                       {"showSheetList", t.showSheetList}, {"paper", paper}, {"landscape", landscape}};
+}
+
+LayoutTemplate layoutTemplateFromJson(const QJsonObject &o, QString *paper, bool *landscape)
+{
+    LayoutTemplate t;
+    t.name = o["name"].toString(t.name);
+    t.border = o["border"].toBool(true);
+    t.margin = o["margin"].toDouble(0.5);
+    t.titleBlockRight = o["titleBlockRight"].toBool(true);
+    t.titleBlockSize = o["titleBlockSize"].toDouble(2.75);
+    t.firmName = o["firmName"].toString();
+    t.firmLine2 = o["firmLine2"].toString();
+    t.showSheetList = o["showSheetList"].toBool(false);
+    if (paper && o.contains("paper"))
+        *paper = o["paper"].toString();
+    if (landscape && o.contains("landscape"))
+        *landscape = o["landscape"].toBool(true);
+    return t;
+}
+
+QJsonObject layoutToJson(const LayoutSettings &s)
+{
+    QJsonArray sheets;
+    for (const LayoutSheet &sh : s.sheets) {
+        QJsonArray views;
+        for (const LayoutView &v : sh.views)
+            views.append(viewToJson(v));
+        sheets.append(QJsonObject{{"number", sh.number}, {"title", sh.title}, {"views", views}});
+    }
+    return QJsonObject{{"template", layoutTemplateToJson(s.tmpl, s.paper, s.landscape)}, {"sheets", sheets}};
+}
+
+LayoutSettings layoutFromJson(const QJsonObject &o)
+{
+    LayoutSettings s;
+    s.tmpl = layoutTemplateFromJson(o["template"].toObject(), &s.paper, &s.landscape);
+    for (const QJsonValue &sv : o["sheets"].toArray()) {
+        const QJsonObject so = sv.toObject();
+        LayoutSheet sh;
+        sh.number = so["number"].toString();
+        sh.title = so["title"].toString();
+        for (const QJsonValue &vv : so["views"].toArray())
+            sh.views.push_back(viewFromJson(vv.toObject()));
+        s.sheets.push_back(std::move(sh));
+    }
+    return s;
+}
+
+} // namespace hewn

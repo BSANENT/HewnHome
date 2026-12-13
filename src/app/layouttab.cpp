@@ -1,0 +1,1023 @@
+#include "layouttab.h"
+
+#include "commands.h"
+#include "details.h"
+#include "document.h"
+#include "layout.h"
+#include "layoutpaint.h"
+#include "planscene.h"
+
+#include <QApplication>
+#include <QBuffer>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QInputDialog>
+#include <QJsonDocument>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMenu>
+#include <QMessageBox>
+#include <QPainter>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QSettings>
+#include <QSplitter>
+#include <QStandardPaths>
+#include <QTimer>
+#include <QToolButton>
+#include <QUndoStack>
+#include <QVBoxLayout>
+#include <QWheelEvent>
+
+using namespace hewn;
+
+namespace {
+constexpr double kSnap = 0.125;  // inches
+double snap(double v) { return std::round(v / kSnap) * kSnap; }
+
+bool isPlanKind(LayoutViewKind k)
+{
+    return k == LayoutViewKind::Plan || k == LayoutViewKind::Site || k == LayoutViewKind::Foundation || k == LayoutViewKind::Framing ||
+           k == LayoutViewKind::Plumbing || k == LayoutViewKind::Hvac;
+}
+bool hasScale(LayoutViewKind k)
+{
+    return isPlanKind(k) || k == LayoutViewKind::Elevation || k == LayoutViewKind::Section || k == LayoutViewKind::WallSection ||
+           k == LayoutViewKind::Detail || k == LayoutViewKind::Image;
+}
+} // namespace
+
+// ---- Template
+
+LayoutTemplate LayoutTab::defaultTemplate(QString *paper, bool *landscape)
+{
+    const QByteArray json = QSettings().value(QStringLiteral("layout/template")).toByteArray();
+    if (json.isEmpty()) {
+        if (paper)
+            *paper = QStringLiteral("archD");
+        if (landscape)
+            *landscape = true;
+        return {};
+    }
+    return layoutTemplateFromJson(QJsonDocument::fromJson(json).object(), paper, landscape);
+}
+
+void LayoutTab::saveDefaultTemplate(const LayoutTemplate &t, const QString &paper, bool landscape)
+{
+    QSettings().setValue(QStringLiteral("layout/template"),
+                         QJsonDocument(layoutTemplateToJson(t, paper, landscape)).toJson(QJsonDocument::Compact));
+}
+
+// ---- The tab
+
+LayoutTab::LayoutTab(Document *doc, std::function<std::vector<QImage>()> pictures, QWidget *parent)
+    : QWidget(parent), m_doc(doc), m_picturesFn(std::move(pictures)), m_scene(std::make_unique<PlanScene>())
+{
+    auto *row = new QHBoxLayout(this);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(0);
+
+    auto *panelScroll = new QScrollArea(this);
+    panelScroll->setWidgetResizable(true);
+    panelScroll->setFixedWidth(250);
+    panelScroll->setFrameShape(QFrame::NoFrame);
+    auto *panel = new QWidget(panelScroll);
+    panelScroll->setWidget(panel);
+    auto *col = new QVBoxLayout(panel);
+    col->setContentsMargins(8, 8, 8, 8);
+    col->setSpacing(6);
+
+    // Paper.
+    auto *paperForm = new QFormLayout;
+    paperForm->setContentsMargins(0, 0, 0, 0);
+    m_paper = new QComboBox(panel);
+    for (const LayoutPaper &p : layoutPapers())
+        m_paper->addItem(p.name, p.key);
+    m_paper->setToolTip(tr("The paper the sheets print on"));
+    paperForm->addRow(tr("Paper"), m_paper);
+    m_landscape = new QCheckBox(tr("Landscape"), panel);
+    paperForm->addRow(QString(), m_landscape);
+    col->addLayout(paperForm);
+    connect(m_paper, &QComboBox::activated, this, [this] {
+        const QString key = m_paper->currentData().toString();
+        edit(tr("Change paper size"), [key](LayoutSettings &s) {
+            const LayoutSettings before = s;
+            s.paper = key;
+            refitLayoutViews(s, before);
+        });
+    });
+    connect(m_landscape, &QCheckBox::toggled, this, [this](bool on) {
+        if (!m_updating)
+            edit(tr("Change paper orientation"), [on](LayoutSettings &s) {
+                const LayoutSettings before = s;
+                s.landscape = on;
+                refitLayoutViews(s, before);
+            });
+    });
+    auto *tmplRow = new QHBoxLayout;
+    auto *tmpl = new QPushButton(tr("Template…"), panel);
+    tmpl->setToolTip(tr("Border, title block and the job's details; save it to reuse on every plan"));
+    connect(tmpl, &QPushButton::clicked, this, &LayoutTab::editTemplate);
+    auto *pdf = new QPushButton(tr("Export PDF…"), panel);
+    pdf->setToolTip(tr("Every sheet, at the paper size, as one PDF"));
+    connect(pdf, &QPushButton::clicked, this, &LayoutTab::exportPdfInteractive);
+    tmplRow->addWidget(tmpl);
+    tmplRow->addWidget(pdf);
+    col->addLayout(tmplRow);
+
+    // Sheets.
+    auto *sheetsLabel = new QLabel(tr("<b>Sheets</b>"), panel);
+    col->addWidget(sheetsLabel);
+    m_sheets = new QListWidget(panel);
+    m_sheets->setMinimumHeight(180);
+    col->addWidget(m_sheets, 1);
+    connect(m_sheets, &QListWidget::currentRowChanged, this, [this](int row) {
+        if (!m_updating && row >= 0)
+            setCurrentSheet(row);
+    });
+    auto *sheetButtons = new QHBoxLayout;
+    sheetButtons->setSpacing(2);
+    auto button = [&](const QString &text, const QString &tip, auto fn) {
+        auto *b = new QToolButton(panel);
+        b->setText(text);
+        b->setToolTip(tip);
+        connect(b, &QToolButton::clicked, this, fn);
+        sheetButtons->addWidget(b);
+        return b;
+    };
+    button(tr("Add"), tr("Add an empty sheet after this one"), [this] {
+        const int at = m_sheet + 1;
+        edit(tr("Add sheet"), [at](LayoutSettings &s) {
+            LayoutSheet sh;
+            sh.number = QStringLiteral("A%1").arg(s.sheets.size() + 1);
+            sh.title = QObject::tr("New sheet");
+            s.sheets.insert(s.sheets.begin() + std::min<size_t>(size_t(at), s.sheets.size()), sh);
+        });
+        setCurrentSheet(at);
+    });
+    button(tr("Copy"), tr("Duplicate this sheet"), [this] {
+        if (m_sheet >= int(m_doc->project().layout.sheets.size()))
+            return;
+        const int at = m_sheet;
+        edit(tr("Duplicate sheet"), [at](LayoutSettings &s) {
+            LayoutSheet sh = s.sheets[size_t(at)];
+            sh.number += QStringLiteral("a");
+            s.sheets.insert(s.sheets.begin() + at + 1, sh);
+        });
+        setCurrentSheet(at + 1);
+    });
+    button(tr("Delete"), tr("Delete this sheet"), [this] {
+        if (m_sheet >= int(m_doc->project().layout.sheets.size()))
+            return;
+        const int at = m_sheet;
+        edit(tr("Delete sheet"), [at](LayoutSettings &s) { s.sheets.erase(s.sheets.begin() + at); });
+        setCurrentSheet(std::max(0, at - 1));
+    });
+    button(QStringLiteral("▲"), tr("Move the sheet up"), [this] {
+        const int at = m_sheet;
+        if (at <= 0)
+            return;
+        edit(tr("Move sheet"), [at](LayoutSettings &s) { std::swap(s.sheets[size_t(at)], s.sheets[size_t(at - 1)]); });
+        setCurrentSheet(at - 1);
+    });
+    button(QStringLiteral("▼"), tr("Move the sheet down"), [this] {
+        const int at = m_sheet;
+        if (at + 1 >= int(m_doc->project().layout.sheets.size()))
+            return;
+        edit(tr("Move sheet"), [at](LayoutSettings &s) { std::swap(s.sheets[size_t(at)], s.sheets[size_t(at + 1)]); });
+        setCurrentSheet(at + 1);
+    });
+    col->addLayout(sheetButtons);
+    auto *usual = new QPushButton(tr("Lay out the usual set"), panel);
+    usual->setToolTip(tr("Cover, site, floor plans, elevations, sections, schedules, foundation, framing, details, plumbing and HVAC, each filling its sheet"));
+    connect(usual, &QPushButton::clicked, this, [this] { startUsualSet(true); });
+    col->addWidget(usual);
+
+    auto *sheetForm = new QFormLayout;
+    sheetForm->setContentsMargins(0, 0, 0, 0);
+    m_number = new QLineEdit(panel);
+    m_title = new QLineEdit(panel);
+    sheetForm->addRow(tr("Number"), m_number);
+    sheetForm->addRow(tr("Title"), m_title);
+    col->addLayout(sheetForm);
+    connect(m_number, &QLineEdit::editingFinished, this, [this] {
+        const QString t = m_number->text().trimmed();
+        const int at = m_sheet;
+        if (at < int(m_doc->project().layout.sheets.size()) && m_doc->project().layout.sheets[size_t(at)].number != t)
+            edit(tr("Renumber sheet"), [at, t](LayoutSettings &s) { s.sheets[size_t(at)].number = t; });
+    });
+    connect(m_title, &QLineEdit::editingFinished, this, [this] {
+        const QString t = m_title->text().trimmed();
+        const int at = m_sheet;
+        if (at < int(m_doc->project().layout.sheets.size()) && m_doc->project().layout.sheets[size_t(at)].title != t)
+            edit(tr("Rename sheet"), [at, t](LayoutSettings &s) { s.sheets[size_t(at)].title = t; });
+    });
+
+    // Views.
+    auto *add = new QToolButton(panel);
+    add->setText(tr("Add a view to this sheet"));
+    add->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    add->setPopupMode(QToolButton::InstantPopup);
+    add->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    add->setMenu(buildAddMenu(add));
+    col->addWidget(add);
+
+    m_viewBox = new QWidget(panel);
+    auto *viewForm = new QFormLayout(m_viewBox);
+    viewForm->setContentsMargins(0, 4, 0, 0);
+    m_viewTitle = new QLineEdit(m_viewBox);
+    m_viewTitle->setPlaceholderText(tr("The usual name"));
+    viewForm->addRow(tr("View title"), m_viewTitle);
+    m_showTitle = new QCheckBox(tr("Show title and scale"), m_viewBox);
+    viewForm->addRow(QString(), m_showTitle);
+    m_scale = new QComboBox(m_viewBox);
+    m_scale->setToolTip(tr("The drawing's scale. \"Largest that fits\" picks the biggest standard scale that fits the frame."));
+    viewForm->addRow(tr("Scale"), m_scale);
+    m_level = new QComboBox(m_viewBox);
+    viewForm->addRow(tr("Floor"), m_level);
+    auto *cropRow = new QHBoxLayout;
+    auto *resetCrop = new QPushButton(tr("Centre"), m_viewBox);
+    resetCrop->setToolTip(tr("Undo the cropping: centre the drawing in its frame again (Shift-drag inside a view to crop)"));
+    auto *fill = new QPushButton(tr("Fill sheet"), m_viewBox);
+    fill->setToolTip(tr("Make this view fill the drawing area of the sheet"));
+    cropRow->addWidget(resetCrop);
+    cropRow->addWidget(fill);
+    viewForm->addRow(cropRow);
+    auto *hint = new QLabel(tr("Drag a view to move it, its corner to resize it. Shift-drag inside it to crop. Wheel zooms the sheet; middle-drag pans."),
+                            m_viewBox);
+    hint->setWordWrap(true);
+    hint->setStyleSheet(QStringLiteral("color: #8a847c; font-size: 11px;"));
+    viewForm->addRow(hint);
+    col->addWidget(m_viewBox);
+
+    auto viewEdit = [this](const QString &text, std::function<void(LayoutView &)> fn) {
+        const int sheet = m_sheet, view = m_view;
+        if (view < 0)
+            return;
+        edit(text, [=](LayoutSettings &s) {
+            if (sheet < int(s.sheets.size()) && view < int(s.sheets[size_t(sheet)].views.size()))
+                fn(s.sheets[size_t(sheet)].views[size_t(view)]);
+        });
+    };
+    connect(m_viewTitle, &QLineEdit::editingFinished, this, [this, viewEdit] {
+        const QString t = m_viewTitle->text().trimmed();
+        viewEdit(tr("Rename view"), [t](LayoutView &v) { v.title = t; });
+    });
+    connect(m_showTitle, &QCheckBox::toggled, this, [this, viewEdit](bool on) {
+        if (!m_updating)
+            viewEdit(tr("Show view title"), [on](LayoutView &v) { v.showTitle = on; });
+    });
+    connect(m_scale, &QComboBox::activated, this, [this, viewEdit] {
+        const int scale = m_scale->currentData().toInt();
+        viewEdit(tr("Change view scale"), [scale](LayoutView &v) { v.scale = scale; });
+    });
+    connect(m_level, &QComboBox::activated, this, [this, viewEdit] {
+        const Id level = m_level->currentData().toULongLong();
+        viewEdit(tr("Change view floor"), [level](LayoutView &v) { v.level = level; });
+    });
+    connect(resetCrop, &QPushButton::clicked, this, [viewEdit, this] {
+        viewEdit(tr("Centre view"), [](LayoutView &v) { v.panX = v.panY = 0; });
+    });
+    connect(fill, &QPushButton::clicked, this, [viewEdit, this] {
+        const LayoutRect a = layoutDrawingArea(m_doc->project().layout);
+        viewEdit(tr("Fill sheet"), [a](LayoutView &v) { v.x = a.x, v.y = a.y, v.w = a.w, v.h = a.h - 0.6; });
+    });
+
+    row->addWidget(panelScroll);
+    m_canvas = new LayoutCanvas(this);
+    row->addWidget(m_canvas, 1);
+
+    connect(m_doc, &Document::changed, this, [this] {
+        refresh();
+        m_canvas->refit();
+    });
+    refresh();
+}
+
+LayoutTab::~LayoutTab() = default;
+
+QMenu *LayoutTab::buildAddMenu(QWidget *parent)
+{
+    auto *menu = new QMenu(parent);
+    auto add = [this](LayoutViewKind kind, const QString &arg = {}) {
+        LayoutView v;
+        v.kind = kind;
+        v.arg = arg;
+        addView(v);
+    };
+    // Rebuilt each time so the floors and details are current.
+    connect(menu, &QMenu::aboutToShow, this, [this, menu, add] {
+        menu->clear();
+        const Project &p = m_doc->project();
+        auto planItem = [&](const QString &name, LayoutViewKind kind) {
+            if (p.levels().size() <= 1) {
+                menu->addAction(name, this, [add, kind] { add(kind); });
+                return;
+            }
+            QMenu *sub = menu->addMenu(name);
+            for (const Level &l : p.levels()) {
+                const Id id = l.id;
+                sub->addAction(l.name, this, [this, kind, id] {
+                    LayoutView v;
+                    v.kind = kind;
+                    v.level = id;
+                    addView(v);
+                });
+            }
+        };
+        planItem(tr("Floor plan"), LayoutViewKind::Plan);
+        menu->addAction(tr("Site plan"), this, [add] { add(LayoutViewKind::Site); });
+        menu->addAction(tr("Foundation plan"), this, [add] { add(LayoutViewKind::Foundation); });
+        planItem(tr("Framing plan"), LayoutViewKind::Framing);
+        planItem(tr("Plumbing plan"), LayoutViewKind::Plumbing);
+        planItem(tr("Heating and cooling plan"), LayoutViewKind::Hvac);
+        QMenu *elev = menu->addMenu(tr("Elevation"));
+        for (const auto &[f, name] : {std::pair{"S", tr("Front")}, std::pair{"N", tr("Back")}, std::pair{"W", tr("Left")}, std::pair{"E", tr("Right")}}) {
+            const QString facing = QString::fromLatin1(f);
+            elev->addAction(name, this, [add, facing] { add(LayoutViewKind::Elevation, facing); });
+        }
+        menu->addAction(tr("Building section"), this, [add] { add(LayoutViewKind::Section); });
+        menu->addAction(tr("Wall section"), this, [add] { add(LayoutViewKind::WallSection); });
+        QMenu *details = menu->addMenu(tr("Construction detail"));
+        const QStringList suggested = suggestedDetails(p);
+        if (!suggested.isEmpty()) {
+            QMenu *sub = details->addMenu(tr("Suggested for this plan"));
+            for (const QString &id : suggested)
+                if (const DetailInfo *d = detailInfo(id))
+                    sub->addAction(QStringLiteral("%1  %2").arg(d->id, d->title), this, [add, id] { add(LayoutViewKind::Detail, id); });
+            details->addSeparator();
+        }
+        std::map<QString, QMenu *> byCategory;
+        for (const DetailInfo &d : detailCatalog()) {
+            if (!detailIsDrawn(d.id))
+                continue;
+            QMenu *&sub = byCategory[d.category];
+            if (!sub)
+                sub = details->addMenu(d.category);
+            const QString id = d.id;
+            sub->addAction(QStringLiteral("%1  %2").arg(d.id, d.title), this, [add, id] { add(LayoutViewKind::Detail, id); });
+        }
+        menu->addSeparator();
+        menu->addAction(tr("3D view"), this, [add] { add(LayoutViewKind::Picture3D); });
+        menu->addAction(tr("Door and window schedules"), this, [add] { add(LayoutViewKind::Schedules); });
+        menu->addAction(tr("General notes"), this, [add] { add(LayoutViewKind::Notes); });
+        menu->addAction(tr("Sheet index"), this, [add] { add(LayoutViewKind::SheetList); });
+        menu->addSeparator();
+        menu->addAction(tr("Text…"), this, [this] {
+            bool ok = false;
+            const QString t = QInputDialog::getMultiLineText(this, tr("Add text"), tr("Text"), QString(), &ok);
+            if (!ok || t.trimmed().isEmpty())
+                return;
+            LayoutView v;
+            v.kind = LayoutViewKind::Text;
+            v.arg = t;
+            v.w = 4, v.h = 2;
+            addView(v);
+        });
+        menu->addAction(tr("Picture or scanned drawing…"), this, [this] {
+            const QString path = QFileDialog::getOpenFileName(this, tr("Insert a picture or drawing"), QString(),
+                                                              tr("Images (*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff)"));
+            if (path.isEmpty())
+                return;
+            QImage img(path);
+            if (img.isNull()) {
+                QMessageBox::warning(this, tr("Could not open picture"), tr("%1 is not a picture HewnHome can read.").arg(path));
+                return;
+            }
+            if (img.width() > 3000 || img.height() > 3000)
+                img = img.scaled(3000, 3000, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            QByteArray bytes;
+            QBuffer buffer(&bytes);
+            buffer.open(QIODevice::WriteOnly);
+            img.save(&buffer, "PNG");
+            LayoutView v;
+            v.kind = LayoutViewKind::Image;
+            v.arg = QString::fromLatin1(bytes.toBase64());
+            v.title = QFileInfo(path).completeBaseName();
+            v.showTitle = false;
+            addView(v);
+        });
+    });
+    return menu;
+}
+
+void LayoutTab::addView(LayoutView v)
+{
+    if (m_doc->project().layout.sheets.empty())
+        edit(tr("Add sheet"), [](LayoutSettings &s) {
+            s.sheets.push_back({QStringLiteral("A1"), QObject::tr("New sheet"), {}});
+        });
+    const LayoutRect a = layoutDrawingArea(m_doc->project().layout);
+    if (v.kind != LayoutViewKind::Text) {
+        v.w = snap(a.w / 2 - 0.3), v.h = snap(a.h / 2 - 0.75);
+        if (isPlanKind(v.kind) || v.kind == LayoutViewKind::Section)
+            v.w = snap(a.w * 0.65), v.h = snap(a.h * 0.75);
+    }
+    v.x = snap(a.x + (a.w - v.w) / 2), v.y = snap(a.y + (a.h - v.h) / 2);
+    const int at = std::min(m_sheet, int(m_doc->project().layout.sheets.size()) - 1);
+    edit(tr("Add view"), [at, v](LayoutSettings &s) { s.sheets[size_t(at)].views.push_back(v); });
+    m_sheet = at;
+    selectView(int(m_doc->project().layout.sheets[size_t(at)].views.size()) - 1);
+}
+
+void LayoutTab::edit(const QString &text, const std::function<void(LayoutSettings &)> &change)
+{
+    const Project before = m_doc->project();
+    change(m_doc->project().layout);
+    if (m_doc->project().layout == before.layout)
+        return;
+    m_doc->undoStack()->push(new SnapshotCommand(m_doc, text, before, m_doc->project()));
+    m_doc->notifyChanged();
+}
+
+void LayoutTab::startUsualSet(bool ask)
+{
+    const Project &p = m_doc->project();
+    if (ask && !p.layout.sheets.empty() &&
+        QMessageBox::question(this, tr("Lay out the usual set"),
+                              tr("Replace the %n sheet(s) laid out now with the usual set?", nullptr, int(p.layout.sheets.size()))) !=
+            QMessageBox::Yes)
+        return;
+    LayoutSettings s = p.layout;
+    if (s.sheets.empty()) {
+        // A new layout starts from the saved template.
+        s.tmpl = defaultTemplate(&s.paper, &s.landscape);
+    }
+    s.sheets = defaultLayoutSheets(p, s);
+    edit(tr("Lay out the usual set"), [s](LayoutSettings &l) { l = s; });
+    setCurrentSheet(0);
+    m_canvas->zoomToFit();
+}
+
+LayoutPaintContext LayoutTab::paintContext()
+{
+    LayoutPaintContext ctx;
+    ctx.project = &m_doc->project();
+    ctx.scene = m_scene.get();
+    const QString file = QFileInfo(m_doc->filePath()).completeBaseName();
+    ctx.title = file.isEmpty() ? tr("Untitled") : file;
+    ctx.pictures = m_pictures;
+    return ctx;
+}
+
+bool LayoutTab::exportPdf(const QString &path, QString *error)
+{
+    if (m_pictures.empty() && m_picturesFn)
+        m_pictures = m_picturesFn();
+    // Pictures for the PDF are drawn larger than the screen's.
+    return exportLayoutPdf(paintContext(), path, error);
+}
+
+void LayoutTab::exportPdfInteractive()
+{
+    if (m_doc->project().layout.sheets.empty()) {
+        QMessageBox::information(this, tr("Export PDF"), tr("Lay out some sheets first: \"Lay out the usual set\" is a quick start."));
+        return;
+    }
+    const QString name = QFileInfo(m_doc->filePath()).completeBaseName();
+    QString path = QFileDialog::getSaveFileName(this, tr("Export plan set PDF"),
+                                                QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + QLatin1Char('/') +
+                                                    (name.isEmpty() ? tr("Plan set") : name + tr(" plan set")) + QStringLiteral(".pdf"),
+                                                tr("PDF (*.pdf)"));
+    if (path.isEmpty())
+        return;
+    if (!path.endsWith(QLatin1String(".pdf"), Qt::CaseInsensitive))
+        path += QStringLiteral(".pdf");
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    QString error;
+    const bool ok = exportPdf(path, &error);
+    QApplication::restoreOverrideCursor();
+    if (!ok)
+        QMessageBox::warning(this, tr("Could not export PDF"), error);
+}
+
+void LayoutTab::editTemplate()
+{
+    Project &p = m_doc->project();
+    QDialog dlg(this);
+    dlg.setWindowTitle(tr("Sheet template"));
+    auto *form = new QFormLayout(&dlg);
+    LayoutSettings s = p.layout;
+    PlanSetSettings ps = p.planSet;
+    auto *name = new QLineEdit(s.tmpl.name, &dlg);
+    auto *border = new QCheckBox(tr("Draw a border"), &dlg);
+    border->setChecked(s.tmpl.border);
+    auto *margin = new QDoubleSpinBox(&dlg);
+    margin->setRange(0.125, 2);
+    margin->setSingleStep(0.125);
+    margin->setSuffix(QStringLiteral("\""));
+    margin->setValue(s.tmpl.margin);
+    auto *where = new QComboBox(&dlg);
+    where->addItem(tr("Down the right side"), true);
+    where->addItem(tr("Across the bottom"), false);
+    where->setCurrentIndex(s.tmpl.titleBlockRight ? 0 : 1);
+    auto *size = new QDoubleSpinBox(&dlg);
+    size->setRange(1, 6);
+    size->setSingleStep(0.25);
+    size->setSuffix(QStringLiteral("\""));
+    size->setValue(s.tmpl.titleBlockSize);
+    auto *firm = new QLineEdit(s.tmpl.firmName, &dlg);
+    firm->setPlaceholderText(ps.company.isEmpty() ? tr("Your company") : ps.company);
+    auto *firm2 = new QLineEdit(s.tmpl.firmLine2, &dlg);
+    firm2->setPlaceholderText(tr("Address, phone, website"));
+    auto *index = new QCheckBox(tr("List the sheets in the title block"), &dlg);
+    index->setChecked(s.tmpl.showSheetList);
+    form->addRow(tr("Template name"), name);
+    form->addRow(QString(), border);
+    form->addRow(tr("Margin"), margin);
+    form->addRow(tr("Title block"), where);
+    form->addRow(tr("Title block size"), size);
+    form->addRow(tr("Firm name"), firm);
+    form->addRow(tr("Firm details"), firm2);
+    form->addRow(QString(), index);
+    auto *jobLabel = new QLabel(tr("<b>This job</b> (shown in the title block)"), &dlg);
+    form->addRow(jobLabel);
+    auto *project = new QLineEdit(ps.projectName, &dlg);
+    auto *address = new QLineEdit(ps.address, &dlg);
+    auto *client = new QLineEdit(ps.client, &dlg);
+    auto *designer = new QLineEdit(ps.designer, &dlg);
+    auto *contact = new QLineEdit(ps.contact, &dlg);
+    auto *revision = new QLineEdit(ps.revision, &dlg);
+    auto *date = new QLineEdit(ps.date, &dlg);
+    date->setPlaceholderText(tr("The day it is printed"));
+    form->addRow(tr("Project"), project);
+    form->addRow(tr("Address"), address);
+    form->addRow(tr("Client"), client);
+    form->addRow(tr("Designer"), designer);
+    form->addRow(tr("Contact / licence"), contact);
+    form->addRow(tr("Revision"), revision);
+    form->addRow(tr("Date"), date);
+
+    auto read = [&]() {
+        s.tmpl.name = name->text().trimmed();
+        s.tmpl.border = border->isChecked();
+        s.tmpl.margin = margin->value();
+        s.tmpl.titleBlockRight = where->currentData().toBool();
+        s.tmpl.titleBlockSize = size->value();
+        s.tmpl.firmName = firm->text().trimmed();
+        s.tmpl.firmLine2 = firm2->text().trimmed();
+        s.tmpl.showSheetList = index->isChecked();
+    };
+    auto write = [&](const LayoutTemplate &t) {
+        name->setText(t.name);
+        border->setChecked(t.border);
+        margin->setValue(t.margin);
+        where->setCurrentIndex(t.titleBlockRight ? 0 : 1);
+        size->setValue(t.titleBlockSize);
+        firm->setText(t.firmName);
+        firm2->setText(t.firmLine2);
+        index->setChecked(t.showSheetList);
+    };
+    auto *files = new QHBoxLayout;
+    auto *saveDefault = new QPushButton(tr("Save as my default"), &dlg);
+    saveDefault->setToolTip(tr("New plan sets start from this template and paper"));
+    auto *saveFile = new QPushButton(tr("Save to file…"), &dlg);
+    auto *loadFile = new QPushButton(tr("Load…"), &dlg);
+    auto *useDefault = new QPushButton(tr("Use my default"), &dlg);
+    files->addWidget(saveDefault);
+    files->addWidget(useDefault);
+    files->addWidget(saveFile);
+    files->addWidget(loadFile);
+    form->addRow(files);
+    connect(saveDefault, &QPushButton::clicked, &dlg, [&] {
+        read();
+        saveDefaultTemplate(s.tmpl, s.paper, s.landscape);
+    });
+    connect(useDefault, &QPushButton::clicked, &dlg, [&] {
+        write(defaultTemplate(&s.paper, &s.landscape));
+    });
+    connect(saveFile, &QPushButton::clicked, &dlg, [&] {
+        read();
+        QString path = QFileDialog::getSaveFileName(&dlg, tr("Save template"), s.tmpl.name + QStringLiteral(".hewnsheet"),
+                                                    tr("HewnHome sheet template (*.hewnsheet)"));
+        if (path.isEmpty())
+            return;
+        QFile f(path);
+        if (!f.open(QIODevice::WriteOnly) ||
+            f.write(QJsonDocument(layoutTemplateToJson(s.tmpl, s.paper, s.landscape)).toJson()) < 0)
+            QMessageBox::warning(&dlg, tr("Could not save template"), f.errorString());
+    });
+    connect(loadFile, &QPushButton::clicked, &dlg, [&] {
+        const QString path = QFileDialog::getOpenFileName(&dlg, tr("Load template"), QString(), tr("HewnHome sheet template (*.hewnsheet)"));
+        if (path.isEmpty())
+            return;
+        QFile f(path);
+        if (!f.open(QIODevice::ReadOnly)) {
+            QMessageBox::warning(&dlg, tr("Could not open template"), f.errorString());
+            return;
+        }
+        write(layoutTemplateFromJson(QJsonDocument::fromJson(f.readAll()).object(), &s.paper, &s.landscape));
+    });
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    form->addRow(buttons);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    read();
+    ps.projectName = project->text().trimmed();
+    ps.address = address->text().trimmed();
+    ps.client = client->text().trimmed();
+    ps.designer = designer->text().trimmed();
+    ps.contact = contact->text().trimmed();
+    ps.revision = revision->text().trimmed();
+    ps.date = date->text().trimmed();
+    const Project before = p;
+    p.layout.tmpl = s.tmpl;
+    p.layout.paper = s.paper;
+    p.layout.landscape = s.landscape;
+    refitLayoutViews(p.layout, before.layout);
+    p.planSet = ps;
+    if (p.layout == before.layout && p.planSet == before.planSet)
+        return;
+    m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Change sheet template"), before, p));
+    m_doc->notifyChanged();
+}
+
+void LayoutTab::setCurrentSheet(int index)
+{
+    const int count = int(m_doc->project().layout.sheets.size());
+    index = std::clamp(index, 0, std::max(0, count - 1));
+    if (index != m_sheet)
+        m_view = -1;
+    m_sheet = index;
+    refresh();
+    m_canvas->markDirty();
+}
+
+void LayoutTab::selectView(int index)
+{
+    m_view = index;
+    refreshViewControls();
+    m_canvas->update();
+}
+
+void LayoutTab::showEvent(QShowEvent *)
+{
+    if (m_picturesFn) {
+        std::vector<QImage> pics = m_picturesFn();
+        if (!pics.empty()) {
+            m_pictures = std::move(pics);
+            m_canvas->markDirty();
+        }
+    }
+}
+
+void LayoutTab::refresh()
+{
+    m_updating = true;
+    const LayoutSettings &s = m_doc->project().layout;
+    m_sheet = std::clamp(m_sheet, 0, std::max(0, int(s.sheets.size()) - 1));
+    m_paper->setCurrentIndex(std::max(0, m_paper->findData(layoutPaper(s.paper).key)));
+    m_landscape->setChecked(s.landscape);
+    m_sheets->clear();
+    for (const LayoutSheet &sh : s.sheets)
+        m_sheets->addItem(QStringLiteral("%1   %2").arg(sh.number, sh.title));
+    if (!s.sheets.empty())
+        m_sheets->setCurrentRow(m_sheet);
+    const bool any = !s.sheets.empty();
+    m_number->setEnabled(any);
+    m_title->setEnabled(any);
+    m_number->setText(any ? s.sheets[size_t(m_sheet)].number : QString());
+    m_title->setText(any ? s.sheets[size_t(m_sheet)].title : QString());
+    m_updating = false;
+    refreshViewControls();
+}
+
+void LayoutTab::refreshViewControls()
+{
+    m_updating = true;
+    const Project &p = m_doc->project();
+    const LayoutSettings &s = p.layout;
+    const LayoutView *v = nullptr;
+    if (m_sheet < int(s.sheets.size()) && m_view >= 0 && m_view < int(s.sheets[size_t(m_sheet)].views.size()))
+        v = &s.sheets[size_t(m_sheet)].views[size_t(m_view)];
+    else
+        m_view = -1;
+    m_viewBox->setEnabled(v);
+    if (v) {
+        m_viewTitle->setText(v->title);
+        m_viewTitle->setPlaceholderText(layoutViewTitle(p, LayoutView{v->kind, v->level, v->arg}));
+        m_showTitle->setChecked(v->showTitle);
+        m_scale->clear();
+        if (v->kind == LayoutViewKind::Image) {
+            m_scale->addItem(tr("Keep its shape"), -1);
+            m_scale->addItem(tr("Stretch to the frame"), -2);
+        } else {
+            m_scale->addItem(tr("Largest that fits"), -1);
+            m_scale->addItem(tr("Stretch to fit (not to scale)"), -2);
+            const auto scales = layoutScales(p.unitSystem);
+            for (size_t i = 0; i < scales.size(); ++i)
+                m_scale->addItem(scales[i].label, int(i));
+        }
+        m_scale->setCurrentIndex(std::max(0, m_scale->findData(v->scale)));
+        m_scale->setEnabled(hasScale(v->kind));
+        m_level->clear();
+        for (const Level &l : p.levels())
+            m_level->addItem(l.name, QVariant::fromValue<qulonglong>(l.id));
+        const Id level = v->level ? v->level : (p.levels().empty() ? 0 : p.levels().front().id);
+        m_level->setCurrentIndex(std::max(0, m_level->findData(QVariant::fromValue<qulonglong>(level))));
+        m_level->setEnabled(isPlanKind(v->kind) && p.levels().size() > 1);
+    } else {
+        m_viewTitle->clear();
+        m_scale->clear();
+        m_level->clear();
+    }
+    m_updating = false;
+}
+
+// ---- Canvas
+
+LayoutCanvas::LayoutCanvas(LayoutTab *tab) : QWidget(tab), m_tab(tab)
+{
+    setFocusPolicy(Qt::StrongFocus);
+    setMouseTracking(true);
+    setMinimumSize(300, 200);
+    m_timer = new QTimer(this);
+    m_timer->setSingleShot(true);
+    m_timer->setInterval(80);
+    connect(m_timer, &QTimer::timeout, this, &LayoutCanvas::render);
+}
+
+void LayoutCanvas::zoomToFit()
+{
+    const auto [W, H] = layoutSheetSize(m_tab->m_doc->project().layout);
+    const double k = std::min((width() - 40) / W, (height() - 40) / H);
+    m_zoom = std::max(2.0, k);
+    m_offset = QPointF((width() - W * m_zoom) / 2, (height() - H * m_zoom) / 2);
+    m_fitted = true;
+    markDirty();
+}
+
+void LayoutCanvas::markDirty()
+{
+    m_dirty = true;
+    if (isVisible())
+        m_timer->start();
+    update();
+}
+
+void LayoutCanvas::render()
+{
+    if (!isVisible() || m_tab->m_doc->project().layout.sheets.empty()) {
+        m_cache = QPixmap();
+        update();
+        return;
+    }
+    const qreal dpr = devicePixelRatioF();
+    QPixmap pm(size() * dpr);
+    pm.setDevicePixelRatio(dpr);
+    pm.fill(QColor(0x5a, 0x56, 0x52));
+    QPainter painter(&pm);
+    const auto [W, H] = layoutSheetSize(m_tab->m_doc->project().layout);
+    painter.fillRect(QRectF(m_offset + QPointF(4, 4), QSizeF(W * m_zoom, H * m_zoom)), QColor(0, 0, 0, 70));  // shadow
+    paintLayoutSheet(painter, m_offset, m_zoom, m_tab->paintContext(), m_tab->m_sheet);
+    painter.end();
+    m_cache = pm;
+    m_cacheZoom = m_zoom;
+    m_cacheOffset = m_offset;
+    m_dirty = false;
+    update();
+}
+
+void LayoutCanvas::resizeEvent(QResizeEvent *)
+{
+    if (m_fitted)
+        zoomToFit();
+    else
+        markDirty();
+}
+
+void LayoutCanvas::showEvent(QShowEvent *)
+{
+    if (m_fitted)
+        zoomToFit();
+    else if (m_dirty || m_cache.isNull())
+        m_timer->start(0);
+}
+
+QRectF LayoutCanvas::viewRect(int index) const
+{
+    const LayoutSettings &s = m_tab->m_doc->project().layout;
+    if (m_tab->m_sheet >= int(s.sheets.size()) || index < 0 || index >= int(s.sheets[size_t(m_tab->m_sheet)].views.size()))
+        return {};
+    const LayoutView &v = s.sheets[size_t(m_tab->m_sheet)].views[size_t(index)];
+    return QRectF(m_offset.x() + v.x * m_zoom, m_offset.y() + v.y * m_zoom, v.w * m_zoom, v.h * m_zoom);
+}
+
+QRectF LayoutCanvas::handleRect(int index) const
+{
+    const QRectF r = viewRect(index);
+    return r.isNull() ? QRectF() : QRectF(r.bottomRight() - QPointF(6, 6), QSizeF(12, 12));
+}
+
+int LayoutCanvas::hit(QPointF pos) const
+{
+    const LayoutSettings &s = m_tab->m_doc->project().layout;
+    if (m_tab->m_sheet >= int(s.sheets.size()))
+        return -1;
+    const int n = int(s.sheets[size_t(m_tab->m_sheet)].views.size());
+    for (int i = n - 1; i >= 0; --i)
+        if (viewRect(i).contains(pos))
+            return i;
+    return -1;
+}
+
+void LayoutCanvas::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    p.fillRect(rect(), QColor(0x5a, 0x56, 0x52));
+    const Project &project = m_tab->m_doc->project();
+    if (project.layout.sheets.empty()) {
+        p.setPen(QColor(0xee, 0xea, 0xe4));
+        p.drawText(rect(), Qt::AlignCenter | Qt::TextWordWrap,
+                   tr("No sheets yet.\n\nClick \"Lay out the usual set\" to start from a full plan set for this house,\n"
+                      "or \"Add\" for an empty sheet and place views on it."));
+        return;
+    }
+    if (!m_cache.isNull()) {
+        // The last drawing, moved and scaled to where the sheet is now until it is redrawn.
+        const double k = m_zoom / m_cacheZoom;
+        p.save();
+        p.translate(m_offset - m_cacheOffset * k);
+        p.scale(k, k);
+        p.drawPixmap(QPointF(0, 0), m_cache);
+        p.restore();
+    }
+    // Every frame faintly, the selected one with its handle.
+    p.setRenderHint(QPainter::Antialiasing);
+    const auto &views = project.layout.sheets[size_t(std::min<int>(m_tab->m_sheet, int(project.layout.sheets.size()) - 1))].views;
+    for (int i = 0; i < int(views.size()); ++i) {
+        const QRectF r = viewRect(i);
+        if (i == m_tab->m_view) {
+            p.setPen(QPen(QColor(0x2f, 0x7d, 0xd1), 1.5, Qt::DashLine));
+            p.setBrush(Qt::NoBrush);
+            p.drawRect(r);
+            p.setPen(Qt::white);
+            p.setBrush(QColor(0x2f, 0x7d, 0xd1));
+            p.drawRect(handleRect(i));
+        } else {
+            p.setPen(QPen(QColor(0x2f, 0x7d, 0xd1, 60), 1, Qt::DotLine));
+            p.setBrush(Qt::NoBrush);
+            p.drawRect(r);
+        }
+    }
+}
+
+void LayoutCanvas::mousePressEvent(QMouseEvent *e)
+{
+    setFocus();
+    m_pressPos = e->position();
+    m_moved = false;
+    if (e->button() == Qt::MiddleButton || (e->button() == Qt::LeftButton && e->modifiers() & Qt::ControlModifier)) {
+        m_drag = Drag::PanSheet;
+        m_startOffset = m_offset;
+        setCursor(Qt::ClosedHandCursor);
+        return;
+    }
+    if (e->button() != Qt::LeftButton)
+        return;
+    const int sel = m_tab->m_view;
+    if (sel >= 0 && handleRect(sel).contains(e->position())) {
+        m_drag = Drag::Resize;
+    } else {
+        const int i = hit(e->position());
+        m_tab->selectView(i);
+        if (i < 0) {
+            m_drag = Drag::None;
+            return;
+        }
+        m_drag = (e->modifiers() & (Qt::ShiftModifier | Qt::AltModifier)) ? Drag::Crop : Drag::Move;
+    }
+    m_before = m_tab->m_doc->project();
+    m_startView = m_before.layout.sheets[size_t(m_tab->m_sheet)].views[size_t(m_tab->m_view)];
+}
+
+void LayoutCanvas::mouseMoveEvent(QMouseEvent *e)
+{
+    if (m_drag == Drag::None) {
+        const int sel = m_tab->m_view;
+        setCursor(sel >= 0 && handleRect(sel).contains(e->position()) ? Qt::SizeFDiagCursor
+                  : hit(e->position()) >= 0                          ? Qt::SizeAllCursor
+                                                                     : Qt::ArrowCursor);
+        return;
+    }
+    const QPointF d = e->position() - m_pressPos;
+    if (!m_moved && d.manhattanLength() < 3)
+        return;
+    m_moved = true;
+    if (m_drag == Drag::PanSheet) {
+        m_offset = m_startOffset + d;
+        m_fitted = false;
+        markDirty();
+        return;
+    }
+    Project &p = m_tab->m_doc->project();
+    LayoutView &v = p.layout.sheets[size_t(m_tab->m_sheet)].views[size_t(m_tab->m_view)];
+    const QPointF in = d / m_zoom;  // inches
+    switch (m_drag) {
+    case Drag::Move:
+        v.x = snap(m_startView.x + in.x());
+        v.y = snap(m_startView.y + in.y());
+        update();  // the frame moves now; the drawing follows on release
+        return;
+    case Drag::Resize:
+        v.w = std::max(0.5, snap(m_startView.w + in.x()));
+        v.h = std::max(0.5, snap(m_startView.h + in.y()));
+        update();
+        return;
+    case Drag::Crop:
+        v.panX = m_startView.panX + in.x();
+        v.panY = m_startView.panY + in.y();
+        markDirty();
+        return;
+    default:
+        return;
+    }
+}
+
+void LayoutCanvas::mouseReleaseEvent(QMouseEvent *)
+{
+    const Drag drag = m_drag;
+    m_drag = Drag::None;
+    unsetCursor();
+    if (drag == Drag::None || drag == Drag::PanSheet || !m_moved)
+        return;
+    Document *doc = m_tab->m_doc;
+    const QString text = drag == Drag::Move ? tr("Move view") : drag == Drag::Resize ? tr("Resize view") : tr("Crop view");
+    doc->undoStack()->push(new SnapshotCommand(doc, text, m_before, doc->project()));
+    doc->notifyChanged();
+}
+
+void LayoutCanvas::mouseDoubleClickEvent(QMouseEvent *e)
+{
+    const int i = hit(e->position());
+    if (i < 0)
+        return;
+    const LayoutView &v = m_tab->m_doc->project().layout.sheets[size_t(m_tab->m_sheet)].views[size_t(i)];
+    if (v.kind != LayoutViewKind::Text)
+        return;
+    bool ok = false;
+    const QString t = QInputDialog::getMultiLineText(this, tr("Edit text"), tr("Text"), v.arg, &ok);
+    if (!ok)
+        return;
+    const int sheet = m_tab->m_sheet;
+    m_tab->edit(tr("Edit text"), [sheet, i, t](LayoutSettings &s) { s.sheets[size_t(sheet)].views[size_t(i)].arg = t; });
+}
+
+void LayoutCanvas::wheelEvent(QWheelEvent *e)
+{
+    const double steps = e->angleDelta().y() / 120.0;
+    if (steps == 0)
+        return;
+    const double k = std::pow(1.15, steps);
+    const double z = std::clamp(m_zoom * k, 2.0, 400.0);
+    const QPointF at = e->position();
+    m_offset = at - (at - m_offset) * (z / m_zoom);
+    m_zoom = z;
+    m_fitted = false;
+    markDirty();
+}
+
+void LayoutCanvas::keyPressEvent(QKeyEvent *e)
+{
+    const int sel = m_tab->m_view, sheet = m_tab->m_sheet;
+    if (e->key() == Qt::Key_0 || e->key() == Qt::Key_F) {
+        zoomToFit();
+        return;
+    }
+    if (sel < 0) {
+        QWidget::keyPressEvent(e);
+        return;
+    }
+    if (e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace) {
+        m_tab->m_view = -1;
+        m_tab->edit(tr("Delete view"), [sheet, sel](LayoutSettings &s) {
+            auto &views = s.sheets[size_t(sheet)].views;
+            views.erase(views.begin() + sel);
+        });
+        return;
+    }
+    QPointF nudge;
+    switch (e->key()) {
+    case Qt::Key_Left: nudge = {-kSnap, 0}; break;
+    case Qt::Key_Right: nudge = {kSnap, 0}; break;
+    case Qt::Key_Up: nudge = {0, -kSnap}; break;
+    case Qt::Key_Down: nudge = {0, kSnap}; break;
+    default: QWidget::keyPressEvent(e); return;
+    }
+    m_tab->edit(tr("Move view"), [sheet, sel, nudge](LayoutSettings &s) {
+        LayoutView &v = s.sheets[size_t(sheet)].views[size_t(sel)];
+        v.x += nudge.x(), v.y += nudge.y();
+    });
+}

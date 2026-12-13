@@ -1,4 +1,5 @@
 #include "serialization.h"
+#include "layout.h"
 #include "planset.h"
 
 #include "finishes.h"
@@ -423,6 +424,7 @@ QJsonObject toJson(const Project &p)
          }()},
         {"details", QJsonArray::fromStringList(p.details)},
         {"detailNote", p.detailNote},
+        {"layout", p.layout.sheets.empty() && p.layout == LayoutSettings{} ? QJsonValue() : QJsonValue(layoutToJson(p.layout))},
         {"sectionCut", p.sectionCutSet ? QJsonValue(QJsonArray{pointToJson(p.sectionCutA), pointToJson(p.sectionCutB)}) : QJsonValue()},
         {"layerSets", [&] {
              QJsonArray sets;
@@ -885,6 +887,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
             project.sectionCutB = pointFromJson(cut[1]);
         }
     }
+    project.layout = json.value("layout").isObject() ? layoutFromJson(json.value("layout").toObject()) : LayoutSettings{};
     project.layerSets.clear();
     for (const QJsonValue &v : json.value("layerSets").toArray()) {
         const QJsonObject o = v.toObject();

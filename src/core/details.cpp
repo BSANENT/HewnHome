@@ -1123,8 +1123,27 @@ QStringList detailsOnSheets(const Project &p)
     return out;
 }
 
+// Once the plan set is laid out by hand, a detail is wherever its view was put:
+// numbered in order on its sheet.
+static std::map<QString, DetailRef> layoutDetailRefs(const Project &p)
+{
+    std::map<QString, DetailRef> out;
+    for (const LayoutSheet &sheet : p.layout.sheets) {
+        int n = 0;
+        for (const LayoutView &v : sheet.views)
+            if (v.kind == LayoutViewKind::Detail) {
+                ++n;
+                if (!out.count(v.arg))
+                    out[v.arg] = DetailRef{n, sheet.number};
+            }
+    }
+    return out;
+}
+
 std::map<QString, DetailRef> detailRefs(const Project &p)
 {
+    if (!p.layout.sheets.empty())
+        return layoutDetailRefs(p);
     std::map<QString, DetailRef> out;
     const QStringList ids = detailsOnSheets(p);
     if (ids.isEmpty())
@@ -1145,6 +1164,11 @@ std::map<QString, DetailRef> detailRefs(const Project &p)
 
 DetailRef detailRef(const Project &p, const QString &id)
 {
+    if (!p.layout.sheets.empty()) {
+        const auto refs = layoutDetailRefs(p);
+        const auto it = refs.find(id);
+        return it != refs.end() ? it->second : DetailRef{};
+    }
     DetailRef ref;
     const int index = int(detailsOnSheets(p).indexOf(id));
     if (index < 0)

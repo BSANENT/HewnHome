@@ -39,6 +39,7 @@
 #include "trace.h"
 #include "site.h"
 #include "section.h"
+#include "layout.h"
 #include "interior.h"
 #include "dxf.h"
 #include "walk.h"
@@ -2528,6 +2529,55 @@ private slots:
         QVERIFY(centreBetweenWalls(p, cab.id));
         const double leftMid = (p.wall(ids[3])->thickness / 2 + 12 * f - inner->thickness / 2) / 2;
         QVERIFY(std::abs(p.fixture(cab.id)->position.x - leftMid) < 1.0);
+    }
+
+    void layoutSheetsAndTemplates()
+    {
+        // Paper: ARCH D is 24 x 36, landscape swaps; unknown keys fall back to ARCH D.
+        QCOMPARE(layoutPaper(QStringLiteral("archD")).width, 24.0);
+        QCOMPARE(layoutPaper(QStringLiteral("nope")).key, QStringLiteral("archD"));
+        for (const char *k : {"archA", "archB", "archC", "archE", "archE1", "ansiB", "ansiE", "letter", "legal"})
+            QCOMPARE(layoutPaper(QString::fromLatin1(k)).key, QString::fromLatin1(k));
+        LayoutSettings s;
+        s.paper = QStringLiteral("archC");
+        s.landscape = true;
+        QCOMPARE(layoutSheetSize(s), std::make_pair(24.0, 18.0));
+        // The usual set for a house: cover first, plans, details numbered on their sheet.
+        Project p = buildTemplate(starterTemplates().front().kind);
+        s.sheets = defaultLayoutSheets(p, s);
+        QVERIFY(s.sheets.size() >= 8);
+        QCOMPARE(s.sheets.front().number, QStringLiteral("G1"));
+        const LayoutRect area = layoutDrawingArea(s);
+        for (const LayoutSheet &sh : s.sheets)
+            for (const LayoutView &v : sh.views) {
+                QVERIFY(v.x >= area.x - 1e-9 && v.y >= area.y - 1e-9);
+                QVERIFY(v.x + v.w <= area.x + area.w + 1e-9 && v.y + v.h <= area.y + area.h + 1e-9);
+            }
+        // Detail callouts follow the views on the laid-out sheets.
+        p.layout = s;
+        LayoutSheet custom{QStringLiteral("D9"), QStringLiteral("Details"), {}};
+        LayoutView a, b;
+        a.kind = b.kind = LayoutViewKind::Detail;
+        a.arg = QStringLiteral("FD-01"), b.arg = QStringLiteral("RF-21");
+        custom.views = {a, b};
+        p.layout.sheets = {custom};
+        QCOMPARE(detailRef(p, QStringLiteral("RF-21")).sheet, QStringLiteral("D9"));
+        QCOMPARE(detailRef(p, QStringLiteral("RF-21")).number, 2);
+        QCOMPARE(detailRefs(p).size(), size_t(2));
+        // Saved with the plan, and templates on their own.
+        p.layout.tmpl.firmName = QStringLiteral("Hewn Builders");
+        p.layout.tmpl.titleBlockRight = false;
+        p.layout.sheets.front().views.front().panX = 1.5;
+        p.layout.sheets.front().views.front().scale = 6;
+        Project q;
+        QVERIFY(fromJson(toJson(p), q));
+        QVERIFY(q.layout == p.layout);
+        QString paper;
+        bool landscape = false;
+        const LayoutTemplate t = layoutTemplateFromJson(layoutTemplateToJson(p.layout.tmpl, QStringLiteral("ansiD"), true), &paper, &landscape);
+        QVERIFY(t == p.layout.tmpl);
+        QCOMPARE(paper, QStringLiteral("ansiD"));
+        QVERIFY(landscape);
     }
 
     void tradeLayersAndSectionCut()

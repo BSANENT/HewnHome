@@ -26,6 +26,8 @@ qt_add_executable(HewnHome
   polebarndraw.h polebarndraw.cpp
   polebarnworkspace.h polebarnworkspace.cpp
   drawingtab.h drawingtab.cpp
+  layoutpaint.h layoutpaint.cpp
+  layouttab.h layouttab.cpp
 )
 
 # The app icon is made from packaging/macos/icon-1024.png by make-icns.sh (macOS only).

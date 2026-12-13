@@ -2,6 +2,7 @@
 #include <QStackedWidget>
 #include <QTabBar>
 #include "drawingtab.h"
+#include "layouttab.h"
 #include "polebarnworkspace.h"
 
 #include "cabinets.h"
@@ -253,6 +254,8 @@ void MainWindow::createActions()
             statusBar()->showMessage(tr("Saved %1").arg(QFileInfo(path).fileName()), 5000);
         m_scene->rebuild(m_doc->project());
     })->setToolTip(tr("The plot plan on its own sheet for a permit: lot lines, setbacks, easements, the house and its distances"));
+    file->addAction(tr("&Layout sheets"), this, [this] { openViewTab(QStringLiteral("layout")); })
+        ->setToolTip(tr("The plan set as sheets: place plans, elevations, sections and details at a scale, with your title block, and export a PDF at any architectural paper size"));
     QAction *planSet = file->addAction(tr("Plan &set…"), this, &MainWindow::exportPlanSet);
     planSet->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_P));
     planSet->setToolTip(tr("Set up the title block, paper and sheets, then export the plan set as one PDF"));
@@ -2583,7 +2586,7 @@ void MainWindow::createToolbarMenus()
                                   QStringLiteral("Kitchen and bath elevations"), QStringLiteral("Door and window schedules"),
                                   QStringLiteral("Story pole"), QStringLiteral("-"), QStringLiteral("Plan dimension strings")});
     QAction *planSet = dropDown(tr("Plan Set"), "planset", tr("Put the drawings on sheets and export them: PDF, DXF for CAD, plot plan"),
-                                {QStringLiteral("Plan set"), QStringLiteral("Export plan as PDF"), QStringLiteral("Export for CAD (DXF)"),
+                                {QStringLiteral("Layout sheets"), QStringLiteral("Plan set"), QStringLiteral("Export plan as PDF"), QStringLiteral("Export for CAD (DXF)"),
                                  QStringLiteral("Export plot plan"), QStringLiteral("-"), QStringLiteral("Materials and costs")});
     QAction *show3d = findTool(tr("3D"));
     insertAfter(show3d, drawings);
@@ -3328,6 +3331,8 @@ QString MainWindow::viewTabTitle(const QString &kind) const
         return tr("3D");
     if (kind == QLatin1String("section"))
         return tr("Section A");
+    if (kind == QLatin1String("layout"))
+        return tr("Layout");
     if (kind.startsWith(QLatin1String("elev:"))) {
         static const std::map<QString, QString> names = {{QStringLiteral("S"), tr("Front elevation")}, {QStringLiteral("N"), tr("Back elevation")},
                                                          {QStringLiteral("E"), tr("Right elevation")}, {QStringLiteral("W"), tr("Left elevation")}};
@@ -3358,7 +3363,7 @@ void MainWindow::createViewTabs()
     add->setToolTip(tr("Open a view in a new tab: plan, 3D, an elevation or the section"));
     add->setPopupMode(QToolButton::InstantPopup);
     auto *menu = new QMenu(add);
-    for (const char *k : {"plan3d", "plan", "3d", "elev:S", "elev:N", "elev:W", "elev:E", "section"}) {
+    for (const char *k : {"plan3d", "plan", "3d", "elev:S", "elev:N", "elev:W", "elev:E", "section", "layout"}) {
         const QString kind = QString::fromLatin1(k);
         menu->addAction(viewTabTitle(kind), this, [this, kind] { openViewTab(kind); });
     }
@@ -3384,7 +3389,7 @@ void MainWindow::createViewTabs()
         }
     });
     // Plan + 3D side by side to start; the others a click away.
-    for (const char *k : {"plan3d", "plan", "3d", "elev:S", "elev:W", "section"}) {
+    for (const char *k : {"plan3d", "plan", "3d", "elev:S", "elev:W", "section", "layout"}) {
         const QString kind = QString::fromLatin1(k);
         const int i = m_viewTabs->addTab(viewTabTitle(kind));
         m_viewTabs->setTabData(i, kind);
@@ -3438,6 +3443,16 @@ void MainWindow::showViewTab(int index)
         page = it->second;
     } else {
         DrawingTab::Renderer render;
+        if (kind == QLatin1String("layout")) {
+            // 3D pictures for 3D frames, once the 3D view has been drawn.
+            page = new LayoutTab(m_doc, [this] {
+                return m_view3d->isValid() ? m_view3d->presentationImages(QSize(1800, 1100)) : std::vector<QImage>{};
+            }, m_viewStack);
+            m_viewStack->addWidget(page);
+            m_drawingPages[kind] = page;
+            m_viewStack->setCurrentWidget(page);
+            return;
+        }
         if (kind == QLatin1String("section")) {
             render = [this](QSize size, qreal dpr) {
                 const Project &p = m_doc->project();
