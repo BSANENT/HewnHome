@@ -1,5 +1,7 @@
 #include "framing.h"
 
+#include "beams.h"
+
 #include "roof.h"
 #include "spans.h"
 
@@ -355,15 +357,19 @@ OverheadFraming overheadFraming(const Project &p, Id level)
     const Level *lvl = p.level(level);
     const bool top = !lvl || p.levels().back().id == level;
     if (!top) {
-        // Floor joists: the smallest sawn size that spans the widest bay (IRC
-        // R502.3.1(2)), then engineered I-joists.
-        const ClearSpan clear = longestClearSpan(p, level);
-        const QString size = floorJoistSizeFor(p, clear.valid ? clear.span : o.span);
-        const QString bearing = clear.valid && clear.span < o.span - units::feet(2) ? QStringLiteral(", bearing on a centre wall or beam") : QString();
-        if (!size.isEmpty())
-            o.text = QStringLiteral("%1 floor joists @ 16\" o.c.%2").arg(size, bearing);
-        else
-            o.text = QStringLiteral("11 7/8\" I-joist floor @ 16\" o.c.%1").arg(bearing);
+        // Floor joists: 2x10 at 16" as far as they reach between bearings (walls
+        // square to them and beams), then 2x12, then engineered I-joists.
+        const JoistSpan js = longestJoistSpan(p, level);
+        const JoistChoice jc = floorJoistsFor(js.span);
+        QStringList marks;
+        for (const FloorBeam &b : p.floorBeams)
+            if (b.level == level)
+                marks << beamMark(p, b.id);
+        const QString on = marks.isEmpty() ? QStringLiteral("bearing on the walls")
+                                           : QStringLiteral("bearing on the walls and beam%1 %2")
+                                                 .arg(marks.size() > 1 ? QStringLiteral("s") : QString(), marks.join(QStringLiteral(", ")));
+        o.text = QStringLiteral("%1 floor joists @ 16\" o.c., %2; longest span %3%4")
+                     .arg(jc.name, on, units::formatLength(js.span), jc.fits ? QString() : QStringLiteral(" (too long: add a beam)"));
     } else if (p.roof.enabled || !p.roofPlanes.empty()) {
         if (p.roof.framing == RoofFraming::Rafters) {
             const RoofModel roof = buildRoof(p);

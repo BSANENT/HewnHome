@@ -58,7 +58,7 @@ std::vector<DrawingScale> interiorScales(units::System system)
 
 QSizeF interiorElevationSize(const InteriorElevation &e, double k)
 {
-    return {e.length * k + kSideRoom, e.height * k + kDimRoom + kCaptionRoom + 6};
+    return {e.length * k + kSideRoom, std::max(e.top, e.height) * k + kDimRoom + kCaptionRoom + 6};
 }
 
 void paintInteriorElevation(QPainter &painter, QPointF topLeft, const InteriorElevation &e, double k, int number,
@@ -66,7 +66,7 @@ void paintInteriorElevation(QPainter &painter, QPointF topLeft, const InteriorEl
 {
     painter.save();
     painter.setRenderHint(QPainter::Antialiasing);
-    const double ox = topLeft.x(), oy = topLeft.y() + 6 + e.height * k;  // floor line
+    const double ox = topLeft.x(), oy = topLeft.y() + 6 + std::max(e.top, e.height) * k;  // floor line
     auto map = [&](Vec2 v) { return QPointF(ox + v.x * k, oy - v.y * k); };
     auto path = [&](const Polygon &poly) {
         QPolygonF q;
@@ -131,9 +131,11 @@ void paintInteriorElevation(QPainter &painter, QPointF topLeft, const InteriorEl
     painter.setPen(QPen(Qt::black, 1.6));
     painter.drawLine(map({0, 0}) - QPointF(6, 0), map({e.length, 0}) + QPointF(6, 0));
     painter.setPen(QPen(Qt::black, 1.0));
-    painter.drawLine(map({0, e.height}), map({e.length, e.height}));
-    painter.drawLine(map({0, 0}), map({0, e.height}));
-    painter.drawLine(map({e.length, 0}), map({e.length, e.height}));
+    painter.setBrush(Qt::NoBrush);
+    if (!e.shapes.empty() && e.shapes.front().part == ElevPart::Wall)
+        painter.drawPath(path(e.shapes.front().shape));  // the ceiling line follows a vault
+    else
+        painter.drawRect(QRectF(map({0, e.height}), map({e.length, 0})));
 
     for (const ElevText &t : e.texts) {
         painter.setFont(uiFont(t.height * k * 0.9, true));
@@ -160,8 +162,9 @@ void paintInteriorElevation(QPainter &painter, QPointF topLeft, const InteriorEl
         if (w + 2 < b.x() - a.x())
             painter.drawText(QRectF((a.x() + b.x()) / 2 - w / 2, a.y() - fm.height() - 0.5, w, fm.height()), Qt::AlignCenter, text);
     };
-    for (size_t i = 0; i + 1 < e.breaks.size(); ++i)
-        hdim(e.breaks[i], e.breaks[i + 1], 12);
+    if (e.breaks.size() > 2)
+        for (size_t i = 0; i + 1 < e.breaks.size(); ++i)
+            hdim(e.breaks[i], e.breaks[i + 1], 12);
     hdim(0, e.length, 26);
 
     // Heights at the right.
@@ -219,7 +222,7 @@ void paintInteriorSheet(QPainter &painter, const QRectF &printable, const Projec
         paintInteriorElevation(painter, at, els[i], chosen->ptPerMm, firstNumber + int(i), chosen->label, project.unitSystem);
     }
     paintTitleBlock(painter, printable, {QObject::tr("Project"), QObject::tr("Sheet"), QObject::tr("Scale"), QObject::tr("Date")},
-                    {title, QStringLiteral("%1  %2").arg(sheet, QObject::tr("Kitchen and bath elevations")), chosen->label,
+                    {title, QStringLiteral("%1  %2").arg(sheet, QObject::tr("Interior elevations")), chosen->label,
                      QDate::currentDate().toString(Qt::ISODate)});
 }
 
@@ -258,7 +261,7 @@ bool exportInteriorPdf(const Project &project, const QString &title, const QStri
 
 InteriorElevationsDialog::InteriorElevationsDialog(const Project &project, const QString &planName, QWidget *parent) : QDialog(parent)
 {
-    setWindowTitle(tr("Kitchen and bath elevations"));
+    setWindowTitle(tr("Interior elevations"));
     resize(1100, 680);
     auto *layout = new QVBoxLayout(this);
     auto *row = new QHBoxLayout;
@@ -283,7 +286,7 @@ InteriorElevationsDialog::InteriorElevationsDialog(const Project &project, const
             return;
         const InteriorElevation &e = (*els)[size_t(r)];
         const QSize size(820, 600);
-        const double k = std::min((size.width() - 40 - kSideRoom) / e.length, (size.height() - 40 - kDimRoom - kCaptionRoom) / e.height);
+        const double k = std::min((size.width() - 40 - kSideRoom) / e.length, (size.height() - 40 - kDimRoom - kCaptionRoom) / std::max(e.top, e.height));
         const qreal dpr = devicePixelRatioF();
         QPixmap pm(size * dpr);
         pm.setDevicePixelRatio(dpr);

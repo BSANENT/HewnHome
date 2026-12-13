@@ -82,10 +82,13 @@ private:
     void addFraming(const hewn::Project &p);
     void addMep(const hewn::Project &p, bool plumbing);
     void addWalls(const hewn::Project &p);
+    // Beams over this floor and their posts: dashed overhead on the floor plan, solid on the framing plan.
+    void addFloorBeams(const hewn::Project &p, bool framing);
     void addOpenings(const hewn::Project &p);
     void addFloorBelow(const hewn::Project &p);
     void addTrace(const hewn::Project &p);
     void addSectionMark(const hewn::Project &p);
+    void addWallSectionMarks(const hewn::Project &p);
     void addStairs(const hewn::Project &p);
     void addRoof(const hewn::Project &p);
     void addFixtures(const hewn::Project &p);

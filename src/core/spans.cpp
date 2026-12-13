@@ -1,5 +1,6 @@
 #include "spans.h"
 
+#include "beams.h"
 #include "foundation.h"
 #include "framing.h"
 #include "planassist.h"
@@ -597,7 +598,31 @@ void addOverheadChecks(const Project &p, Id level, std::vector<SpanCheck> &out)
         out.push_back(k);
         return;
     }
-    const ClearSpan c = longestClearSpan(p, level);
+    if (!top) {
+        // Floor joists: the beam-aware span and the joists the framing plan
+        // picks, checked for this species. Spans nothing reaches are flagged
+        // with the beams (add a beam), not here.
+        const JoistSpan js = longestJoistSpan(p, level);
+        if (js.valid && js.span > 0) {
+            const JoistChoice jc = floorJoistsFor(js.span);
+            SpanCheck k;
+            k.kind = SpanKind::FloorJoists;
+            k.level = level;
+            k.span = js.span, k.a = js.a, k.b = js.b;
+            const double spacing = in(16);
+            k.member = QObject::tr("%1 @ %2 o.c.").arg(jc.name, spacingText(spacing));
+            if (jc.name.startsWith(QStringLiteral("2x")) && jc.fits) {
+                const MemberLoad load = floorLoad(d);
+                k.allowed = sawnSpanIn(sp, nominalOf(jc.name), spacing / kIn, load) * kIn;
+                k.basis = QObject::tr("%1, %2").arg(lumberSpeciesName(sp), basisText(load));
+            } else {
+                k.checked = false;
+                k.basis = jc.fits ? QObject::tr("the I-joist maker's span table") : QObject::tr("too long for joists: add a beam");
+            }
+            out.push_back(k);
+        }
+    }
+    const ClearSpan c = top ? longestClearSpan(p, level) : ClearSpan{};
     if (c.valid) {
         SpanCheck k;
         k.level = level;

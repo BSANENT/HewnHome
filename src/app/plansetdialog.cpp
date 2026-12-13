@@ -3,6 +3,8 @@
 
 #include "pdfexport.h"
 #include "planset.h"
+#include "layersets.h"
+#include "layersetui.h"
 
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -113,6 +115,10 @@ PlanSetDialog::PlanSetDialog(const Project &project, QWidget *parent) : QDialog(
         m_scale->addItem(scales[i].label, int(i));
     m_scale->setToolTip(tr("Permit plans are usually 1/4\" = 1'-0\"; site plans 1\" = 20' or 30'"));
     sheetForm->addRow(tr("Scale"), m_scale);
+    m_layerSet = new QComboBox(sheetBox);
+    m_layerSet->setToolTip(tr("Which layers this plan shows: a layer set (Permit, Client copy...) or the layers showing on screen. "
+                              "The print presets above pick one for the floor plans."));
+    sheetForm->addRow(tr("Layers"), m_layerSet);
     sheetLayout->addLayout(sheetForm);
     columns->addWidget(sheetBox, 1);
 
@@ -154,6 +160,11 @@ PlanSetDialog::PlanSetDialog(const Project &project, QWidget *parent) : QDialog(
         const int keep = row;
         fillSheets();
         m_sheets->setCurrentRow(keep);
+    });
+    connect(m_layerSet, &QComboBox::activated, this, [this] {
+        const int row = m_sheets->currentRow();
+        if (row >= 0 && row < int(m_settings.sheets.size()))
+            m_settings.sheets[size_t(row)].layerSet = m_layerSet->currentData().toString();
     });
     connect(m_scale, &QComboBox::activated, this, [this] {
         const int row = m_sheets->currentRow();
@@ -209,6 +220,8 @@ void PlanSetDialog::showSheet(int row)
     m_sheetTitle->setPlaceholderText(sheetName(m_project, PlanSheet{s.kind, s.level, true, -1, QString()}));
     m_scale->setEnabled(isPlanSheet(s.kind));
     m_scale->setCurrentIndex(std::max(0, m_scale->findData(s.scale)));
+    fillLayerSetCombo(m_layerSet, m_project, tr("As on screen"), s.layerSet);
+    m_layerSet->setEnabled(isPlanSheet(s.kind));
 }
 
 void PlanSetDialog::moveSheet(int step)

@@ -50,7 +50,9 @@ bool startFromLibrary(const LibraryPlan &plan, Project &project, QString *error 
 enum class PrintPreset { Permit, Framing, Client, Everything };
 QString printPresetName(PrintPreset p);
 QString printPresetDescription(PrintPreset p);
-// The usual sheets for this house, ticked for the purpose.
+// The layer set the preset's floor plans print with ("*permit", "*trade:framing", "*client", "*all").
+QString printPresetLayerSet(PrintPreset p);
+// The usual sheets for this house, ticked for the purpose; floor plans carry the preset's layer set.
 std::vector<PlanSheet> presetSheets(const Project &project, PrintPreset preset);
 
 // The usual Layout sheets for the purpose: sheets that show nothing it needs

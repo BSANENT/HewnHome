@@ -1,5 +1,6 @@
 #include "mesh.h"
 #include "landscape.h"
+#include "beams.h"
 #include "bonusroom.h"
 
 #include "cabinets.h"
@@ -1366,6 +1367,29 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
         for (size_t i = 1; i < p.levels().size(); ++i)
             if (shown(p.levels()[i].id))
                 addFloorJoists(p, p.levels()[i - 1].id, p.levels()[i], mesh);
+    // Beams over each floor and the posts under them: lumber in the framing
+    // view; in the finished house a dropped beam is cased in drywall where it
+    // comes down through the ceiling, and its posts are cased too.
+    if (p.isLayerVisible(p.wallLayer()))
+        for (const FloorBeam &b : p.floorBeams) {
+            if (!shown(b.level))
+                continue;
+            const BeamDesign d = designBeam(p, b);
+            if (!d.valid)
+                continue;
+            const double hw = d.width / 2, wrap = options.framing ? 0.0 : units::inches(0.5);
+            if (options.framing)
+                addBeam(mesh, b.a, b.b, hw, d.bottom, d.top, Surface::Lumber);
+            else if (d.bottom < d.ceiling - 1.0)
+                addBeam(mesh, b.a, b.b, hw + wrap, d.bottom - wrap, d.ceiling, Surface::Ceiling);
+            for (const BeamSupport &s : d.supports) {
+                if (s.wall || s.postHeight < 1.0)
+                    continue;
+                const double half = b.postKind == BeamPostKind::SteelColumn ? units::inches(1.75) : units::inches(2.75);
+                addBeam(mesh, s.at - d.direction * half, s.at + d.direction * half, half + wrap, d.floorZ, d.bottom - wrap,
+                        options.framing ? Surface::Lumber : Surface::Wall);
+            }
+        }
     if (!options.siding)
         for (Triangle &t : mesh.triangles)
             if (t.surface == Surface::Siding || t.surface == Surface::Trim)

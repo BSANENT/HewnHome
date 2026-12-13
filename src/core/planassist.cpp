@@ -1,5 +1,7 @@
 #include "planassist.h"
 
+#include "beams.h"
+
 #include "editing.h"
 #include "electrical.h"
 #include "finishes.h"
@@ -737,6 +739,16 @@ std::vector<PlanIssue> stackCheck(const Project &project, Id level)
                 std::swap(s, e);
             cover.push_back({std::max(0.0, s), std::min(total, e)});
         }
+        for (const FloorBeam &b : project.floorBeams) {
+            if (b.level != below->id || distance(b.a, b.b) < 1 || std::abs(cross(d, (b.b - b.a).normalized())) > 0.05)
+                continue;
+            if (std::abs(dot(b.a - a, d.perpendicular())) > in(6))
+                continue;
+            double s = dot(b.a - a, d), e = dot(b.b - a, d);
+            if (s > e)
+                std::swap(s, e);
+            cover.push_back({std::max(0.0, s), std::min(total, e)});
+        }
         std::sort(cover.begin(), cover.end());
         double got = 0, at = 0;
         for (auto [s, e] : cover)
@@ -763,6 +775,8 @@ std::vector<PlanIssue> stackCheck(const Project &project, Id level)
                 bool held = false;
                 for (const Wall *lw : lower)
                     held = held || distance(jamb, closestPointOnSegment(jamb, lw->start, lw->end)) < lw->thickness / 2 + in(3);
+                for (const FloorBeam &b : project.floorBeams)
+                    held = held || (b.level == below->id && distance(jamb, closestPointOnSegment(jamb, b.a, b.b)) < in(6));
                 if (!held) {
                     out.push_back(issue(cat, level, jamb, {o.id},
                                         QObject::tr("The end of a %1 header lands on nothing on the floor below: add a post or wall under it")
@@ -1508,6 +1522,8 @@ std::vector<PlanIssue> checkPlan(const Project &project)
         }
         out.push_back(i);
     }
+    for (PlanIssue &i : beamIssues(project))
+        out.push_back(i);
     for (PlanIssue &i : printChecks(project))
         out.push_back(i);
     return out;
@@ -1535,6 +1551,10 @@ bool fixPlanIssue(Project &project, const PlanIssue &issue)
         return !issue.ids.empty() && fixHeaderSpan(project, issue.ids[0]);
     case FixShowLayer:
         return !issue.ids.empty() && project.setLayerVisible(issue.ids[0], true);
+    case FixAddBeams:
+    case FixSizeBeam:
+    case FixBeamPosts:
+        return fixBeamIssue(project, issue);
     default:
         return false;
     }

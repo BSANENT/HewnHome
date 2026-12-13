@@ -22,17 +22,20 @@ add_library(hewn_core STATIC
   gutters.cpp
   bonusroom.h bonusroom.cpp
   details.h details.cpp detailcatalog.inc
+  wallsections.h wallsections.cpp
   materials.h materials.cpp
   fixtures.h fixtures.cpp
   cabinets.h cabinets.cpp
   annotations.h annotations.cpp
   decks.h decks.cpp
   deckplan.h deckplan.cpp
+  beams.h beams.cpp
   finishes.h finishes.cpp
   catalog.h catalog.cpp
   schedule.h schedule.cpp
   planset.h planset.cpp
   layout.h layout.cpp
+  layersets.h layersets.cpp
   ceiling.h ceiling.cpp
   storypole.h storypole.cpp
   refpoints.h refpoints.cpp
