@@ -28,6 +28,7 @@ add_library(hewn_core STATIC
   planset.h planset.cpp
   layout.h layout.cpp
   ceiling.h ceiling.cpp
+  floorcopy.h floorcopy.cpp
   storypole.h storypole.cpp
   refpoints.h refpoints.cpp
   plandims.h plandims.cpp

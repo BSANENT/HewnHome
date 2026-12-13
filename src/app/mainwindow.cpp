@@ -23,6 +23,7 @@
 #include "planset.h"
 #include "plansetdialog.h"
 #include "finishesdialog.h"
+#include "floorcopydialog.h"
 
 #include "autosave.h"
 #include "commands.h"
@@ -2707,6 +2708,10 @@ void MainWindow::createFloorControls()
         });
     });
     above->setToolTip(tr("Starts the new floor with the exterior walls of the top floor"));
+    menu->addAction(tr("Copy this floor up…"), this, [this] {
+        if (copyFloorUpDialog(m_doc, this))
+            m_view->zoomToFit();
+    })->setToolTip(tr("A new floor above, started from this one: its outline, windows, and if you like its walls, rooms and baths"));
     menu->addAction(tr("Add empty floor above"), this, [this] {
         floorEdit(tr("Add floor"), [](Project &p) { p.setActiveLevel(p.addLevelAbove()); });
     });
