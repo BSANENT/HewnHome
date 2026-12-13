@@ -27,8 +27,13 @@ Selection gather(const Project &project, const std::vector<Id> &ids)
             sel.rooms.push_back(r);
 
     std::unordered_set<Id> wallIds;
+    // A curved wall goes as a whole: picking one of its flat sections picks them all.
+    std::unordered_set<Id> curves;
+    for (const Wall &w : project.walls())
+        if (w.curve && chosen.count(w.id))
+            curves.insert(w.curve);
     for (const Wall &w : project.walls()) {
-        bool take = chosen.count(w.id) > 0;
+        bool take = chosen.count(w.id) > 0 || (w.curve && curves.count(w.curve));
         for (const Room &r : sel.rooms)
             take = take || (w.level == r.level && onBoundary(r, w.start) && onBoundary(r, w.end));
         if (take) {
@@ -90,6 +95,7 @@ void transformInPlace(Project &project, const Selection &sel, const PointMap &ma
     for (Wall w : sel.walls) {
         w.start = map(w.start);
         w.end = map(w.end);
+        w.curveCentre = map(w.curveCentre);
         project.replaceWall(w);
     }
     for (Room r : sel.rooms) {
@@ -127,13 +133,20 @@ void transformInPlace(Project &project, const Selection &sel, const PointMap &ma
 std::vector<Id> insertCopy(Project &project, const Selection &sel, const PointMap &map)
 {
     std::vector<Id> added;
-    std::unordered_map<Id, Id> newWallId;
+    std::unordered_map<Id, Id> newWallId, newCurve;
     for (Wall w : sel.walls) {
         const Id fresh = project.nextId();
         newWallId[w.id] = fresh;
         w.id = fresh;
         w.start = map(w.start);
         w.end = map(w.end);
+        if (w.curve) {
+            // The copy is a curve of its own.
+            if (!newCurve.count(w.curve))
+                newCurve[w.curve] = project.nextId();
+            w.curve = newCurve[w.curve];
+            w.curveCentre = map(w.curveCentre);
+        }
         project.addWall(w);
         added.push_back(fresh);
     }

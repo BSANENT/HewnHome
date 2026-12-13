@@ -106,6 +106,15 @@ struct Wall {
     double roofPitch = 0;
     bool kneeWall = false;  // a bonus room's knee wall, rebuilt with the room
     bool hideDimension = false;  // its automatic length dimension was deleted from the plan
+    // Curved walls (curvedwalls.h) are built of short straight walls, "facets",
+    // whose ends lie on one arc, so the roof, framing, 3D and materials see
+    // ordinary walls. Each facet carries its curve's id and the arc's centre and
+    // radius (centre line); the plan draws and dimensions the curve as one, and
+    // edits rebuild all of its facets together. 0: a straight wall.
+    Id curve = 0;
+    Vec2 curveCentre;
+    double curveRadius = 0;
+    int curveSegments = 0;  // a bay: this many equal flat sections; 0: smooth
 
     double length() const { return distance(start, end); }
     // The four corners of the wall's footprint (centre-line +/- half thickness).

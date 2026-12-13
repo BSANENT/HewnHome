@@ -18,6 +18,10 @@ qt_add_executable(test_library test_library.cpp)
 target_link_libraries(test_library PRIVATE hewn_core Qt6::Test)
 add_test(NAME test_library COMMAND test_library)
 
+qt_add_executable(test_curves test_curves.cpp)
+target_link_libraries(test_curves PRIVATE hewn_core Qt6::Test)
+add_test(NAME test_curves COMMAND test_curves)
+
 qt_add_executable(test_plans test_plans.cpp)
 target_link_libraries(test_plans PRIVATE hewn_core Qt6::Test)
 add_test(NAME test_plans COMMAND test_plans)

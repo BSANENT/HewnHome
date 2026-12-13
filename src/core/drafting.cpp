@@ -1,5 +1,7 @@
 #include "drafting.h"
 
+#include "curvedwalls.h"
+
 #include "editing.h"
 #include "finishes.h"
 #include "fixtures.h"
@@ -266,6 +268,13 @@ bool insetClosedRun(Project &project, const std::vector<Id> &run)
         o.offset = std::clamp(along, o.width / 2, std::max(o.width / 2, w->length() - o.width / 2));
         project.replaceOpening(o);
     }
+    // Curved walls in the run moved in to a smaller (or out to a larger) radius.
+    std::set<Id> curves;
+    for (const Wall &w : walls)
+        if (w.curve)
+            curves.insert(w.curve);
+    for (Id c : curves)
+        refitCurve(project, c);
     return true;
 }
 
