@@ -448,8 +448,12 @@ private slots:
         view->setTool(Tool::Select);
         const Wall *wall = doc->project().wall(door.wallId);
         const Vec2 at = wall->start + (wall->end - wall->start).normalized() * door.offset;
-        click(at);
-        QApplication::processEvents();
+        // Press, let the event loop run as it does between a real press and release, then release:
+        // the quick tools must show without a zoom or pan to repaint the plan.
+        moveTo(at);
+        QTest::mousePress(view->viewport(), Qt::LeftButton, {}, px(at));
+        QTest::qWait(20);
+        QTest::mouseRelease(view->viewport(), Qt::LeftButton, {}, px(at));
         QApplication::processEvents();
         QCOMPARE(scene->selectedIds(), std::vector<Id>{door.id});
 
@@ -484,6 +488,26 @@ private slots:
         const double now = isBefore ? after.roStart - after.before : after.after - after.roEnd;
         QVERIFY2(std::abs(now - (was + ft(1))) < 1.0, qPrintable(QStringLiteral("%1 mm, expected %2").arg(now).arg(was + ft(1))));
         VERIFY_VALID(doc->project());
+
+        // Placing a door a little to one side of the north wall swings it into that side.
+        view->setTool(Tool::Door);
+        const double northY = doc->project().wall(door.wallId)->start.y < ft(10) ? ft(20) : 0;  // the wall across from the first door
+        const Wall *north = nullptr;
+        for (const Wall &x : doc->project().walls())
+            if (std::abs(x.start.y - x.end.y) < 1 && std::abs(x.start.y - northY) < units::inches(6))
+                north = &x;
+        QVERIFY(north);
+        const double y = north->start.y;
+        click({ft(8), y - units::inches(3)});
+        click({ft(22), y + units::inches(3)});
+        QApplication::processEvents();
+        std::vector<bool> flips;
+        for (const Opening &x : doc->project().openings())
+            if (x.wallId == north->id)
+                flips.push_back(x.swingFlipped);
+        QCOMPARE(int(flips.size()), 2);
+        QVERIFY2(flips[0] != flips[1], "doors placed on either side of the wall swing the same way");
+        view->setTool(Tool::Select);
     }
 
     // Stairs drawn with two clicks on a two-storey plan: on the plan of their
