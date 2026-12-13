@@ -352,20 +352,43 @@ void addRoofFramingToMesh(const Project &p, const RoofModel &roof, Mesh &mesh)
                           depth + units::inches(2), L);
         }
     }
-    // Gable walls: studs at 16" up to the roof (a framed wall, or a gable-end truss's verticals).
+    // Gable ends. With trusses, a gable-end truss stands on the wall: a bottom chord
+    // on edge and flat verticals at 24" up to its top chord, no wall framed above the
+    // plate. With rafters, a framed gable wall: bottom plate, studs at 16" and a raked
+    // top plate under the end rafter.
     for (const RoofModel::GableWall &g : roof.gableWalls) {
         const Wall *w = p.wall(g.wall);
         if (!w)
             continue;
         const Vec2 dir = (w->end - w->start).normalized();
         const double len = w->length();
+        if (!rafters) {
+            const double chordTop = roof.wallTop + chordH;
+            addWallBox(mesh, w->start, dir, t / 2, 0, len, roof.wallTop, chordTop, L);  // bottom chord
+            const double vertical = units::inches(3.5);
+            for (double c = units::inches(24); c < len - vertical; c += units::inches(24)) {
+                const double top = topAt(w->start + dir * c) - flat - depth;
+                if (top > chordTop + 10)
+                    addWallBox(mesh, w->start, dir, t / 2, c - vertical / 2, c + vertical / 2, chordTop, top, L);
+            }
+            continue;
+        }
         const double half = (w->thickness >= units::inches(6) ? units::inches(5.5) : units::inches(3.5)) / 2;
         addWallBox(mesh, w->start, dir, half, 0, len, roof.wallTop, roof.wallTop + t, L);  // bottom plate
         for (double c = t / 2; c < len; c += kStudSpacing) {
             const Vec2 at = w->start + dir * c;
-            const double top = topAt(at) - depth;
+            const double top = topAt(at) - depth - t;
             if (top > roof.wallTop + t + 10)
                 addWallBox(mesh, w->start, dir, half, c - t / 2, c + t / 2, roof.wallTop + t, top, L);
+        }
+        // The raked top plate, in pieces where the roof is above the wall.
+        const double step = units::inches(8);
+        for (double c = 0; c < len - 1; c += step) {
+            const double c1 = std::min(len, c + step);
+            const Vec2 a = w->start + dir * c, b = w->start + dir * c1;
+            const double za = topAt(a) - depth, zb = topAt(b) - depth;
+            if (std::min(za, zb) > roof.wallTop + 2 * t + 10)
+                addSlopedBeam(mesh, {a.x, a.y, za}, {b.x, b.y, zb}, half, t, L);
         }
     }
 }
