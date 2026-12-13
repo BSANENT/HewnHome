@@ -149,7 +149,8 @@ const Price kPriceBook[] = {
     {"Fiber cement lap siding", 17.0}, {"Siding nails", 65.0}, {"Vinyl siding", 140.0}, {"Vinyl starter strip", 9.0},
     {"J-channel", 9.0}, {"Outside corner posts", 28.0}, {"Cedar shingles", 75.0}, {"Stucco, three-coat", 48.0},
     {"Metal lath", 11.0}, {"Weep screed", 8.0}, {"Modular brick", 0.75}, {"Mortar, 80 lb", 11.0}, {"Brick ties", 0.25},
-    {"Steel lintels", 7.0}, {"Vented soffit panels", 4.0}, {"Gutters", 9.0},
+    {"Steel lintels", 7.0}, {"Vented soffit panels", 4.0}, {"Gutters", 9.0}, {"Downspouts, ", 14.0}, {"Gutter elbows", 5.0}, {"Gutter outlets", 6.0}, {"Gutter end caps", 3.0},
+    {"Splash blocks", 9.0},
     // Roofing
     {"Architectural shingles", 42.0}, {"Starter strip shingles", 1.1}, {"Standing seam metal panels", 6.0},
     {"Metal ridge and hip cap", 9.0}, {"Panel clips", 18.0}, {"Concrete roof tiles", 2.6}, {"Ridge and hip tiles", 6.0},

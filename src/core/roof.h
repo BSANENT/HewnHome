@@ -88,6 +88,27 @@ struct RoofModel {
         bool cricket = false;
     };
     std::vector<ChimneyModel> chimneys;
+    // Gutters along the level eaves and their downspouts (RoofSettings::gutters).
+    struct GutterRun {
+        Vec2 a, b;           // along the eave line (the face of the fascia)
+        Vec2 out;            // outward, away from the house
+        double z = 0;        // top of the gutter's back
+        double width = 0, depth = 0;
+        QString size;        // "5\" K-style"
+        double area = 0;     // roof it drains, in plan, mm²
+        double length() const { return distance(a, b); }
+    };
+    std::vector<GutterRun> gutters;
+    struct Downspout {
+        Vec2 at;             // the pipe, against the wall
+        Vec2 outlet;         // in the gutter
+        Vec2 out;
+        double zTop = 0, zBottom = 0;
+        QString size;        // "2x3" or "3x4"
+        double width = 0, depth = 0;  // across and out from the wall
+        int run = 0;         // which gutter
+    };
+    std::vector<Downspout> downspouts;
     bool simplified = false;  // angled walls: the roof follows the convex outline
     bool valid() const { return !faces.empty(); }
     double surfaceArea() const;  // area of the roof surface itself, along the slope
@@ -137,6 +158,20 @@ struct EaveReturnFrame {
     std::vector<Piece> pieces;
 };
 std::vector<EaveReturnFrame> eaveReturnFraming(const RoofModel &roof, EaveReturn kind);
+
+// Gutters and downspouts for a built roof (gutters.cpp): fills roof.gutters
+// and roof.downspouts when the project asks for gutters.
+void buildGutters(const Project &p, RoofModel &roof);
+void addGuttersToMesh(const RoofModel &roof, Mesh &mesh);
+QStringList gutterNotes(const Project &p, const RoofModel &roof);
+// Where each downspout lets out at grade (the end of its splash block), for
+// site grading and swales to carry the water away. Empty without gutters.
+struct DownspoutOutlet {
+    Vec2 at;    // plan, where the water lands
+    Vec2 out;   // the way it flows, away from the house
+    double z = 0;  // grade there
+};
+std::vector<DownspoutOutlet> downspoutOutlets(const Project &p);
 
 // Height of the roof surface over a plan point; false if no face covers it.
 bool roofHeightAt(const RoofModel &roof, Vec2 p, double &z);

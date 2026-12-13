@@ -1275,6 +1275,58 @@ private slots:
         QVERIFY(buildMesh(p, 0, o).triangles.size() > buildMesh(it->project, 0, o).triangles.size() / 2);
     }
 
+    void guttersSizedAndDrawn()
+    {
+        const auto cases = roofCases();
+        auto get = [&](const char *name) {
+            return std::find_if(cases.begin(), cases.end(), [&](const RoofCase &c) { return c.name == QLatin1String(name); })->project;
+        };
+        // A long gable: gutters on the two eaves, none on the rakes; a downspout for every 40' of gutter.
+        Project p = get("gutters-long-gable");
+        RoofModel r = buildRoof(p);
+        QCOMPARE(r.gutters.size(), size_t(2));
+        for (size_t i = 0; i < r.gutters.size(); ++i) {
+            std::vector<double> at;
+            for (const auto &d : r.downspouts)
+                if (d.run == int(i))
+                    at.push_back(dot(d.outlet - r.gutters[i].a, (r.gutters[i].b - r.gutters[i].a).normalized()));
+            QVERIFY(at.size() >= size_t(std::ceil(r.gutters[i].length() / units::feet(40))));  // one per 40' of gutter
+            QVERIFY(r.gutters[i].area > 0);
+        }
+        for (const auto &d : r.downspouts) {
+            QVERIFY(d.zTop > d.zBottom + units::feet(6));
+            QVERIFY(d.zTop < r.gutters[size_t(d.run)].z);
+        }
+        // Heavier rain: bigger gutters or more downspouts.
+        const size_t before = r.downspouts.size();
+        const QString sizeBefore = r.gutters.front().size;
+        p.roof.rainfall = 12;
+        r = buildRoof(p);
+        QVERIFY(r.downspouts.size() > before || r.gutters.front().size != sizeBefore);
+        // The materials list sizes them; the 3D has them; the file keeps them.
+        const auto lines = materialsList(p);
+        QVERIFY(std::any_of(lines.begin(), lines.end(), [](const MaterialLine &l) { return l.item.startsWith(QLatin1String("Gutters, ")) && l.item.contains(QLatin1String("K-style")); }));
+        QVERIFY(std::any_of(lines.begin(), lines.end(), [](const MaterialLine &l) { return l.item.startsWith(QLatin1String("Downspouts, ")); }));
+        QCOMPARE(estimateCost(p, lines).unpriced, 0);
+        Project noGutters = p;
+        noGutters.roof.gutters = false;
+        QVERIFY(buildMesh(p).triangles.size() > buildMesh(noGutters).triangles.size());
+        Project back;
+        QVERIFY(fromJson(toJson(p), back));
+        QVERIFY(back.roof.gutters);
+        QCOMPARE(back.roof.rainfall, 12.0);
+        const auto outlets = downspoutOutlets(p);
+        QCOMPARE(outlets.size(), r.downspouts.size());
+        for (const DownspoutOutlet &o : outlets)
+            QVERIFY(!containsPoint(r.eaves, o.at));  // out past the eaves, away from the house
+        // An L hip: every eave edge gets a gutter, and corners share downspouts.
+        r = buildRoof(get("gutters-L-hip"));
+        QCOMPARE(r.gutters.size(), size_t(6));
+        for (size_t i = 0; i < r.downspouts.size(); ++i)
+            for (size_t j = i + 1; j < r.downspouts.size(); ++j)
+                QVERIFY(distance(r.downspouts[i].outlet, r.downspouts[j].outlet) > units::feet(2));
+    }
+
     void trussOrderForSupplier()
     {
         const auto cases = roofCases();

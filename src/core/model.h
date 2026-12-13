@@ -429,6 +429,10 @@ struct RoofSettings {
         double length = 0;                    // 0: all the way to the other gable
         bool operator==(const BonusRoom &) const = default;
     } bonus;
+    // Seamless K-style gutters along the level eaves, sized for the roof area
+    // they drain, with downspouts at the corners and one for every 40' of gutter.
+    bool gutters = false;
+    double rainfall = 6.0;  // design rainfall, inches an hour (the 5-minute, 10-year storm where it is known)
 };
 
 // Slab is a monolithic slab with a thickened edge; StemWallSlab is a slab on
