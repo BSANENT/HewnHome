@@ -49,6 +49,10 @@ struct RoofModel {
     double ridgeHeight = 0; // highest point
     double overhang = 0;    // from the outside face of the walls to the eave line
     RoofStyle style = RoofStyle::Hip;
+    EaveReturn eaveReturn = EaveReturn::Flush;
+    // Where a higher roof ends above a lower one: the top edge of the step wall
+    // under it, for a rake board.
+    std::vector<std::array<Vec3, 2>> stepEdges;
     bool simplified = false;  // angled walls: the roof follows the convex outline
     bool valid() const { return !faces.empty(); }
     double surfaceArea() const;  // area of the roof surface itself, along the slope

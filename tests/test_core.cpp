@@ -2191,6 +2191,49 @@ private slots:
         QVERIFY(bw->sides[1 - inside].isDefault());
     }
 
+    void offsetGableRoofsJoin()
+    {
+        // A main block with a lower, narrower block beside it, set back 5',
+        // and a wing off that: the main roof's rake hangs over the lower roof.
+        Project p;
+        const double f = units::feet(1);
+        addLoop(p, {{0, 0}, {27.5 * f, 0}, {27.5 * f, 5 * f}, {47.5 * f, 5 * f}, {47.5 * f, 43 * f}, {35 * f, 43 * f},
+                    {35 * f, 23.5 * f}, {0, 23.5 * f}});
+        p.addWall(p.makeWall({27.5 * f, 5 * f}, {27.5 * f, 23.5 * f}, WallKind::Interior));
+        p.roof.enabled = true;
+        p.roof.style = RoofStyle::Gable;
+        p.roof.pitch = 5;
+        const RoofModel r = buildRoof(p);
+        QVERIFY(r.valid());
+        // No gable on the lower block's eave wall under the main roof's rake.
+        for (const auto &g : r.gableWalls) {
+            const Wall *w = p.wall(g.wall);
+            QVERIFY(!(std::abs(w->start.y - 5 * f) < 1 && std::abs(w->end.y - 5 * f) < 1));
+        }
+        // The step between the roofs is walled in, with a rake board on top.
+        QVERIFY(!r.stepEdges.empty());
+        for (const auto &e : r.stepEdges)
+            QVERIFY(std::abs(e[0].x - 28.8 * f) < 0.2 * f);
+
+        // Each rake-to-eave detail adds its own trim.
+        size_t last = 0;
+        for (EaveReturn er : {EaveReturn::Flush, EaveReturn::BirdBox, EaveReturn::Hip}) {
+            p.roof.eaveReturn = er;
+            Mesh m;
+            addRoofToMesh(buildRoof(p), m);
+            QVERIFY(m.triangles.size() != last);
+            last = m.triangles.size();
+            size_t roofTris = 0;
+            for (const Triangle &t : m.triangles)
+                roofTris += t.surface == Surface::Roof;
+            QVERIFY(roofTris > 0);
+        }
+        p.roof.eaveReturn = EaveReturn::BirdBox;
+        Project back;
+        QVERIFY(fromJson(toJson(p), back));
+        QVERIFY(back.roof.eaveReturn == EaveReturn::BirdBox);
+    }
+
     void gableDirectionAndStraightWalls()
     {
         Project p;

@@ -300,6 +300,11 @@ struct CustomRoofPlane {
 
 // The automatic roof. It is built from the exterior walls of the top floor,
 // so it follows the plan as walls change. Pitch is rise in inches per 12" run.
+// Where a gable's rake overhang meets the level eave: the eave soffit runs out
+// flush under the rake, a boxed return (bird box) closes the end, or a small
+// hipped roof caps the eave as it turns the corner.
+enum class EaveReturn { Flush, BirdBox, Hip };
+
 struct RoofSettings {
     bool enabled = false;
     RoofStyle style = RoofStyle::Hip;
@@ -307,6 +312,7 @@ struct RoofSettings {
     double overhang = units::inches(12);
     RoofFraming framing = RoofFraming::Trusses;
     bool turnRidge = false;  // gable roofs: run the main ridge the other way (gables on the long walls)
+    EaveReturn eaveReturn = EaveReturn::Flush;
 };
 
 // Slab is a monolithic slab with a thickened edge; StemWallSlab is a slab on

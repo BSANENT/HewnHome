@@ -1647,6 +1647,15 @@ void MainWindow::editRoof()
     turn->setToolTip(tr("Gable roofs: put the gables on the other pair of walls. To pick one wall, select it and tick "
                         "Gable end in Details."));
     form->addRow(tr("Gables"), turn);
+    auto *eaveReturn = new QComboBox(&dialog);
+    eaveReturn->addItem(tr("Flush eave"), int(EaveReturn::Flush));
+    eaveReturn->addItem(tr("Bird box"), int(EaveReturn::BirdBox));
+    eaveReturn->addItem(tr("Hip return"), int(EaveReturn::Hip));
+    eaveReturn->setCurrentIndex(eaveReturn->findData(int(p.roof.eaveReturn)));
+    eaveReturn->setToolTip(tr("Where a gable's rake meets the eave. Flush eave: the eave soffit runs out under the rake "
+                              "and is closed square at the gable wall. Bird box: a boxed return under the rake. "
+                              "Hip return: the eave turns the corner under a small hipped roof."));
+    form->addRow(tr("Rake to eave"), eaveReturn);
     int marked = 0;
     for (const Wall &w : p.walls())
         marked += w.gableEnd && w.kind == WallKind::Exterior;
@@ -1722,6 +1731,7 @@ void MainWindow::editRoof()
     next.pitch = pitch->currentData().toInt();
     next.overhang = std::clamp(*units::parseLength(overhang->text(), p.unitSystem), 0.0, units::feet(4));
     next.turnRidge = turn->isChecked();
+    next.eaveReturn = EaveReturn(eaveReturn->currentData().toInt());
 
     Project before = m_doc->project();
     m_doc->project().roof = next;

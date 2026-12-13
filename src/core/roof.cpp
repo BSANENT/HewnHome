@@ -576,6 +576,7 @@ RoofModel buildRoof(const Project &p)
         return buildRoof(asBuilt(p));
     RoofModel m;
     m.style = p.roof.style;
+    m.eaveReturn = p.roof.eaveReturn;
     const bool autoRoof = p.roof.enabled;
     if (!autoRoof && p.roofPlanes.empty())
         return m;
@@ -925,9 +926,85 @@ RoofModel buildRoof(const Project &p)
         }
     }
 
+    // Steps: where a higher roof's edge stands over a lower roof (a taller
+    // block's gable end above a lower block beside it), wall it in down to the
+    // lower roof, sided like the gable, with a rake board along the top.
+    if (units.size() > 1) {
+        for (size_t ui = 0; ui < units.size(); ++ui) {
+            const Unit &u = units[ui];
+            for (size_t ei = 0; ei < u.poly.size(); ++ei) {
+                const Vec2 a = u.poly[ei], b = u.poly[(ei + 1) % u.poly.size()];
+                if (distance(a, b) < 50)
+                    continue;
+                const Vec2 along = (b - a).normalized();
+                const Vec2 out{along.y, -along.x};  // outside this ccw unit
+                const int steps = std::clamp(int(distance(a, b) / 100.0), 2, 400);
+                std::vector<double> hi(size_t(steps) + 1), lo(size_t(steps) + 1);
+                std::vector<char> ok(size_t(steps) + 1, 0);
+                for (int k = 0; k <= steps; ++k) {
+                    const double t = std::clamp(double(k) / steps, 0.002, 0.998);
+                    const Vec2 q = a + (b - a) * t;
+                    if (onEaves(q))
+                        continue;
+                    const Vec2 qi = q - out * 2.0, qo = q + out * 2.0;
+                    const double zu = u.height(qi).first;
+                    if (topAt(qi).first > zu + 1.0)
+                        continue;  // another roof covers this edge
+                    double zo = -1e18;
+                    for (size_t vi = 0; vi < units.size(); ++vi)
+                        if (vi != ui && units[vi].contains(qo))
+                            zo = std::max(zo, units[vi].height(qo).first);
+                    if (zo < -1e17 || zu - zo < 20.0)
+                        continue;
+                    hi[size_t(k)] = zu;
+                    lo[size_t(k)] = zo;
+                    ok[size_t(k)] = 1;
+                }
+                for (int k = 0; k < steps; ++k) {
+                    if (!ok[size_t(k)] || !ok[size_t(k) + 1])
+                        continue;
+                    const Vec2 p0 = toModel(a + (b - a) * (double(k) / steps)), p1 = toModel(a + (b - a) * (double(k + 1) / steps));
+                    const Vec3 A{p0.x, p0.y, lo[size_t(k)]}, B{p1.x, p1.y, lo[size_t(k) + 1]};
+                    const Vec3 C{p1.x, p1.y, hi[size_t(k) + 1]}, D{p0.x, p0.y, hi[size_t(k)]};
+                    // Facing out of the higher roof.
+                    m.gableEnds.push_back({A, B, C});
+                    m.gableEnds.push_back({A, C, D});
+                    m.stepEdges.push_back({D, C});
+                }
+            }
+        }
+    }
+
     // Wall filled in between each exterior wall's top and the roof above its
     // outside face, flush with the wall below: gable ends, a shed's high side,
     // and walls shorter than their neighbours. Sampled along the wall.
+    // The roof bearing on a wall: like topAt, but a roof whose overhang only
+    // hangs out over another roof (a higher gable end beside a lower block)
+    // does not count, so the lower block's eave wall gets no gable.
+    auto wallRoofAt = [&](Vec2 q, Vec2 wallDir) {
+        double best = -1e18, fallback = -1e18;
+        int holders = 0;
+        for (const Unit &u : units)
+            holders += u.contains(q);
+        for (const Unit &u : units) {
+            if (!u.contains(q))
+                continue;
+            const double z = u.height(q).first;
+            fallback = std::max(fallback, z);
+            bool overhangOnly = false;
+            if (holders > 1)
+                for (size_t i = 0; i < u.poly.size() && !overhangOnly; ++i) {
+                    const Vec2 a = u.poly[i], b = u.poly[(i + 1) % u.poly.size()];
+                    const Vec2 c = closestPointOnSegment(q, a, b);
+                    // An end of this roof across the wall, not an eave along it.
+                    const bool across = std::abs(dot((b - a).normalized(), wallDir)) < 0.5;
+                    overhangOnly = across && distance(c, q) < overhang + thick + 5.0 && !onEaves(c);
+                }
+            if (!overhangOnly)
+                best = std::max(best, z);
+        }
+        return best > -1e17 ? best : fallback;
+    };
     const Polygon outline = m.wallOutline;
     for (const Wall &w : p.walls()) {
         if (w.level != m.level || w.kind != WallKind::Exterior || w.length() < 1)
@@ -945,8 +1022,7 @@ RoofModel buildRoof(const Project &p)
         for (int k = 0; k <= steps; ++k) {
             const Vec2 q = a + (b - a) * (double(k) / steps);
             // Just inside the face, so the roof right above the wall counts.
-            const auto [z, plane] = topAt(rotate(q - n * 1.0, cs, -sn));
-            (void)plane;
+            const double z = wallRoofAt(rotate(q - n * 1.0, cs, -sn), rotate(dir, cs, -sn));
             pts.push_back(q);
             zs.push_back(z);
         }
@@ -1011,21 +1087,7 @@ double RoofModel::surfaceArea() const
 
 void addRoofToMesh(const RoofModel &roof, Mesh &mesh)
 {
-    for (const RoofFace &f : roof.faces) {
-        Vec3 n = normalize({-f.plane.a, -f.plane.b, 1});
-        for (size_t i = 1; i + 1 < f.outline.size(); ++i)
-            mesh.triangles.push_back({{f.outline[0], f.outline[i], f.outline[i + 1]}, n, Surface::Roof});
-    }
-    // Filled-in wall above the wall tops: sided like the wall below, flush with it.
-    for (const auto &t : roof.gableEnds) {
-        Vec3 n = normalize(cross(t[1] - t[0], t[2] - t[0]));
-        mesh.triangles.push_back({t, n, Surface::Siding});
-        // The back of it, for looking out from inside.
-        mesh.triangles.push_back({{t[0], t[2], t[1]}, n * -1.0, Surface::Wall});
-    }
-
-    // Roof height just inside an edge; near the seams between faces it falls
-    // back to the nearest face, so the fascia never has gaps.
+    // Roof face outlines in plan, for heights along the edges.
     std::vector<Polygon> plans;
     for (const RoofFace &f : roof.faces) {
         Polygon poly;
@@ -1033,6 +1095,8 @@ void addRoofToMesh(const RoofModel &roof, Mesh &mesh)
             poly.push_back({v.x, v.y});
         plans.push_back(poly);
     }
+    // Roof height just inside an edge; near the seams between faces it falls
+    // back to the nearest face, so the fascia never has gaps.
     auto heightAt = [&](Vec2 q) {
         double best = -1e18, nearest = 1e18;
         double nearZ = -1e18;
@@ -1062,48 +1126,262 @@ void addRoofToMesh(const RoofModel &roof, Mesh &mesh)
         return best;
     };
 
-    // Fascia and soffit along an edge loop. Soffits close the underside of the
-    // overhang back to the wall (`inner`, the same loop moved in), level across.
-    auto edgeTrim = [&](const Polygon &e, const Polygon *inner) {
+    // Where a gable's rake comes down to a level eave (convex corners of the
+    // eave line): the eave return detail.
+    struct Corner {
+        size_t vertex = 0;
+        Vec2 c, r, e;  // eave-line corner, up the rake, along the eave (into the soffit)
+        double zE = 0, k = 0, len = 0;  // eave height, rise per mm up the rake, box length
+    };
+    std::vector<Corner> corners;
+    const Polygon &E = roof.eaves;
+    const double o = roof.overhang;
+    const bool details = E.size() >= 3 && o > 50 && !roof.simplified && roof.style != RoofStyle::Flat;
+    const bool eavesCcw = E.size() >= 3 && signedArea(E) > 0;
+    auto inwardOf = [&](Vec2 a, Vec2 b) {
+        const Vec2 in = (b - a).normalized().perpendicular();
+        return eavesCcw ? in : in * -1.0;
+    };
+    // Heights along each eave-line edge, a little in from both ends.
+    auto edgeEnds = [&](size_t i) {
+        const Vec2 a = E[i], b = E[(i + 1) % E.size()];
+        const Vec2 in = inwardOf(a, b) * 2.0, al = (b - a).normalized() * 3.0;
+        return std::pair{heightAt(a + in + al), heightAt(b + in - al)};
+    };
+    std::vector<char> isRake(E.size(), 0);
+    for (size_t i = 0; i < E.size(); ++i) {
+        // A rake rises along its length (a gable's rakes go up and down again).
+        const Vec2 a = E[i], b = E[(i + 1) % E.size()];
+        const Vec2 in = inwardOf(a, b) * 2.0;
+        const double len = distance(a, b);
+        const auto [za, zb] = edgeEnds(i);
+        double lo = std::min(za, zb), hi = std::max(za, zb);
+        for (int k = 1; k < 8 && len > 10; ++k) {
+            const double z = heightAt(a + (b - a) * (k / 8.0) + in);
+            lo = std::min(lo, z), hi = std::max(hi, z);
+        }
+        isRake[i] = lo > -1e17 && hi - lo > 30.0;
+    }
+    if (details) {
+        for (size_t i = 0; i < E.size(); ++i) {
+            const size_t prev = (i + E.size() - 1) % E.size();
+            const Vec2 c = E[i], pv = E[prev], nx = E[(i + 1) % E.size()];
+            const double turn = (c.x - pv.x) * (nx.y - c.y) - (c.y - pv.y) * (nx.x - c.x);
+            if ((turn > 0) != eavesCcw || std::abs(turn) < 1e-6)
+                continue;  // not an outside corner
+            Corner k;
+            k.vertex = i;
+            k.c = c;
+            size_t rakeEdge;
+            if (isRake[i] && !isRake[prev]) {
+                k.r = (nx - c).normalized(), k.e = (pv - c).normalized(), rakeEdge = i;
+            } else if (isRake[prev] && !isRake[i]) {
+                k.r = (pv - c).normalized(), k.e = (nx - c).normalized(), rakeEdge = prev;
+            } else {
+                continue;
+            }
+            const Vec2 ra = E[rakeEdge], rb = E[(rakeEdge + 1) % E.size()];
+            const double rakeLen = distance(ra, rb);
+            k.zE = heightAt(c + k.e * 3.0 + k.r * 3.0);
+            const double zUp = heightAt(c + k.r * o + k.e * 3.0);
+            if (k.zE < -1e17 || zUp < k.zE + 10.0 || rakeLen < 3 * o)
+                continue;
+            k.k = (zUp - k.zE) / o;
+            k.len = roof.eaveReturn == EaveReturn::Flush ? o : std::min(std::max(2.0 * o, 450.0), rakeLen / 2);
+            corners.push_back(k);
+        }
+    }
+    auto cornerAt = [&](size_t vertex) -> const Corner * {
+        for (const Corner &k : corners)
+            if (k.vertex == vertex)
+                return &k;
+        return nullptr;
+    };
+
+    for (size_t fi = 0; fi < roof.faces.size(); ++fi) {
+        const RoofFace &f = roof.faces[fi];
+        Vec3 n = normalize({-f.plane.a, -f.plane.b, 1});
+        const std::vector<Polygon> parts{plans[fi]};
+        for (const Polygon &part : parts)
+            for (size_t i = 1; i + 1 < part.size(); ++i) {
+                auto lift = [&](Vec2 v) { return Vec3{v.x, v.y, f.plane.at(v)}; };
+                mesh.triangles.push_back({{lift(part[0]), lift(part[i]), lift(part[i + 1])}, n, Surface::Roof});
+            }
+    }
+    // Filled-in wall above the wall tops: sided like the wall below, flush with it.
+    for (const auto &t : roof.gableEnds) {
+        Vec3 n = normalize(cross(t[1] - t[0], t[2] - t[0]));
+        mesh.triangles.push_back({t, n, Surface::Siding});
+        // The back of it, for looking out from inside.
+        mesh.triangles.push_back({{t[0], t[2], t[1]}, n * -1.0, Surface::Wall});
+    }
+    // A rake board along the top of each step wall.
+    for (const auto &s : roof.stepEdges) {
+        const Vec3 A{s[0].x, s[0].y, s[0].z - kFascia}, B{s[1].x, s[1].y, s[1].z - kFascia};
+        Vec3 n = normalize(cross(B - A, s[0] - A));
+        const Vec3 off = n * 19.0;
+        const Vec3 a0 = A + off, b0 = B + off, b1 = s[1] + off, a1 = s[0] + off;
+        mesh.triangles.push_back({{a0, b0, b1}, n, Surface::Fascia});
+        mesh.triangles.push_back({{a0, b1, a1}, n, Surface::Fascia});
+        mesh.triangles.push_back({{A, B, b0}, {0, 0, -1}, Surface::Fascia});
+        mesh.triangles.push_back({{A, b0, a0}, {0, 0, -1}, Surface::Fascia});
+    }
+
+    auto quad = [&](Vec3 a, Vec3 b, Vec3 c, Vec3 d) {
+        const Vec3 n = normalize(cross(b - a, c - a) + cross(c - a, d - a));  // also for a triangle (d == a)
+        mesh.triangles.push_back({{a, b, c}, n, Surface::Fascia});
+        mesh.triangles.push_back({{a, c, d}, n, Surface::Fascia});
+        // Both sides, so the box reads from any angle.
+        mesh.triangles.push_back({{a, c, b}, n * -1.0, Surface::Fascia});
+        mesh.triangles.push_back({{a, d, c}, n * -1.0, Surface::Fascia});
+    };
+    auto at = [](Vec2 p, double z) { return Vec3{p.x, p.y, z}; };
+
+    // Fascia and soffit along an edge loop. Eave soffits close the underside of
+    // the overhang back to the wall (`inner`, the same loop moved in), level
+    // across; rake soffits run up under the rake, parallel to the roof.
+    auto edgeTrim = [&](const Polygon &e, const Polygon *inner, bool eaveLine) {
         if (e.size() < 3)
             return;
         const bool ccw = signedArea(e) > 0;
         for (size_t i = 0; i < e.size(); ++i) {
             const Vec2 a = e[i], b = e[(i + 1) % e.size()];
-            Vec2 inward = (b - a).normalized().perpendicular() * 2.0;
+            const double len = distance(a, b);
+            if (len < 1.0)
+                continue;
+            const Vec2 dir = (b - a) * (1.0 / len);
+            Vec2 inUnit = dir.perpendicular();
             if (!ccw)
-                inward = inward * -1.0;
-            const int steps = std::clamp(int(distance(a, b) / 150.0), 1, 256);
-            Vec2 p0 = a;
-            double z0 = heightAt(a + inward);
-            for (int k = 1; k <= steps; ++k) {
-                const double t1 = double(k) / steps, t0 = double(k - 1) / steps;
-                const Vec2 p1 = a + (b - a) * t1;
-                const double z1 = heightAt(p1 + inward);
-                if (z0 > -1e17 && z1 > -1e17) {
+                inUnit = inUnit * -1.0;
+            const Vec2 inward = inUnit * 2.0;
+            const bool rake = eaveLine && isRake[i];
+            // Where a return detail takes over the ends of a rake.
+            const Corner *ka = eaveLine ? cornerAt(i) : nullptr;
+            const Corner *kb = eaveLine ? cornerAt((i + 1) % e.size()) : nullptr;
+            const double skipA = rake && ka ? ka->len : 0, skipB = rake && kb ? kb->len : 0;
+            const int steps = std::clamp(int(len / 150.0), 1, 256);
+            auto zAt = [&](double t) {
+                // A hair in from the ends, so a corner takes this edge's height.
+                const double d = std::clamp(t * len, 3.0, std::max(3.0, len - 3.0));
+                return heightAt(a + dir * d + inward);
+            };
+            // Split the edge where the return details start and stop, so their
+            // edges line up with the fascia.
+            std::vector<double> ts;
+            for (int k = 0; k <= steps; ++k)
+                ts.push_back(double(k) / steps);
+            for (double d : {skipA, len - skipB})
+                if (d > 1 && d < len - 1)
+                    ts.push_back(d / len);
+            std::sort(ts.begin(), ts.end());
+            for (size_t k = 1; k < ts.size(); ++k) {
+                const double t0 = ts[k - 1], t1 = ts[k];
+                if (t1 - t0 < 1e-6)
+                    continue;
+                const Vec2 p0 = a + (b - a) * t0, p1 = a + (b - a) * t1;
+                const double z0 = zAt(t0), z1 = zAt(t1);
+                if (z0 < -1e17 || z1 < -1e17)
+                    continue;
+                const double mid = (t0 + t1) / 2 * len;
+                const bool inA = mid < skipA, inB = mid > len - skipB;
+                {
                     const Vec3 A{p0.x, p0.y, z0 - kFascia}, B{p1.x, p1.y, z1 - kFascia}, C{p1.x, p1.y, z1}, D{p0.x, p0.y, z0};
                     const Vec3 n = normalize(cross(B - A, D - A));
                     mesh.triangles.push_back({{A, B, C}, n, Surface::Fascia});
                     mesh.triangles.push_back({{A, C, D}, n, Surface::Fascia});
-                    if (inner) {
-                        const Vec2 ia = (*inner)[i], ib = (*inner)[(i + 1) % inner->size()];
-                        const Vec2 q0 = ia + (ib - ia) * t0, q1 = ia + (ib - ia) * t1;
-                        const Vec3 E{q1.x, q1.y, z1 - kFascia}, F{q0.x, q0.y, z0 - kFascia};
-                        mesh.triangles.push_back({{A, F, E}, {0, 0, -1}, Surface::Fascia});
-                        mesh.triangles.push_back({{A, E, B}, {0, 0, -1}, Surface::Fascia});
-                    }
                 }
-                p0 = p1;
-                z0 = z1;
+                if (!inner || inA || inB)
+                    continue;
+                Vec2 q0, q1;
+                if (rake) {
+                    // Straight in from the rake, at the rake's height: parallel to the roof.
+                    q0 = p0 + inUnit * o;
+                    q1 = p1 + inUnit * o;
+                } else {
+                    const Vec2 ia = (*inner)[i], ib = (*inner)[(i + 1) % inner->size()];
+                    q0 = ia + (ib - ia) * t0;
+                    q1 = ia + (ib - ia) * t1;
+                }
+                const Vec3 A{p0.x, p0.y, z0 - kFascia}, B{p1.x, p1.y, z1 - kFascia};
+                const Vec3 Ev{q1.x, q1.y, z1 - kFascia}, F{q0.x, q0.y, z0 - kFascia};
+                mesh.triangles.push_back({{A, F, Ev}, {0, 0, -1}, Surface::Fascia});
+                mesh.triangles.push_back({{A, Ev, B}, {0, 0, -1}, Surface::Fascia});
             }
         }
     };
-    if (roof.eaves.size() >= 3) {
-        const Polygon inner = roof.overhang > 10 && !roof.simplified ? offsetOutward(roof.eaves, -roof.overhang) : Polygon{};
-        edgeTrim(roof.eaves, inner.size() == roof.eaves.size() ? &inner : nullptr);
+    if (E.size() >= 3) {
+        const Polygon inner = roof.overhang > 10 && !roof.simplified ? offsetOutward(E, -roof.overhang) : Polygon{};
+        edgeTrim(E, inner.size() == E.size() ? &inner : nullptr, true);
+
+        for (const Corner &k : corners) {
+            const double zb = k.zE - kFascia;  // underside of the eave box
+            const Vec2 C = k.c, R = C + k.r * o, W = inner.size() == E.size() ? inner[k.vertex] : C + k.r * o + k.e * o;
+            const Vec2 RL = C + k.r * k.len, WL = W + k.r * (k.len - o);
+            const double zRake = k.zE + k.k * k.len;  // top of the rake where the detail ends
+            // The eave soffit runs out to the rake: fill the corner beside the rake.
+            mesh.triangles.push_back({{at(C, zb), at(W, zb), at(R, zb)}, {0, 0, -1}, Surface::Fascia});
+            if (roof.eaveReturn == EaveReturn::Flush) {
+                // Under the rake board at the corner, down to the eave soffit,
+                // and squared off across at the gable wall.
+                quad(at(C, zb), at(R, zb), at(R, zRake - kFascia), at(C, zb));
+                quad(at(R, zb), at(W, zb), at(W, zRake - kFascia), at(R, zRake - kFascia));
+                continue;
+            }
+            // A box out past the gable wall: level underneath, flush with the rake.
+            mesh.triangles.push_back({{at(R, zb), at(W, zb), at(WL, zb)}, {0, 0, -1}, Surface::Fascia});
+            mesh.triangles.push_back({{at(R, zb), at(WL, zb), at(RL, zb)}, {0, 0, -1}, Surface::Fascia});
+            if (roof.eaveReturn == EaveReturn::BirdBox) {
+                quad(at(C, zb), at(RL, zb), at(RL, zRake - kFascia), at(C, zb));
+                quad(at(RL, zb), at(WL, zb), at(WL, zRake - kFascia), at(RL, zRake - kFascia));
+                continue;
+            }
+            // Hip return: the eave box stands out past the rake board, with
+            // fascia all round and its own little hip roof that runs up under
+            // the rake.
+            const double x = 150.0;  // out past the rake
+            auto P = [&](double along, double in) { return C + k.r * along + k.e * in; };
+            const Vec2 F0 = P(0, -x), F1 = P(k.len, -x);
+            mesh.triangles.push_back({{at(F0, zb), at(C, zb), at(RL, zb)}, {0, 0, -1}, Surface::Fascia});
+            mesh.triangles.push_back({{at(F0, zb), at(RL, zb), at(F1, zb)}, {0, 0, -1}, Surface::Fascia});
+            quad(at(F0, zb), at(C, zb), at(C, k.zE), at(F0, k.zE));      // front, the eave fascia carried on
+            quad(at(F0, zb), at(F1, zb), at(F1, k.zE), at(F0, k.zE));    // outside
+            quad(at(F1, zb), at(WL, zb), at(WL, k.zE), at(F1, k.zE));    // back
+            const double w = o + x, d = std::min(w, k.len) / 2;  // hip run
+            auto Z = [&](double along, double in) {
+                return k.zE + k.k * std::max(0.0, std::min({along, in + x, k.len - along}));
+            };
+            struct V { double al, in; };
+            const double ridgeIn = -x + std::min(d, w);
+            const std::vector<std::array<V, 3>> tris = {
+                {V{0, -x}, V{0, o}, V{d, ridgeIn}},                  // front
+                {V{0, o}, V{d, o}, V{d, ridgeIn}},
+                {V{0, -x}, V{d, ridgeIn}, V{k.len - d, ridgeIn}},     // outside
+                {V{0, -x}, V{k.len - d, ridgeIn}, V{k.len, -x}},
+                {V{k.len, -x}, V{k.len - d, ridgeIn}, V{k.len, o}},   // back
+                {V{k.len - d, ridgeIn}, V{k.len - d, o}, V{k.len, o}},
+                {V{d, ridgeIn}, V{d, o}, V{k.len - d, o}},            // top, against the wall
+                {V{d, ridgeIn}, V{k.len - d, o}, V{k.len - d, ridgeIn}},
+            };
+            for (const auto &t : tris) {
+                Vec3 pts[3];
+                for (int j = 0; j < 3; ++j) {
+                    const Vec2 p = P(t[size_t(j)].al, t[size_t(j)].in);
+                    pts[j] = at(p, Z(t[size_t(j)].al, std::min(t[size_t(j)].in, ridgeIn)));
+                }
+                const Vec3 cr = cross(pts[1] - pts[0], pts[2] - pts[0]);
+                if (std::abs(cr.x) + std::abs(cr.y) + std::abs(cr.z) < 1.0)
+                    continue;
+                Vec3 n = normalize(cr);
+                if (n.z < 0) {
+                    std::swap(pts[1], pts[2]);
+                    n = n * -1.0;
+                }
+                mesh.triangles.push_back({{pts[0], pts[1], pts[2]}, n, Surface::Roof});
+            }
+        }
     }
     for (const Polygon &c : roof.customOutlines)
-        edgeTrim(c, nullptr);
+        edgeTrim(c, nullptr, false);
 }
 
 double roofMemberSpacing(RoofFraming framing)

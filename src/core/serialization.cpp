@@ -352,7 +352,9 @@ QJsonObject toJson(const Project &p)
                              {"pitch", p.roof.pitch},
                              {"overhang", p.roof.overhang},
                              {"framing", p.roof.framing == RoofFraming::Rafters ? "rafters" : "trusses"},
-                             {"turnRidge", p.roof.turnRidge}}},
+                             {"turnRidge", p.roof.turnRidge},
+                             {"eaveReturn", p.roof.eaveReturn == EaveReturn::BirdBox ? "birdBox"
+                                            : p.roof.eaveReturn == EaveReturn::Hip ? "hip" : "flush"}}},
         {"roofPlanes", [&] {
              QJsonArray planes;
              for (const CustomRoofPlane &c : p.roofPlanes) {
@@ -722,6 +724,11 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
     project.roof.framing = roof.value("framing").toString() == QLatin1String("rafters") ? RoofFraming::Rafters : RoofFraming::Trusses;
     project.roof.pitch = std::clamp(roof.value("pitch").toDouble(6.0), 1.0, 24.0);
     project.roof.turnRidge = roof.value("turnRidge").toBool();
+    {
+        const QString r = roof.value("eaveReturn").toString();
+        project.roof.eaveReturn = r == QLatin1String("birdBox") ? EaveReturn::BirdBox
+                                  : r == QLatin1String("hip") ? EaveReturn::Hip : EaveReturn::Flush;
+    }
     project.roof.overhang = std::clamp(roof.value("overhang").toDouble(units::inches(12)), 0.0, units::feet(4));
 
     project.setContents(std::move(layers), std::move(walls), std::move(openings), std::move(rooms), maxId + 1,
