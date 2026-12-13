@@ -143,6 +143,7 @@ inline std::vector<RoofCase> roofCases()
         c.width = 24 * units::inches(1);
         p->chimneys.push_back(c);
     }
+    add(QStringLiteral("rect-gable"), RoofStyle::Gable, {{0, 0}, {40, 0}, {40, 30}, {0, 30}});
     // Wall framing: 12' walls (a fire block row), a door and windows on the
     // front, interior walls teed into the front and back and into each other.
     {

@@ -218,6 +218,26 @@ double typicalUnitPrice(const MaterialLine &l)
         const double feet = m.hasMatch() ? m.captured(1).toDouble() : 0.0;
         return (item.startsWith(QLatin1Char('G')) ? 7.5 : 5.5) * feet + 20.0;
     }
+    // Trusses by mark from the truss order: by the foot of span, by type.
+    if (item.startsWith(QLatin1String("Truss "))) {
+        static const QRegularExpression span(QStringLiteral("(\\d+)'(?: ([\\d /]+)\")? span"));
+        const auto m = span.match(item);
+        double feet = m.hasMatch() ? m.captured(1).toDouble() : 0.0;
+        if (m.hasMatch() && !m.captured(2).isEmpty())
+            feet += m.captured(2).section(QLatin1Char(' '), 0, 0).toDouble() / 12.0;
+        double perFoot = 5.5;
+        if (item.contains(QLatin1String(": gable end")))
+            perFoot = 7.5;
+        else if (item.contains(QLatin1String(": hip girder")))
+            perFoot = 5.5 * 1.6 * (item.contains(QLatin1String("3-ply")) ? 3 : 2);
+        else if (item.contains(QLatin1String(": hip step-down")) || item.contains(QLatin1String(": room-in-attic")))
+            perFoot = item.contains(QLatin1String("attic")) ? 14.0 : 6.5;
+        else if (item.contains(QLatin1String("jack")) || item.contains(QLatin1String(": mono")))
+            perFoot = 6.0;
+        else if (item.contains(QLatin1String(": valley set")))
+            perFoot = 3.5;
+        return perFoot * feet + 20.0;
+    }
     // Heat pumps by size: about $2,300 a ton for the equipment.
     if (item.startsWith(QLatin1String("Heat pump system, "))) {
         static const QRegularExpression tons(QStringLiteral("(\\d+(?:\\.\\d+)?) ton"));

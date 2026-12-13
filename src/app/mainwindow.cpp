@@ -24,6 +24,7 @@
 #include "sectionview.h"
 #include "interiorview.h"
 #include "wallframingview.h"
+#include "trussorderdialog.h"
 #include "dxfexport.h"
 #include "materialsdialog.h"
 #include "pdfexport.h"
@@ -235,6 +236,10 @@ void MainWindow::createActions()
         dialog.exec();
     });
     materials->setToolTip(tr("Materials list and cost estimate for this plan"));
+    file->addAction(tr("&Truss order…"), this, [this] {
+        TrussOrderDialog dialog(m_doc->project(), displayName(), this);
+        dialog.exec();
+    })->setToolTip(tr("Every truss on the roof by mark, with spans, pitches, heels and overhangs, to send the truss maker"));
     file->addAction(tr("Export p&lot plan…"), this, [this] {
         if (sitePlan(m_doc->project()).empty()) {
             QMessageBox::information(this, tr("Plot plan"), tr("Draw the first floor's exterior walls first."));

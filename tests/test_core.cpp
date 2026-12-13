@@ -37,6 +37,7 @@
 #include "skeleton.h"
 #include "stairs.h"
 #include "templates.h"
+#include "trussorder.h"
 #include "units.h"
 
 #include <QTemporaryDir>
@@ -1273,6 +1274,68 @@ private slots:
         QVERIFY(buildMesh(p, 0, o).triangles.size() > buildMesh(it->project, 0, o).triangles.size() / 2);
     }
 
+    void trussOrderForSupplier()
+    {
+        const auto cases = roofCases();
+        auto get = [&](const char *name) {
+            const auto it = std::find_if(cases.begin(), cases.end(), [&](const RoofCase &c) { return c.name == QLatin1String(name); });
+            Project p = it->project;
+            p.roof.framing = RoofFraming::Trusses;
+            return p;
+        };
+        auto qty = [](const TrussOrder &o, TrussRow::Type t) {
+            int n = 0;
+            for (const TrussRow &r : o.rows)
+                n += r.type == t ? r.quantity : 0;
+            return n;
+        };
+        using T = TrussRow::Type;
+        const double f = units::feet(1);
+        // A gable box: commons at 24" and a gable end at each end.
+        {
+            const TrussOrder o = trussOrder(get("rect-gable"));
+            QVERIFY(o.valid);
+            QCOMPARE(qty(o, T::GableEnd), 2);
+            QVERIFY(qty(o, T::Common) >= 18 && qty(o, T::Common) <= 20);
+            const TrussRow &t1 = o.rows.front();
+            QCOMPARE(t1.mark, QStringLiteral("T1"));
+            QVERIFY(std::abs(t1.span - (30 * f + units::inches(6.5))) < units::inches(0.5));  // outside to outside of 2x6 walls
+            QCOMPARE(t1.pitchLeft, 6.0);
+            QCOMPARE(t1.pitchRight, 6.0);
+            QVERIFY(std::abs(t1.overhangLeft - units::inches(12)) < 1.0);
+            QVERIFY(t1.heel > units::inches(4) && t1.heel < units::inches(12));
+            const QString csv = trussOrderCsv(o, units::System::Imperial);
+            QVERIFY(csv.contains(QLatin1String("Mark,Type,Qty,Plies,Span")));
+            QVERIFY(csv.contains(QLatin1String("T1,Common,")));
+            QVERIFY(trussOrderHtml(o, QStringLiteral("Test"), units::System::Imperial).contains(QLatin1String("GE1")));
+        }
+        // A hip: a girder each end with step-downs, corner and end jacks.
+        {
+            const TrussOrder o = trussOrder(get("rect-hip-one-gable"));
+            QVERIFY(o.valid);
+            QCOMPARE(qty(o, T::Girder), 1);
+            QCOMPARE(qty(o, T::GableEnd), 1);
+            QVERIFY(qty(o, T::EndJack) > 4);
+            QVERIFY(qty(o, T::CornerJack) >= 4);
+            for (const TrussRow &r : o.rows)
+                if (r.type == T::Girder)
+                    QVERIFY(r.plies >= 2 && r.flatTop > 0);
+        }
+        // An L: one wing runs through; the other's trusses over it are a valley set.
+        {
+            const TrussOrder o = trussOrder(get("L-gable"));
+            QVERIFY(o.valid);
+            QVERIFY(qty(o, T::Valley) >= 3);
+            QVERIFY(qty(o, T::Common) > 30);
+        }
+        // Rafters: nothing to order, and says why.
+        Project r = get("rect-gable");
+        r.roof.framing = RoofFraming::Rafters;
+        const TrussOrder none = trussOrder(r);
+        QVERIFY(!none.valid);
+        QVERIFY(!none.problem.isEmpty());
+    }
+
     void wallFramingDetailsAndElevations()
     {
         const auto cases = roofCases();
@@ -1468,15 +1531,22 @@ private slots:
         };
         p.roof.framing = RoofFraming::Trusses;
         auto lines = materialsList(p);
-        const double trusses = find(lines, QStringLiteral("Roof trusses, "));
-        QVERIFY2(trusses >= 20 && trusses <= 26, qPrintable(QString::number(trusses)));  // 44' of eave at 24"
-        QCOMPARE(find(lines, QStringLiteral("Gable-end trusses, ")), 2.0);
-        QCOMPARE(find(lines, QStringLiteral("Hurricane ties")), 2 * trusses);
+        // Listed by mark from the truss order: commons and two gable ends.
+        double trusses = 0, gableEnds = 0;
+        for (const MaterialLine &l : lines) {
+            if (l.item.startsWith(QLatin1String("Truss T")))
+                trusses += l.quantity;
+            if (l.item.startsWith(QLatin1String("Truss GE")))
+                gableEnds += l.quantity;
+        }
+        QVERIFY2(trusses >= 18 && trusses <= 24, qPrintable(QString::number(trusses)));  // 44' of eave at 24"
+        QCOMPARE(gableEnds, 2.0);
+        QCOMPARE(find(lines, QStringLiteral("Hurricane ties")), 2 * (trusses + gableEnds));
         QVERIFY(estimateCost(p, lines).total > 0);
 
         p.roof.framing = RoofFraming::Rafters;
         lines = materialsList(p);
-        QCOMPARE(find(lines, QStringLiteral("Roof trusses, ")), 0.0);
+        QCOMPARE(find(lines, QStringLiteral("Truss ")), 0.0);
         QVERIFY(find(lines, QStringLiteral("2x8 x ")) + find(lines, QStringLiteral("2x10 x ")) > 0);
         QVERIFY(find(lines, QStringLiteral("2x6 x ")) > 0);  // gable studs and ceiling joists
         QVERIFY(overheadFraming(p, roofLevel(p)).text.contains(QStringLiteral("rafters")));
