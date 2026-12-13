@@ -183,8 +183,9 @@ struct Fixture {
 // Its surface sits just below the floor of its storey; `height` is how far
 // that is above the ground, which sizes posts and says whether it needs a railing.
 // What an outdoor area is: a raised wood deck or porch, or flatwork at grade.
-enum class OutdoorKind { Deck, ConcretePatio, PaverPatio, Walkway, Driveway };
-constexpr OutdoorKind kLastOutdoorKind = OutdoorKind::Driveway;
+// An outbuilding (shed, detached garage, shop) is a footprint on the lot with a simple 3D box.
+enum class OutdoorKind { Deck, ConcretePatio, PaverPatio, Walkway, Driveway, Outbuilding };
+constexpr OutdoorKind kLastOutdoorKind = OutdoorKind::Outbuilding;
 
 struct Deck {
     Id id = 0;
@@ -285,6 +286,20 @@ struct FoundationSettings {
 // The lot the house sits on, for the site plan (see site.h). The street
 // runs along the lot's front (bottom) edge. Until `placed`, the lot is
 // centred on the house.
+// One lot line from a survey or legal description: a bearing and a distance.
+struct LotCourse {
+    double bearing = 0;   // azimuth, degrees clockwise from north
+    double distance = 0;  // mm
+    bool operator==(const LotCourse &) const = default;
+};
+// A strip along a lot line that can't be built on: utilities, drainage, access.
+struct Easement {
+    int line = 0;         // which lot line, counting from the front
+    double width = 0;     // mm
+    QString label;        // "10' utility easement"
+    bool operator==(const Easement &) const = default;
+};
+
 struct SiteSettings {
     bool placed = false;
     double lotWidth = units::feet(70);
@@ -296,6 +311,15 @@ struct SiteSettings {
     double northAngle = 0.0;  // degrees clockwise from straight up the page
     bool driveway = true;     // from a garage door facing the street
     QString street;
+    // A surveyed lot: lot lines in order from the point of beginning (lotCorner), the front-left
+    // corner. Empty: a rectangle lotWidth by lotDepth. The first line runs along the street.
+    std::vector<LotCourse> courses;
+    std::vector<Easement> easements;
+    // Grades: an elevation at each lot corner (feet or metres as entered, in mm), for contours.
+    std::vector<double> cornerElevations;
+    double contourInterval = units::feet(1);
+    double floorElevation = 0;  // finished floor elevation; 0: not given
+    bool showWater = false, showSewer = false, showGas = false, showElectric = false;  // service lines from the street
     bool operator==(const SiteSettings &) const = default;
 };
 

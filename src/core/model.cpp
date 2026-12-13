@@ -217,12 +217,14 @@ Deck Project::makeDeck(const Polygon &boundary, OutdoorKind kind)
     d.id = nextId();
     d.level = m_activeLevel;
     d.kind = kind;
-    static const char *names[] = {"Deck", "Patio", "Paver patio", "Sidewalk", "Driveway"};
+    static const char *names[] = {"Deck", "Patio", "Paver patio", "Sidewalk", "Driveway", "Shed"};
     const QString base = QString::fromLatin1(names[int(kind)]);
     const auto same = std::count_if(m_decks.begin(), m_decks.end(), [&](const Deck &o) { return o.name.startsWith(base); });
     d.name = same == 0 ? base : QStringLiteral("%1 %2").arg(base).arg(same + 1);
     if (kind == OutdoorKind::Driveway)
         d.thickness = units::inches(5);
+    if (kind == OutdoorKind::Outbuilding)
+        d.thickness = units::feet(8);  // wall height
     if (d.flatwork()) {
         d.height = 0;
         d.railing = false;

@@ -118,11 +118,19 @@ void PropertiesPanel::showDeck(const Deck &deck)
             d.kind = k;
             if (d.flatwork()) {
                 d.railing = false;
-                d.thickness = k == OutdoorKind::Driveway ? units::inches(5) : units::inches(4);
+                d.thickness = k == OutdoorKind::Outbuilding ? units::feet(8) : k == OutdoorKind::Driveway ? units::inches(5) : units::inches(4);
             }
             p.replaceDeck(d);
         });
     });
+    if (deck.kind == OutdoorKind::Outbuilding) {
+        lengthField(tr("Wall height"), deck.thickness, tr("Change outbuilding height"), [id](Project &p, double v) {
+            Deck d = *p.deck(id);
+            d.thickness = std::clamp(v, units::feet(6), units::feet(20));
+            p.replaceDeck(d);
+        }, units::feet(6));
+        return;
+    }
     if (deck.flatwork()) {
         if (deck.kind != OutdoorKind::PaverPatio)
             lengthField(tr("Concrete thickness"), deck.thickness, tr("Change slab thickness"), [id](Project &p, double v) {

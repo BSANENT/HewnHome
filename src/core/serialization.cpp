@@ -172,7 +172,7 @@ QJsonObject toJson(const Project &p)
                          {"railing", d.railing},
                          {"layer", idStr(d.layer)}};
         if (d.flatwork()) {
-            static const char *keys[] = {"deck", "concretepatio", "paverpatio", "walkway", "driveway"};
+            static const char *keys[] = {"deck", "concretepatio", "paverpatio", "walkway", "driveway", "outbuilding"};
             deck.insert("kind", QString::fromLatin1(keys[int(d.kind)]));
             deck.insert("thickness", d.thickness);
         }
@@ -257,7 +257,29 @@ QJsonObject toJson(const Project &p)
                              {"rearSetback", p.site.rearSetback},
                              {"northAngle", p.site.northAngle},
                              {"driveway", p.site.driveway},
-                             {"street", p.site.street}}},
+                             {"street", p.site.street},
+                             {"courses", [&] {
+                                  QJsonArray a;
+                                  for (const LotCourse &c : p.site.courses)
+                                      a.append(QJsonObject{{"bearing", c.bearing}, {"distance", c.distance}});
+                                  return a;
+                              }()},
+                             {"easements", [&] {
+                                  QJsonArray a;
+                                  for (const Easement &e : p.site.easements)
+                                      a.append(QJsonObject{{"line", e.line}, {"width", e.width}, {"label", e.label}});
+                                  return a;
+                              }()},
+                             {"cornerElevations", [&] {
+                                  QJsonArray a;
+                                  for (double z : p.site.cornerElevations)
+                                      a.append(z);
+                                  return a;
+                              }()},
+                             {"contourInterval", p.site.contourInterval},
+                             {"floorElevation", p.site.floorElevation},
+                             {"services", QJsonObject{{"water", p.site.showWater}, {"sewer", p.site.showSewer},
+                                                      {"gas", p.site.showGas}, {"electric", p.site.showElectric}}}}},
         {"remodel", QJsonObject{{"keepFoundation", p.remodel.keepFoundation},
                                 {"keepRoof", p.remodel.keepRoof},
                                 {"keepSiding", p.remodel.keepSiding}}},
@@ -485,12 +507,14 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         d.railing = o["railing"].toBool(true);
         d.layer = idFrom(o["layer"]);
         {
-            static const char *keys[] = {"deck", "concretepatio", "paverpatio", "walkway", "driveway"};
+            static const char *keys[] = {"deck", "concretepatio", "paverpatio", "walkway", "driveway", "outbuilding"};
             const QString k = o["kind"].toString();
             for (int i = 0; i <= int(kLastOutdoorKind); ++i)
                 if (k == QLatin1String(keys[i]))
                     d.kind = OutdoorKind(i);
-            d.thickness = std::clamp(o["thickness"].toDouble(units::inches(4)), units::inches(2), units::inches(12));
+            d.thickness = d.kind == OutdoorKind::Outbuilding
+                              ? std::clamp(o["thickness"].toDouble(units::feet(8)), units::feet(6), units::feet(20))
+                              : std::clamp(o["thickness"].toDouble(units::inches(4)), units::inches(2), units::inches(12));
         }
         if (d.boundary.size() >= 3)
             decks.push_back(d);
@@ -530,6 +554,25 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         st.northAngle = std::fmod(o.value("northAngle").toDouble(0) + 3600.0, 360.0);
         st.driveway = o.value("driveway").toBool(true);
         st.street = o.value("street").toString();
+        for (const QJsonValue &v : o.value("courses").toArray()) {
+            const QJsonObject c = v.toObject();
+            st.courses.push_back({std::fmod(c.value("bearing").toDouble() + 3600.0, 360.0),
+                                  std::clamp(c.value("distance").toDouble(), 0.0, units::feet(50000))});
+        }
+        for (const QJsonValue &v : o.value("easements").toArray()) {
+            const QJsonObject e = v.toObject();
+            st.easements.push_back({e.value("line").toInt(), std::clamp(e.value("width").toDouble(), 0.0, units::feet(500)),
+                                    e.value("label").toString()});
+        }
+        for (const QJsonValue &v : o.value("cornerElevations").toArray())
+            st.cornerElevations.push_back(v.toDouble());
+        st.contourInterval = len("contourInterval", st.contourInterval, 10.0, units::feet(100));
+        st.floorElevation = o.value("floorElevation").toDouble(0);
+        const QJsonObject services = o.value("services").toObject();
+        st.showWater = services.value("water").toBool();
+        st.showSewer = services.value("sewer").toBool();
+        st.showGas = services.value("gas").toBool();
+        st.showElectric = services.value("electric").toBool();
     }
     if (const QJsonObject o = json.value("remodel").toObject(); !o.isEmpty()) {
         project.remodel.keepFoundation = o.value("keepFoundation").toBool(true);

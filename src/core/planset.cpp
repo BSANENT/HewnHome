@@ -130,7 +130,7 @@ QString sheetName(const Project &p, const PlanSheet &s)
     const QString floor = l ? l->name : QString();
     switch (s.kind) {
     case SheetKind::Cover: return QStringLiteral("Cover sheet");
-    case SheetKind::Site: return QStringLiteral("Site plan");
+    case SheetKind::Site: return QStringLiteral("Plot plan");
     case SheetKind::Floor: return p.levels().size() > 1 ? floor + QStringLiteral(" plan") : QStringLiteral("Floor plan");
     case SheetKind::Elevations: return QStringLiteral("Exterior elevations");
     case SheetKind::Sections: return QStringLiteral("Building section and wall detail");

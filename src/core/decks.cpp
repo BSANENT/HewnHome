@@ -110,6 +110,7 @@ QString outdoorKindName(OutdoorKind kind)
     case OutdoorKind::PaverPatio: return QStringLiteral("Paver patio");
     case OutdoorKind::Walkway: return QStringLiteral("Sidewalk");
     case OutdoorKind::Driveway: return QStringLiteral("Driveway");
+    case OutdoorKind::Outbuilding: return QStringLiteral("Shed or outbuilding");
     }
     return {};
 }
@@ -132,7 +133,7 @@ void addFlatworkMaterials(const Project &p, std::vector<MaterialLine> &lines)
     double concrete = 0, concreteArea = 0, edgeFt = 0, driveArea = 0, pavers = 0, paverEdge = 0;
     QStringList parts;
     for (const Deck &d : p.decks()) {
-        if (!d.flatwork())
+        if (!d.flatwork() || d.kind == OutdoorKind::Outbuilding)
             continue;
         const double a = std::abs(area(d.boundary));
         double perim = 0;
@@ -177,6 +178,29 @@ void addDeckToMesh(const Project &project, const Deck &deck, Mesh &mesh)
     const size_t n = deck.boundary.size();
     if (n < 3)
         return;
+    if (deck.kind == OutdoorKind::Outbuilding) {
+        // A simple box with a low roof: walls in the siding colour, roof in the roof colour.
+        const double base = flatworkTop(project) - units::inches(1), top = base + deck.thickness, peak = top + units::feet(1);
+        const bool ccw = signedArea(deck.boundary) > 0;
+        for (size_t i = 0; i < n; ++i) {
+            Vec2 a = deck.boundary[i], b = deck.boundary[(i + 1) % n];
+            if (!ccw)
+                std::swap(a, b);
+            const Vec3 p0{a.x, a.y, base}, p1{b.x, b.y, base}, p2{b.x, b.y, top}, p3{a.x, a.y, top};
+            const Vec3 nn = normalize(cross(p1 - p0, p2 - p0));
+            mesh.triangles.push_back({{p0, p1, p2}, nn, Surface::Siding});
+            mesh.triangles.push_back({{p0, p2, p3}, nn, Surface::Siding});
+            // A low hip up to the middle.
+            Vec2 mid;
+            for (Vec2 v : deck.boundary)
+                mid = mid + v;
+            mid = mid * (1.0 / double(n));
+            const Vec3 apex{mid.x, mid.y, peak};
+            const Vec3 rn = normalize(cross(p2 - p3, apex - p3));
+            mesh.triangles.push_back({{p3, p2, apex}, rn, Surface::Roof});
+        }
+        return;
+    }
     if (deck.flatwork()) {
         // A slab at grade: concrete, or pavers in a warm brick colour.
         const double top = flatworkTop(project), bottom = top - deck.thickness;

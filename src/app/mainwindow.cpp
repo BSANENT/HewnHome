@@ -71,6 +71,10 @@
 #include <QIcon>
 #include <QHBoxLayout>
 #include <QTextBrowser>
+#include <QTabWidget>
+#include <QTableWidget>
+#include <QHeaderView>
+#include <QRegularExpression>
 #include <QToolBar>
 #include <QToolButton>
 #include <QUndoStack>
@@ -166,6 +170,30 @@ void MainWindow::createActions()
         dialog.exec();
     });
     materials->setToolTip(tr("Materials list and cost estimate for this plan"));
+    file->addAction(tr("Export p&lot plan…"), this, [this] {
+        if (sitePlan(m_doc->project()).empty()) {
+            QMessageBox::information(this, tr("Plot plan"), tr("Draw the first floor's outside walls first."));
+            return;
+        }
+        QString path = QFileDialog::getSaveFileName(this, tr("Export plot plan"),
+                                                    QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) +
+                                                        QLatin1Char('/') + displayName() + tr(" plot plan.pdf"),
+                                                    tr("PDF (*.pdf)"));
+        if (path.isEmpty())
+            return;
+        if (!path.endsWith(QLatin1String(".pdf"), Qt::CaseInsensitive))
+            path += QStringLiteral(".pdf");
+        // One sheet: the site plan, with the plan set's paper and title block.
+        Project sheet = m_doc->project();
+        sheet.site.placed = true;
+        sheet.planSet.sheets = {PlanSheet{SheetKind::Site, 0, true, -1, QString()}};
+        QString error;
+        if (!::exportPlanSet(m_scene, sheet, displayName(), path, &error))
+            QMessageBox::warning(this, tr("Could not export plot plan"), error);
+        else
+            statusBar()->showMessage(tr("Saved %1").arg(QFileInfo(path).fileName()), 5000);
+        m_scene->rebuild(m_doc->project());
+    })->setToolTip(tr("The plot plan on its own sheet for a permit: lot lines, setbacks, easements, the house and its distances"));
     QAction *planSet = file->addAction(tr("Plan &set…"), this, &MainWindow::exportPlanSet);
     planSet->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_P));
     planSet->setToolTip(tr("Set up the title block, paper and sheets, then export the plan set as one PDF"));
@@ -400,7 +428,8 @@ void MainWindow::createActions()
                                      QT_TR_NOOP("Concrete patio at grade, 4\" on gravel"),
                                      QT_TR_NOOP("Concrete pavers on sand and gravel"),
                                      QT_TR_NOOP("Concrete sidewalk or path, 4\" with control joints every 5'"),
-                                     QT_TR_NOOP("Concrete driveway, 5\" with rebar")};
+                                     QT_TR_NOOP("Concrete driveway, 5\" with rebar"),
+                                     QT_TR_NOOP("Shed, detached garage or shop: its footprint on the site plan and a simple box in 3D")};
         QAction *a = option(outdoorKinds, outdoorKindName(k), tr(tips[i]), QKeySequence(),
                             [this, k] { m_view->setOutdoor(k, m_view->outdoorAnyShape()); });
         a->setChecked(i == 0);
@@ -1122,62 +1151,303 @@ void MainWindow::editSite()
     }
     SiteSettings s = effectiveSite(p);
     const bool metric = p.unitSystem == units::System::Metric;
+    const double unitMm = metric ? 1000.0 : units::feet(1);
+    const QString unitName = metric ? tr("m") : tr("ft");
     QDialog dialog(this);
-    dialog.setWindowTitle(tr("Site and lot"));
-    auto *form = new QFormLayout(&dialog);
+    dialog.setWindowTitle(tr("Site and lot (plot plan)"));
+    auto *outer = new QVBoxLayout(&dialog);
+    auto *tabs = new QTabWidget(&dialog);
+    outer->addWidget(tabs);
+
+    // ---- Lot and setbacks
+    auto *lotPage = new QWidget(tabs);
+    auto *form = new QFormLayout(lotPage);
     auto *intro = new QLabel(tr("The lot from your survey or plat, your zoning setbacks, and where the house sits. "
-                                "The street runs along the front (bottom) of the lot."),
-                             &dialog);
+                                "The street runs along the front (first) lot line."), lotPage);
     intro->setWordWrap(true);
     form->addRow(intro);
-    auto length = [&](const QString &label, double mm, double hiFeet) {
-        auto *spin = new QDoubleSpinBox(&dialog);
-        const double k = metric ? 1000.0 : units::feet(1);
-        spin->setDecimals(1);
-        spin->setRange(0, hiFeet * units::feet(1) / k);
+    auto length = [&](QFormLayout *f, const QString &label, double mm, double hiFeet) {
+        auto *spin = new QDoubleSpinBox(f->parentWidget());
+        spin->setDecimals(metric ? 2 : 1);
+        spin->setRange(0, hiFeet * units::feet(1) / unitMm);
         spin->setSingleStep(metric ? 0.5 : 1);
-        spin->setSuffix(metric ? QStringLiteral(" m") : QStringLiteral(" ft"));
-        spin->setValue(mm / k);
-        form->addRow(label, spin);
-        return [spin, k] { return spin->value() * k; };
+        spin->setSuffix(QLatin1Char(' ') + unitName);
+        spin->setValue(mm / unitMm);
+        f->addRow(label, spin);
+        return spin;
     };
     const Vec2 off = houseOffset(p, s);
-    auto width = length(tr("Lot width (along the street)"), s.lotWidth, 5000);
-    auto depth = length(tr("Lot depth"), s.lotDepth, 5000);
-    auto fromLeft = length(tr("House from the left lot line"), off.x, 5000);
-    auto fromFront = length(tr("House from the front lot line"), off.y, 5000);
-    auto front = length(tr("Front setback"), s.frontSetback, 500);
-    auto side = length(tr("Side setbacks"), s.sideSetback, 500);
-    auto rear = length(tr("Rear setback"), s.rearSetback, 500);
-    auto *north = new QDoubleSpinBox(&dialog);
+    QDoubleSpinBox *width = length(form, tr("Lot width (along the street)"), s.lotWidth, 5000);
+    QDoubleSpinBox *depth = length(form, tr("Lot depth"), s.lotDepth, 5000);
+    QDoubleSpinBox *fromLeft = length(form, tr("House from the lot's front-left corner, across"), off.x, 5000);
+    QDoubleSpinBox *fromFront = length(form, tr("House from the lot's front-left corner, back"), off.y, 5000);
+    fromLeft->setToolTip(tr("Moves the house on the lot. Measured from the point of beginning, the front-left corner."));
+    QDoubleSpinBox *front = length(form, tr("Front setback"), s.frontSetback, 500);
+    QDoubleSpinBox *side = length(form, tr("Side setbacks"), s.sideSetback, 500);
+    QDoubleSpinBox *rear = length(form, tr("Rear setback"), s.rearSetback, 500);
+    auto *north = new QDoubleSpinBox(lotPage);
     north->setRange(-180, 180);
-    north->setDecimals(0);
+    north->setDecimals(1);
     north->setSuffix(QStringLiteral("°"));
     north->setValue(s.northAngle > 180 ? s.northAngle - 360 : s.northAngle);
     north->setToolTip(tr("0 means north is straight up the page; 90 means north is to the right"));
     form->addRow(tr("North, turned from straight up"), north);
-    auto *street = new QLineEdit(s.street, &dialog);
+    auto *street = new QLineEdit(s.street, lotPage);
     street->setPlaceholderText(tr("Street name"));
     form->addRow(tr("Street"), street);
-    auto *driveway = new QCheckBox(tr("Driveway from a garage door that faces the street"), &dialog);
+    auto *driveway = new QCheckBox(tr("Draw a driveway from a garage door that faces the street"), lotPage);
     driveway->setChecked(s.driveway);
     form->addRow(driveway);
+    tabs->addTab(lotPage, tr("Lot and setbacks"));
+
+    // ---- Survey lot lines
+    auto *surveyPage = new QWidget(tabs);
+    auto *surveyLayout = new QVBoxLayout(surveyPage);
+    auto *surveyIntro = new QLabel(tr("Type the lot lines as they read on the survey or legal description, starting at the "
+                                      "front-left corner and going around the lot. Bearings like N 89°59'30\" E or N89-59-30E, "
+                                      "or an azimuth like 89.99; distances in %1. Leave the table empty for a rectangular lot.")
+                                       .arg(metric ? tr("metres") : tr("feet")),
+                                   surveyPage);
+    surveyIntro->setWordWrap(true);
+    surveyLayout->addWidget(surveyIntro);
+    auto *courses = new QTableWidget(0, 2, surveyPage);
+    courses->setHorizontalHeaderLabels({tr("Bearing"), tr("Distance (%1)").arg(unitName)});
+    courses->horizontalHeader()->setStretchLastSection(true);
+    courses->setColumnWidth(0, 220);
+    auto addCourse = [courses](const QString &bearing, const QString &dist) {
+        const int r = courses->rowCount();
+        courses->insertRow(r);
+        courses->setItem(r, 0, new QTableWidgetItem(bearing));
+        courses->setItem(r, 1, new QTableWidgetItem(dist));
+    };
+    for (const LotCourse &c : s.courses)
+        addCourse(formatBearing(c.bearing), QString::number(c.distance / unitMm, 'f', 2));
+    surveyLayout->addWidget(courses, 1);
+    auto *courseButtons = new QHBoxLayout;
+    auto *addRow = new QPushButton(tr("Add line"), surveyPage);
+    auto *removeRow = new QPushButton(tr("Remove line"), surveyPage);
+    auto *paste = new QPushButton(tr("Paste survey calls…"), surveyPage);
+    paste->setToolTip(tr("Paste the legal description; every bearing followed by a distance becomes a lot line"));
+    auto *fromRect = new QPushButton(tr("Start from the rectangle"), surveyPage);
+    courseButtons->addWidget(addRow);
+    courseButtons->addWidget(removeRow);
+    courseButtons->addWidget(paste);
+    courseButtons->addStretch();
+    courseButtons->addWidget(fromRect);
+    surveyLayout->addLayout(courseButtons);
+    auto *closure = new QLabel(surveyPage);
+    closure->setWordWrap(true);
+    surveyLayout->addWidget(closure);
+    tabs->addTab(surveyPage, tr("Survey lot lines"));
+    auto readCourses = [=](bool *ok) {
+        std::vector<LotCourse> out;
+        *ok = true;
+        for (int r = 0; r < courses->rowCount(); ++r) {
+            const QString b = courses->item(r, 0) ? courses->item(r, 0)->text() : QString();
+            const QString d = courses->item(r, 1) ? courses->item(r, 1)->text() : QString();
+            if (b.trimmed().isEmpty() && d.trimmed().isEmpty())
+                continue;
+            const auto bearing = parseBearing(b);
+            bool numberOk = false;
+            const double dist = QString(d).remove(QLatin1Char('\'')).remove(QStringLiteral("ft")).trimmed().toDouble(&numberOk);
+            if (!bearing || !numberOk || dist <= 0) {
+                *ok = false;
+                continue;
+            }
+            out.push_back({*bearing, dist * unitMm});
+        }
+        return out;
+    };
+    auto updateClosure = [=] {
+        bool ok = true;
+        SiteSettings probe = s;
+        probe.northAngle = std::fmod(north->value() + 360.0, 360.0);
+        probe.courses = readCourses(&ok);
+        if (!ok) {
+            closure->setText(tr("A line can't be read. Check its bearing (like N 45°30'00\" E) and distance."));
+            return;
+        }
+        if (probe.courses.size() < 3) {
+            closure->setText(tr("Rectangular lot (%1 x %2).").arg(width->text(), depth->text()));
+            return;
+        }
+        double miss = 0;
+        const Polygon lot = lotOutline(probe, &miss);
+        closure->setText(tr("%1 lines, %2. The last line ends %3 from the start%4")
+                             .arg(probe.courses.size())
+                             .arg(units::formatArea(std::abs(area(lot)), p.unitSystem))
+                             .arg(units::formatLength(miss, p.unitSystem))
+                             .arg(miss < units::inches(2) ? tr(": it closes.") : tr(". Check the lines against the survey.")));
+    };
+    connect(courses, &QTableWidget::itemChanged, &dialog, updateClosure);
+    connect(north, &QDoubleSpinBox::valueChanged, &dialog, updateClosure);
+    connect(addRow, &QPushButton::clicked, &dialog, [=] { addCourse(QString(), QString()); });
+    connect(removeRow, &QPushButton::clicked, &dialog, [=] {
+        if (courses->currentRow() >= 0)
+            courses->removeRow(courses->currentRow());
+        updateClosure();
+    });
+    connect(fromRect, &QPushButton::clicked, &dialog, [=] {
+        courses->setRowCount(0);
+        const double w = width->value(), d = depth->value(), turn = north->value();
+        // Around the rectangle anticlockwise on the page: along the street, up the right side, back, down the left.
+        for (const auto &[az, dist] : {std::pair{90.0 - turn, w}, {0.0 - turn, d}, {270.0 - turn, w}, {180.0 - turn, d}})
+            addCourse(formatBearing(az), QString::number(dist, 'f', 2));
+        updateClosure();
+    });
+    connect(paste, &QPushButton::clicked, &dialog, [=, &dialog] {
+        bool ok = false;
+        const QString textIn = QInputDialog::getMultiLineText(&dialog, tr("Paste survey calls"),
+                                                              tr("Paste the legal description or the survey's line table:"), QString(), &ok);
+        if (!ok || textIn.trimmed().isEmpty())
+            return;
+        static const QRegularExpression call(
+            QStringLiteral("([NS])\\s*(\\d+)\\s*[°dD\\-\\s]\\s*(\\d+)?\\s*['’\\-\\s]?\\s*(\\d+(?:\\.\\d+)?)?\\s*[\"”]?\\s*([EW])[^\\d]{0,40}?(\\d+(?:,\\d{3})*(?:\\.\\d+)?)"),
+            QRegularExpression::CaseInsensitiveOption);
+        int found = 0;
+        auto it = call.globalMatch(textIn);
+        while (it.hasNext()) {
+            const auto m = it.next();
+            const QString bearing = QStringLiteral("%1 %2 %3 %4 %5").arg(m.captured(1), m.captured(2), m.captured(3).isEmpty() ? QStringLiteral("0") : m.captured(3),
+                                                                      m.captured(4).isEmpty() ? QStringLiteral("0") : m.captured(4), m.captured(5));
+            if (!found)
+                courses->setRowCount(0);
+            addCourse(formatBearing(parseBearing(bearing).value_or(0)), QString(m.captured(6)).remove(QLatin1Char(',')));
+            ++found;
+        }
+        if (!found)
+            QMessageBox::information(&dialog, tr("Paste survey calls"),
+                                     tr("No bearings and distances were found. They look like: N 89°59'30\" E 70.00 feet."));
+        updateClosure();
+    });
+    updateClosure();
+
+    // ---- Easements and utilities
+    auto *easePage = new QWidget(tabs);
+    auto *easeLayout = new QVBoxLayout(easePage);
+    auto *easeIntro = new QLabel(tr("Easements along lot lines (line 1 is the front, then around the lot) and the service lines to show."), easePage);
+    easeIntro->setWordWrap(true);
+    easeLayout->addWidget(easeIntro);
+    auto *easements = new QTableWidget(0, 3, easePage);
+    easements->setHorizontalHeaderLabels({tr("Lot line"), tr("Width (%1)").arg(unitName), tr("Label")});
+    easements->horizontalHeader()->setStretchLastSection(true);
+    auto addEasement = [easements](int lineNo, double w, const QString &label) {
+        const int r = easements->rowCount();
+        easements->insertRow(r);
+        easements->setItem(r, 0, new QTableWidgetItem(QString::number(lineNo)));
+        easements->setItem(r, 1, new QTableWidgetItem(QString::number(w, 'f', 1)));
+        easements->setItem(r, 2, new QTableWidgetItem(label));
+    };
+    for (const Easement &e : s.easements)
+        addEasement(e.line + 1, e.width / unitMm, e.label);
+    easeLayout->addWidget(easements, 1);
+    auto *easeButtons = new QHBoxLayout;
+    auto *addEase = new QPushButton(tr("Add easement"), easePage);
+    auto *removeEase = new QPushButton(tr("Remove easement"), easePage);
+    easeButtons->addWidget(addEase);
+    easeButtons->addWidget(removeEase);
+    easeButtons->addStretch();
+    easeLayout->addLayout(easeButtons);
+    connect(addEase, &QPushButton::clicked, &dialog, [=] {
+        addEasement(3, metric ? 3 : 10, metric ? tr("3 m utility easement") : tr("10' utility easement"));
+    });
+    connect(removeEase, &QPushButton::clicked, &dialog, [=] {
+        if (easements->currentRow() >= 0)
+            easements->removeRow(easements->currentRow());
+    });
+    auto *water = new QCheckBox(tr("Water service"), easePage);
+    auto *sewer = new QCheckBox(tr("Sewer"), easePage);
+    auto *gas = new QCheckBox(tr("Gas"), easePage);
+    auto *electric = new QCheckBox(tr("Electric"), easePage);
+    water->setChecked(s.showWater);
+    sewer->setChecked(s.showSewer);
+    gas->setChecked(s.showGas);
+    electric->setChecked(s.showElectric);
+    auto *serviceRow = new QHBoxLayout;
+    serviceRow->addWidget(new QLabel(tr("Show lines from the street:"), easePage));
+    for (QCheckBox *c : {water, sewer, gas, electric})
+        serviceRow->addWidget(c);
+    serviceRow->addStretch();
+    easeLayout->addLayout(serviceRow);
+    tabs->addTab(easePage, tr("Easements and utilities"));
+
+    // ---- Grades
+    auto *gradePage = new QWidget(tabs);
+    auto *gradeForm = new QFormLayout(gradePage);
+    auto *gradeIntro = new QLabel(tr("Optional. Ground elevations at each lot corner, in order from the front-left corner, draw contour "
+                                     "lines across the lot. Use the survey's numbers, or 100 for a made-up benchmark."), gradePage);
+    gradeIntro->setWordWrap(true);
+    gradeForm->addRow(gradeIntro);
+    QStringList cornerText;
+    for (double z : s.cornerElevations)
+        cornerText << QString::number(z / unitMm, 'f', 2);
+    auto *corners = new QLineEdit(cornerText.join(QStringLiteral(", ")), gradePage);
+    corners->setPlaceholderText(tr("For example: 100.5, 101.2, 103.0, 102.4"));
+    gradeForm->addRow(tr("Corner elevations (%1)").arg(unitName), corners);
+    auto *interval = new QDoubleSpinBox(gradePage);
+    interval->setRange(0.1, 50);
+    interval->setDecimals(1);
+    interval->setSuffix(QLatin1Char(' ') + unitName);
+    interval->setValue(s.contourInterval / unitMm);
+    gradeForm->addRow(tr("Contour every"), interval);
+    auto *floorEl = new QLineEdit(s.floorElevation != 0 ? QString::number(s.floorElevation / unitMm, 'f', 2) : QString(), gradePage);
+    floorEl->setPlaceholderText(tr("Not shown"));
+    gradeForm->addRow(tr("Finished floor elevation (%1)").arg(unitName), floorEl);
+    tabs->addTab(gradePage, tr("Grades"));
+
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        bool ok = true;
+        const auto read = readCourses(&ok);
+        if (!ok) {
+            tabs->setCurrentWidget(surveyPage);
+            QMessageBox::information(&dialog, tr("Site and lot"), tr("A lot line can't be read. Check its bearing and distance."));
+            return;
+        }
+        if (!read.empty() && read.size() < 3) {
+            tabs->setCurrentWidget(surveyPage);
+            QMessageBox::information(&dialog, tr("Site and lot"), tr("A surveyed lot needs at least three lines."));
+            return;
+        }
+        dialog.accept();
+    });
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    form->addRow(buttons);
+    outer->addWidget(buttons);
+    dialog.resize(760, 560);
     if (dialog.exec() != QDialog::Accepted)
         return;
     s.placed = true;
-    s.lotWidth = std::max(units::feet(10), width());
-    s.lotDepth = std::max(units::feet(10), depth());
-    s.lotCorner = lotCornerFor(p, {fromLeft(), fromFront()});
-    s.frontSetback = front();
-    s.sideSetback = side();
-    s.rearSetback = rear();
+    s.lotWidth = std::max(units::feet(10), width->value() * unitMm);
+    s.lotDepth = std::max(units::feet(10), depth->value() * unitMm);
+    s.lotCorner = lotCornerFor(p, {fromLeft->value() * unitMm, fromFront->value() * unitMm});
+    s.frontSetback = front->value() * unitMm;
+    s.sideSetback = side->value() * unitMm;
+    s.rearSetback = rear->value() * unitMm;
     s.northAngle = std::fmod(north->value() + 360.0, 360.0);
     s.street = street->text().trimmed();
     s.driveway = driveway->isChecked();
+    bool ok = true;
+    s.courses = readCourses(&ok);
+    s.easements.clear();
+    for (int r = 0; r < easements->rowCount(); ++r) {
+        const int lineNo = easements->item(r, 0) ? easements->item(r, 0)->text().toInt() : 0;
+        const double w = easements->item(r, 1) ? easements->item(r, 1)->text().toDouble() : 0;
+        if (lineNo >= 1 && w > 0)
+            s.easements.push_back({lineNo - 1, w * unitMm, easements->item(r, 2) ? easements->item(r, 2)->text().trimmed() : QString()});
+    }
+    s.showWater = water->isChecked();
+    s.showSewer = sewer->isChecked();
+    s.showGas = gas->isChecked();
+    s.showElectric = electric->isChecked();
+    s.cornerElevations.clear();
+    for (const QString &part : corners->text().split(QRegularExpression(QStringLiteral("[,;\\s]+")), Qt::SkipEmptyParts)) {
+        bool good = false;
+        const double z = part.toDouble(&good);
+        if (good)
+            s.cornerElevations.push_back(z * unitMm);
+    }
+    s.contourInterval = interval->value() * unitMm;
+    s.floorElevation = floorEl->text().trimmed().isEmpty() ? 0.0 : floorEl->text().toDouble() * unitMm;
     if (s == p.site)
         return;
     Project before = m_doc->project();
@@ -1186,8 +1456,13 @@ void MainWindow::editSite()
     m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Change site and lot"), std::move(before), m_doc->project()));
     setPlanMode(PlanMode::Site);
     const SitePlan plan = sitePlan(m_doc->project());
-    if (!plan.problems.isEmpty())
-        QMessageBox::warning(this, tr("Setbacks"), plan.problems.join(QLatin1Char('\n')));
+    QStringList warnings = plan.problems;
+    if (!s.cornerElevations.empty() && s.cornerElevations.size() != plan.lot.size())
+        warnings << tr("The lot has %1 corners but %2 elevations were typed, so no contours are drawn.")
+                        .arg(plan.lot.size())
+                        .arg(s.cornerElevations.size());
+    if (!warnings.isEmpty())
+        QMessageBox::warning(this, tr("Site and lot"), warnings.join(QLatin1Char('\n')));
 }
 
 void MainWindow::editFinishes()

@@ -4,6 +4,7 @@
 #include "model.h"
 
 #include <QStringList>
+#include <optional>
 #include <vector>
 
 namespace hewn {
@@ -22,8 +23,35 @@ struct SitePlan {
     double lotArea = 0, houseArea = 0, coveredArea = 0;  // covered: house, decks and driveway
     double front = 0, rear = 0, left = 0, right = 0;     // house to each lot line
     QStringList problems;         // setbacks the house breaks
+
+    // Each lot line, in the order entered (front first), with its setback and the house's distance to it.
+    struct Edge {
+        Vec2 a, b;
+        enum Role { Front, Side, Rear } role = Side;
+        double setback = 0;
+        double distance = 0;        // nearest house wall to this line
+        Vec2 housePoint, linePoint; // the dimension between them
+        double bearing = 0;         // azimuth, degrees
+        double length = 0;
+    };
+    std::vector<Edge> edges;
+    double closureError = 0;      // surveyed lots: how far the last line ends from the start
+    struct Strip { Polygon outline; QString label; };
+    std::vector<Strip> easements;
+    struct Contour { std::vector<std::pair<Vec2, Vec2>> segments; double elevation = 0; bool major = false; };
+    std::vector<Contour> contours;
+    struct Service { QString name; Vec2 from, to; };
+    std::vector<Service> services;  // water, sewer, gas, electric from the street to the house
+    std::vector<Polygon> outbuildings;
     bool empty() const { return footprint.size() < 3; }
 };
+
+// Survey bearings: "N 45°30'15\" E", "N45-30-15E", "S 12.5 W" or a plain azimuth like "123.5".
+// Returns the azimuth in degrees clockwise from north.
+std::optional<double> parseBearing(const QString &text);
+QString formatBearing(double azimuth);  // "N 45°30'15\" E"
+// The lot outline the settings describe, starting at the point of beginning (lotCorner).
+Polygon lotOutline(const SiteSettings &site, double *closureError = nullptr);
 
 // The lot as saved, or, until it is placed, centred on the house with room
 // for the setbacks.

@@ -1584,6 +1584,54 @@ private slots:
         QCOMPARE(generalNotes(loaded).size(), qsizetype(2));
     }
 
+    void plotPlanSurvey()
+    {
+        QCOMPARE(*parseBearing(QStringLiteral("N 45°30'00\" E")), 45.5);
+        QCOMPARE(*parseBearing(QStringLiteral("S45-30-00E")), 134.5);
+        QCOMPARE(*parseBearing(QStringLiteral("S 10 W")), 190.0);
+        QCOMPARE(*parseBearing(QStringLiteral("N 0 W")), 0.0);
+        QCOMPARE(*parseBearing(QStringLiteral("270")), 270.0);
+        QVERIFY(!parseBearing(QStringLiteral("east-ish")));
+        QCOMPARE(formatBearing(134.5), QStringLiteral("S 45°30'00\" E"));
+        QCOMPARE(*parseBearing(formatBearing(301.2575)), std::round(301.2575 * 3600) / 3600);
+
+        Project p;
+        const double f = units::feet(1);
+        addLoop(p, {{0, 0}, {40 * f, 0}, {40 * f, 30 * f}, {0, 30 * f}});
+        SiteSettings s = effectiveSite(p);
+        s.placed = true;
+        s.lotCorner = {-30 * f, -30 * f};
+        // A 100' x 120' lot from survey calls, going round anticlockwise from the front-left corner.
+        s.courses = {{90, 100 * f}, {0, 120 * f}, {270, 100 * f}, {180, 120 * f}};
+        s.easements = {{2, 10 * f, QStringLiteral("10' utility easement")}};
+        s.cornerElevations = {100 * f, 100 * f, 106 * f, 106 * f};
+        s.showWater = true;
+        p.site = s;
+        const SitePlan plan = sitePlan(p);
+        QVERIFY(plan.closureError < 1);
+        QVERIFY(std::abs(plan.lotArea - 12000 * f * f) < f * f);
+        QCOMPARE(plan.edges.size(), size_t(4));
+        QVERIFY(plan.edges[0].role == SitePlan::Edge::Front && plan.edges[2].role == SitePlan::Edge::Rear);
+        QVERIFY(std::abs(plan.front - 30 * f) < units::inches(6) && std::abs(plan.left - 30 * f) < units::inches(6));
+        QVERIFY(std::abs(plan.edges[1].distance - 30 * f) < units::inches(6));  // 100 - 30 - 40
+        QVERIFY(plan.problems.isEmpty());
+        QCOMPARE(plan.easements.size(), size_t(1));
+        QVERIFY(plan.contours.size() >= 5 && plan.contours.size() <= 7);  // 100 to 106, less any lying on a lot line
+        QCOMPARE(plan.services.size(), size_t(1));
+        QVERIFY(plan.buildable.size() >= 4);
+        // Moving the house into the side setback is caught.
+        p.site.lotCorner = {-2 * f, -30 * f};
+        QVERIFY(!sitePlan(p).problems.isEmpty());
+        // A shed counts toward lot coverage, and everything saves.
+        p.addDeck(p.makeDeck({{50 * f, 60 * f}, {60 * f, 60 * f}, {60 * f, 70 * f}, {50 * f, 70 * f}}, OutdoorKind::Outbuilding));
+        QVERIFY(sitePlan(p).coveredArea > plan.coveredArea + 99 * f * f);
+        Project loaded;
+        QVERIFY(fromJson(toJson(p), loaded));
+        QVERIFY(loaded.site == p.site);
+        QVERIFY(loaded.decks().back().kind == OutdoorKind::Outbuilding);
+        QCOMPARE(loaded.decks().back().thickness, units::feet(8));
+    }
+
     void outdoorFlatwork()
     {
         Project p;
