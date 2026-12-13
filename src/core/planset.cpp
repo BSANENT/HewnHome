@@ -1,4 +1,5 @@
 #include "planset.h"
+#include "deckplan.h"
 #include "details.h"
 
 #include "foundation.h"
@@ -26,6 +27,7 @@ const std::map<SheetKind, const char *> kKinds = {
     {SheetKind::Schedules, "schedules"},   {SheetKind::Foundation, "foundation"}, {SheetKind::Framing, "framing"},
     {SheetKind::Plumbing, "plumbing"},     {SheetKind::Hvac, "hvac"},           {SheetKind::Picture3D, "3d"},
     {SheetKind::Materials, "materials"},   {SheetKind::Details, "details"},     {SheetKind::WallFraming, "wall-framing"},
+    {SheetKind::DeckFraming, "deck-framing"},
 };
 constexpr int kInteriorsPerSheet = 6;
 constexpr int kWallFramingSheet = 6;
@@ -78,6 +80,7 @@ std::vector<PlanSheet> defaultPlanSheets(const Project &p)
     for (const Level &l : p.levels())
         add(SheetKind::Framing, l.id);
     add(SheetKind::WallFraming);
+    add(SheetKind::DeckFraming);
     for (const Level &l : p.levels())
         add(SheetKind::Plumbing, l.id);
     for (const Level &l : p.levels())
@@ -124,6 +127,17 @@ std::vector<PlanSheet> planSheets(const Project &p)
         s.level = l.id;
         out.insert(at, s);
     }
+    // Decks drawn since the list was saved get their framing sheet after the other framing.
+    if (sheetHasContent(p, PlanSheet{SheetKind::DeckFraming, 0, true, -1, QString()}) &&
+        std::none_of(out.begin(), out.end(), [](const PlanSheet &s) { return s.kind == SheetKind::DeckFraming; })) {
+        auto at = out.end();
+        for (auto it = out.begin(); it != out.end(); ++it)
+            if (it->kind == SheetKind::Foundation || it->kind == SheetKind::Framing || it->kind == SheetKind::WallFraming)
+                at = it + 1;
+        PlanSheet s;
+        s.kind = SheetKind::DeckFraming;
+        out.insert(at, s);
+    }
     // Details picked since the list was saved get their sheet before the 3D picture and materials.
     if (!p.details.isEmpty() &&
         std::none_of(out.begin(), out.end(), [](const PlanSheet &s) { return s.kind == SheetKind::Details; })) {
@@ -159,6 +173,7 @@ QString sheetName(const Project &p, const PlanSheet &s)
     case SheetKind::Materials: return QStringLiteral("Materials list");
     case SheetKind::Details: return QStringLiteral("Construction details");
     case SheetKind::WallFraming: return QStringLiteral("Wall framing elevations");
+    case SheetKind::DeckFraming: return QStringLiteral("Deck framing plan");
     }
     return {};
 }
@@ -179,6 +194,7 @@ bool sheetHasContent(const Project &p, const PlanSheet &s)
     case SheetKind::Details: return std::any_of(p.details.begin(), p.details.end(), [](const QString &id) { return detailIsDrawn(id); });
     case SheetKind::Foundation: return !foundationPlan(p).empty();
     case SheetKind::WallFraming: return !p.walls().empty();
+    case SheetKind::DeckFraming: return !framedDecks(p).empty();
     case SheetKind::Plumbing: return p.level(s.level) && !plumbingPlan(p, s.level).empty();
     case SheetKind::Hvac: return p.level(s.level) && !hvacPlan(p, s.level).empty();
     }
@@ -197,7 +213,8 @@ std::vector<NumberedSheet> numberedSheets(const Project &p)
         case SheetKind::Cover: prefix = QLatin1Char('G'); break;
         case SheetKind::Foundation:
         case SheetKind::Framing:
-        case SheetKind::WallFraming: prefix = QLatin1Char('S'); break;
+        case SheetKind::WallFraming:
+        case SheetKind::DeckFraming: prefix = QLatin1Char('S'); break;
         case SheetKind::Plumbing: prefix = QLatin1Char('P'); break;
         case SheetKind::Hvac: prefix = QLatin1Char('M'); break;
         default: break;
@@ -211,6 +228,8 @@ std::vector<NumberedSheet> numberedSheets(const Project &p)
             n.pages = std::max(1, int((wallFramingElevations(p).size() + kWallFramingSheet - 1) / kWallFramingSheet));
         if (s.kind == SheetKind::Details)
             n.pages = std::max(1, int((detailsOnSheets(p).size() + kDetailsPerSheet - 1) / kDetailsPerSheet));
+        if (s.kind == SheetKind::DeckFraming)
+            n.pages = std::max(1, int(framedDecks(p).size()));  // one deck a sheet
         const int first = prefix == QLatin1Char('G') ? next[prefix] : next[prefix] + 1;
         next[prefix] = first + n.pages - 1 + (prefix == QLatin1Char('G') ? 1 : 0);
         n.number = QStringLiteral("%1-%2").arg(prefix).arg(first);

@@ -22,6 +22,7 @@ add_library(hewn_core STATIC
   cabinets.h cabinets.cpp
   annotations.h annotations.cpp
   decks.h decks.cpp
+  deckplan.h deckplan.cpp
   finishes.h finishes.cpp
   catalog.h catalog.cpp
   schedule.h schedule.cpp

@@ -291,6 +291,23 @@ constexpr OutdoorKind kLastOutdoorKind = OutdoorKind::Outbuilding;
 enum class ColumnStyle { Post, Square, Tapered, Round, StoneBase };
 constexpr ColumnStyle kLastColumnStyle = ColumnStyle::StoneBase;
 
+// The deck builder's choices (see deckplan.h). Auto sizes come from the IRC deck tables.
+enum class DeckLumber { Auto, TwoBy6, TwoBy8, TwoBy10, TwoBy12 };
+constexpr DeckLumber kLastDeckLumber = DeckLumber::TwoBy12;
+enum class DeckBeam { Auto, Two2x8, Two2x10, Two2x12, Three2x8, Three2x10, Three2x12 };
+constexpr DeckBeam kLastDeckBeam = DeckBeam::Three2x12;
+enum class DeckPost { SixBySix, FourByFour };
+enum class DeckBoards { Wood, Composite };
+enum class DeckRail { Wood, Aluminum, Cable };
+constexpr DeckRail kLastDeckRail = DeckRail::Cable;
+// A stair down from a deck: on boundary edge `edge`, centred `offset` from the edge's start.
+struct DeckStair {
+    int edge = 0;
+    double offset = 0;
+    double width = 1066.8;  // 42"
+    bool operator==(const DeckStair &) const = default;
+};
+
 struct Deck {
     Id id = 0;
     Id level = 0;
@@ -306,6 +323,15 @@ struct Deck {
     ColumnStyle columns = ColumnStyle::Square;
     double columnSize = 0;   // across the column (or its base); 0: the style's usual
     double roofPitch = 0;    // rise per 12; 0: the house roof's, but no steeper than 4/12
+    // Deck builder: framing sizes, boards, railing and stairs (see deckplan.h).
+    DeckLumber joists = DeckLumber::Auto;
+    double joistSpacing = units::inches(16);
+    DeckBeam beam = DeckBeam::Auto;
+    DeckPost post = DeckPost::SixBySix;
+    DeckBoards boards = DeckBoards::Wood;
+    DeckRail rail = DeckRail::Wood;
+    bool freestanding = false;   // no ledger: a beam on posts along the house too
+    std::vector<DeckStair> stairs;
 
     bool flatwork() const { return kind != OutdoorKind::Deck; }
 
@@ -591,8 +617,8 @@ struct SiteSettings {
 
 // The plan set: paper, title block and which sheets go in it, in order.
 enum class PaperSize { Tabloid, ArchC, ArchD, Letter, A3, A1 };
-enum class SheetKind { Cover, Site, Floor, Elevations, Sections, Interiors, Schedules, Foundation, Framing, Plumbing, Hvac, Picture3D, Materials, Details, WallFraming };
-constexpr SheetKind kLastSheetKind = SheetKind::WallFraming;
+enum class SheetKind { Cover, Site, Floor, Elevations, Sections, Interiors, Schedules, Foundation, Framing, Plumbing, Hvac, Picture3D, Materials, Details, WallFraming, DeckFraming };
+constexpr SheetKind kLastSheetKind = SheetKind::DeckFraming;
 struct PlanSheet {
     SheetKind kind = SheetKind::Floor;
     Id level = 0;       // floor, framing, plumbing and heating sheets: which floor

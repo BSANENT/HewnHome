@@ -264,6 +264,30 @@ QJsonObject toJson(const Project &p)
             if (d.roofPitch > 0)
                 deck.insert("roofPitch", d.roofPitch);
         }
+        if (!d.flatwork()) {
+            // The deck builder's choices, only where they differ from the defaults.
+            const Deck plain;
+            if (d.joists != plain.joists)
+                deck.insert("joists", int(d.joists));
+            if (d.joistSpacing != plain.joistSpacing)
+                deck.insert("joistSpacing", d.joistSpacing);
+            if (d.beam != plain.beam)
+                deck.insert("beam", int(d.beam));
+            if (d.post != plain.post)
+                deck.insert("post", int(d.post));
+            if (d.boards != plain.boards)
+                deck.insert("boards", int(d.boards));
+            if (d.rail != plain.rail)
+                deck.insert("rail", int(d.rail));
+            if (d.freestanding)
+                deck.insert("freestanding", true);
+            if (!d.stairs.empty()) {
+                QJsonArray stairs;
+                for (const DeckStair &st : d.stairs)
+                    stairs.append(QJsonObject{{"edge", st.edge}, {"offset", st.offset}, {"width", st.width}});
+                deck.insert("stairs", stairs);
+            }
+        }
         decks.append(deck);
     }
 
@@ -811,6 +835,22 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
             d.thickness = d.kind == OutdoorKind::Outbuilding
                               ? std::clamp(o["thickness"].toDouble(units::feet(8)), units::feet(6), units::feet(20))
                               : std::clamp(o["thickness"].toDouble(units::inches(4)), units::inches(2), units::inches(12));
+        }
+        d.joists = DeckLumber(std::clamp(o["joists"].toInt(0), 0, int(kLastDeckLumber)));
+        d.joistSpacing = std::clamp(o["joistSpacing"].toDouble(d.joistSpacing), units::inches(12), units::inches(24));
+        d.beam = DeckBeam(std::clamp(o["beam"].toInt(0), 0, int(kLastDeckBeam)));
+        d.post = DeckPost(std::clamp(o["post"].toInt(0), 0, 1));
+        d.boards = DeckBoards(std::clamp(o["boards"].toInt(0), 0, 1));
+        d.rail = DeckRail(std::clamp(o["rail"].toInt(0), 0, int(kLastDeckRail)));
+        d.freestanding = o["freestanding"].toBool(false);
+        for (const QJsonValue &sv : o["stairs"].toArray()) {
+            const QJsonObject so = sv.toObject();
+            DeckStair st;
+            st.edge = std::max(0, so["edge"].toInt());
+            st.offset = std::max(0.0, so["offset"].toDouble());
+            st.width = std::clamp(so["width"].toDouble(st.width), units::inches(36), units::feet(16));
+            if (st.edge < int(d.boundary.size()))
+                d.stairs.push_back(st);
         }
         if (d.boundary.size() >= 3)
             decks.push_back(d);
