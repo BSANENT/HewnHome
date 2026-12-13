@@ -49,6 +49,7 @@ add_library(hewn_ui STATIC
   electricaldialog.h electricaldialog.cpp
   contractordialogs.h contractordialogs.cpp
   wizarddialog.h wizarddialog.cpp
+  newprojectdialog.h newprojectdialog.cpp
 )
 target_include_directories(hewn_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(hewn_ui PUBLIC hewn_core Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Network)
