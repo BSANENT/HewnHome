@@ -38,6 +38,7 @@ add_library(hewn_core STATIC
   plandims.h plandims.cpp
   porch.h porch.cpp
   templates.h templates.cpp
+  newproject.h newproject.cpp
   costs.h costs.cpp
   foundation.h foundation.cpp
   projectinfo.h projectinfo.cpp

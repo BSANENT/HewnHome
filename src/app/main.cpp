@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "newprojectdialog.h"
 #include "theme.h"
 #include "view3d.h"
 
@@ -47,8 +48,8 @@ int main(int argc, char *argv[])
             window.openFile(app.pending);
         else if (argc > 1)
             window.openFile(QString::fromLocal8Bit(argv[1]));
-        else
-            window.offerRecovery();
+        else if (!window.offerRecovery() && NewProjectDialog::showAtStartup())
+            window.newProject(true);  // nothing to open: the guided start
     });
     return app.exec();
 }
