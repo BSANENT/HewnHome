@@ -18,7 +18,8 @@ class QGraphicsEllipseItem;
 class QLabel;
 
 enum class Tool { Select, Wall, InsideWall, Room, CustomRoom, Door, Window, Stairs, Fixture, Note, Dimension, Deck, Preset, TraceScale, TraceMove, RoofPlane, OutdoorShape, Point, MovePoints, ElevationCamera,
-                  SplitRoom, ConnectRooms };  // the last two: see planviewdrafting.cpp
+                  SplitRoom, ConnectRooms,  // see planviewdrafting.cpp
+                  BumpOut };                // see planviewassist.cpp
 
 // The 2D plan canvas: grid, zoom and pan, and the drawing tools.
 class PlanView : public QGraphicsView {
@@ -69,6 +70,8 @@ public:
     bool buildWallsForRooms() const { return m_buildWalls; }
     void setBuildWallsForRooms(bool on) { m_buildWalls = on; }
 
+    // Toilets, tubs and sinks placed against a 2x4 wall make it 2x6.
+    void setAutoPlumbingWalls(bool on) { m_autoPlumbingWalls = on; }
     bool snappingEnabled() const { return m_snapOn; }
     void setSnappingEnabled(bool on) { m_snapOn = on; }
 
@@ -212,6 +215,18 @@ private:
     double m_splitDistance = 0;
     hewn::Id m_connectFirst = 0;
     Tool m_lastTool = Tool::Wall;
+    // Bump-outs and plumbing walls (planviewassist.cpp).
+    QString bumpHint() const;
+    const hewn::Wall *wallUnder(hewn::Vec2 p) const;
+    void bumpClick(hewn::Vec2 p);
+    void updateBumpPreview(hewn::Vec2 p);
+    void commitBump();
+    void cancelBump();
+    QString bumpEntryText(bool *ok) const;
+    void placeFixtureChecked(const hewn::Fixture &f);
+    hewn::Id m_bumpWall = 0;
+    double m_bumpCentre = 0, m_bumpWidth = 2438.4, m_bumpDepth = 0;  // 8' wide by default
+    bool m_autoPlumbingWalls = true;
 
     Document *m_doc;
     struct SpanDim {

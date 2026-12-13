@@ -9,6 +9,9 @@ add_library(hewn_ui STATIC
   hovertips.h hovertips.cpp
   tutorial.h tutorial.cpp
   mainwindow_drafting.cpp
+  mainwindow_planassist.cpp
+  planscene_overlays.cpp
+  planviewassist.cpp
   pdfexport.h pdfexport.cpp
   materialsdialog.h materialsdialog.cpp
   finishesdialog.h finishesdialog.cpp
@@ -35,6 +38,7 @@ add_library(hewn_ui STATIC
   projectinfodialog.h projectinfodialog.cpp
   sitesurvey.h sitesurvey.cpp
   electricaldialog.h electricaldialog.cpp
+  wizarddialog.h wizarddialog.cpp
 )
 target_include_directories(hewn_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(hewn_ui PUBLIC hewn_core Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Network)

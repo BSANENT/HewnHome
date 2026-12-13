@@ -100,6 +100,9 @@ struct Wall {
     // wall goes up to the roof. Hip: the roof slopes up from it. High or low shed:
     // the roof is one slope, high over this wall or with its eave here.
     RoofRole roofRole = RoofRole::Auto;
+    // Exterior walls: the pitch (rise per 12) of the roof plane rising from this
+    // wall, for a roof with mixed pitches; 0: the roof's pitch.
+    double roofPitch = 0;
     bool kneeWall = false;  // a bonus room's knee wall, rebuilt with the room
     bool hideDimension = false;  // its automatic length dimension was deleted from the plan
 
@@ -137,6 +140,9 @@ struct Opening {
     bool swingFlipped = false;  // hinged doors: swing to the other side of the wall
     bool hingeAtEnd = false;    // hinged doors: hinge on the other jamb
     QString header;             // header over the opening (see headerOptions); empty: sized from the span table
+    bool grids = false;         // windows: grilles (muntins) dividing the glass
+    QString supplier;           // who it's ordered from; empty: the project's window or door supplier
+    QString model;              // the supplier's product or series name
 };
 
 enum class FloorFinish { VinylPlank, Hardwood, Laminate, Carpet, Tile, Concrete };
@@ -174,6 +180,7 @@ struct Room {
     RoomFloor floorKind = RoomFloor::Auto;
     double stepDown = -1;  // slab floors: how far below the house floor; negative for the usual
     bool showLabel = true;  // the room's name and area on the plan
+    double plateHeight = 0;  // its walls' height (a tall great room); 0: the storey's usual (see planassist.h)
 
     double area() const { return hewn::area(boundary); }
 };
@@ -369,6 +376,35 @@ struct CustomRoofPlane {
     double baseHeight = 0; // eave height above that storey's floor; 0: the wall top
 };
 
+// A dormer standing on the roof: its front wall faces down the slope under
+// `at`, and its roof runs back until it dies into the main roof. Gable: a
+// ridge running back with a gable over the window. Hip: the same with a hip at
+// the front. Shed: one shallow slope back to the main roof.
+enum class DormerKind { Gable, Hip, Shed };
+constexpr DormerKind kLastDormerKind = DormerKind::Shed;
+struct Dormer {
+    Id id = 0;
+    DormerKind kind = DormerKind::Gable;
+    Vec2 at;                                  // plan point: the middle of the front wall's outside face
+    double width = units::feet(6);            // outside of the cheek walls
+    double wallHeight = units::inches(54);    // front wall, from the main roof up to the top plate
+    double pitch = 0;                         // its roof's rise per 12; 0: the house's (sheds: 3 in 12)
+    bool window = true;                       // a window in the front wall
+    double windowWidth = units::inches(36);
+    double windowHeight = units::inches(36);
+    bool operator==(const Dormer &) const = default;
+};
+
+// A masonry chimney through the roof. Wider than 30" across the slope, it gets
+// a cricket (saddle) on its uphill side to shed water round it.
+struct Chimney {
+    Id id = 0;
+    Vec2 at;                              // plan centre
+    double width = units::inches(32);     // across the roof's slope
+    double depth = units::inches(24);     // along it
+    bool operator==(const Chimney &) const = default;
+};
+
 // The automatic roof. It is built from the exterior walls of the top floor,
 // so it follows the plan as walls change. Pitch is rise in inches per 12" run.
 // Where a gable's rake overhang meets the level eave: the eave soffit runs out
@@ -542,6 +578,7 @@ struct ProjectInfo {
     QString snowLoad, windSpeed, seismicCategory, frostDepth;  // empty frost depth: from the foundation
     QString fireDistrict, waterSewer, stormWaterPermit, buildingPermit, siteDisturbance;
     QString designer, designConsultant, builder, engineering;
+    QString windowSupplier, doorSupplier;  // the usual suppliers for the order list
     QString disclaimer;  // shown on the cover under the notes
     std::vector<Revision> revisions;
     bool operator==(const ProjectInfo &) const = default;
@@ -676,6 +713,8 @@ public:
     RemodelSettings remodel;
     std::vector<TraceImage> traces;
     std::vector<CustomRoofPlane> roofPlanes;  // at most one per floor
+    std::vector<Dormer> dormers;               // on the automatic roof
+    std::vector<Chimney> chimneys;             // through the automatic roof
     PlanSetSettings planSet;
     ProjectInfo info;
     LayoutSettings layout;

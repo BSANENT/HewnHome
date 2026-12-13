@@ -8,8 +8,10 @@ add_library(hewn_core STATIC
   selection.h selection.cpp
   mesh.h mesh.cpp
   drafting.h drafting.cpp
+  planassist.h planassist.cpp
   stairs.h stairs.cpp
   roof.h roof.cpp
+  skeleton.h skeleton.cpp
   bonusroom.h bonusroom.cpp
   details.h details.cpp detailcatalog.inc
   materials.h materials.cpp
@@ -33,6 +35,7 @@ add_library(hewn_core STATIC
   projectinfo.h projectinfo.cpp
   survey.h survey.cpp
   electrical.h electrical.cpp
+  wizard.h wizard.cpp
   framing.h framing.cpp
   mep.h mep.cpp
   presets.h presets.cpp

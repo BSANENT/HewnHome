@@ -214,6 +214,9 @@ void PlanScene::setPrintMode(bool on)
     SelectablePolygon::printMode = on;
     if (m_traceItem)
         m_traceItem->setVisible(!on);  // a traced sketch is never printed
+    for (QGraphicsItem *item : m_modelItems)
+        if (item->data(kKindRole).toString() == QLatin1String("screen-only"))
+            item->setVisible(!on);  // clearance zones are for drawing, not for the prints
     update();
 }
 
@@ -260,6 +263,7 @@ void PlanScene::rebuild(const Project &project)
     addFixtures(project);
     if (m_showWiring)
         addWiring(project);
+    addPlanOverlays(project);  // planscene_overlays.cpp
     layer("A-FLOR-STRS");
     addStairs(project);
     layer("A-ROOF-OTLN");
@@ -2449,6 +2453,41 @@ void PlanScene::addRoof(const Project &p)
         arrowItem->setZValue(18);
         arrowItem->setAcceptedMouseButtons(Qt::NoButton);
         track(arrowItem);
+    }
+    // Dormers: their eaves dashed, their front and cheek walls solid.
+    QPainterPath dormerWalls;
+    for (const RoofModel::DormerModel &d : roof.dormers) {
+        const double half = d.width / 2, o = roof.overhang;
+        auto P = [&](double t, double s) { return ::toScene(d.front + d.up * t + d.across * s); };
+        const double sideEnd = std::max(0.0, (d.zPlate + d.heel - d.slope * o - d.zBase) / std::max(1e-3, d.mainSlope - (d.kind == DormerKind::Shed ? d.slope : 0.0)));
+        outline.moveTo(P(sideEnd, -half - o));
+        outline.lineTo(P(-o, -half - o));
+        outline.lineTo(P(-o, half + o));
+        outline.lineTo(P(sideEnd, half + o));
+        dormerWalls.moveTo(P(d.cheek, -half));
+        dormerWalls.lineTo(P(0, -half));
+        dormerWalls.lineTo(P(0, half));
+        dormerWalls.lineTo(P(d.cheek, half));
+    }
+    // Chimneys: their plan outline, solid with an X through the flue box.
+    for (const RoofModel::ChimneyModel &c : roof.chimneys) {
+        if (c.outline.size() < 4)
+            continue;
+        dormerWalls.moveTo(::toScene(c.outline[0]));
+        for (size_t i = 1; i < c.outline.size(); ++i)
+            dormerWalls.lineTo(::toScene(c.outline[i]));
+        dormerWalls.closeSubpath();
+        dormerWalls.moveTo(::toScene(c.outline[0]));
+        dormerWalls.lineTo(::toScene(c.outline[2]));
+        dormerWalls.moveTo(::toScene(c.outline[1]));
+        dormerWalls.lineTo(::toScene(c.outline[3]));
+    }
+    if (!dormerWalls.isEmpty()) {
+        auto *walls = new QGraphicsPathItem(dormerWalls);
+        walls->setPen(lines);
+        walls->setZValue(18);
+        walls->setAcceptedMouseButtons(Qt::NoButton);
+        track(walls);
     }
     auto *edge = new QGraphicsPathItem(outline);
     edge->setPen(eaves);

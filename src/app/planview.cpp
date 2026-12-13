@@ -84,6 +84,7 @@ void PlanView::setTool(Tool tool)
         m_lastTool = m_tool;  // Space or Enter in Select brings it back
     m_connectFirst = 0;
     m_splitRoom = 0;
+    m_bumpWall = 0;
     cancelTool();
     emit cursorInfo({});
     if (tool != Tool::Note)
@@ -175,6 +176,8 @@ QString PlanView::hintForTool() const
     case Tool::SplitRoom:
     case Tool::ConnectRooms:
         return draftingHint();
+    case Tool::BumpOut:
+        return bumpHint();
     case Tool::ElevationCamera:
         return m_anchor ? tr("Point the way to look and click. Everything behind you is cut away.")
                         : tr("Click where to stand for an elevation: outside the house, or inside it for a cut-away view.");
@@ -899,6 +902,10 @@ void PlanView::mousePressEvent(QMouseEvent *event)
         connectRoomsClick(toModel(mapToScene(event->pos())));
         return;
     }
+    if (m_tool == Tool::BumpOut) {
+        bumpClick(toModel(mapToScene(event->pos())));
+        return;
+    }
     if (m_tool == Tool::Point) {
         const Vec2 at = snap(event->position(), nullptr).point;
         Project &proj = m_doc->project();
@@ -984,7 +991,7 @@ void PlanView::mousePressEvent(QMouseEvent *event)
     if (m_tool == Tool::Fixture) {
         Fixture f = fixtureAt(toModel(mapToScene(event->pos())));
         f.id = m_doc->project().nextId();
-        m_doc->undoStack()->push(new AddFixtureCommand(m_doc, f));
+        placeFixtureChecked(f);  // planviewassist.cpp
         return;
     }
     const SnapResult snapped = snap(event->position(), angleAnchor());
@@ -1730,7 +1737,8 @@ void PlanView::updateHoverCursor(QPointF viewPos)
 
 bool PlanView::acceptsTyping() const
 {
-    return (isDrawingTool() && m_anchor.has_value() && !m_dimEnd) || (m_tool == Tool::SplitRoom && m_splitRoom);
+    return (isDrawingTool() && m_anchor.has_value() && !m_dimEnd) || (m_tool == Tool::SplitRoom && m_splitRoom) ||
+           (m_tool == Tool::BumpOut && m_bumpWall);
 }
 
 double PlanView::dimensionOffset(const Vec2 &cursor) const
@@ -1857,6 +1865,8 @@ void PlanView::setTyped(const QString &text)
     updateEntryLabel();
     if (m_tool == Tool::SplitRoom)
         updateSplitPreview(m_cursor);
+    else if (m_tool == Tool::BumpOut)
+        updateBumpPreview(m_cursor);
     else if (m_anchor)
         updatePreview(effectivePoint());
 }
@@ -1867,9 +1877,11 @@ void PlanView::updateEntryLabel()
         m_entry->hide();
         return;
     }
-    const bool split = m_tool == Tool::SplitRoom;
-    const bool ok = split ? units::parseLength(m_typed, m_doc->project().unitSystem).has_value() : typedPoint().has_value();
-    const QString what = split ? tr("From the side") : isRectTool() ? tr("Size") : drawsLines() ? tr("Length < angle") : tr("Length");
+    const bool split = m_tool == Tool::SplitRoom, bump = m_tool == Tool::BumpOut;
+    bool bumpOk = false;
+    const QString bumpWhat = bump ? bumpEntryText(&bumpOk) : QString();
+    const bool ok = bump ? bumpOk : split ? units::parseLength(m_typed, m_doc->project().unitSystem).has_value() : typedPoint().has_value();
+    const QString what = bump ? bumpWhat : split ? tr("From the side") : isRectTool() ? tr("Size") : drawsLines() ? tr("Length < angle") : tr("Length");
     m_entry->setText(ok ? QStringLiteral("%1: %2").arg(what, m_typed)
                         : QStringLiteral("%1: %2  <span style='color:#b91c1c'>?</span>").arg(what, m_typed.toHtmlEscaped()));
     m_entry->setTextFormat(ok ? Qt::PlainText : Qt::RichText);
@@ -1959,6 +1971,8 @@ void PlanView::mouseMoveEvent(QMouseEvent *event)
         showPresetPreview(snap(event->position(), nullptr).point);
     if (m_tool == Tool::SplitRoom)
         updateSplitPreview(toModel(mapToScene(event->pos())));
+    if (m_tool == Tool::BumpOut)
+        updateBumpPreview(toModel(mapToScene(event->pos())));
     QGraphicsView::mouseMoveEvent(event);
 }
 
@@ -2224,11 +2238,14 @@ void PlanView::keyPressEvent(QKeyEvent *event)
         setTyped(m_typed + event->text());
         return;
     }
-    if (m_tool == Tool::SplitRoom && !m_typed.isEmpty()) {
+    if ((m_tool == Tool::SplitRoom || m_tool == Tool::BumpOut) && !m_typed.isEmpty()) {
         switch (event->key()) {
         case Qt::Key_Return:
         case Qt::Key_Enter:
-            commitSplit(units::parseLength(m_typed, m_doc->project().unitSystem));
+            if (m_tool == Tool::BumpOut)
+                commitBump();
+            else
+                commitSplit(units::parseLength(m_typed, m_doc->project().unitSystem));
             return;
         case Qt::Key_Backspace:
             setTyped(m_typed.chopped(1));
@@ -2287,6 +2304,10 @@ void PlanView::keyPressEvent(QKeyEvent *event)
             updatePreview(effectivePoint());
             return;
         }
+    }
+    if (m_tool == Tool::BumpOut && m_bumpWall && event->key() == Qt::Key_Escape) {
+        cancelBump();
+        return;
     }
     if (m_foundationTool && event->key() == Qt::Key_Escape) {
         stopFoundationTool();

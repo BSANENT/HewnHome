@@ -148,7 +148,8 @@ TutorialPanel::TutorialPanel(Document *doc, QWidget *parent) : QDockWidget(tr("T
         });
     });
     connect(this, &QDockWidget::visibilityChanged, this, [this](bool on) {
-        if (on)
+        // Catch up on what was drawn while it was closed (the resize step waits for a real change).
+        if (on && m_current < int(m_steps.size()) && m_steps[size_t(m_current)].title != tr("Resize a room by its side"))
             check();
     });
     showStep();
@@ -162,6 +163,9 @@ void TutorialPanel::restart()
 
 void TutorialPanel::check()
 {
+    // Only while it's open: the checks walk the whole plan on every change.
+    if (!isVisible() || m_current >= int(m_steps.size()))
+        return;
     // Advance past every step that is done now (a step done ahead of time counts).
     bool moved = false;
     while (m_current < int(m_steps.size()) && m_steps[size_t(m_current)].done(m_doc->project()) &&

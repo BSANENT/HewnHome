@@ -47,6 +47,15 @@ private:
     // live cost, the 3D preview in the plan's corner and repeat-last-command.
     void createDraftingTools();
     void repeatLastCommand();
+    // Plan helpers (mainwindow_planassist.cpp).
+    void createPlanAssistTools();
+    void applyPlanOverlays();
+    void kitchenLayout();
+    void bathLayout();
+    void windowsOnASide();
+    bool checkBeforePrint(bool printing = true);  // false: stop and look
+    const hewn::Room *roomForLayout(hewn::RoomType want) const;
+    QAction *m_bearingAction = nullptr, *m_headersAction = nullptr, *m_clearanceAction = nullptr;
     void placeGhost3d();
     class CheckerPanel *m_checker = nullptr;
     class TutorialPanel *m_tutorial = nullptr;
@@ -63,6 +72,8 @@ private:
     void exportPlanSet();
     void createFloorControls();
     void createToolbarMenus();  // buttons that bring the menu-only commands onto the toolbar
+    void addDormer(hewn::Vec2 at, hewn::DormerKind kind, const QString &name);
+    void addChimney(hewn::Vec2 at);
     void editRoof();
     void editBonusRoom();
     void placeExteriorDims(bool place);
@@ -94,6 +105,7 @@ private:
     PlanScene *m_scene;
     QAction *m_wiringAction = nullptr;
     void autoElectricalPlan();
+    void newFromBrief();
     PlanView *m_view;
     View3D *m_view3d;
     QSplitter *m_split;

@@ -69,6 +69,10 @@ public:
     // Electrical plans: dashed switch legs from each switch to what it turns on.
     void setShowWiring(bool on) { m_showWiring = on; }
     bool showWiring() const { return m_showWiring; }
+    // Plan helpers drawn over the floor plan (see planscene_overlays.cpp).
+    enum Overlay { BearingWalls = 1, HeaderTags = 2, Clearances = 4 };
+    void setOverlays(int overlays) { m_overlays = overlays; }
+    int overlays() const { return m_overlays; }
 
 private:
     void addFoundation(const hewn::Project &p);
@@ -99,4 +103,6 @@ private:
     PlanMode m_mode = PlanMode::Floor;
     bool m_showWiring = false;
     void addWiring(const hewn::Project &p);
+    void addPlanOverlays(const hewn::Project &p);
+    int m_overlays = 0;
 };

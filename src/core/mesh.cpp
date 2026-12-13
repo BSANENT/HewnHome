@@ -155,6 +155,33 @@ void addOpeningUnit(Mesh &mesh, const Wall &w, const Opening &o)
             break;
         }
         }
+        if (o.grids) {
+            // Grilles: thin bars dividing each sash into lites about 12" wide.
+            const double rail = 2.25 * in, bar = 0.375 * in;
+            auto lites = [&](double p0, double p1, double q0, double q1, int rows) {
+                const int cols = std::clamp(int(std::lround((p1 - p0) / (12 * in))), 2, 4);
+                for (int c = 1; c < cols; ++c) {
+                    const double at = p0 + (p1 - p0) * c / cols;
+                    box(at - bar, at + bar, q0, q1, glassAt, 0.5 * in, Surface::Trim);
+                }
+                for (int r = 1; r < rows; ++r) {
+                    const double at = q0 + (q1 - q0) * r / rows;
+                    box(p0, p1, at - bar, at + bar, glassAt, 0.5 * in, Surface::Trim);
+                }
+            };
+            const double x0 = a0 + rail, x1 = a1 - rail, y0 = z0 + rail, y1 = zTop - rail;
+            if (o.windowStyle == WindowStyle::DoubleHung) {
+                const double mid = (z0 + zTop) / 2;
+                lites(x0, x1, mid + rail, y1, 2);
+                lites(x0, x1, y0, mid - rail, 2);
+            } else if (o.windowStyle == WindowStyle::Sliding) {
+                const double mid = (a0 + a1) / 2;
+                lites(x0, mid - rail, y0, y1, 2);
+                lites(mid + rail, x1, y0, y1, 2);
+            } else {
+                lites(x0, x1, y0, y1, std::clamp(int(std::lround((y1 - y0) / (14 * in))), 2, 5));
+            }
+        }
         box(a0, a1, z0, zTop, glassAt, 3.0, Surface::Glass);
         return;
     }
@@ -505,6 +532,66 @@ void addRoofFramingToMesh(const Project &p, const RoofModel &roof, Mesh &mesh)
             const double za = topAt(a) - depth, zb = topAt(b) - depth;
             if (std::min(za, zb) > roof.wallTop + 2 * t + 10)
                 addSlopedBeam(mesh, {a.x, a.y, za}, {b.x, b.y, zb}, half, t, L);
+        }
+    }
+    // Dormers: doubled trimmer rafters each side of the opening, doubled
+    // headers across its foot and head, and the front and cheek walls framed
+    // in 2x4 at 16" with a header over the window.
+    for (const RoofModel::DormerModel &d : roof.dormers) {
+        const double half = d.width / 2, stud = units::inches(3.5) / 2;
+        auto P = [&](double along, double side) { return d.front + d.up * along + d.across * side; };
+        auto mainZ = [&](Vec2 v) { return d.mainPlane.at(v) - sheathing; };
+        auto at = [&](Vec2 v, double z) { return Vec3{v.x, v.y, z}; };
+        const double tEave = -(d.zBase - roof.eaveHeight) / std::max(1e-3, d.mainSlope);
+        const double tTop = d.back + units::inches(12);
+        for (double side : {-1.0, 1.0})
+            for (double off : {-t / 2, t / 2}) {
+                const Vec2 a = P(tEave, side * (half + off)), b = P(tTop, side * (half + off));
+                addSlopedBeam(mesh, at(a, mainZ(a)), at(b, mainZ(b)), t / 2, depth, L);
+            }
+        for (double along : {-t / 2, t / 2, d.back - t / 2, d.back + t / 2}) {
+            const Vec2 a = P(along, -half), b = P(along, half);
+            addSlopedBeam(mesh, at(a, mainZ(a)), at(b, mainZ(b)), t / 2, depth, L);
+        }
+        // Front wall: plates, studs either side of the window, its header and sill.
+        const double plateTop = d.zPlate;
+        const Vec2 fl = P(stud, -half), fr = P(stud, half);
+        addSlopedBeam(mesh, at(fl, d.zBase + t), at(fr, d.zBase + t), stud, t, L);
+        addSlopedBeam(mesh, at(fl, plateTop), at(fr, plateTop), stud, 2 * t, L);
+        const double hw = d.window ? d.windowWidth / 2 : -1;
+        for (double s = -half + t / 2; s < half; s += kStudSpacing) {
+            const double sc = std::min(s, half - t / 2);
+            if (std::abs(sc) < hw + t)
+                continue;
+            const Vec2 c = P(stud, sc);
+            addBeam(mesh, c - d.across * (t / 2), c + d.across * (t / 2), stud, d.zBase + t, plateTop - 2 * t, L);
+        }
+        if (d.window) {
+            const double hdr = units::inches(7.25);
+            for (double sgn : {-1.0, 1.0}) {  // king and jack studs
+                const Vec2 k = P(stud, sgn * (hw + t * 1.5)), j = P(stud, sgn * (hw + t / 2));
+                addBeam(mesh, k - d.across * (t / 2), k + d.across * (t / 2), stud, d.zBase + t, plateTop - 2 * t, L);
+                addBeam(mesh, j - d.across * (t / 2), j + d.across * (t / 2), stud, d.zBase + t, d.head, L);
+            }
+            const Vec2 hl = P(stud, -hw - t), hr = P(stud, hw + t);
+            addSlopedBeam(mesh, at(hl, d.head + hdr), at(hr, d.head + hdr), stud, hdr, L);
+            const Vec2 sl = P(stud, -hw), sr = P(stud, hw);
+            addSlopedBeam(mesh, at(sl, d.sill), at(sr, d.sill), stud, t, L);
+        }
+        // Cheek walls: a raked bottom plate on the trimmers, studs up to the top plates.
+        const bool shed = d.kind == DormerKind::Shed;
+        for (double side : {-1.0, 1.0}) {
+            const double s = side * (half - stud);
+            const Vec2 a = P(0, s), b = P(d.cheek, s);
+            addSlopedBeam(mesh, at(a, mainZ(a) + t + sheathing), at(b, mainZ(b) + t + sheathing), stud, t, L);
+            const double topAtFront = plateTop, rise = shed ? d.slope : 0.0;
+            addSlopedBeam(mesh, at(a, topAtFront), at(b, topAtFront + rise * d.cheek), stud, 2 * t, L);
+            for (double c = kStudSpacing; c < d.cheek - t; c += kStudSpacing) {
+                const Vec2 q = P(c, s);
+                const double z0 = mainZ(q) + sheathing + t, z1 = topAtFront + rise * c - 2 * t;
+                if (z1 > z0 + 20)
+                    addBeam(mesh, q - d.up * (t / 2), q + d.up * (t / 2), stud, z0, z1, L);
+            }
         }
     }
 }

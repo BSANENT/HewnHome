@@ -6,6 +6,7 @@
 #include "catalog.h"
 #include "schedule.h"
 #include "electrical.h"
+#include "wizard.h"
 #include <set>
 #include "planset.h"
 #include "templates.h"
@@ -33,6 +34,8 @@
 #include "serialization.h"
 #include "snapping.h"
 #include "roof.h"
+#include "roofcases.h"
+#include "skeleton.h"
 #include "stairs.h"
 #include "templates.h"
 #include "units.h"
@@ -1189,6 +1192,117 @@ private slots:
             a += area(poly);
         }
         return a;
+    }
+
+    // Every tricky footprint gets a roof that covers its eave line once (no
+    // gaps, no overlaps), with no fallback to a convex outline.
+    void roofEngineCoversTrickyFootprints()
+    {
+        for (const RoofCase &c : roofCases()) {
+            const RoofModel r = buildRoof(c.project);
+            QVERIFY2(r.valid(), qPrintable(c.name));
+            QVERIFY2(!r.simplified, qPrintable(c.name));
+            QVERIFY2(r.ridgeHeight > r.eaveHeight, qPrintable(c.name));
+            if (!c.project.dormers.empty()) {
+                QCOMPARE(r.dormers.size(), c.project.dormers.size());
+                continue;
+            }
+            if (c.name.startsWith(QLatin1String("offset")) || c.name.startsWith(QLatin1String("step")))
+                continue;  // a higher overhang runs over the lower roof there
+            const double a = faceArea(r), e = area(r.eaves);
+            QVERIFY2(std::abs(a - e) < 2e-3 * e, qPrintable(QStringLiteral("%1: faces %2 eaves %3").arg(c.name).arg(a).arg(e)));
+        }
+    }
+
+    void straightSkeletonBasics()
+    {
+        // A 20 x 10 box: hips meet a 10' ridge 5' up; with gable ends the ridge runs end to end.
+        const Polygon box{{0, 0}, {2000, 0}, {2000, 1000}, {0, 1000}};
+        Skeleton s = straightSkeleton(box, std::vector<SkeletonEdge>(4), 0);
+        QVERIFY(s.ok);
+        QCOMPARE(s.faces.size(), size_t(4));
+        QVERIFY(std::abs(s.topZ - 500) < 1e-6);
+        const SkeletonEdge hip{}, gable{0};
+        s = straightSkeleton(box, {hip, gable, hip, gable}, 0);
+        QVERIFY(s.ok);
+        bool ridge = false;
+        for (const SkeletonArc &a : s.arcs)
+            ridge = ridge || (std::abs(a.a.z - 500) < 1e-6 && std::abs(a.b.z - 500) < 1e-6 && std::hypot(a.a.x - a.b.x, a.a.y - a.b.y) > 1999);
+        QVERIFY(ridge);
+        // An L with an angled end: every face accounted for.
+        const Polygon l{{0, 0}, {4000, 0}, {4800, 800}, {4800, 2000}, {2000, 2000}, {2000, 4000}, {0, 4000}};
+        s = straightSkeleton(l, std::vector<SkeletonEdge>(l.size()), 0);
+        QVERIFY(s.ok);
+        double total = 0;
+        for (const SkeletonFace &f : s.faces) {
+            Polygon q;
+            for (const Vec3 &v : f.loop)
+                q.push_back({v.x, v.y});
+            total += signedArea(q);
+        }
+        QVERIFY(std::abs(total - signedArea(l)) < 1e-3 * signedArea(l));
+    }
+
+    void dormersAndWallPitchesSave()
+    {
+        const auto cases = roofCases();
+        const auto it = std::find_if(cases.begin(), cases.end(), [](const RoofCase &c) { return c.name == QLatin1String("dormers-gable-roof"); });
+        QVERIFY(it != cases.end());
+        Project p = it->project;
+        const RoofModel r = buildRoof(p);
+        QCOMPARE(r.dormers.size(), size_t(4));
+        for (const auto &d : r.dormers) {
+            QVERIFY(!d.walls.empty());
+            QVERIFY(d.zPlate > d.zBase + units::feet(2));
+            // Its roof is above the main roof over its front wall.
+            double z = 0;
+            QVERIFY(roofHeightAt(r, d.front + d.up * 50.0, z));
+            QVERIFY(z > d.zPlate);
+        }
+        Wall w = p.walls().front();
+        w.roofPitch = 4;
+        p.replaceWall(w);
+        Project back;
+        QVERIFY(fromJson(toJson(p), back));
+        QCOMPARE(back.dormers.size(), p.dormers.size());
+        QVERIFY(back.dormers[1].kind == DormerKind::Hip);
+        QVERIFY(std::abs(back.dormers[3].width - p.dormers[3].width) < 0.01);
+        QCOMPARE(back.walls().front().roofPitch, 4.0);
+        // The framing view frames them.
+        MeshOptions o;
+        o.framing = true;
+        QVERIFY(buildMesh(p, 0, o).triangles.size() > buildMesh(it->project, 0, o).triangles.size() / 2);
+    }
+
+    void chimneysGetCricketsAndSave()
+    {
+        const auto cases = roofCases();
+        const auto it = std::find_if(cases.begin(), cases.end(), [](const RoofCase &c) { return c.name == QLatin1String("chimneys-cricket"); });
+        QVERIFY(it != cases.end());
+        const Project &p = it->project;
+        const RoofModel r = buildRoof(p);
+        QCOMPARE(r.chimneys.size(), size_t(2));
+        QVERIFY(r.chimneys[0].cricket);   // 48" wide
+        QVERIFY(!r.chimneys[1].cricket);  // 24" wide
+        for (const auto &c : r.chimneys) {
+            QCOMPARE(c.outline.size(), size_t(4));
+            double z = 0;
+            // The flue clears the roof it passes through by at least 3'.
+            const Vec2 mid = (c.outline[0] + c.outline[2]) * 0.5;
+            Project noChimney = p;
+            noChimney.chimneys.clear();
+            QVERIFY(roofHeightAt(buildRoof(noChimney), mid, z));
+            QVERIFY(c.zTop >= z + units::feet(3) - 1);
+        }
+        // More roof faces with the cricket than without.
+        Project bare = p;
+        bare.chimneys.clear();
+        QVERIFY(r.faces.size() > buildRoof(bare).faces.size());
+        Project back;
+        QVERIFY(fromJson(toJson(p), back));
+        QCOMPARE(back.chimneys.size(), size_t(2));
+        QVERIFY(std::abs(back.chimneys[0].width - p.chimneys[0].width) < 0.01);
+        QVERIFY(std::abs(back.chimneys[1].at.x - p.chimneys[1].at.x) < 0.01);
     }
 
     void hipRoofOnRectangle()
@@ -2532,6 +2646,107 @@ private slots:
         QVERIFY(centreBetweenWalls(p, cab.id));
         const double leftMid = (p.wall(ids[3])->thickness / 2 + 12 * f - inner->thickness / 2) / 2;
         QVERIFY(std::abs(p.fixture(cab.id)->position.x - leftMid) < 1.0);
+    }
+
+    void windowAndDoorOrder()
+    {
+        Project p = buildTemplate(starterTemplates().front().kind);
+        p.info.windowSupplier = QStringLiteral("Acme Windows");
+        // One window to another supplier splits its schedule line.
+        Opening w;
+        for (const Opening &o : p.openings())
+            if (o.kind == OpeningKind::Window) {
+                w = o;
+                break;
+            }
+        w.supplier = QStringLiteral("Other Glass");
+        w.model = QStringLiteral("Series 5");
+        p.replaceOpening(w);
+        const auto lines = openingOrder(p);
+        int windows = 0, doors = 0, hinged = 0;
+        bool other = false, unassignedDoors = false;
+        for (const OrderLine &l : lines) {
+            (l.kind == OpeningKind::Window ? windows : doors) += l.count;
+            other |= l.supplier == QStringLiteral("Other Glass") && l.model == QStringLiteral("Series 5") && l.count == 1;
+            unassignedDoors |= l.kind == OpeningKind::Door && l.supplier == QStringLiteral("Unassigned");
+            if (!l.handing.isEmpty())
+                hinged += l.count;
+            QVERIFY(l.roWidth >= l.width && l.roHeight >= l.height);
+        }
+        int drawnWindows = 0, drawnDoors = 0;
+        for (const Opening &o : p.openings())
+            (o.kind == OpeningKind::Window ? drawnWindows : drawnDoors)++;
+        QCOMPARE(windows, drawnWindows);
+        QCOMPARE(doors, drawnDoors);
+        QVERIFY(other && unassignedDoors && hinged > 3);
+        // A hinged door flipped to the other side changes hand.
+        for (const Opening &o : p.openings())
+            if (o.kind == OpeningKind::Door && o.doorStyle == DoorStyle::Hinged) {
+                Opening f = o;
+                f.swingFlipped = !f.swingFlipped;
+                QVERIFY(doorHanding(p, o) != doorHanding(p, f));
+                break;
+            }
+        // A prehung 32" x 80" interior door: 34" x 82 1/2".
+        Opening d;
+        d.kind = OpeningKind::Door;
+        d.width = units::inches(32);
+        d.height = units::inches(80);
+        const auto ro = roughOpening(d, false);
+        QVERIFY(std::abs(ro.first - units::inches(34)) < 0.1 && std::abs(ro.second - units::inches(82.5)) < 0.1);
+        QVERIFY(openingOrderCsv(p).contains(QStringLiteral("Other Glass")));
+        Project q;
+        QVERIFY(fromJson(toJson(p), q));
+        QCOMPARE(q.opening(w.id)->supplier, QStringLiteral("Other Glass"));
+        QCOMPARE(q.info.windowSupplier, QStringLiteral("Acme Windows"));
+    }
+
+    void houseWizard()
+    {
+        for (int stories : {1, 2})
+            for (int cars : {0, 2, 3})
+                for (bool left : {false, true}) {
+                    HouseBrief b;
+                    b.stories = stories;
+                    b.garageCars = cars;
+                    b.garageLeft = left;
+                    b.bedrooms = 4;
+                    b.halfBaths = 1;
+                    b.office = true;
+                    b.mudroom = cars > 0;
+                    b.pantry = true;
+                    QStringList notes;
+                    const Project p = buildHouse(b, &notes);
+                    QCOMPARE(int(p.levels().size()), stories);
+                    int beds = 0;
+                    for (const Room &r : p.rooms())
+                        beds += roomTypeOf(r) == RoomType::Bedroom;
+                    QCOMPARE(beds, 4);
+                    QCOMPARE(int(p.stairs().size()), stories == 2 ? 1 : 0);
+                    // Rooms don't overlap, and every walled room has a way in.
+                    for (const Room &r : p.rooms()) {
+                        const Vec2 c = centroid(r.boundary);
+                        for (const Room &o : p.rooms())
+                            if (o.id != r.id && o.level == r.level)
+                                QVERIFY2(!containsPoint(o.boundary, c), qPrintable(r.name + " inside " + o.name));
+                        const RoomType t = roomTypeOf(r);
+                        if (t == RoomType::Kitchen || t == RoomType::Dining || t == RoomType::Living || t == RoomType::Hallway || r.name == "Loft")
+                            continue;
+                        bool door = false;
+                        for (const Opening &op : p.openings()) {
+                            const Wall *w = p.wall(op.wallId);
+                            if (op.kind != OpeningKind::Door || !w || w->level != r.level)
+                                continue;
+                            const Vec2 at = w->start + (w->end - w->start).normalized() * op.offset;
+                            for (size_t i = 0; i < r.boundary.size(); ++i)
+                                if (distance(closestPointOnSegment(at, r.boundary[i], r.boundary[(i + 1) % r.boundary.size()]), at) < units::inches(6))
+                                    door = true;
+                        }
+                        QVERIFY2(door, qPrintable(r.name + " has no door"));
+                        if (t == RoomType::Bedroom)
+                            QVERIFY(std::abs(r.area()) > units::feet(9) * units::feet(10));
+                    }
+                }
     }
 
     void autoElectricalPlan()
