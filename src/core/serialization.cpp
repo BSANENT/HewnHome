@@ -526,7 +526,8 @@ QJsonObject toJson(const Project &p)
              return sets;
          }()},
         {"planDims", QJsonObject{{"on", p.planDims.on}, {"openings", p.planDims.openings}, {"walls", p.planDims.walls},
-                                 {"overall", p.planDims.overall}}},
+                                 {"overall", p.planDims.overall},
+                                 {"face", p.planDims.face == DimensionFace::Finish ? "finish" : "framing"}}},
         {"storyPole", [&] {
              const StoryPoleSettings &sp = p.storyPole;
              return QJsonObject{{"points", sp.points}, {"show", sp.show}, {"footing", sp.footing}, {"grade", sp.grade}, {"foundation", sp.foundation}, {"subfloor", sp.subfloor}, {"floors", sp.floors}, {"heads", sp.heads}, {"plates", sp.plates}, {"ceilings", sp.ceilings}, {"ridge", sp.ridge}};
@@ -1103,6 +1104,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         project.planDims.openings = o["openings"].toBool(true);
         project.planDims.walls = o["walls"].toBool(true);
         project.planDims.overall = o["overall"].toBool(true);
+        project.planDims.face = o["face"].toString() == QLatin1String("finish") ? DimensionFace::Finish : DimensionFace::Framing;
     }
     project.storyPole = StoryPoleSettings{};
     if (const QJsonObject o = json.value("storyPole").toObject(); !o.isEmpty()) {

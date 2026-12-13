@@ -3902,6 +3902,49 @@ private slots:
         QVERIFY(std::abs(p.annotation(b.id)->start.x - 17 * f) < 0.1);
     }
 
+    void wallAndOpeningDimensionsMeasureToStudFaces()
+    {
+        // A 30' x 20' box on centre lines with a partition across it, 12' from the west wall.
+        Project p;
+        const double f = units::feet(1), in = units::inches(1);
+        addLoop(p, {{0, 0}, {30 * f, 0}, {30 * f, 20 * f}, {0, 20 * f}});
+        Wall part = p.makeWall({12 * f, 0}, {12 * f, 20 * f}, WallKind::Interior);
+        p.addWall(part);
+        // The partition, on either face: stud face of the south wall to stud face of the north.
+        for (double side : {1.0, -1.0}) {
+            const FaceSpan s = wallFaceSpan(p, *p.wall(part.id), side);
+            QVERIFY(std::abs(s.length - (20 * f - 5.5 * in)) < 0.5);
+            QVERIFY(std::abs(std::abs(s.a.x - 12 * f) - 1.75 * in) < 0.5);  // on a stud face, not the centre
+        }
+        // An exterior wall: outside of the studs corner to corner, or inside to inside.
+        const Wall *south = nullptr;
+        for (const Wall &w : p.walls())
+            if (w.kind == WallKind::Exterior && std::abs(w.start.y) < 1 && std::abs(w.end.y) < 1)
+                south = &w;
+        QVERIFY(south);
+        const Vec2 n = (south->end - south->start).normalized().perpendicular();
+        const double outSide = n.y < 0 ? 1.0 : -1.0;  // the face toward -y is outside
+        QVERIFY(std::abs(wallFaceSpan(p, *south, outSide).length - (30 * f + 5.5 * in)) < 0.5);
+        QVERIFY(std::abs(wallFaceSpan(p, *south, -outSide).length - (30 * f - 5.5 * in)) < 0.5);
+        // Finish faces when asked.
+        p.planDims.face = DimensionFace::Finish;
+        QVERIFY(std::abs(wallFaceSpan(p, *p.wall(part.id), 1).length - (20 * f - p.defaults.exteriorWallThickness)) < 0.5);
+        p.planDims.face = DimensionFace::Framing;
+
+        // A 3' door in the south wall, centred 6' from the west wall's centre line.
+        const double at = south->start.x < south->end.x ? 6 * f : 30 * f - 6 * f;
+        Opening door = p.makeOpening(south->id, OpeningKind::Door, at);
+        door.width = 36 * in;
+        p.addOpening(door);
+        const OpeningBounds b = openingBounds(p, *p.opening(door.id));
+        const double toWest = south->start.x < south->end.x ? b.roStart - b.before : b.after - b.roEnd;
+        const double toPartition = south->start.x < south->end.x ? b.after - b.roEnd : b.roStart - b.before;
+        // Outside corner of the west wall's studs to the rough opening (18 1/2" in from the centre).
+        QVERIFY(std::abs(toWest - (6 * f + 2.75 * in - 18.5 * in)) < 0.5);
+        // Rough opening to the partition's near stud face.
+        QVERIFY(std::abs(toPartition - (6 * f - 1.75 * in - 18.5 * in)) < 0.5);
+    }
+
     void planDimensionStringsAroundHouse()
     {
         Project p;
@@ -3921,7 +3964,9 @@ private slots:
         p.addWall(p.makeWall({16 * f, 0}, {16 * f, 30 * f}, WallKind::Interior));
         const auto strings = planDimensionStrings(p, p.activeLevel());
         QVERIFY(!strings.empty());
-        const double t = p.defaults.exteriorWallThickness;
+        // Framing dimensions: to the outside of the 2x6 studs, and one face of the 2x4 partition.
+        const double t = units::inches(5.5);
+        const double partitionFace = 16 * f - units::inches(1.75);
         int overall = 0, openingStrings = 0;
         for (const DimensionString &ds : strings) {
             // Every string's left points away from the house.
@@ -3931,19 +3976,29 @@ private slots:
             if (ds.tier == 2) {
                 ++overall;
                 const double len = distance(ds.points.front(), ds.points.back());
-                QVERIFY(std::abs(len - 40 * f - t) < 1 || std::abs(len - 30 * f - t) < 1);  // outside faces
+                QVERIFY(std::abs(len - 40 * f - t) < 1 || std::abs(len - 30 * f - t) < 1);  // outside of the studs
             }
             if (ds.tier == 0) {
                 ++openingStrings;
                 QCOMPARE(ds.points.size(), size_t(4));  // both ends and two window centres
             }
             if (ds.tier == 1) {
-                QVERIFY(ds.points.size() == 3);  // ends and the interior wall's centre
-                QVERIFY(std::any_of(ds.points.begin(), ds.points.end(), [&](Vec2 v) { return std::abs(v.x - 16 * f) < 1; }));
+                QVERIFY(ds.points.size() == 3);  // ends and one face of the interior wall, never its centre
+                QVERIFY(std::any_of(ds.points.begin(), ds.points.end(), [&](Vec2 v) { return std::abs(v.x - partitionFace) < 1; }));
+                QVERIFY(std::none_of(ds.points.begin(), ds.points.end(), [&](Vec2 v) { return std::abs(v.x - 16 * f) < 1; }));
             }
         }
         QCOMPARE(overall, 4);
         QCOMPARE(openingStrings, 1);
+        // Finish dimensions: to the outside of the wall.
+        p.planDims.face = DimensionFace::Finish;
+        for (const DimensionString &ds : planDimensionStrings(p, p.activeLevel()))
+            if (ds.tier == 2) {
+                const double len = distance(ds.points.front(), ds.points.back());
+                QVERIFY(std::abs(len - 40 * f - p.defaults.exteriorWallThickness) < 1 ||
+                        std::abs(len - 30 * f - p.defaults.exteriorWallThickness) < 1);
+            }
+        p.planDims.face = DimensionFace::Framing;
         p.planDims.on = false;
         QVERIFY(planDimensionStrings(p, p.activeLevel()).empty());
     }
