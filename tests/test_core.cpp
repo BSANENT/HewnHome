@@ -3326,6 +3326,7 @@ private slots:
         p.layout.tmpl.logo = QByteArray("png");
         p.layout.tmpl.border = BorderStyle::Crossed;
         p.layout.tmpl.titleFont = QStringLiteral("Didot");
+        p.layout.tmpl.dimensionColor = QStringLiteral("#1f4e9a");
         p.layout.sheets.front().views.front().panX = 1.5;
         p.layout.sheets.front().views.front().scale = 6;
         Project q;

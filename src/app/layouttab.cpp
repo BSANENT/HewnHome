@@ -610,6 +610,7 @@ void LayoutTab::editTemplate()
     textScale->setRange(50, 300);
     textScale->setSuffix(QStringLiteral("%"));
     QString lineColor = s.tmpl.lineColor, accentColor = s.tmpl.accentColor;
+    QString dimColor = s.tmpl.dimensionColor.isEmpty() ? QStringLiteral("#57534e") : s.tmpl.dimensionColor;
     auto colorButton = [&](QString *value) {
         auto *b = new QPushButton(&dlg);
         auto paint = [b, value] { b->setStyleSheet(QStringLiteral("background: %1; min-width: 60px; min-height: 18px;").arg(*value)); };
@@ -625,6 +626,8 @@ void LayoutTab::editTemplate()
     };
     auto *lineButton = colorButton(&lineColor);
     auto *accentButton = colorButton(&accentColor);
+    auto *dimButton = colorButton(&dimColor);
+    dimButton->setToolTip(tr("Dimension lines and numbers in the drawings on every sheet"));
     auto *weight = new QDoubleSpinBox(&dlg);
     weight->setRange(0.25, 4);
     weight->setSingleStep(0.25);
@@ -658,6 +661,8 @@ void LayoutTab::editTemplate()
         lineColor = t.lineColor, accentColor = t.accentColor;
         lineButton->setStyleSheet(QStringLiteral("background: %1; min-width: 60px; min-height: 18px;").arg(lineColor));
         accentButton->setStyleSheet(QStringLiteral("background: %1; min-width: 60px; min-height: 18px;").arg(accentColor));
+        dimColor = t.dimensionColor.isEmpty() ? QStringLiteral("#57534e") : t.dimensionColor;
+        dimButton->setStyleSheet(QStringLiteral("background: %1; min-width: 60px; min-height: 18px;").arg(dimColor));
         weight->setValue(t.lineWeight);
         digits->setCurrentIndex(t.numberDigits >= 2 ? 1 : 0);
     };
@@ -678,6 +683,7 @@ void LayoutTab::editTemplate()
         s.tmpl.textScale = textScale->value() / 100.0;
         s.tmpl.lineColor = lineColor;
         s.tmpl.accentColor = accentColor;
+        s.tmpl.dimensionColor = QColor(dimColor) == QColor(QStringLiteral("#57534e")) ? QString() : dimColor;
         s.tmpl.lineWeight = weight->value();
         s.tmpl.numberDigits = digits->currentData().toInt();
     };
@@ -703,6 +709,7 @@ void LayoutTab::editTemplate()
     form->addRow(tr("Text size"), textScale);
     form->addRow(tr("Line colour"), lineButton);
     form->addRow(tr("Name and number colour"), accentButton);
+    form->addRow(tr("Dimension colour"), dimButton);
     form->addRow(tr("Line weight"), weight);
     form->addRow(tr("Sheet numbers"), digits);
     auto *info = new QPushButton(tr("Project information…"), &dlg);

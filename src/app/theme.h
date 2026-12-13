@@ -39,5 +39,20 @@ private:
     bool m_wasDark;
 };
 
+// Draws dimensions in another colour while it lives (an invalid colour changes nothing).
+class DimensionColor {
+public:
+    explicit DimensionColor(const QColor &color);
+    ~DimensionColor();
+    static bool active();  // one is in force: dimension numbers take its colour too
+    static QColor usual();  // the theme's own dimension grey, for fixtures and stairs drawn in it
+    DimensionColor(const DimensionColor &) = delete;
+    DimensionColor &operator=(const DimensionColor &) = delete;
+
+private:
+    QColor m_was;
+    bool m_set = false;
+};
+
 // Sets the Fusion style, palette and style sheet for the whole app.
 void applyTheme(QApplication &app);
