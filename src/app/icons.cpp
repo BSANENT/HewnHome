@@ -20,7 +20,20 @@ void draw(QPainter &p, const QString &n, const QColor &c)
         p.drawPath(path);
     };
 
-    if (n == QLatin1String("select")) {
+    if (n == QLatin1String("polebarn")) {
+        // A post-frame barn: gable roof on posts, with a big door.
+        QPainterPath roof;
+        roof.moveTo(2, 11); roof.lineTo(12, 3); roof.lineTo(22, 11);
+        p.drawPath(roof);
+        p.drawLine(QPointF(4.5, 9.5), QPointF(4.5, 21));
+        p.drawLine(QPointF(19.5, 9.5), QPointF(19.5, 21));
+        p.drawLine(QPointF(2, 21), QPointF(22, 21));
+        QPainterPath door;
+        door.addRect(QRectF(8, 13, 8, 8));
+        filled(door);
+        p.drawLine(QPointF(8, 13), QPointF(16, 21));
+        p.drawLine(QPointF(16, 13), QPointF(8, 21));
+    } else if (n == QLatin1String("select")) {
         QPainterPath a;
         a.moveTo(6, 3); a.lineTo(6, 19); a.lineTo(10, 15); a.lineTo(13, 21); a.lineTo(15.5, 20);
         a.lineTo(12.5, 14); a.lineTo(18, 14); a.closeSubpath();

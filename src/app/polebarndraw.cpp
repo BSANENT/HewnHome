@@ -1,0 +1,993 @@
+#include "polebarndraw.h"
+#include "theme.h"
+
+#include <QFont>
+#include <QObject>
+#include <QFontMetricsF>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPolygonF>
+
+#include <algorithm>
+#include <cmath>
+#include <functional>
+
+using namespace hewn;
+using namespace hewn::barn;
+using units::feet;
+using units::inches;
+
+namespace barnview {
+
+namespace {
+
+QString len(double mm) { return units::formatLength(mm); }
+QString ins(double mm) { return units::formatInches(mm); }
+QColor rgb(unsigned c) { return QColor(QRgb(0xff000000u | c)); }
+
+// Model millimetres -> paper points, y up.
+struct Canvas {
+    QPainter &p;
+    const Style &st;
+    double s;        // points per mm
+    double ox, oy;   // paper point of model (0, 0)
+    double dx = 0, dy = 0;  // model offset of the current sub-drawing
+
+    QPointF m(double x, double y) const { return {ox + (x + dx) * s, oy - (y + dy) * s}; }
+    QPen pen(double w, const QColor &c, Qt::PenStyle ps = Qt::SolidLine) const
+    {
+        QPen pen(c, w, ps, Qt::FlatCap, Qt::MiterJoin);
+        return pen;
+    }
+    void line(double x1, double y1, double x2, double y2, const QPen &pen)
+    {
+        p.setPen(pen);
+        p.drawLine(m(x1, y1), m(x2, y2));
+    }
+    void rect(double x, double y, double w, double h, const QPen &pen, const QBrush &brush = Qt::NoBrush)
+    {
+        p.setPen(pen);
+        p.setBrush(brush);
+        p.drawRect(QRectF(m(x, y + h), m(x + w, y)).normalized());
+    }
+    void poly(const std::vector<QPointF> &pts, const QPen &pen, const QBrush &brush = Qt::NoBrush)
+    {
+        QPolygonF q;
+        for (const QPointF &pt : pts)
+            q << m(pt.x(), pt.y());
+        p.setPen(pen);
+        p.setBrush(brush);
+        p.drawPolygon(q);
+    }
+    void polyline(const std::vector<QPointF> &pts, const QPen &pen)
+    {
+        QPolygonF q;
+        for (const QPointF &pt : pts)
+            q << m(pt.x(), pt.y());
+        p.setPen(pen);
+        p.setBrush(Qt::NoBrush);
+        p.drawPolyline(q);
+    }
+    // Text at a model point; `align` places the text around it. Size in points.
+    void text(double x, double y, const QString &t, double pt, Qt::Alignment align, const QColor &c, bool bold = false,
+              double angleDeg = 0)
+    {
+        QFont f = p.font();
+        f.setPointSizeF(pt);
+        f.setBold(bold);
+        p.setFont(f);
+        p.setPen(c);
+        const QFontMetricsF fm(f);
+        QRectF r(QPointF(0, 0), QSizeF(fm.horizontalAdvance(t) + 2, fm.height()));
+        QPointF at(0, 0);
+        if (align & Qt::AlignHCenter) at.rx() -= r.width() / 2;
+        else if (align & Qt::AlignRight) at.rx() -= r.width();
+        if (align & Qt::AlignVCenter) at.ry() -= r.height() / 2;
+        else if (align & Qt::AlignBottom) at.ry() -= r.height();
+        p.save();
+        p.translate(m(x, y));
+        p.rotate(-angleDeg);
+        p.drawText(QRectF(at, r.size()), Qt::AlignCenter, t);
+        p.restore();
+    }
+    // A dimension from a to b, its line `off` mm to the left of a->b (positive: left).
+    void dim(double ax, double ay, double bx, double by, double off, const QString &label = {})
+    {
+        const double L = std::hypot(bx - ax, by - ay);
+        if (L < 1)
+            return;
+        const double ux = (bx - ax) / L, uy = (by - ay) / L;
+        const double nx = -uy, ny = ux;
+        const double a2x = ax + nx * off, a2y = ay + ny * off, b2x = bx + nx * off, b2y = by + ny * off;
+        const QPen thin = pen(0.5, st.dim);
+        const double gap = inches(3) * (off > 0 ? 1 : -1), over = 4 / s * (off > 0 ? 1 : -1);
+        line(ax + nx * gap, ay + ny * gap, a2x + nx * over, a2y + ny * over, thin);
+        line(bx + nx * gap, by + ny * gap, b2x + nx * over, b2y + ny * over, thin);
+        line(a2x, a2y, b2x, b2y, thin);
+        // Architectural ticks
+        const double t = 3 / s;
+        for (auto [x, y] : {std::pair{a2x, a2y}, std::pair{b2x, b2y}})
+            line(x - (ux + nx) * t, y - (uy + ny) * t, x + (ux + nx) * t, y + (uy + ny) * t, pen(1.0, st.dim));
+        double ang = std::atan2(uy, ux) * 180 / M_PI;
+        if (ang > 90.01 || ang < -89.99)
+            ang += 180;
+        const double tx = (a2x + b2x) / 2 + nx * 1.5 / s, ty = (a2y + b2y) / 2 + ny * 1.5 / s;
+        // Put the text on the outer side of the line.
+        const bool up = (ang > -90 && ang <= 90) == (ny * std::cos(ang * M_PI / 180) - nx * std::sin(ang * M_PI / 180) >= 0);
+        if (L * s < 22 && label.isEmpty())
+            return;
+        text(tx, ty, label.isEmpty() ? len(L) : label, 6.5, Qt::AlignHCenter | (up ? Qt::AlignBottom : Qt::AlignTop), st.dim, false, ang);
+    }
+    // A string of dimensions through `pts` along a horizontal or vertical line.
+    void dimString(const std::vector<double> &pts, bool horizontal, double at, double off)
+    {
+        for (size_t i = 0; i + 1 < pts.size(); ++i)
+            if (pts[i + 1] - pts[i] > 1) {
+                if (horizontal)
+                    dim(pts[i], at, pts[i + 1], at, off);
+                else
+                    dim(at, pts[i], at, pts[i + 1], off);
+            }
+    }
+    void title(double cx, double y, const QString &t, const QString &sub = {})
+    {
+        text(cx, y, t, 10, Qt::AlignHCenter | Qt::AlignTop, st.ink, true);
+        const double w = QFontMetricsF([&] { QFont f = p.font(); f.setPointSizeF(10); f.setBold(true); return f; }()).horizontalAdvance(t) / s;
+        line(cx - w / 2, y - 16 / s, cx + w / 2, y - 16 / s, pen(1.2, st.ink));
+        if (!sub.isEmpty())
+            text(cx, y - 19 / s, sub, 7, Qt::AlignHCenter | Qt::AlignTop, st.ink);
+    }
+};
+
+const Wall kWalls[] = {Wall::Front, Wall::Back, Wall::Left, Wall::Right};
+
+double alongOf(const PoleBarn &b, Wall w, Vec2 c)
+{
+    switch (w) {
+    case Wall::Front: return c.x;
+    case Wall::Back: return b.length - c.x;
+    case Wall::Left: return b.width - c.y;
+    case Wall::Right: return c.y;
+    }
+    return 0;
+}
+Vec2 inward(Wall w)
+{
+    switch (w) {
+    case Wall::Front: return {0, 1};
+    case Wall::Back: return {0, -1};
+    case Wall::Left: return {1, 0};
+    case Wall::Right: return {-1, 0};
+    }
+    return {};
+}
+double overhangAt(const PoleBarn &b, Wall w) { return isEndwall(w) ? b.gableOverhang : b.eaveOverhang; }
+double sideOverhang(const PoleBarn &b, Wall w) { return isEndwall(w) ? b.eaveOverhang : b.gableOverhang; }  // past the wall's ends
+double steelThickness(const PoleBarn &b) { return (b.girtMount == GirtMount::Flat ? inches(1.5) : 0) + inches(0.75); }
+double openingBottom(const Opening &o) { return o.kind == OpeningKind::Window ? o.sill : 0.0; }
+bool isDoorway(const Opening &o) { return o.kind == OpeningKind::Overhead || o.kind == OpeningKind::Sliding; }
+QString openingTag(const Opening &o)
+{
+    const QString size = QStringLiteral("%1 x %2").arg(len(o.width), len(o.height));
+    switch (o.kind) {
+    case OpeningKind::Overhead: return QObject::tr("%1 OVERHEAD").arg(size);
+    case OpeningKind::Sliding: return QObject::tr("%1 SLIDER").arg(size);
+    case OpeningKind::WalkDoor: return QObject::tr("%1 WALK DOOR").arg(size);
+    case OpeningKind::Window: return QObject::tr("%1 WINDOW").arg(size);
+    }
+    return {};
+}
+// Top of the roof steel at the wall line, and the roof's edge heights.
+double roofTopAtWall(const PoleBarn &b, const BarnLayout &l) { return b.eaveHeight + l.heelHeight + purlinDepth(b) + inches(0.5); }
+double slope(const PoleBarn &b) { return b.pitch / 12.0; }
+
+// ---------------------------------------------------------------- Plan
+
+void drawPlan(Canvas &c, const PoleBarn &b, const BarnLayout &l)
+{
+    const double W = b.width, L = b.length, t = steelThickness(b);
+    const Style &st = c.st;
+    // Roof overhang and ridge
+    c.rect(-b.gableOverhang, -b.eaveOverhang, L + 2 * b.gableOverhang, W + 2 * b.eaveOverhang, c.pen(0.6, st.faint, Qt::DashLine));
+    c.line(-b.gableOverhang, W / 2, L + b.gableOverhang, W / 2, c.pen(0.6, st.faint, Qt::DashDotLine));
+    c.text(L * 0.75, W / 2 + inches(4), QObject::tr("RIDGE ABOVE"), 6, Qt::AlignHCenter | Qt::AlignBottom, st.faint);
+    if (b.slab)
+        c.rect(0, 0, L, W, Qt::NoPen, QColor(st.faint.red(), st.faint.green(), st.faint.blue(), 28));
+
+    // Walls: the girt and steel band, broken at doors.
+    for (Wall w : kWalls) {
+        const double wl = wallLength(b, w);
+        std::vector<std::pair<double, double>> gaps;
+        for (const Opening &o : b.openings)
+            if (o.wall == w && o.kind != OpeningKind::Window)
+                gaps.push_back({o.offset, o.offset + o.width});
+        std::sort(gaps.begin(), gaps.end());
+        const Vec2 in = inward(w);
+        auto band = [&](double a, double z) {
+            const Vec2 p0 = wallPoint(b, w, a), p1 = wallPoint(b, w, z);
+            const Vec2 o0 = p0 - in * t, o1 = p1 - in * t;
+            c.poly({{p0.x, p0.y}, {p1.x, p1.y}, {o1.x, o1.y}, {o0.x, o0.y}}, c.pen(0.8, st.ink), st.ink);
+        };
+        double at = -t;
+        for (auto [a, z] : gaps) {
+            if (a > at)
+                band(std::max(at, -t), a);
+            at = std::max(at, z);
+        }
+        if (wl + t > at)
+            band(at, wl + t);
+        // Openings
+        for (const Opening &o : b.openings) {
+            if (o.wall != w)
+                continue;
+            const Vec2 a = wallPoint(b, w, o.offset), z = wallPoint(b, w, o.offset + o.width);
+            const Vec2 dir = (z - a).normalized();
+            const Vec2 mid = (a + z) * 0.5;
+            switch (o.kind) {
+            case OpeningKind::Window: {
+                const Vec2 a2 = a - in * t, z2 = z - in * t;
+                c.poly({{a.x, a.y}, {z.x, z.y}, {z2.x, z2.y}, {a2.x, a2.y}}, c.pen(0.6, st.ink), st.paper);
+                const Vec2 m0 = a - in * (t / 2), m1 = z - in * (t / 2);
+                c.line(m0.x, m0.y, m1.x, m1.y, c.pen(0.6, st.ink));
+                break;
+            }
+            case OpeningKind::Overhead: {
+                const Vec2 a2 = a + in * inches(10), z2 = z + in * inches(10);
+                c.line(a2.x, a2.y, z2.x, z2.y, c.pen(0.8, st.ink, Qt::DashLine));
+                for (Vec2 e : {a, z}) {
+                    const Vec2 e2 = e + in * inches(10);
+                    c.line(e.x, e.y, e2.x, e2.y, c.pen(0.6, st.ink, Qt::DashLine));
+                }
+                break;
+            }
+            case OpeningKind::Sliding: {
+                const double o2 = t + inches(3);
+                const Vec2 ta = a - dir * (o.width / 2) - in * o2, tz = z + dir * (o.width / 2) - in * o2;
+                c.line(ta.x, ta.y, tz.x, tz.y, c.pen(0.6, st.ink, Qt::DashLine));
+                const Vec2 l0 = a - in * (o2 - inches(1)), l1 = mid - in * (o2 - inches(1));
+                const Vec2 r0 = mid - in * (o2 + inches(1)), r1 = z - in * (o2 + inches(1));
+                c.line(l0.x, l0.y, l1.x, l1.y, c.pen(2.0, st.ink));
+                c.line(r0.x, r0.y, r1.x, r1.y, c.pen(2.0, st.ink));
+                break;
+            }
+            case OpeningKind::WalkDoor: {
+                // Hinged on the right as seen from outside, swinging in.
+                const Vec2 hinge = z, tip = z + in * o.width;
+                c.line(hinge.x, hinge.y, tip.x, tip.y, c.pen(1.2, st.ink));
+                QPainterPath arc;
+                const QPointF hc = c.m(hinge.x, hinge.y);
+                const double r = o.width * c.s;
+                const double a0 = std::atan2(-(tip.y - hinge.y), tip.x - hinge.x) * 180 / M_PI;
+                const double a1 = std::atan2(-(a.y - hinge.y), a.x - hinge.x) * 180 / M_PI;
+                double sweep = a1 - a0;
+                while (sweep > 180) sweep -= 360;
+                while (sweep < -180) sweep += 360;
+                arc.arcMoveTo(QRectF(hc.x() - r, hc.y() - r, 2 * r, 2 * r), -a0);
+                arc.arcTo(QRectF(hc.x() - r, hc.y() - r, 2 * r, 2 * r), -a0, -sweep);
+                c.p.setPen(c.pen(0.5, st.ink));
+                c.p.setBrush(Qt::NoBrush);
+                c.p.drawPath(arc);
+                break;
+            }
+            }
+            // Tag inside the building
+            const Vec2 tagAt = mid + in * (o.kind == OpeningKind::WalkDoor ? o.width + inches(14) : inches(24));
+            const double ang = isEndwall(w) ? 90 : 0;
+            c.text(tagAt.x, tagAt.y, openingTag(o), 6, Qt::AlignCenter, st.ink, false, ang);
+        }
+    }
+
+    // Posts
+    const double pw = postWidth(b.postSize), pd = postDepth(b.postSize);
+    for (const Post &p : l.posts) {
+        const bool end = isEndwall(p.wall);
+        const double sx = end ? pd : pw, sy = end ? pw : pd;
+        c.rect(p.center.x - sx / 2, p.center.y - sy / 2, sx, sy, c.pen(0.6, st.ink), st.ink);
+        if (b.mount == PostMount::Embedded || b.mount == PostMount::BracketOnPier) {
+            const double r = (b.mount == PostMount::Embedded ? b.holeDiameter : b.pierDiameter) / 2;
+            const QPointF ctr = c.m(p.center.x, p.center.y);
+            c.p.setPen(c.pen(0.4, st.faint, Qt::DashLine));
+            c.p.setBrush(Qt::NoBrush);
+            c.p.drawEllipse(ctr, r * c.s, r * c.s);
+        }
+    }
+
+    // Dimension strings
+    const double d1 = b.eaveOverhang + feet(2.5), d2 = b.eaveOverhang + feet(5);
+    const double e1 = b.gableOverhang + feet(2.5), e2 = b.gableOverhang + feet(5);
+    for (Wall w : kWalls) {
+        std::vector<double> pts{0, wallLength(b, w)};
+        for (const Post &p : l.posts)
+            if (p.wall == w && !p.corner && !p.jamb)
+                pts.push_back(alongOf(b, w, p.center));
+        for (const Opening &o : b.openings)
+            if (o.wall == w && isDoorway(o)) {
+                pts.push_back(o.offset);
+                pts.push_back(o.offset + o.width);
+            }
+        std::sort(pts.begin(), pts.end());
+        pts.erase(std::unique(pts.begin(), pts.end(), [](double x, double y) { return std::abs(x - y) < 1; }), pts.end());
+        std::vector<double> plan;
+        for (double a : pts) {
+            const Vec2 v = wallPoint(b, w, a);
+            plan.push_back(isEndwall(w) ? v.y : v.x);
+        }
+        std::sort(plan.begin(), plan.end());
+        switch (w) {
+        case Wall::Front: c.dimString(plan, true, 0, -d1); break;
+        case Wall::Back: c.dimString(plan, true, W, d1); break;
+        case Wall::Left: c.dimString(plan, false, 0, e1); break;
+        case Wall::Right: c.dimString(plan, false, L, -e1); break;
+        }
+    }
+    c.dim(0, 0, L, 0, -d2);
+    c.dim(0, 0, 0, W, e2);
+    c.dim(L, 0, L, W, -e2);
+    // Labels
+    const double area = W * L / std::pow(units::kMmPerFoot, 2);
+    c.text(L / 2, W / 2 + feet(2), QObject::tr("%1 x %2 POST-FRAME BUILDING").arg(len(W), len(L)), 9, Qt::AlignCenter, st.ink, true);
+    c.text(L / 2, W / 2 - feet(0.5), QObject::tr("%1 sq ft").arg(int(std::round(area))), 7.5, Qt::AlignCenter, st.ink);
+    c.text(L / 2, W / 2 - feet(2.5),
+           b.slab ? QObject::tr("%1 concrete slab").arg(ins(b.slabThickness)) : QObject::tr("Gravel floor"), 7, Qt::AlignCenter, st.ink);
+    c.text(L / 2, W / 2 - feet(4.3),
+           QObject::tr("%1 posts @ %2 o.c.").arg(postSizeName(b.postSize), len(l.sidewallPostSpacing)), 7, Qt::AlignCenter, st.ink);
+    // Wall names outside each wall
+    c.text(L / 2, -b.eaveOverhang - feet(7.2), wallName(Wall::Front).toUpper(), 6.5, Qt::AlignCenter, st.faint);
+    c.text(L / 2, W + b.eaveOverhang + feet(7.2), wallName(Wall::Back).toUpper(), 6.5, Qt::AlignCenter, st.faint);
+    c.text(-b.gableOverhang - feet(7.2), W / 2, wallName(Wall::Left).toUpper(), 6.5, Qt::AlignCenter, st.faint, false, 90);
+    c.text(L + b.gableOverhang + feet(7.2), W / 2, wallName(Wall::Right).toUpper(), 6.5, Qt::AlignCenter, st.faint, false, -90);
+}
+
+// ---------------------------------------------------------------- Elevations
+
+struct WallFrame {
+    Wall w;
+    double ox, oy;  // model offset of the sub-drawing
+};
+
+// Elevations and wall framing share this arrangement: two rows, sidewalls left.
+std::vector<WallFrame> wallArrangement(const PoleBarn &b, bool framing, QSizeF *extent)
+{
+    const BarnLayout l = layout(b);
+    const double sideW = b.length + 2 * b.gableOverhang, endW = b.width + 2 * b.eaveOverhang;
+    const double margin = framing ? feet(6) : feet(4);
+    const double below = framing ? b.holeDepth + feet(5) : feet(5);
+    const double rowH = l.ridgeHeight + below + feet(3);
+    const double colGap = feet(8) + margin;
+    std::vector<WallFrame> out{{Wall::Front, margin + b.gableOverhang, below + rowH},
+                               {Wall::Right, margin + sideW + colGap + b.eaveOverhang, below + rowH},
+                               {Wall::Back, margin + b.gableOverhang, below},
+                               {Wall::Left, margin + sideW + colGap + b.eaveOverhang, below}};
+    if (extent)
+        *extent = QSizeF(margin + sideW + colGap + endW + feet(3), 2 * rowH);
+    return out;
+}
+
+void drawSteelWall(Canvas &c, const PoleBarn &b, const BarnLayout &l, Wall w)
+{
+    const Style &st = c.st;
+    const double wl = wallLength(b, w);
+    const double base = b.eaveHeight + l.heelHeight;  // wall steel runs up under the trim
+    auto topAt = [&](double u) {
+        return isEndwall(w) ? base + std::min(std::clamp(u, 0.0, wl), wl - std::clamp(u, 0.0, wl)) * slope(b) : base;
+    };
+    const QColor wallC = st.colorFills ? rgb(b.colors.walls) : st.paper;
+    const QColor trimC = st.colorFills ? rgb(b.colors.trim) : st.paper;
+    const QColor wainC = st.colorFills ? rgb(b.colors.wainscot) : st.paper;
+    const QColor roofC = st.colorFills ? rgb(b.colors.roof) : st.paper;
+    const QPen outline = c.pen(0.9, st.ink);
+    // Wall body
+    std::vector<QPointF> body{{0, 0}, {wl, 0}, {wl, base}};
+    if (isEndwall(w))
+        body.push_back({wl / 2, base + wl / 2 * slope(b)});
+    body.push_back({0, base});
+    c.poly(body, outline, wallC);
+    if (b.wainscotHeight > 0)
+        c.rect(0, 0, wl, b.wainscotHeight, c.pen(0.6, st.ink), wainC);
+    // Ribs every 9"
+    const QColor ribC = st.colorFills ? QColor(0, 0, 0, 45) : st.faint;
+    for (double u = inches(9); u < wl - 1; u += inches(9))
+        c.line(u, b.wainscotHeight > 0 ? b.wainscotHeight : 0, u, topAt(u), c.pen(0.3, ribC));
+    for (double u = inches(9); u < wl - 1 && b.wainscotHeight > 0; u += inches(9))
+        c.line(u, 0, u, b.wainscotHeight, c.pen(0.3, st.colorFills ? QColor(255, 255, 255, 40) : st.faint));
+    // Corner trim
+    c.rect(0, 0, inches(4), base, c.pen(0.4, st.ink), trimC);
+    c.rect(wl - inches(4), 0, inches(4), base, c.pen(0.4, st.ink), trimC);
+
+    // Roof
+    const double rt = roofTopAtWall(b, l);
+    const double oh = overhangAt(b, w), side = sideOverhang(b, w);
+    if (!isEndwall(w)) {
+        const double edge = rt - oh * slope(b);
+        const double ridge = l.ridgeHeight;
+        c.rect(-side, edge, wl + 2 * side, ridge - edge, outline, roofC);
+        for (double u = -side + inches(9); u < wl + side - 1; u += inches(9))
+            c.line(u, edge, u, ridge, c.pen(0.3, ribC));
+        c.rect(-side, edge - inches(6), wl + 2 * side, inches(6), c.pen(0.6, st.ink), trimC);  // eave trim
+        c.rect(-side, ridge - inches(3), wl + 2 * side, inches(5), c.pen(0.6, st.ink), trimC); // ridge cap
+        c.rect(-side, edge - inches(6), inches(4), ridge - edge + inches(6), c.pen(0.4, st.ink), trimC);
+        c.rect(wl + side - inches(4), edge - inches(6), inches(4), ridge - edge + inches(6), c.pen(0.4, st.ink), trimC);
+    } else {
+        // The roof edge-on: rake trim along the gable with the overhang.
+        const double edgeL = rt - side * slope(b);
+        const double peak = l.ridgeHeight;
+        const double tt = inches(7);
+        c.poly({{-side, edgeL}, {wl / 2, peak}, {wl + side, edgeL}, {wl + side, edgeL - tt}, {wl / 2, peak - tt}, {-side, edgeL - tt}},
+               outline, trimC);
+        c.rect(wl / 2 - inches(5), peak - inches(2), inches(10), inches(4), c.pen(0.5, st.ink), trimC);
+    }
+
+    // Openings
+    for (const Opening &o : b.openings) {
+        if (o.wall != w)
+            continue;
+        const double a = o.offset, y0 = openingBottom(o);
+        switch (o.kind) {
+        case OpeningKind::Overhead: {
+            c.rect(a, 0, o.width, o.height, outline, st.colorFills ? QColor("#f3f1ec") : st.paper);
+            const int panels = std::max(3, int(std::round(o.height / inches(21))));
+            for (int i = 1; i < panels; ++i)
+                c.line(a, o.height * i / panels, a + o.width, o.height * i / panels, c.pen(0.5, st.ink));
+            c.rect(a - inches(4), 0, inches(4), o.height + inches(4), c.pen(0.4, st.ink), trimC);
+            c.rect(a + o.width, 0, inches(4), o.height + inches(4), c.pen(0.4, st.ink), trimC);
+            c.rect(a - inches(4), o.height, o.width + inches(8), inches(4), c.pen(0.4, st.ink), trimC);
+            break;
+        }
+        case OpeningKind::Sliding: {
+            const double hw = o.width / 2;
+            for (double s0 : {a, a + hw}) {
+                c.rect(s0, 0, hw, o.height + inches(2), outline, wallC);
+                for (double u = s0 + inches(9); u < s0 + hw - 1; u += inches(9))
+                    c.line(u, 0, u, o.height + inches(2), c.pen(0.3, ribC));
+                c.line(s0, 0, s0 + hw, o.height, c.pen(0.6, st.ink));
+                c.line(s0, o.height, s0 + hw, 0, c.pen(0.6, st.ink));
+                c.rect(s0, 0, hw, o.height + inches(2), c.pen(0.8, st.ink));
+            }
+            c.rect(a - hw, o.height + inches(2), o.width * 2, inches(6), c.pen(0.5, st.ink), trimC);  // track hood
+            break;
+        }
+        case OpeningKind::WalkDoor: {
+            c.rect(a, 0, o.width, o.height, outline, st.colorFills ? QColor("#f3f1ec") : st.paper);
+            c.rect(a + inches(4), inches(4), o.width - inches(8), o.height - inches(8), c.pen(0.4, st.ink));
+            const QPointF k = c.m(a + inches(4.5), inches(36));
+            c.p.setBrush(st.ink);
+            c.p.drawEllipse(k, std::max(1.0, inches(1.5) * c.s), std::max(1.0, inches(1.5) * c.s));
+            break;
+        }
+        case OpeningKind::Window: {
+            c.rect(a, y0, o.width, o.height, outline, st.colorFills ? QColor("#b9cfdc") : st.paper);
+            c.line(a + o.width / 2, y0, a + o.width / 2, y0 + o.height, c.pen(0.6, st.ink));
+            c.rect(a - inches(3), y0 - inches(3), o.width + inches(6), o.height + inches(6), c.pen(0.6, st.ink));
+            break;
+        }
+        }
+    }
+    c.line(-side - feet(2), 0, wl + side + feet(2), 0, c.pen(1.6, st.ink));  // grade
+}
+
+void drawElevations(Canvas &c, const PoleBarn &b, const BarnLayout &l)
+{
+    for (const WallFrame &f : wallArrangement(b, false, nullptr)) {
+        c.dx = f.ox;
+        c.dy = f.oy;
+        drawSteelWall(c, b, l, f.w);
+        const double wl = wallLength(b, f.w);
+        // Heights at the left
+        const double side = sideOverhang(b, f.w);
+        c.dim(-side - feet(1.5), 0, -side - feet(1.5), b.eaveHeight, feet(0), QObject::tr("%1 EAVE").arg(len(b.eaveHeight)));
+        if (isEndwall(f.w))
+            c.dim(wl + side + feet(1.5), 0, wl + side + feet(1.5), l.ridgeHeight, 0, QObject::tr("%1 PEAK").arg(len(l.ridgeHeight)));
+        c.title(wl / 2, -feet(1.2), QObject::tr("%1 ELEVATION").arg(wallName(f.w).section(QLatin1Char(' '), 0, 0).toUpper()),
+                isEndwall(f.w) ? QObject::tr("endwall") : QObject::tr("sidewall"));
+    }
+    c.dx = c.dy = 0;
+}
+
+// ---------------------------------------------------------------- Wall framing
+
+void drawWallFraming(Canvas &c, const PoleBarn &b, const BarnLayout &l, Wall w)
+{
+    const Style &st = c.st;
+    const double wl = wallLength(b, w);
+    const double pw = postWidth(b.postSize), pd = postDepth(b.postSize);
+    const QColor wood = st.colorFills ? QColor("#e9d7b5") : st.paper;
+    const QColor treated = st.colorFills ? QColor("#b9c99a") : st.paper;
+    const QColor concrete = st.colorFills ? QColor("#d4d2cd") : st.paper;
+    const QPen ln = c.pen(0.6, st.ink);
+    const double embed = b.mount == PostMount::Embedded ? b.holeDepth - (b.footing == Footing::PrecastPad ? inches(4) : b.footingThickness) : 0;
+
+    // Posts in this wall, with the sidewalls' corner posts seen end-on in an endwall.
+    struct P { double u, w, h; };
+    std::vector<P> posts;
+    for (const Post &p : l.posts)
+        if (p.wall == w)
+            posts.push_back({alongOf(b, w, p.center), pw, p.height});
+    if (isEndwall(w)) {
+        const double h = b.bearing == TrussBearing::AtPosts ? b.eaveHeight + l.heelHeight : b.eaveHeight;
+        posts.push_back({pd / 2, pd, h});
+        posts.push_back({wl - pd / 2, pd, h});
+    }
+    // Footings below grade
+    for (const P &p : posts) {
+        if (b.mount == PostMount::Embedded) {
+            const double r = b.holeDiameter / 2;
+            c.rect(p.u - r, -b.holeDepth, 2 * r, b.holeDepth, c.pen(0.4, st.faint, Qt::DashLine));
+            const double ft = b.footing == Footing::PrecastPad ? inches(4) : b.footingThickness;
+            c.rect(p.u - r, -b.holeDepth, 2 * r, ft, c.pen(0.5, st.ink), concrete);
+            if (b.collarHeight > 0)
+                c.rect(p.u - r, -b.holeDepth + ft, 2 * r, b.collarHeight, c.pen(0.4, st.ink), concrete);
+            c.rect(p.u - p.w / 2, -embed, p.w, embed, c.pen(0.5, st.ink, Qt::DashLine), treated);
+        } else {
+            const double r = b.pierDiameter / 2;
+            c.rect(p.u - r, -b.holeDepth, 2 * r, b.holeDepth, c.pen(0.5, st.ink), concrete);
+        }
+    }
+    // Splash board(s)
+    std::vector<std::pair<double, double>> doors;
+    for (const Opening &o : b.openings)
+        if (o.wall == w && o.kind != OpeningKind::Window)
+            doors.push_back({o.offset, o.offset + o.width});
+    std::sort(doors.begin(), doors.end());
+    for (int row = 0; row < (b.doubleSplash ? 2 : 1); ++row) {
+        double at = 0;
+        auto board = [&](double a, double z) { if (z > a) c.rect(a, row * inches(7.25), z - a, inches(7.25), ln, treated); };
+        for (auto [a, z] : doors) {
+            board(at, a);
+            at = std::max(at, z);
+        }
+        board(at, wl);
+    }
+    // Posts
+    for (const P &p : posts)
+        c.rect(p.u - p.w / 2, 0, p.w, p.h, c.pen(0.7, st.ink), wood);
+    // Girts
+    for (const Girt &g : l.girts)
+        if (g.wall == w) {
+            const double face = b.girtMount == GirtMount::Bookshelf ? inches(1.5)
+                                : b.girtSize == GirtSize::TwoByFour ? inches(3.5) : inches(5.5);
+            c.rect(g.from, g.height, g.to - g.from, face, ln, wood);
+        }
+    // Headers
+    for (const Header &h : l.headers)
+        if (h.wall == w) {
+            const double depth = h.size.contains(QLatin1String("LVL")) ? inches(14) : h.size.contains(QLatin1String("2x12")) ? inches(11.25)
+                                 : h.size.contains(QLatin1String("2x10")) ? inches(9.25) : inches(7.25);
+            c.rect(h.from - pw, h.height, h.to - h.from + 2 * pw, depth, c.pen(0.8, st.ink), wood);
+            c.line(h.from - pw, h.height, h.to + pw, h.height + depth, c.pen(0.4, st.ink));
+            c.text((h.from + h.to) / 2, h.height + depth + inches(2), QObject::tr("%1 HEADER").arg(h.size.toUpper()), 6, Qt::AlignHCenter | Qt::AlignBottom, st.ink);
+        }
+    // Openings dashed
+    for (const Opening &o : b.openings)
+        if (o.wall == w) {
+            c.rect(o.offset, openingBottom(o), o.width, o.height, c.pen(0.6, st.accent, Qt::DashLine));
+            c.text(o.offset + o.width / 2, openingBottom(o) + o.height / 2, openingTag(o), 6, Qt::AlignCenter, st.accent);
+        }
+    // Top: carrier and truss heels, or the end truss.
+    if (!isEndwall(w)) {
+        if (!l.carrierSize.isEmpty()) {
+            const double depth = l.carrierSize.contains(QLatin1String("2x10")) ? inches(9.25) : inches(11.25);
+            c.rect(0, b.eaveHeight - depth, wl, depth, c.pen(0.8, st.ink), wood);
+            c.text(wl / 2, b.eaveHeight - depth / 2, QObject::tr("%1 TRUSS CARRIER").arg(l.carrierSize.toUpper()), 6, Qt::AlignCenter, st.ink);
+        }
+        for (double x : l.trusses) {
+            const double u = w == Wall::Front ? x : b.length - x;
+            c.rect(u - inches(0.75), b.eaveHeight, inches(1.5), l.heelHeight, c.pen(0.5, st.ink), wood);
+        }
+        c.line(-b.gableOverhang, b.eaveHeight + l.heelHeight, wl + b.gableOverhang, b.eaveHeight + l.heelHeight, c.pen(0.6, st.ink));
+        // purlin ends above the trusses
+        const double pDepth = purlinDepth(b);
+        c.rect(-b.gableOverhang, b.eaveHeight + l.heelHeight, wl + 2 * b.gableOverhang, pDepth, c.pen(0.4, st.ink), wood);
+    } else {
+        const double heel = l.heelHeight, rise = roofRise(b);
+        const double e = b.eaveHeight;
+        // Bottom chord
+        c.rect(0, e, wl, inches(3.5), c.pen(0.7, st.ink), wood);
+        // Top chords, overhang included
+        const double oh = b.eaveOverhang;
+        c.poly({{-oh, e + heel - oh * slope(b) - inches(5.5)}, {wl / 2, e + heel + rise - inches(5.5) / std::cos(std::atan(slope(b)))},
+                {wl + oh, e + heel - oh * slope(b) - inches(5.5)}, {wl + oh, e + heel - oh * slope(b)}, {wl / 2, e + heel + rise},
+                {-oh, e + heel - oh * slope(b)}},
+               c.pen(0.7, st.ink), wood);
+        // Girt verticals at 24"
+        for (double u = inches(24); u < wl - 1; u += inches(24)) {
+            const double top = e + std::min(u, wl - u) * slope(b) + heel - inches(5.5) / std::cos(std::atan(slope(b)));
+            if (top > e + inches(6))
+                c.rect(u - inches(0.75), e + inches(3.5), inches(1.5), top - e - inches(3.5), c.pen(0.4, st.ink), wood);
+        }
+        // Redraw gable girts over the verticals
+        for (const Girt &g : l.girts)
+            if (g.wall == w && g.height > e)
+                c.rect(g.from, g.height, g.to - g.from, b.girtMount == GirtMount::Bookshelf ? inches(1.5) : b.girtSize == GirtSize::TwoByFour ? inches(3.5) : inches(5.5),
+                       ln, wood);
+        c.text(wl / 2, e + rise / 3, QObject::tr("GABLE END TRUSS"), 6, Qt::AlignCenter, st.ink);
+    }
+    c.line(-feet(3), 0, wl + feet(3), 0, c.pen(1.6, st.ink));  // grade
+    c.text(-feet(0.5), inches(2), QObject::tr("GRADE"), 5.5, Qt::AlignRight | Qt::AlignBottom, st.faint);
+
+    // Post spacing along the bottom
+    std::vector<double> pts{0, wl};
+    for (const P &p : posts)
+        if (p.u > pd && p.u < wl - pd)
+            pts.push_back(p.u);
+    std::sort(pts.begin(), pts.end());
+    c.dimString(pts, true, -b.holeDepth, -feet(1.5));
+    // Girt heights up the left
+    std::vector<double> hs{0};
+    for (const Girt &g : l.girts)
+        if (g.wall == w && g.from < 1 && g.height < b.eaveHeight)
+            hs.push_back(g.height);
+    hs.push_back(b.eaveHeight);
+    std::sort(hs.begin(), hs.end());
+    hs.erase(std::unique(hs.begin(), hs.end(), [](double x, double y) { return std::abs(x - y) < 1; }), hs.end());
+    c.dimString(hs, false, 0, feet(2.5));
+    if (b.mount == PostMount::Embedded)
+        c.dim(-feet(2.5), -b.holeDepth, -feet(2.5), 0, 0, len(b.holeDepth));
+}
+
+void drawWallFramingSheet(Canvas &c, const PoleBarn &b, const BarnLayout &l)
+{
+    const QString girts = QObject::tr("%1 girts %2 @ %3 o.c.")
+                              .arg(b.girtSize == GirtSize::TwoByFour ? QStringLiteral("2x4") : QStringLiteral("2x6"),
+                                   b.girtMount == GirtMount::Flat ? QObject::tr("flat") : QObject::tr("bookshelf"), ins(b.girtSpacing));
+    for (const WallFrame &f : wallArrangement(b, true, nullptr)) {
+        c.dx = f.ox;
+        c.dy = f.oy;
+        drawWallFraming(c, b, l, f.w);
+        const double wl = wallLength(b, f.w);
+        c.title(wl / 2, -b.holeDepth - feet(3.4), QObject::tr("%1 FRAMING").arg(wallName(f.w).toUpper()),
+                QStringLiteral("%1 posts · %2 · %3 treated splash").arg(postSizeName(b.postSize), girts, b.doubleSplash ? QObject::tr("two 2x8") : QStringLiteral("2x8")));
+    }
+    c.dx = c.dy = 0;
+}
+
+// ---------------------------------------------------------------- Roof framing plan
+
+void drawRoofFraming(Canvas &c, const PoleBarn &b, const BarnLayout &l)
+{
+    const Style &st = c.st;
+    const double W = b.width, L = b.length;
+    const double pw = postWidth(b.postSize), pd = postDepth(b.postSize);
+    const QColor wood = st.colorFills ? QColor("#e9d7b5") : st.paper;
+    c.rect(-b.gableOverhang, -b.eaveOverhang, L + 2 * b.gableOverhang, W + 2 * b.eaveOverhang, c.pen(0.8, st.ink));
+    c.rect(0, 0, L, W, c.pen(0.5, st.faint, Qt::DashLine));
+    // Posts
+    for (const Post &p : l.posts) {
+        const bool end = isEndwall(p.wall);
+        const double sx = end ? pd : pw, sy = end ? pw : pd;
+        c.rect(p.center.x - sx / 2, p.center.y - sy / 2, sx, sy, c.pen(0.4, st.faint), st.faint);
+    }
+    // Carriers
+    if (!l.carrierSize.isEmpty())
+        for (double y : {0.0, W - pd})
+            for (double yy : {y - inches(1.5), y + pd})
+                c.rect(0, yy, L, inches(1.5), c.pen(0.6, st.ink), wood);
+    // Purlins
+    const double cosT = std::cos(std::atan(slope(b)));
+    const double sp = b.purlinSpacing * cosT;
+    for (int side = 0; side < 2; ++side)
+        for (int i = 0; i < l.purlinRows; ++i) {
+            double off = -b.eaveOverhang + inches(1) + i * sp;
+            if (off > W / 2 - inches(3))
+                off = W / 2 - inches(3);
+            const double y = side == 0 ? off : W - off;
+            c.line(-b.gableOverhang, y, L + b.gableOverhang, y, c.pen(0.5, st.dim));
+        }
+    // Trusses
+    for (size_t i = 0; i < l.trusses.size(); ++i) {
+        const double x = l.trusses[i];
+        const bool gable = i == 0 || i + 1 == l.trusses.size();
+        c.line(x, -b.eaveOverhang, x, W + b.eaveOverhang, c.pen(gable ? 2.2 : 1.6, st.ink));
+    }
+    c.line(-b.gableOverhang, W / 2, L + b.gableOverhang, W / 2, c.pen(0.8, st.ink, Qt::DashDotLine));
+    // Labels
+    const QString purl = QObject::tr("%1 PURLINS %2 @ %3 O.C.")
+                             .arg(l.purlinSize.toUpper(), b.purlinMount == PurlinMount::Flat ? QObject::tr("FLAT") : QObject::tr("ON EDGE"), ins(b.purlinSpacing));
+    const double lx = l.trusses.size() > 2 ? (l.trusses[1] + l.trusses[2]) / 2 : L / 2;
+    auto label = [&](double x, double y, const QString &t) {
+        const QRectF r = QFontMetricsF([&] { QFont f = c.p.font(); f.setPointSizeF(6.5); return f; }()).boundingRect(t);
+        const QPointF at = c.m(x, y);
+        c.p.fillRect(QRectF(at.x() - r.width() / 2 - 3, at.y() - r.height() / 2 - 1, r.width() + 6, r.height() + 2), st.paper);
+        c.text(x, y, t, 6.5, Qt::AlignCenter, st.ink);
+    };
+    label(L / 2, W * 0.75, QObject::tr("%1 SPAN TRUSSES @ %2 O.C., %3/12").arg(len(W), len(l.trussSpacing)).arg(b.pitch, 0, 'g', 3));
+    label(lx, W * 0.25, purl);
+    label(L / 2, W / 2 + inches(10), QObject::tr("RIDGE"));
+    if (!l.carrierSize.isEmpty())
+        label(L / 2, inches(18), QObject::tr("%1 TRUSS CARRIER, EACH SIDE OF POST").arg(l.carrierSize.toUpper()));
+    label(l.trusses.front() + feet(1.2), W * 0.6, QObject::tr("GABLE END TRUSS"));
+    // Truss spacing along the back
+    std::vector<double> xs{0, L};
+    for (double x : l.trusses)
+        if (x > 1 && x < L - 1)
+            xs.push_back(x);
+    std::sort(xs.begin(), xs.end());
+    c.dimString(xs, true, W + b.eaveOverhang, feet(2));
+    c.dim(-b.gableOverhang, -b.eaveOverhang, L + b.gableOverhang, -b.eaveOverhang, -feet(2.5));
+    c.dim(-b.gableOverhang, -b.eaveOverhang, -b.gableOverhang, W + b.eaveOverhang, feet(2.5));
+}
+
+// ---------------------------------------------------------------- Section
+
+void drawSection(Canvas &c, const PoleBarn &b, const BarnLayout &l)
+{
+    const Style &st = c.st;
+    const double W = b.width, pd = postDepth(b.postSize), e = b.eaveHeight;
+    const double heel = l.heelHeight, rise = roofRise(b), k = slope(b);
+    const double cosT = std::cos(std::atan(k));
+    const QColor wood = st.colorFills ? QColor("#e9d7b5") : st.paper;
+    const QColor treated = st.colorFills ? QColor("#b9c99a") : st.paper;
+    const QColor concrete = st.colorFills ? QColor("#d4d2cd") : st.paper;
+    const QColor steel = st.colorFills ? rgb(b.colors.roof) : st.ink;
+    const QPen ln = c.pen(0.7, st.ink);
+    const double oh = b.eaveOverhang;
+    const double embed = b.mount == PostMount::Embedded ? b.holeDepth - (b.footing == Footing::PrecastPad ? inches(4) : b.footingThickness) : 0;
+    const double faceT = b.girtMount == GirtMount::Flat ? inches(1.5) : 0;
+
+    // Ground, slab, gravel
+    c.line(-oh - feet(4), 0, W + oh + feet(4), 0, c.pen(1.6, st.ink));
+    if (b.slab) {
+        c.rect(0, -b.slabThickness, W, b.slabThickness, ln, concrete);
+        c.rect(0, -b.slabThickness - inches(4), W, inches(4), c.pen(0.4, st.faint, Qt::DashLine));
+    }
+    // Posts both sides, holes and footings
+    double carrierDepth = 0;
+    if (!l.carrierSize.isEmpty())
+        carrierDepth = l.carrierSize.contains(QLatin1String("2x10")) ? inches(9.25) : inches(11.25);
+    const double postTop = b.bearing == TrussBearing::AtPosts ? e + heel : e;
+    for (double u0 : {0.0, W - pd}) {
+        const double cx = u0 + pd / 2;
+        if (b.mount == PostMount::Embedded) {
+            const double r = b.holeDiameter / 2;
+            c.rect(cx - r, -b.holeDepth, 2 * r, b.holeDepth, c.pen(0.5, st.faint, Qt::DashLine));
+            const double ft = b.footing == Footing::PrecastPad ? inches(4) : b.footingThickness;
+            c.rect(cx - r, -b.holeDepth, 2 * r, ft, ln, concrete);
+            if (b.collarHeight > 0)
+                c.rect(cx - r, -b.holeDepth + ft, 2 * r, b.collarHeight, ln, concrete);
+            c.rect(u0, -embed, pd, embed + postTop, c.pen(0.8, st.ink), wood);
+            c.rect(u0, -embed, pd, embed, c.pen(0.8, st.ink), treated);
+        } else {
+            const double r = b.pierDiameter / 2;
+            c.rect(cx - r, -b.holeDepth, 2 * r, b.holeDepth, ln, concrete);
+            c.rect(u0, inches(1), pd, postTop - inches(1), c.pen(0.8, st.ink), wood);
+            c.rect(u0 - inches(0.25), 0, pd + inches(0.5), inches(6), c.pen(0.6, st.ink));  // bracket
+        }
+        // Carrier plies
+        if (carrierDepth > 0) {
+            c.rect(u0 - inches(1.5), e - carrierDepth, inches(1.5), carrierDepth, ln, wood);
+            c.rect(u0 + pd, e - carrierDepth, inches(1.5), carrierDepth, ln, wood);
+        }
+    }
+    // Splash and girts, outside faces; steel
+    for (int side = 0; side < 2; ++side) {
+        const double outer = side == 0 ? 0.0 : W;
+        const double dir = side == 0 ? -1 : 1;
+        auto box = [&](double h, double thick, double height, const QColor &fill) {
+            const double a = side == 0 ? outer - thick : outer;
+            c.rect(a, h, thick, height, ln, fill);
+        };
+        for (int r = 0; r < (b.doubleSplash ? 2 : 1); ++r)
+            box(r * inches(7.25), inches(1.5), inches(7.25), treated);
+        const Wall wall = side == 0 ? Wall::Front : Wall::Back;
+        for (const Girt &g : l.girts)
+            if (g.wall == wall && g.from < 1) {
+                if (b.girtMount == GirtMount::Flat)
+                    box(g.height, inches(1.5), b.girtSize == GirtSize::TwoByFour ? inches(3.5) : inches(5.5), wood);
+                else {
+                    const double d = b.girtSize == GirtSize::TwoByFour ? inches(3.5) : inches(5.5);
+                    c.rect(side == 0 ? outer : outer - d, g.height, d, inches(1.5), ln, wood);
+                }
+            }
+        const double su = outer + dir * (std::max(faceT, inches(1.5)) + inches(0.4));
+        c.line(su, 0, su, e + heel - inches(2), c.pen(1.4, st.colorFills ? rgb(b.colors.walls).darker(160) : st.ink));
+    }
+    // Truss: bottom chord, top chords with tails, Fink webs
+    const double tcD = inches(5.5) / cosT;
+    c.rect(0, e, W, inches(3.5), ln, wood);
+    c.poly({{-oh, e + heel - oh * k - tcD}, {W / 2, e + heel + rise - tcD}, {W + oh, e + heel - oh * k - tcD},
+            {W + oh, e + heel - oh * k}, {W / 2, e + heel + rise}, {-oh, e + heel - oh * k}},
+           ln, wood);
+    const QPen web = c.pen(1.8, st.ink);
+    auto topY = [&](double u) { return e + heel - tcD / 2 + std::min(u, W - u) * k; };
+    c.line(W / 3, e + inches(3.5), W / 4, topY(W / 4), web);
+    c.line(W / 3, e + inches(3.5), W / 2, topY(W / 2) - tcD / 2, web);
+    c.line(2 * W / 3, e + inches(3.5), W / 2, topY(W / 2) - tcD / 2, web);
+    c.line(2 * W / 3, e + inches(3.5), 3 * W / 4, topY(3 * W / 4), web);
+    // Purlins on the top chord, then the roof steel
+    const double pDepth = purlinDepth(b);
+    const double pWide = b.purlinMount == PurlinMount::Flat ? inches(3.5) : inches(1.5);
+    const double ang = std::atan(k);
+    for (int side = 0; side < 2; ++side)
+        for (int i = 0; i < l.purlinRows; ++i) {
+            double h = -oh + inches(1) + i * b.purlinSpacing * cosT;  // horizontal from the wall line
+            if (h > W / 2 - inches(3))
+                h = W / 2 - inches(3);
+            const double u = side == 0 ? h : W - h;
+            const double base = e + heel + h * k;
+            // A small rotated box on the slope
+            const double sx = std::cos(ang) * (side == 0 ? 1 : -1), sy = std::sin(ang);
+            const double nx = -sy * (side == 0 ? 1 : -1) * (side == 0 ? 1 : -1), ny = std::cos(ang);
+            const double hw = pWide / 2;
+            const double nX = side == 0 ? -sy : sy;
+            Q_UNUSED(nx);
+            c.poly({{u - sx * hw, base - sy * hw}, {u + sx * hw, base + sy * hw}, {u + sx * hw + nX * pDepth, base + sy * hw + ny * pDepth},
+                    {u - sx * hw + nX * pDepth, base - sy * hw + ny * pDepth}},
+                   c.pen(0.5, st.ink), wood);
+        }
+    const double steelOff = pDepth / cosT + inches(0.5);
+    c.polyline({{-oh, e + heel - oh * k + steelOff}, {W / 2, e + heel + rise + steelOff}, {W + oh, e + heel - oh * k + steelOff}},
+               c.pen(2.0, steel));
+    // Eave trim
+    for (double u : {-oh, W + oh})
+        c.rect(u - (u < 0 ? inches(1) : 0), e + heel - u * 0 - oh * k - tcD - inches(1), inches(1), tcD + steelOff + inches(1), c.pen(0.6, st.ink),
+               st.colorFills ? rgb(b.colors.trim) : st.paper);
+    if (oh > 0)
+        for (int side = 0; side < 2; ++side) {
+            const double a = side == 0 ? -oh : W;
+            c.line(a, e + heel - oh * k - tcD, a + oh, e + heel - oh * k - tcD, c.pen(0.8, st.ink));
+        }
+
+    // Dimensions
+    c.dim(0, -b.holeDepth - feet(1), W, -b.holeDepth - feet(1), -feet(1.2), QObject::tr("%1 SPAN").arg(len(W)));
+    c.dim(-oh - feet(2.5), 0, -oh - feet(2.5), e, 0, QObject::tr("%1 EAVE").arg(len(e)));
+    c.dim(-oh - feet(2.5), -b.holeDepth, -oh - feet(2.5), 0, 0, len(b.holeDepth));
+    c.dim(-oh - feet(5), 0, -oh - feet(5), l.ridgeHeight, 0, QObject::tr("%1 TO PEAK").arg(len(l.ridgeHeight)));
+    if (oh > 0)
+        c.dim(W, e + heel + feet(2.5), W + oh, e + heel + feet(2.5), 0, len(oh));
+    // Pitch triangle
+    const double tx = W * 0.2, ty = e + heel + tx * k + steelOff + feet(1.2);
+    c.line(tx, ty, tx + feet(2), ty, c.pen(0.6, st.ink));
+    c.line(tx + feet(2), ty, tx + feet(2), ty + feet(2) * k, c.pen(0.6, st.ink));
+    c.text(tx + feet(1), ty - inches(1), QStringLiteral("12"), 6.5, Qt::AlignHCenter | Qt::AlignTop, st.ink);
+    c.text(tx + feet(2) + inches(2), ty + feet(1) * k, QString::number(b.pitch, 'g', 3), 6.5, Qt::AlignLeft | Qt::AlignVCenter, st.ink);
+
+    // Callouts on the right, with leaders to the right-hand side of the section
+    const double cx = W + oh + feet(4);
+    struct Callout { double y; QString text; double tx, ty; };
+    const QString purl = QObject::tr("%1 purlins %2 @ %3 o.c.").arg(l.purlinSize, b.purlinMount == PurlinMount::Flat ? QObject::tr("flat") : QObject::tr("on edge"), ins(b.purlinSpacing));
+    const double pu = W - W / 4;
+    std::vector<Callout> calls{
+        {e + heel + rise + feet(1), QObject::tr("29 ga steel roofing%1").arg(b.condensation == Condensation::DripStop ? QObject::tr(" with drip stop")
+                                                                           : b.condensation == Condensation::Blanket ? QObject::tr(" over faced blanket") : QString()),
+         pu, e + heel + (W - pu) * k + steelOff},
+        {e + heel + rise * 0.6, purl, pu + feet(2), e + heel + (W - pu - feet(2)) * k + pDepth / 2},
+        {e + heel + rise * 0.2, QObject::tr("Trusses @ %1 o.c., %2/12").arg(len(l.trussSpacing)).arg(b.pitch, 0, 'g', 3), W - W / 3, e + inches(2)},
+    };
+    if (carrierDepth > 0)
+        calls.push_back({e - feet(0.5), QObject::tr("%1 truss carrier each side of post").arg(l.carrierSize), W + inches(0.75), e - carrierDepth / 2});
+    calls.push_back({e - feet(3), QObject::tr("%1 %2 girts @ %3 o.c.").arg(b.girtSize == GirtSize::TwoByFour ? QStringLiteral("2x4") : QStringLiteral("2x6"),
+                                                                       b.girtMount == GirtMount::Flat ? QObject::tr("flat") : QObject::tr("bookshelf"), ins(b.girtSpacing)),
+                     W + inches(0.75), e - feet(3)});
+    calls.push_back({e - feet(5), QObject::tr("29 ga steel siding"), W + inches(2), e - feet(5)});
+    calls.push_back({e - feet(7), QObject::tr("%1 post").arg(postSizeName(b.postSize)), W - pd / 2, e - feet(7)});
+    calls.push_back({feet(2), QObject::tr("2x8 treated splash board%1").arg(b.doubleSplash ? QObject::tr(", two rows") : QString()), W + inches(0.75), inches(4)});
+    if (b.slab)
+        calls.push_back({-inches(2), QObject::tr("%1 concrete slab on 4\" gravel").arg(ins(b.slabThickness)), W - feet(2), -b.slabThickness / 2});
+    if (b.mount == PostMount::Embedded) {
+        const double ft = b.footing == Footing::PrecastPad ? inches(4) : b.footingThickness;
+        if (b.collarHeight > 0)
+            calls.push_back({-b.holeDepth + ft + feet(1.5), QObject::tr("%1 concrete collar").arg(ins(b.collarHeight)), W - pd / 2 + b.holeDiameter / 2 - inches(1),
+                             -b.holeDepth + ft + b.collarHeight / 2});
+        calls.push_back({-b.holeDepth - inches(6), b.footing == Footing::PrecastPad ? QObject::tr("Precast footing pad, %1").arg(ins(b.holeDiameter))
+                                                                                  : QObject::tr("%1 x %2 poured footing").arg(ins(b.holeDiameter), ins(b.footingThickness)),
+                         W - pd / 2 + b.holeDiameter / 2 - inches(1), -b.holeDepth + ft / 2});
+    } else {
+        calls.push_back({-feet(2), QObject::tr("Wet-set bracket on %1 pier").arg(ins(b.pierDiameter)), W - pd / 2 + b.pierDiameter / 2, -feet(1)});
+    }
+    for (const Callout &co : calls) {
+        c.line(co.tx, co.ty, cx - inches(4), co.y, c.pen(0.4, st.dim));
+        const QPointF tip = c.m(co.tx, co.ty);
+        c.p.setBrush(st.dim);
+        c.p.setPen(Qt::NoPen);
+        c.p.drawEllipse(tip, 1.4, 1.4);
+        c.text(cx, co.y, co.text, 6.5, Qt::AlignLeft | Qt::AlignVCenter, st.ink);
+    }
+}
+
+// ---------------------------------------------------------------- Extents
+
+struct Frame {
+    double x0, y0, x1, y1;  // model bounds
+};
+Frame frameOf(Drawing d, const PoleBarn &b)
+{
+    const BarnLayout l = layout(b);
+    switch (d) {
+    case Drawing::Plan:
+    case Drawing::RoofFraming:
+        return {-b.gableOverhang - feet(9), -b.eaveOverhang - feet(9), b.length + b.gableOverhang + feet(9), b.width + b.eaveOverhang + feet(9)};
+    case Drawing::Elevations:
+    case Drawing::WallFraming: {
+        QSizeF ext;
+        wallArrangement(b, d == Drawing::WallFraming, &ext);
+        return {0, 0, ext.width(), ext.height()};
+    }
+    case Drawing::Section:
+        return {-b.eaveOverhang - feet(7), -b.holeDepth - feet(4), b.width + b.eaveOverhang + feet(4) + std::max(feet(16), b.width * 0.45),
+                l.ridgeHeight + feet(4)};
+    }
+    return {0, 0, 1, 1};
+}
+
+} // namespace
+
+QString drawingTitle(Drawing d)
+{
+    switch (d) {
+    case Drawing::Plan: return QObject::tr("Floor plan");
+    case Drawing::Elevations: return QObject::tr("Elevations");
+    case Drawing::WallFraming: return QObject::tr("Wall framing");
+    case Drawing::RoofFraming: return QObject::tr("Roof framing");
+    case Drawing::Section: return QObject::tr("Section");
+    }
+    return {};
+}
+
+Style Style::screen()
+{
+    const Theme &t = theme();
+    Style s;
+    s.paper = t.paper;
+    s.ink = t.ink;
+    s.faint = t.faintInk;
+    s.dim = t.dimension;
+    s.accent = t.selection;
+    s.colorFills = true;
+    return s;
+}
+Style Style::print()
+{
+    Style s;
+    s.paper = Qt::white;
+    s.ink = QColor("#1c1917");
+    s.faint = QColor("#8a8178");
+    s.dim = QColor("#3b3631");
+    s.accent = QColor("#b4561c");
+    s.colorFills = true;
+    return s;
+}
+
+QSizeF drawingExtent(Drawing d, const PoleBarn &b)
+{
+    const Frame f = frameOf(d, b);
+    return {f.x1 - f.x0, f.y1 - f.y0};
+}
+
+double paintDrawing(QPainter &p, const QRectF &area, Drawing d, const PoleBarn &b, const Style &style, double ptPerMm)
+{
+    const Frame f = frameOf(d, b);
+    const double fw = f.x1 - f.x0, fh = f.y1 - f.y0;
+    const double s = ptPerMm > 0 ? ptPerMm : std::min(area.width() / fw, area.height() / fh);
+    const double ox = area.center().x() - (f.x0 + fw / 2) * s;
+    const double oy = area.center().y() + (f.y0 + fh / 2) * s;
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing);
+    Canvas c{p, style, s, ox, oy};
+    const BarnLayout l = layout(b);
+    switch (d) {
+    case Drawing::Plan: drawPlan(c, b, l); break;
+    case Drawing::Elevations: drawElevations(c, b, l); break;
+    case Drawing::WallFraming: drawWallFramingSheet(c, b, l); break;
+    case Drawing::RoofFraming: drawRoofFraming(c, b, l); break;
+    case Drawing::Section: drawSection(c, b, l); break;
+    }
+    p.restore();
+    return s;
+}
+
+QStringList generalNotes(const PoleBarn &b)
+{
+    QStringList n;
+    n << QObject::tr("DESIGN LOADS: ground snow %1, wind %2, exposure %3, soil bearing %4, frost depth %5.")
+             .arg(b.groundSnow, b.windSpeed, b.exposure, b.soilBearing, len(b.frostDepth));
+    n << QObject::tr("Post-frame buildings usually need an engineer's seal (IRC R301.1.3, IBC 2306.1, ASABE EP 484/486/559). "
+                     "Member sizes shown are typical starting points; confirm with the engineer and truss supplier.");
+    n << QObject::tr("Trusses designed and stamped by the truss supplier; install bracing per the truss drawings.");
+    if (b.mount == PostMount::Embedded)
+        n << QObject::tr("Embedded posts are ground-contact treated (UC4B) below grade, set on a footing with an uplift collar or cleats.");
+    else
+        n << QObject::tr("Posts on wet-set brackets cast into concrete piers.");
+    n << QObject::tr("Building dimensions are to the outside face of the posts.");
+    return n;
+}
+
+} // namespace barnview
