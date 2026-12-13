@@ -39,6 +39,7 @@ private:
     void createStepBar();
     void exportPlanSet();
     void createFloorControls();
+    void createToolbarMenus();  // buttons that bring the menu-only commands onto the toolbar
     void editRoof();
     void editBonusRoom();
     void placeExteriorDims(bool place);

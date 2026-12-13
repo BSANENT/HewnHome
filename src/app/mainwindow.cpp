@@ -193,6 +193,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     createFixturePanel();
     createStepBar();
     createFloorControls();  // on the step bar's row, where there is room
+    createToolbarMenus();
     setMetric(QSettings().value(QStringLiteral("metric"), false).toBool(), false);
     refresh();
     m_view->setTool(Tool::Room);
@@ -376,6 +377,7 @@ void MainWindow::createActions()
     // ---- Tools: one button per kind of thing, with its versions on the bar below.
     auto *tools = new QActionGroup(this);
     QToolBar *bar = m_toolsBar = addToolBar(tr("Tools"));
+    bar->setObjectName(QStringLiteral("toolsBar"));
     bar->setMovable(false);
     bar->setToolButtonStyle(Qt::ToolButtonTextOnly);
     QMenu *toolMenu = menuBar()->addMenu(tr("&Draw"));
@@ -715,7 +717,7 @@ void MainWindow::createActions()
     roofAction->setIconText(tr("Roof"));
     foundationAction->setIconText(tr("Foundation"));
     finishAction->setIconText(tr("Finishes"));
-    fixtures->setIconText(tr("Cabinets && Fixtures"));
+    fixtures->setIconText(tr("Cabinets"));
     QAction *poleBarn = new QAction(tr("Pole Barn"), this);
     poleBarn->setToolTip(tr("Open the Pole Barn section: post-frame buildings with their own plans and materials"));
     connect(poleBarn, &QAction::triggered, this, [] { (new PoleBarnWindow)->show(); });
@@ -2487,6 +2489,114 @@ void MainWindow::createFloorControls()
     });
     createSketchMenu();
     createRemodelMenu();
+}
+
+// Commands that were only in the menu bar get toolbar buttons, each a drop-down
+// of the same actions (so shortcuts, checks and enabled states stay in step).
+void MainWindow::createToolbarMenus()
+{
+    auto plain = [](QString t) { return t.remove(QLatin1Char('&')).remove(QStringLiteral("…")).trimmed(); };
+    std::function<QAction *(QMenu *, const QString &)> findIn = [&](QMenu *m, const QString &text) -> QAction * {
+        for (QAction *a : m->actions()) {
+            if (a->menu()) {
+                if (plain(a->text()) == text)
+                    return a;
+                if (QAction *f = findIn(a->menu(), text))
+                    return f;
+            } else if (!a->isSeparator() && plain(a->text()) == text) {
+                return a;
+            }
+        }
+        return nullptr;
+    };
+    auto find = [&](const QString &text) -> QAction * {
+        for (QAction *top : menuBar()->actions())
+            if (top->menu())
+                if (QAction *a = findIn(top->menu(), text))
+                    return a;
+        return nullptr;
+    };
+    auto findTool = [&](const QString &text) -> QAction * {
+        for (QAction *a : m_toolsBar->actions())
+            if (plain(a->text()) == text || plain(a->iconText()) == text)
+                return a;
+        return nullptr;
+    };
+    // A drop-down button: entries are action texts, "-" a separator.
+    auto dropDown = [&](const QString &label, const char *icon, const QString &tip, const QStringList &entries) {
+        auto *menu = new QMenu(this);
+        for (const QString &e : entries) {
+            if (e == QLatin1String("-")) {
+                menu->addSeparator();
+            } else if (QAction *a = find(e)) {
+                if (a->menu())
+                    menu->addMenu(a->menu());
+                else
+                    menu->addAction(a);
+            }
+        }
+        auto *a = new QAction(toolIcon(QLatin1String(icon)), label, this);
+        a->setToolTip(tip);
+        a->setMenu(menu);
+        return a;
+    };
+    auto insertAfter = [&](QAction *after, QAction *a, bool separatorBefore = false) {
+        const QList<QAction *> all = m_toolsBar->actions();
+        const int i = after ? int(all.indexOf(after)) : -1;
+        QAction *before = i >= 0 && i + 1 < all.size() ? all[i + 1] : nullptr;
+        if (separatorBefore)
+            m_toolsBar->insertSeparator(before);
+        m_toolsBar->insertAction(before, a);
+        if (auto *button = qobject_cast<QToolButton *>(m_toolsBar->widgetForAction(a)))
+            button->setPopupMode(QToolButton::InstantPopup);
+    };
+
+    QAction *modify = dropDown(tr("Modify"), "modify", tr("Align, space, offset, mirror, rotate and move point to point"),
+                               {QStringLiteral("Align and space"), QStringLiteral("Offset wall"), QStringLiteral("Center between walls"), QStringLiteral("-"),
+                                QStringLiteral("Move point to point"), QStringLiteral("Copy point to point"), QStringLiteral("Duplicate"), QStringLiteral("-"),
+                                QStringLiteral("Mirror left to right"), QStringLiteral("Mirror top to bottom"),
+                                QStringLiteral("Rotate 90° clockwise"), QStringLiteral("Rotate 90° counterclockwise")});
+    insertAfter(findTool(tr("Select")), modify);
+
+    QAction *floors = dropDown(tr("Floors"), "floors", tr("Add, rename and delete floors, basements and a bonus room"),
+                               {QStringLiteral("Add floor above, with the same exterior walls"), QStringLiteral("Add empty floor above"),
+                                QStringLiteral("Add basement"), QStringLiteral("Bonus room in the trusses"), QStringLiteral("-"),
+                                QStringLiteral("Rename this floor"), QStringLiteral("Delete this floor")});
+    insertAfter(findTool(tr("Stairs")), floors);
+
+    QAction *site = dropDown(tr("Terrain"), "terrain", tr("The lot, terrain and site plan: lot lines, setbacks, grades and the plot plan"),
+                             {QStringLiteral("Site and lot"), QStringLiteral("Show site plan"), QStringLiteral("-"), QStringLiteral("Export plot plan")});
+    QAction *foundation = findTool(tr("Foundation"));
+    insertAfter(foundation, site);
+    if (foundation) {
+        // Foundation: its settings and its plan, in one drop-down.
+        auto *menu = new QMenu(this);
+        if (QAction *f = find(QStringLiteral("Foundation")))
+            menu->addAction(f);
+        if (QAction *f = find(QStringLiteral("Show foundation plan")))
+            menu->addAction(f);
+        foundation->setMenu(menu);
+        if (auto *button = qobject_cast<QToolButton *>(m_toolsBar->widgetForAction(foundation)))
+            button->setPopupMode(QToolButton::MenuButtonPopup);
+    }
+
+    QAction *drawings = dropDown(tr("Drawings"), "drawings", tr("Elevations, sections, construction details, schedules and the story pole"),
+                                 {QStringLiteral("Elevations"), QStringLiteral("Sections"), QStringLiteral("Construction details"),
+                                  QStringLiteral("Kitchen and bath elevations"), QStringLiteral("Door and window schedules"),
+                                  QStringLiteral("Story pole"), QStringLiteral("-"), QStringLiteral("Plan dimension strings")});
+    QAction *planSet = dropDown(tr("Plan Set"), "planset", tr("Put the drawings on sheets and export them: PDF, DXF for CAD, plot plan"),
+                                {QStringLiteral("Plan set"), QStringLiteral("Export plan as PDF"), QStringLiteral("Export for CAD (DXF)"),
+                                 QStringLiteral("Export plot plan"), QStringLiteral("-"), QStringLiteral("Materials and costs")});
+    QAction *show3d = findTool(tr("3D"));
+    insertAfter(show3d, drawings);
+    insertAfter(drawings, planSet);
+
+    QAction *more = dropDown(tr("Sketch/Remodel"), "sketch", tr("Trace a hand sketch or photo, and mark what is existing, removed or new"),
+                             {QStringLiteral("Trace a sketch"), QStringLiteral("Set scale"), QStringLiteral("Move sketch"), QStringLiteral("Show sketch"),
+                              QStringLiteral("Remove sketch"), QStringLiteral("-"), QStringLiteral("Mark whole floor as existing"),
+                              QStringLiteral("Mark selection as existing"), QStringLiteral("Mark selection to be removed"),
+                              QStringLiteral("Mark selection as new"), QStringLiteral("Remodel settings")});
+    insertAfter(planSet, more);
 }
 
 void MainWindow::markSelection(Phase phase)

@@ -151,6 +151,8 @@ void applyTheme(QApplication &app)
         QMainWindow::separator { background: %1; width: 1px; height: 1px; }
         QToolBar { background: %2; border: none; border-bottom: 1px solid %1; spacing: 2px; padding: 3px; }
         QToolButton { color: %3; padding: 4px 8px; border-radius: 6px; border: 1px solid transparent; }
+        QToolBar#toolsBar QToolButton { padding: 3px 3px; font-size: 11px; }
+        QToolBar#toolsBar { spacing: 0px; }
         QToolButton:hover { background: %9; }
         QToolButton:checked { background: %5; color: %6; }
         QToolButton:checked:hover { background: %10; }

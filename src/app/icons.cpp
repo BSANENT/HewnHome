@@ -127,6 +127,53 @@ void draw(QPainter &p, const QString &n, const QColor &c)
         QPainterPath h;
         h.moveTo(15, 21); h.lineTo(15, 10); h.lineTo(18.5, 6); h.lineTo(22, 10); h.lineTo(22, 21);
         p.drawPath(h);
+    } else if (n == QLatin1String("terrain")) {
+        // Rolling ground with contour lines and a survey stake.
+        QPainterPath g;
+        g.moveTo(2, 18); g.cubicTo(6, 10, 10, 10, 13, 14); g.cubicTo(16, 18, 19, 12, 22, 11);
+        p.drawPath(g);
+        QPainterPath c;
+        c.moveTo(4, 21); c.cubicTo(8, 16, 11, 16, 14, 19); c.cubicTo(17, 21, 19, 17, 22, 16);
+        p.drawPath(c);
+        p.drawLine(QPointF(17, 3), QPointF(17, 12));
+        p.drawLine(QPointF(17, 3), QPointF(21, 5));
+        p.drawLine(QPointF(21, 5), QPointF(17, 7));
+    } else if (n == QLatin1String("floors")) {
+        // Stacked floor plates.
+        for (double y : {6.0, 12.0, 18.0}) {
+            QPainterPath f;
+            f.moveTo(3, y + 2); f.lineTo(12, y - 2); f.lineTo(21, y + 2); f.lineTo(12, y + 6); f.closeSubpath();
+            p.drawPath(f);
+        }
+    } else if (n == QLatin1String("modify")) {
+        // Align: a guide line and two bars of different lengths, with an arrow.
+        p.drawLine(QPointF(4, 3), QPointF(4, 21));
+        p.drawRect(QRectF(6, 6, 13, 4));
+        p.drawRect(QRectF(6, 14, 8, 4));
+        p.drawLine(QPointF(17, 16), QPointF(21, 16));
+        p.drawLine(QPointF(19, 14), QPointF(21, 16));
+        p.drawLine(QPointF(19, 18), QPointF(21, 16));
+    } else if (n == QLatin1String("drawings")) {
+        // A sheet with a house elevation and a section bubble.
+        p.drawRect(QRectF(3, 3, 18, 18));
+        QPainterPath h;
+        h.moveTo(6, 16); h.lineTo(6, 10); h.lineTo(10.5, 6.5); h.lineTo(15, 10); h.lineTo(15, 16); h.closeSubpath();
+        p.drawPath(h);
+        p.drawEllipse(QRectF(15.5, 14.5, 4, 4));
+    } else if (n == QLatin1String("planset")) {
+        // A stack of sheets with a title block.
+        p.drawRect(QRectF(7, 3, 14, 17));
+        p.drawLine(QPointF(4, 6), QPointF(4, 21.5));
+        p.drawLine(QPointF(4, 21.5), QPointF(17, 21.5));
+        p.drawLine(QPointF(16, 15), QPointF(16, 20));
+        p.drawLine(QPointF(16, 15), QPointF(21, 15));
+    } else if (n == QLatin1String("sketch")) {
+        // A pencil over a wavy line.
+        p.drawLine(QPointF(6, 18), QPointF(18, 6));
+        p.drawLine(QPointF(9, 21), QPointF(21, 9));
+        p.drawLine(QPointF(18, 6), QPointF(21, 9));
+        p.drawLine(QPointF(6, 18), QPointF(5, 22));
+        p.drawLine(QPointF(5, 22), QPointF(9, 21));
     } else if (n == QLatin1String("view3d")) {
         QPainterPath c;
         c.moveTo(12, 2.5); c.lineTo(20.5, 7); c.lineTo(20.5, 17); c.lineTo(12, 21.5); c.lineTo(3.5, 17); c.lineTo(3.5, 7); c.closeSubpath();
