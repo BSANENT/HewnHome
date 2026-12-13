@@ -583,3 +583,112 @@ void growWallSpan(Project &project, Id wallId, const WallSpan &span, double delt
 }
 
 } // namespace hewn
+
+namespace hewn {
+
+namespace {
+// Where other walls meet or cross `wall`: offsets along it, with the half thickness either side.
+std::vector<std::pair<double, double>> wallMeetings(const Project &project, const Wall &wall)
+{
+    std::vector<std::pair<double, double>> at;
+    const Vec2 dir = (wall.end - wall.start).normalized();
+    const Vec2 n = dir.perpendicular();
+    const double len = wall.length();
+    for (const Wall &o : project.walls()) {
+        if (o.id == wall.id || o.level != wall.level || o.length() < 1.0)
+            continue;
+        const Vec2 od = (o.end - o.start).normalized();
+        const double across = dot(od, n);
+        if (std::abs(across) < 0.2)
+            continue;
+        // Where o's centre line crosses this wall's centre line.
+        const double t = -dot(o.start - wall.start, n) / across;
+        const Vec2 x = o.start + od * t;
+        if (t < -wall.thickness / 2 - 1.0 || t > o.length() + wall.thickness / 2 + 1.0)
+            continue;
+        const double along = dot(x - wall.start, dir);
+        if (along < -o.thickness || along > len + o.thickness)
+            continue;
+        at.push_back({along, o.thickness / 2 / std::abs(across)});
+    }
+    std::sort(at.begin(), at.end());
+    return at;
+}
+} // namespace
+
+std::vector<double> wallCentres(const Project &project, const Wall &wall)
+{
+    const double len = wall.length();
+    std::vector<double> out{len / 2};
+    auto meet = wallMeetings(project, wall);
+    // The wall's own ends bound the first and last stretch when nothing meets them.
+    if (meet.empty() || meet.front().first > 1.0)
+        meet.insert(meet.begin(), {0.0, 0.0});
+    if (meet.back().first < len - 1.0)
+        meet.push_back({len, 0.0});
+    for (size_t i = 0; i + 1 < meet.size(); ++i) {
+        const double a = meet[i].first + meet[i].second, b = meet[i + 1].first - meet[i + 1].second;
+        if (b - a > 1.0)
+            out.push_back((a + b) / 2);
+    }
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end(), [](double x, double y) { return std::abs(x - y) < 1.0; }), out.end());
+    return out;
+}
+
+double centreBetweenWalls(const Project &project, const Wall &wall, double offset)
+{
+    const double len = wall.length();
+    double lo = 0, hi = len;
+    for (const auto &[along, half] : wallMeetings(project, wall)) {
+        if (along <= offset)
+            lo = std::max(lo, along + half);
+        else
+            hi = std::min(hi, along - half);
+    }
+    return (lo + hi) / 2;
+}
+
+const Wall *wallBehind(const Project &project, const Fixture &f)
+{
+    const Vec2 back = f.position - f.facing * (f.depth / 2);
+    for (const Wall &w : project.walls()) {
+        if (w.level != f.level || w.length() < 1.0)
+            continue;
+        const Vec2 dir = (w.end - w.start).normalized();
+        if (std::abs(dot(dir, f.facing)) > 0.01)
+            continue;
+        const double off = std::abs(dot(back - w.start, dir.perpendicular()));
+        const double along = dot(back - w.start, dir);
+        if (std::abs(off - w.thickness / 2) < units::inches(1) && along > -1.0 && along < w.length() + 1.0)
+            return &w;
+    }
+    return nullptr;
+}
+
+bool centreBetweenWalls(Project &project, Id id)
+{
+    if (const Opening *o = project.opening(id)) {
+        const Wall *w = project.wall(o->wallId);
+        if (!w)
+            return false;
+        Opening moved = *o;
+        moved.offset = std::clamp(centreBetweenWalls(project, *w, o->offset), o->width / 2, w->length() - o->width / 2);
+        project.replaceOpening(moved);
+        return true;
+    }
+    if (const Fixture *f = project.fixture(id)) {
+        const Wall *w = wallBehind(project, *f);
+        if (!w)
+            return false;
+        const Vec2 dir = (w->end - w->start).normalized();
+        const double along = dot(f->position - w->start, dir);
+        Fixture moved = *f;
+        moved.position = f->position + dir * (centreBetweenWalls(project, *w, along) - along);
+        project.replaceFixture(moved);
+        return true;
+    }
+    return false;
+}
+
+} // namespace hewn

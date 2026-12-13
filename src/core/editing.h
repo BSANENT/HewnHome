@@ -93,6 +93,18 @@ struct WallSpan {
 };
 std::vector<WallSpan> wallSpans(const Project &project, Id wallId);
 
+// Centre points along a wall, as offsets from its start: the middle of each
+// clear stretch between the walls that meet or cross it, and the wall's own
+// middle. Doors, windows and cabinets snap to these.
+std::vector<double> wallCentres(const Project &project, const Wall &wall);
+// The middle of the clear stretch, between walls meeting this one, that holds `offset`.
+double centreBetweenWalls(const Project &project, const Wall &wall, double offset);
+// The wall a fixture backs onto, if any (its back within an inch of a wall face).
+const Wall *wallBehind(const Project &project, const Fixture &f);
+// Slides a door, window or wall-hugging fixture along its wall to the middle
+// of the stretch it is in. Returns false if it is not on a wall.
+bool centreBetweenWalls(Project &project, Id id);
+
 // Moves a wall sideways so its span grows by `delta` (negative shrinks it).
 void growWallSpan(Project &project, Id wallId, const WallSpan &span, double delta);
 

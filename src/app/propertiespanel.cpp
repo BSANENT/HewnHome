@@ -597,6 +597,15 @@ void PropertiesPanel::showFixture(const Fixture &fixture)
             p.replaceFixture(f);
         }, 0.0);
 
+    if (wallBehind(m_doc->project(), fixture)) {
+        auto *centre = new QPushButton(tr("Center between walls"), m_form);
+        centre->setToolTip(tr("Slide it along the wall to the middle, between the walls on either side (Ctrl+Shift+C)"));
+        m_layout->addRow(tr("Position"), centre);
+        connect(centre, &QPushButton::clicked, this, [this, id] {
+            edit(tr("Center between walls"), [&](Project &p) { centreBetweenWalls(p, id); });
+        });
+    }
+
     auto *turn = new QPushButton(tr("Turn 90°"), m_form);
     turn->setToolTip(tr("Turn a quarter turn about its centre"));
     m_layout->addRow(tr("Direction"), turn);
@@ -1106,6 +1115,14 @@ void PropertiesPanel::showOpening(const Opening &opening)
     const Id id = opening.id;
     const bool door = opening.kind == OpeningKind::Door;
     m_layout->addRow(new QLabel(QStringLiteral("<b>%1</b>").arg(door ? tr("Door") : tr("Window")), m_form));
+    {
+        auto *centre = new QPushButton(tr("Center between walls"), m_form);
+        centre->setToolTip(tr("Slide it to the middle of its wall, between the walls on either side (Ctrl+Shift+C)"));
+        m_layout->addRow(tr("Position"), centre);
+        connect(centre, &QPushButton::clicked, this, [this, id] {
+            edit(tr("Center between walls"), [&](Project &p) { centreBetweenWalls(p, id); });
+        });
+    }
     phaseField(opening.phase, true, [id](Project &p, Phase ph) {
         Opening o = *p.opening(id);
         o.phase = ph;

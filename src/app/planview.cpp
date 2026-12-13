@@ -531,8 +531,15 @@ Fixture PlanView::fixtureAt(const Vec2 &cursor) const
     for (int k = 0; k < m_fixtureTurns; ++k)
         f.facing = Vec2{f.facing.y, -f.facing.x};
     const double reach = units::inches(24) + kSnapPixels / transform().m11();
-    if (m_fixtureTurns == 0 && placeAgainstWall(proj, f, cursor, reach))
+    if (m_fixtureTurns == 0 && placeAgainstWall(proj, f, cursor, reach)) {
+        if (const Wall *w = wallBehind(proj, f)) {
+            const Vec2 dir = (w->end - w->start).normalized();
+            const double along = dot(f.position - w->start, dir);
+            if (const auto c = nearestWallCentre(*w, along))
+                f.position = f.position + dir * (*c - along);
+        }
         return f;
+    }
     f.position = m_snapOn ? snapToGrid(cursor, proj.defaults.gridSpacing) : cursor;
     return f;
 }
@@ -545,10 +552,17 @@ void PlanView::showFixturePreview(const Vec2 &cursor)
     pen.setCosmetic(true);
     QPainterPath path = PlanScene::fixtureSymbol(f);
     path.addPath(PlanScene::fixtureText(f));
+    bool centred = false;
+    if (const Wall *w = wallBehind(m_doc->project(), f)) {
+        const double along = dot(f.position - w->start, (w->end - w->start).normalized());
+        if ((centred = isWallCentre(*w, along)))
+            path.addPath(centreMark(*w, along));
+    }
     m_preview = m_scene->addPath(path, pen, QColor(theme().selection.red(), theme().selection.green(), theme().selection.blue(), 30));
     m_preview->setZValue(50);
     m_preview->setData(kKindRole, QStringLiteral("preview"));
-    emit cursorInfo(tr("%1, %2 wide").arg(fixtureSpec(f.kind).name, units::formatLength(f.width, m_doc->project().unitSystem)));
+    emit cursorInfo(tr("%1, %2 wide%3").arg(fixtureSpec(f.kind).name, units::formatLength(f.width, m_doc->project().unitSystem),
+                                             centred ? tr(" · centred") : QString()));
 }
 
 const std::vector<PlanView::WallType> &PlanView::wallTypes()
@@ -625,8 +639,11 @@ std::optional<Opening> PlanView::openingAt(const Vec2 &p, QString *problem)
     }
     const Vec2 dir = (best->end - best->start).normalized();
     double offset = dot(p - best->start, dir);
-    // Round to the inch and keep the opening fully inside the wall.
+    // Round to the inch, or snap to the middle of the wall or of a room's stretch of
+    // it, and keep the opening fully inside the wall.
     offset = std::round(offset / units::kMmPerInch) * units::kMmPerInch;
+    if (const auto c = nearestWallCentre(*best, offset))
+        offset = *c;
     o.offset = std::clamp(offset, o.width / 2, len - o.width / 2);
     if (kind == OpeningKind::Door) {
         // Smart default: doors swing into the room (outside doors into the house).
@@ -662,6 +679,9 @@ void PlanView::showOpeningPreview(const Vec2 &p)
     gap << gap.first();
     path.addPolygon(gap);
     path.addPath(PlanScene::openingSymbol(*w, *o));
+    const bool centred = isWallCentre(*w, o->offset);
+    if (centred)
+        path.addPath(centreMark(*w, o->offset));
     QPen pen(theme().selection, 2.0);
     pen.setCosmetic(true);
     m_preview = m_scene->addPath(path, pen, QColor(theme().selection.red(), theme().selection.green(), theme().selection.blue(), 70));
@@ -670,11 +690,11 @@ void PlanView::showOpeningPreview(const Vec2 &p)
     const auto system = m_doc->project().unitSystem;
     // Distances from the opening's edges to the wall ends help place it.
     const double left = o->offset - o->width / 2, right = w->length() - o->offset - o->width / 2;
-    emit cursorInfo(tr("%1 %2, %3 wide · %4 and %5 to the wall ends")
+    emit cursorInfo(tr("%1 %2, %3 wide · %4 and %5 to the wall ends%6")
                         .arg(o->kind == OpeningKind::Door ? doorStyleName(o->doorStyle) : windowStyleName(o->windowStyle),
                              o->kind == OpeningKind::Door ? tr("door") : tr("window"),
                              units::formatLength(o->width, system), units::formatLength(left, system),
-                             units::formatLength(right, system)));
+                             units::formatLength(right, system), centred ? tr(" · centred") : QString()));
 }
 
 void PlanView::placeOpening(const Vec2 &p)
@@ -1135,6 +1155,8 @@ void PlanView::updateDrag(QMouseEvent *event)
         const Vec2 dir = (w->end - w->start).normalized();
         const double grab = o.offset - dot(d.pressModel - w->start, dir);
         o.offset = slideOffset(*w, o, raw + dir * grab);
+        if (const auto c = nearestWallCentre(*w, o.offset))
+            o.offset = std::clamp(*c, o.width / 2, w->length() - o.width / 2);
         proj.replaceOpening(o);
         emit cursorInfo(tr("%1 from the wall's end to its edge")
                             .arg(units::formatLength(o.offset - o.width / 2, system)));
@@ -1895,4 +1917,57 @@ bool PlanView::editSpanAt(QPoint viewPos)
         return true;
     }
     return false;
+}
+
+std::optional<double> PlanView::nearestWallCentre(const Wall &wall, double offset) const
+{
+    const double tolerance = 1.5 * kSnapPixels / transform().m11();
+    std::optional<double> best;
+    for (double c : wallCentres(m_doc->project(), wall))
+        if (std::abs(c - offset) <= tolerance && (!best || std::abs(c - offset) < std::abs(*best - offset)))
+            best = c;
+    return best;
+}
+
+bool PlanView::isWallCentre(const Wall &wall, double offset) const
+{
+    const auto centres = wallCentres(m_doc->project(), wall);
+    return std::any_of(centres.begin(), centres.end(), [&](double c) { return std::abs(c - offset) < 1.0; });
+}
+
+// A centre line across the wall, with a small CL, where something lines up with a centre.
+QPainterPath PlanView::centreMark(const Wall &wall, double offset) const
+{
+    const Vec2 dir = (wall.end - wall.start).normalized();
+    const Vec2 n = dir.perpendicular();
+    const Vec2 c = wall.start + dir * offset;
+    const double reach = wall.thickness / 2 + units::inches(16);
+    QPainterPath path;
+    for (double t = -reach; t < reach; t += units::inches(5)) {  // dashed
+        path.moveTo(toScene(c + n * t));
+        path.lineTo(toScene(c + n * std::min(reach, t + units::inches(3))));
+    }
+    const double h = units::inches(7);
+    path.addPath(PlanScene::modelText({QStringLiteral("CL")}, toScene(c + n * (reach + h * 1.4) - dir * h * 0.7), h));
+    return path;
+}
+
+void PlanView::centreSelectionBetweenWalls()
+{
+    const auto ids = m_scene->selectedIds();
+    std::vector<Id> movable;
+    for (Id id : ids) {
+        const Project &p = m_doc->project();
+        if (p.opening(id) || (p.fixture(id) && wallBehind(p, *p.fixture(id))))
+            movable.push_back(id);
+    }
+    if (movable.empty()) {
+        emit hintChanged(tr("Select a door, window or cabinet on a wall first, then centre it between walls."));
+        return;
+    }
+    applyEdit(tr("Centre between walls"), [&](Project &p) {
+        for (Id id : movable)
+            centreBetweenWalls(p, id);
+    });
+    selectIds(ids);
 }

@@ -2450,6 +2450,45 @@ private slots:
         QVERIFY(std::abs(wallSpans(p, ids[0])[0].centre - 22 * f) < 1);
     }
 
+    void wallCentrePoints()
+    {
+        const double f = units::feet(1);
+        Project p;
+        const Vec2 c[] = {{0, 0}, {30 * f, 0}, {30 * f, 20 * f}, {0, 20 * f}};
+        std::vector<Id> ids;
+        for (int i = 0; i < 4; ++i) {
+            const Wall w = p.makeWall(c[i], c[(i + 1) % 4]);
+            ids.push_back(w.id);
+            p.addWall(w);
+        }
+        p.addWall(p.makeWall({12 * f, 0}, {12 * f, 20 * f}, WallKind::Interior));
+        const Wall &bottom = *p.wall(ids[0]);
+        const auto centres = wallCentres(p, bottom);
+        // The wall's middle, and the middle of each room's stretch of it.
+        auto has = [&](double x) {
+            return std::any_of(centres.begin(), centres.end(), [&](double c) { return std::abs(c - x) < 1.0; });
+        };
+        const double tIn = p.walls().back().thickness, tOut = bottom.thickness;
+        QVERIFY(has(15 * f));
+        QVERIFY(has((tOut / 2 + 12 * f - tIn / 2) / 2));           // the left room, face to face
+        QVERIFY(has((12 * f + tIn / 2 + 30 * f - tOut / 2) / 2));  // the right room
+        // A window put off to one side slides to the middle of its room.
+        const Opening win = p.makeOpening(ids[0], OpeningKind::Window, 25 * f);
+        p.addOpening(win);
+        QVERIFY(centreBetweenWalls(p, win.id));
+        const Wall *inner = &p.walls().back();
+        const double expect = (12 * f + inner->thickness / 2 + 30 * f - p.wall(ids[1])->thickness / 2) / 2;
+        QVERIFY(std::abs(p.opening(win.id)->offset - expect) < 1.0);
+        // A cabinet against the wall does the same.
+        Fixture cab = p.makeFixture(FixtureKind::BaseCabinet, {3 * f, 1 * f}, {0, 1});
+        cab.position = Vec2{3 * f, bottom.thickness / 2 + cab.depth / 2};
+        p.addFixture(cab);
+        QVERIFY(wallBehind(p, *p.fixture(cab.id)));
+        QVERIFY(centreBetweenWalls(p, cab.id));
+        const double leftMid = (p.wall(ids[3])->thickness / 2 + 12 * f - inner->thickness / 2) / 2;
+        QVERIFY(std::abs(p.fixture(cab.id)->position.x - leftMid) < 1.0);
+    }
+
     void cabinetLibrary()
     {
         const double in = units::inches(1);

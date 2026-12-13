@@ -85,6 +85,8 @@ public:
     void duplicateSelection();
     void mirrorSelection(bool leftRight);
     void rotateSelection(bool clockwise);
+    // Slides the selected doors, windows and wall cabinets to the middle of their stretch of wall.
+    void centreSelectionBetweenWalls();
     void nudgeSelection(hewn::Vec2 delta);
 
     // One undoable change to the project, without moving the view.
@@ -119,6 +121,9 @@ private:
     // Sizes along the walls that run into the selected wall; click one to type a new size.
     void updateSpanDims();
     bool editSpanAt(QPoint viewPos);
+    std::optional<double> nearestWallCentre(const hewn::Wall &wall, double offset) const;
+    bool isWallCentre(const hewn::Wall &wall, double offset) const;
+    QPainterPath centreMark(const hewn::Wall &wall, double offset) const;
     bool isDrawingTool() const;
     bool isWallTool() const { return m_tool == Tool::Wall || m_tool == Tool::InsideWall; }
     bool isRectTool() const { return m_tool == Tool::Room || m_tool == Tool::Deck; }

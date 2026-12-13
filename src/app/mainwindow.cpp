@@ -306,6 +306,11 @@ void MainWindow::createActions()
         edit->addAction(tr("Copy point to point"), QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_C), this,
                         [this] { m_view->startPointToPoint(true); });
     }
+    {
+        QAction *centre = edit->addAction(tr("Center between walls"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_C), this,
+                                          [this] { m_view->centreSelectionBetweenWalls(); });
+        centre->setToolTip(tr("Slide the selected door, window or cabinet to the middle of its wall, between the walls on either side"));
+    }
     edit->addAction(tr("Mirror left to right"), this, [this] { m_view->mirrorSelection(true); });
     edit->addAction(tr("Mirror top to bottom"), this, [this] { m_view->mirrorSelection(false); });
     edit->addAction(tr("Rotate 90° clockwise"), QKeySequence(Qt::CTRL | Qt::Key_R), this, [this] { m_view->rotateSelection(true); });
