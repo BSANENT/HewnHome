@@ -38,6 +38,7 @@
 #include "skeleton.h"
 #include "stairs.h"
 #include "templates.h"
+#include "trussorder.h"
 #include "units.h"
 
 #include <QTemporaryDir>
@@ -1274,6 +1275,123 @@ private slots:
         QVERIFY(buildMesh(p, 0, o).triangles.size() > buildMesh(it->project, 0, o).triangles.size() / 2);
     }
 
+    void trussOrderForSupplier()
+    {
+        const auto cases = roofCases();
+        auto get = [&](const char *name) {
+            const auto it = std::find_if(cases.begin(), cases.end(), [&](const RoofCase &c) { return c.name == QLatin1String(name); });
+            Project p = it->project;
+            p.roof.framing = RoofFraming::Trusses;
+            return p;
+        };
+        auto qty = [](const TrussOrder &o, TrussRow::Type t) {
+            int n = 0;
+            for (const TrussRow &r : o.rows)
+                n += r.type == t ? r.quantity : 0;
+            return n;
+        };
+        using T = TrussRow::Type;
+        const double f = units::feet(1);
+        // A gable box: commons at 24" and a gable end at each end.
+        {
+            const TrussOrder o = trussOrder(get("rect-gable"));
+            QVERIFY(o.valid);
+            QCOMPARE(qty(o, T::GableEnd), 2);
+            QVERIFY(qty(o, T::Common) >= 18 && qty(o, T::Common) <= 20);
+            const TrussRow &t1 = o.rows.front();
+            QCOMPARE(t1.mark, QStringLiteral("T1"));
+            QVERIFY(std::abs(t1.span - (30 * f + units::inches(6.5))) < units::inches(0.5));  // outside to outside of 2x6 walls
+            QCOMPARE(t1.pitchLeft, 6.0);
+            QCOMPARE(t1.pitchRight, 6.0);
+            QVERIFY(std::abs(t1.overhangLeft - units::inches(12)) < 1.0);
+            QVERIFY(t1.heel > units::inches(4) && t1.heel < units::inches(12));
+            const QString csv = trussOrderCsv(o, units::System::Imperial);
+            QVERIFY(csv.contains(QLatin1String("Mark,Type,Qty,Plies,Span")));
+            QVERIFY(csv.contains(QLatin1String("T1,Common,")));
+            QVERIFY(trussOrderHtml(o, QStringLiteral("Test"), units::System::Imperial).contains(QLatin1String("GE1")));
+        }
+        // A hip: a girder each end with step-downs, corner and end jacks.
+        {
+            const TrussOrder o = trussOrder(get("rect-hip-one-gable"));
+            QVERIFY(o.valid);
+            QCOMPARE(qty(o, T::Girder), 1);
+            QCOMPARE(qty(o, T::GableEnd), 1);
+            QVERIFY(qty(o, T::EndJack) > 4);
+            QVERIFY(qty(o, T::CornerJack) >= 4);
+            for (const TrussRow &r : o.rows)
+                if (r.type == T::Girder)
+                    QVERIFY(r.plies >= 2 && r.flatTop > 0);
+        }
+        // An L: one wing runs through; the other's trusses over it are a valley set.
+        {
+            const TrussOrder o = trussOrder(get("L-gable"));
+            QVERIFY(o.valid);
+            QVERIFY(qty(o, T::Valley) >= 3);
+            QVERIFY(qty(o, T::Common) > 30);
+        }
+        // Rafters: nothing to order, and says why.
+        Project r = get("rect-gable");
+        r.roof.framing = RoofFraming::Rafters;
+        const TrussOrder none = trussOrder(r);
+        QVERIFY(!none.valid);
+        QVERIFY(!none.problem.isEmpty());
+    }
+
+    void wallFramingDetailsAndElevations()
+    {
+        const auto cases = roofCases();
+        const auto it = std::find_if(cases.begin(), cases.end(), [](const RoofCase &c) { return c.name == QLatin1String("framing-details"); });
+        QVERIFY(it != cases.end());
+        const Project &p = it->project;
+        const auto walls = wallFramingElevations(p);
+        QCOMPARE(walls.size(), size_t(6));
+        using K = FramePiece::Kind;
+        auto count = [](const WallFramingElevation &e, K kind) {
+            return std::count_if(e.pieces.begin(), e.pieces.end(), [&](const FramePiece &pc) { return pc.kind == kind; });
+        };
+        const WallFramingElevation &front = walls[0];
+        QVERIFY(front.title.contains(QLatin1String("exterior")));
+        QCOMPARE(front.openings.size(), size_t(3));
+        QCOMPARE(count(front, K::Header), 3);
+        QCOMPARE(count(front, K::Jack), 6);
+        QCOMPARE(count(front, K::Sill), 2);
+        QVERIFY(count(front, K::Cripple) >= 8);
+        QCOMPARE(count(front, K::TBacker), 2);       // the interior wall teed in
+        QVERIFY(count(front, K::FireBlock) > 10);   // 12' walls get a row
+        // At each corner one wall runs through with a backer; the other butts into it.
+        int backers = 0;
+        for (const WallFramingElevation &e : walls)
+            backers += int(count(e, K::CornerBacker));
+        QCOMPARE(backers, 4);
+        const double f = units::feet(1);
+        QVERIFY(std::abs(front.length - (32 * f + units::inches(6.5))) < 1.0);  // through both corners to the outside faces
+        // The interior walls stop at the faces of the walls they tee into.
+        QVERIFY(std::abs(walls[4].length - (24 * f - 2 * p.walls().front().thickness / 2)) < 1.0);
+        QCOMPARE(count(walls[4], K::FireBlock), 0);  // 9' interior walls
+        QCOMPARE(count(walls[4], K::TBacker), 2);
+        // No two uprights overlap.
+        for (const WallFramingElevation &e : walls) {
+            std::vector<std::pair<double, double>> up;
+            for (const FramePiece &pc : e.pieces)
+                if (pc.vertical() && pc.z0 < units::inches(12))
+                    up.push_back({pc.from, pc.to});
+            std::sort(up.begin(), up.end());
+            for (size_t i = 0; i + 1 < up.size(); ++i)
+                QVERIFY2(up[i + 1].first >= up[i].second - 0.5, qPrintable(e.mark));
+        }
+        // Fire block rows: none to 10', one up to 20'.
+        QVERIFY(fireBlockHeights(units::feet(10)).empty());
+        QCOMPARE(fireBlockHeights(units::feet(12)).size(), size_t(1));
+        QCOMPARE(fireBlockHeights(units::feet(22)).size(), size_t(2));
+        // The plan set offers the sheets, left out until asked for.
+        Project q = p;
+        const auto sheets = planSheets(q);
+        const auto ws = std::find_if(sheets.begin(), sheets.end(), [](const PlanSheet &s) { return s.kind == SheetKind::WallFraming; });
+        QVERIFY(ws != sheets.end());
+        QVERIFY(!ws->include);
+        QCOMPARE(sheetKindFromKey(sheetKindKey(SheetKind::WallFraming)), SheetKind::WallFraming);
+    }
+
     void chimneysGetCricketsAndSave()
     {
         const auto cases = roofCases();
@@ -1414,15 +1532,22 @@ private slots:
         };
         p.roof.framing = RoofFraming::Trusses;
         auto lines = materialsList(p);
-        const double trusses = find(lines, QStringLiteral("Roof trusses, "));
-        QVERIFY2(trusses >= 20 && trusses <= 26, qPrintable(QString::number(trusses)));  // 44' of eave at 24"
-        QCOMPARE(find(lines, QStringLiteral("Gable-end trusses, ")), 2.0);
-        QCOMPARE(find(lines, QStringLiteral("Hurricane ties")), 2 * trusses);
+        // Listed by mark from the truss order: commons and two gable ends.
+        double trusses = 0, gableEnds = 0;
+        for (const MaterialLine &l : lines) {
+            if (l.item.startsWith(QLatin1String("Truss T")))
+                trusses += l.quantity;
+            if (l.item.startsWith(QLatin1String("Truss GE")))
+                gableEnds += l.quantity;
+        }
+        QVERIFY2(trusses >= 18 && trusses <= 24, qPrintable(QString::number(trusses)));  // 44' of eave at 24"
+        QCOMPARE(gableEnds, 2.0);
+        QCOMPARE(find(lines, QStringLiteral("Hurricane ties")), 2 * (trusses + gableEnds));
         QVERIFY(estimateCost(p, lines).total > 0);
 
         p.roof.framing = RoofFraming::Rafters;
         lines = materialsList(p);
-        QCOMPARE(find(lines, QStringLiteral("Roof trusses, ")), 0.0);
+        QCOMPARE(find(lines, QStringLiteral("Truss ")), 0.0);
         QVERIFY(find(lines, QStringLiteral("2x8 x ")) + find(lines, QStringLiteral("2x10 x ")) > 0);
         QVERIFY(find(lines, QStringLiteral("2x6 x ")) > 0);  // gable studs and ceiling joists
         QVERIFY(overheadFraming(p, roofLevel(p)).text.contains(QStringLiteral("rafters")));

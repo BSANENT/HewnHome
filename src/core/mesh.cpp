@@ -264,36 +264,9 @@ void addWallFraming(const Project &p, const Wall &w, const std::vector<Opening> 
 {
     const WallFraming f = wallFraming(p, w);
     const Vec2 dir = (w.end - w.start).normalized();
-    const double half = f.studDepth / 2, t = kStudThickness, len = w.length();
-    const Surface L = Surface::Lumber;
-    auto stud = [&](double c, double z0, double z1) { addWallBox(mesh, w.start, dir, half, c - t / 2, c + t / 2, z0, z1, L); };
-    addWallBox(mesh, w.start, dir, half, 0, len, 0, t, L);                    // bottom plate
-    addWallBox(mesh, w.start, dir, half, 0, len, height - 2 * t, height, L);  // double top plate
-    for (double c : f.studs)
-        stud(c, t, height - 2 * t);
-    for (double c : f.kings)
-        stud(c, t, height - 2 * t);
-    for (const HeaderSpec &hd : f.headers) {
-        const auto o = std::find_if(openings.begin(), openings.end(), [&](const Opening &x) { return x.id == hd.opening; });
-        if (o == openings.end())
-            continue;
-        const double head = std::min(o->sill + o->height + units::inches(0.5), height - 2 * t - 10);
-        const double top = std::min(head + hd.depth, height - 2 * t);
-        addWallBox(mesh, w.start, dir, half, hd.from, hd.to, head, top, L);  // header
-        stud(hd.from + t / 2, t, head);                                      // jacks
-        stud(hd.to - t / 2, t, head);
-        // Cripples above the header and below a window, on the 16" layout.
-        const double in0 = hd.from + t, in1 = hd.to - t;
-        const double sill = o->sill - units::inches(0.5);
-        if (o->kind == OpeningKind::Window && sill > 2 * t)
-            addWallBox(mesh, w.start, dir, half, in0, in1, sill - t, sill, L);  // rough sill
-        for (double c = std::ceil(in0 / kStudSpacing) * kStudSpacing; c < in1 - t / 2; c += kStudSpacing) {
-            if (top < height - 2 * t - 1)
-                stud(c, top, height - 2 * t);
-            if (o->kind == OpeningKind::Window && sill > 2 * t)
-                stud(c, t, sill - t);
-        }
-    }
+    const double half = f.studDepth / 2;
+    for (const FramePiece &pc : wallFramePieces(p, w, openings, height))
+        addWallBox(mesh, w.start, dir, half, pc.from, pc.to, pc.z0, pc.z1, Surface::Lumber);
 }
 
 // Rafters or trusses down each roof face, ridge and hip boards, and studs in the gable walls.

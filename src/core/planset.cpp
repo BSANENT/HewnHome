@@ -2,6 +2,7 @@
 #include "details.h"
 
 #include "foundation.h"
+#include "framing.h"
 #include "interior.h"
 #include "mep.h"
 #include "schedule.h"
@@ -24,9 +25,10 @@ const std::map<SheetKind, const char *> kKinds = {
     {SheetKind::Elevations, "elevations"}, {SheetKind::Sections, "sections"},   {SheetKind::Interiors, "interiors"},
     {SheetKind::Schedules, "schedules"},   {SheetKind::Foundation, "foundation"}, {SheetKind::Framing, "framing"},
     {SheetKind::Plumbing, "plumbing"},     {SheetKind::Hvac, "hvac"},           {SheetKind::Picture3D, "3d"},
-    {SheetKind::Materials, "materials"},   {SheetKind::Details, "details"},
+    {SheetKind::Materials, "materials"},   {SheetKind::Details, "details"},     {SheetKind::WallFraming, "wall-framing"},
 };
 constexpr int kInteriorsPerSheet = 6;
+constexpr int kWallFramingSheet = 6;
 
 bool levelHasWalls(const Project &p, Id level)
 {
@@ -75,6 +77,7 @@ std::vector<PlanSheet> defaultPlanSheets(const Project &p)
     add(SheetKind::Foundation);
     for (const Level &l : p.levels())
         add(SheetKind::Framing, l.id);
+    add(SheetKind::WallFraming);
     for (const Level &l : p.levels())
         add(SheetKind::Plumbing, l.id);
     for (const Level &l : p.levels())
@@ -85,8 +88,8 @@ std::vector<PlanSheet> defaultPlanSheets(const Project &p)
     // Only what has something on it; the 3D sheet is offered but left out until asked for.
     std::vector<PlanSheet> kept;
     for (PlanSheet &s : out) {
-        if (s.kind == SheetKind::Picture3D)
-            s.include = false;
+        if (s.kind == SheetKind::Picture3D || s.kind == SheetKind::WallFraming)
+            s.include = false;  // offered, left out until asked for
         if (s.kind == SheetKind::Picture3D || sheetHasContent(p, s))
             kept.push_back(s);
     }
@@ -155,6 +158,7 @@ QString sheetName(const Project &p, const PlanSheet &s)
     case SheetKind::Picture3D: return QStringLiteral("3D views");
     case SheetKind::Materials: return QStringLiteral("Materials list");
     case SheetKind::Details: return QStringLiteral("Construction details");
+    case SheetKind::WallFraming: return QStringLiteral("Wall framing elevations");
     }
     return {};
 }
@@ -174,6 +178,7 @@ bool sheetHasContent(const Project &p, const PlanSheet &s)
     case SheetKind::Schedules: return !p.openings().empty();
     case SheetKind::Details: return std::any_of(p.details.begin(), p.details.end(), [](const QString &id) { return detailIsDrawn(id); });
     case SheetKind::Foundation: return !foundationPlan(p).empty();
+    case SheetKind::WallFraming: return !p.walls().empty();
     case SheetKind::Plumbing: return p.level(s.level) && !plumbingPlan(p, s.level).empty();
     case SheetKind::Hvac: return p.level(s.level) && !hvacPlan(p, s.level).empty();
     }
@@ -191,7 +196,8 @@ std::vector<NumberedSheet> numberedSheets(const Project &p)
         switch (s.kind) {
         case SheetKind::Cover: prefix = QLatin1Char('G'); break;
         case SheetKind::Foundation:
-        case SheetKind::Framing: prefix = QLatin1Char('S'); break;
+        case SheetKind::Framing:
+        case SheetKind::WallFraming: prefix = QLatin1Char('S'); break;
         case SheetKind::Plumbing: prefix = QLatin1Char('P'); break;
         case SheetKind::Hvac: prefix = QLatin1Char('M'); break;
         default: break;
@@ -201,6 +207,8 @@ std::vector<NumberedSheet> numberedSheets(const Project &p)
         n.name = sheetName(p, s);
         if (s.kind == SheetKind::Interiors)
             n.pages = std::max(1, int((interiorElevations(p).size() + kInteriorsPerSheet - 1) / kInteriorsPerSheet));
+        if (s.kind == SheetKind::WallFraming)
+            n.pages = std::max(1, int((wallFramingElevations(p).size() + kWallFramingSheet - 1) / kWallFramingSheet));
         if (s.kind == SheetKind::Details)
             n.pages = std::max(1, int((detailsOnSheets(p).size() + kDetailsPerSheet - 1) / kDetailsPerSheet));
         const int first = prefix == QLatin1Char('G') ? next[prefix] : next[prefix] + 1;

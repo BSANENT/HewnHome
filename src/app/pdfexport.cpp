@@ -6,6 +6,7 @@
 #include "theme.h"
 #include "sectionview.h"
 #include "interiorview.h"
+#include "wallframingview.h"
 
 #include "model.h"
 #include "planscene.h"
@@ -548,6 +549,20 @@ bool exportPlanSet(PlanScene *scene, hewn::Project &project, const QString &titl
             break;
         case hewn::SheetKind::Picture3D: paintPicturesSheet(painter, printable, pictures, title, n.number, n.name); break;
         case hewn::SheetKind::Materials: paintMaterialsPages(painter, pdf, printable, project, title, n.number); break;
+        case hewn::SheetKind::WallFraming: {
+            const auto walls = hewn::wallFramingElevations(project);
+            const QString prefix = n.number.left(2);
+            const int start = n.number.mid(2).section(QLatin1Char(' '), 0, 0).toInt();
+            for (size_t i = 0; i < walls.size(); i += kWallFramingPerSheet) {
+                if (i > 0)
+                    pdf.newPage();
+                const std::vector<hewn::WallFramingElevation> part(walls.begin() + i,
+                                                                   walls.begin() + std::min(walls.size(), i + kWallFramingPerSheet));
+                paintWallFramingSheet(painter, printable, project, part, title,
+                                      prefix + QString::number(start + int(i / kWallFramingPerSheet)));
+            }
+            break;
+        }
         case hewn::SheetKind::Details: {
             const QStringList ids = hewn::detailsOnSheets(project);
             const QString prefix = n.number.left(2);
