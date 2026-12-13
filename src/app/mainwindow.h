@@ -55,6 +55,11 @@ private:
     void windowsOnASide();
     bool checkBeforePrint(bool printing = true);  // false: stop and look
     const hewn::Room *roomForLayout(hewn::RoomType want) const;
+    // Plan reuse (mainwindow_library.cpp).
+    void createLibraryTools();
+    void saveToPlanLibrary();
+    void newFromLibrary();
+    void kitchenFinishes();
     QAction *m_bearingAction = nullptr, *m_headersAction = nullptr, *m_clearanceAction = nullptr;
     void placeGhost3d();
     class CheckerPanel *m_checker = nullptr;

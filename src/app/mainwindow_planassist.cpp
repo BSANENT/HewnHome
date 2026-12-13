@@ -184,6 +184,7 @@ void MainWindow::createPlanAssistTools()
                                    "They always show while placing cabinets and fixtures"));
     connect(m_view, &PlanView::toolChanged, this, [this](Tool) { applyPlanOverlays(); });
     applyPlanOverlays();
+    createLibraryTools();
 }
 
 void MainWindow::applyPlanOverlays()

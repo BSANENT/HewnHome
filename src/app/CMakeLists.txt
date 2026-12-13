@@ -10,6 +10,8 @@ qt_add_executable(HewnHome
   tutorial.h tutorial.cpp
   mainwindow_drafting.cpp
   mainwindow_planassist.cpp
+  mainwindow_library.cpp
+  layouttab_presets.cpp
   planscene_overlays.cpp
   planviewassist.cpp
   pdfexport.h pdfexport.cpp

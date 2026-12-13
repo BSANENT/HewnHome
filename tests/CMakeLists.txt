@@ -13,3 +13,7 @@ add_test(NAME test_drafting COMMAND test_drafting)
 qt_add_executable(test_planassist test_planassist.cpp)
 target_link_libraries(test_planassist PRIVATE hewn_core Qt6::Test)
 add_test(NAME test_planassist COMMAND test_planassist)
+
+qt_add_executable(test_library test_library.cpp)
+target_link_libraries(test_library PRIVATE hewn_core Qt6::Test)
+add_test(NAME test_library COMMAND test_library)

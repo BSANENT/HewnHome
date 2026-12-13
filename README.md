@@ -87,6 +87,9 @@ Status: early scaffold (phase 1a). Mac first, Windows later from the same code.
 - **Plumbing walls:** a toilet, tub, shower or sink placed against a 2x4 interior wall makes it 2x6 (Draw > Plan helpers to turn off).
 - **On the plan (View menu):** Bearing walls hatches the walls that carry the floor or roof above; Header sizes on the plan tags every door and window with its header, PF where bracing needs a portal frame; Clearance zones shows the clear floor each fixture needs (always on while placing cabinets). Upper floors show the floor below's doors, windows and plumbing faintly.
 - **Plan checker (Ctrl+Alt+K):** besides gaps, overlaps and missing doors, it flags door swings that hit other doors or cabinets, 2x4 plumbing walls, bracing, upper walls with nothing under them, stairs with low headroom, blocked fixture clearances, and bedrooms without an egress window or smoke alarm.
+- **Plan library:** File > Save to plan library… keeps a house (with a picture and its beds, baths, area and size) to start new jobs from; File > New from plan library… starts one, optionally reversed, with the client and address left blank. Edit > Mirror whole plan flips every floor with its doors, cabinets, stairs and roof.
+- **Print presets:** the plan set dialog's "Pick a set…" and the Layout tab's "Lay out a set for…" give a Permit, Framing or Client set.
+- **Kitchen finishes (Draw > Plan helpers):** door style, countertop, edge, backsplash, crown and light rail for every cabinet in the kitchen at once.
 - Scroll to zoom, middle-drag or hold Space and drag to pan, Cmd+0 to fit.
 
 ## Build on macOS
