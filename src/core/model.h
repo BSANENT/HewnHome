@@ -539,8 +539,8 @@ struct SiteSettings {
 
 // The plan set: paper, title block and which sheets go in it, in order.
 enum class PaperSize { Tabloid, ArchC, ArchD, Letter, A3, A1 };
-enum class SheetKind { Cover, Site, Floor, Elevations, Sections, Interiors, Schedules, Foundation, Framing, Plumbing, Hvac, Picture3D, Materials, Details };
-constexpr SheetKind kLastSheetKind = SheetKind::Details;
+enum class SheetKind { Cover, Site, Floor, Elevations, Sections, Interiors, Schedules, Foundation, Framing, Plumbing, Hvac, Picture3D, Materials, Details, WallFraming };
+constexpr SheetKind kLastSheetKind = SheetKind::WallFraming;
 struct PlanSheet {
     SheetKind kind = SheetKind::Floor;
     Id level = 0;       // floor, framing, plumbing and heating sheets: which floor

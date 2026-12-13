@@ -25,6 +25,7 @@ qt_add_executable(HewnHome
   detailsdialog.h detailsdialog.cpp
   commandpalette.h commandpalette.cpp
   interiorview.h interiorview.cpp
+  wallframingview.h wallframingview.cpp
   dxfexport.h dxfexport.cpp
   plansetdialog.h plansetdialog.cpp
   polebarndraw.h polebarndraw.cpp

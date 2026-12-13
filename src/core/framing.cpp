@@ -8,6 +8,10 @@
 
 namespace hewn {
 
+namespace {
+double cross(Vec2 a, Vec2 b) { return a.x * b.y - a.y * b.x; }
+} // namespace
+
 QString headerSize(double roughWidth, bool exterior)
 {
     if (!exterior)
@@ -95,13 +99,92 @@ WallFraming wallFraming(const Project &p, const Wall &w)
         return false;
     };
 
+    // The ends: through a corner to the other wall's outside face, or butted
+    // against it; and walls that butt into this one along its length.
+    const Vec2 dir = (w.end - w.start) * (1.0 / len);
+    f.from = 0.0;
+    f.to = len;
+    for (int end = 0; end < 2; ++end) {
+        const Vec2 pt = end ? w.end : w.start;
+        const Vec2 inward = end ? dir * -1.0 : dir;
+        std::vector<const Wall *> others;
+        for (const Wall &o : p.walls())
+            if (o.id != w.id && o.level == w.level && o.length() > 1.0 && (distance(o.start, pt) < 1.0 || distance(o.end, pt) < 1.0))
+                others.push_back(&o);
+        if (others.empty()) {
+            // Teed into another wall along its length: stop at its face.
+            for (const Wall &o : p.walls()) {
+                if (o.id == w.id || o.level != w.level || o.length() < 1.0)
+                    continue;
+                const Vec2 od = (o.end - o.start).normalized();
+                const double along = dot(pt - o.start, od);
+                if (std::abs(cross(od, pt - o.start)) < o.thickness / 2 + 1.0 && along > 1.0 && along < o.length() - 1.0 &&
+                    std::abs(cross(od, dir)) > 0.17) {
+                    (end ? f.to : f.from) = (end ? len : 0.0) + dot(inward, dir) * o.thickness / 2;
+                    break;
+                }
+            }
+            continue;
+        }
+        bool continues = false;
+        for (const Wall *o : others) {
+            const Vec2 od = (o->end - o->start).normalized();
+            if (std::abs(cross(od, dir)) < 0.17)
+                continues = true;
+        }
+        if (continues)
+            continue;
+        double oHalf = 0;
+        bool through = others.size() == 1;
+        for (const Wall *o : others) {
+            oHalf = std::max(oHalf, o->thickness / 2);
+            // At an L the earlier-drawn wall runs through; it gets the backer.
+            through = through && w.id < o->id;
+        }
+        const double cornerAt = end ? len : 0.0;
+        if (through) {
+            (end ? f.to : f.from) = cornerAt - dot(inward, dir) * oHalf;
+            f.cornerBackers.push_back(cornerAt + dot(inward, dir) * (oHalf + t / 2 - units::inches(1)));
+        } else {
+            (end ? f.to : f.from) = cornerAt + dot(inward, dir) * oHalf;
+        }
+    }
+    std::vector<double> tees;
+    for (const Wall &o : p.walls()) {
+        if (o.id == w.id || o.level != w.level || o.length() < 1.0)
+            continue;
+        const Vec2 od = (o.end - o.start).normalized();
+        if (std::abs(cross(od, dir)) < 0.17)
+            continue;
+        for (Vec2 pt : {o.start, o.end}) {
+            const double along = dot(pt - w.start, dir);
+            const double off = std::abs(cross(dir, pt - w.start));
+            if (off < w.thickness / 2 + 1.0 && along > w.thickness && along < len - w.thickness) {
+                const double reach = o.thickness / 2 + t / 2 - units::inches(1);
+                for (double c : {along - reach, along + reach})
+                    if (!inHoleZone(c))
+                        f.tBackers.push_back(c);
+            }
+        }
+    }
+
     // Common studs on 16" centres from the start, with one flush at each end.
-    f.studs.push_back(t / 2);
-    for (double c = kStudSpacing; c < len - t; c += kStudSpacing)
+    f.studs.push_back(f.from + t / 2);
+    for (double c = f.from + kStudSpacing; c < f.to - t; c += kStudSpacing)
         if (!inHoleZone(c))
             f.studs.push_back(c);
-    f.studs.push_back(len - t / 2);
+    f.studs.push_back(f.to - t / 2);
     f.studs.erase(std::remove_if(f.studs.begin(), f.studs.end(), [&](double c) { return inHoleZone(c); }), f.studs.end());
+    // A backer takes the place of a common stud it would crowd.
+    std::vector<double> backers = f.cornerBackers;
+    backers.insert(backers.end(), f.tBackers.begin(), f.tBackers.end());
+    f.studs.erase(std::remove_if(f.studs.begin(), f.studs.end(),
+                                 [&](double c) {
+                                     if (c < f.from + t || c > f.to - t)
+                                         return false;  // the end studs stay
+                                     return std::any_of(backers.begin(), backers.end(), [&](double b) { return std::abs(b - c) < t * 1.5; });
+                                 }),
+                  f.studs.end());
 
     for (const Hole &h : holes) {
         const double from = std::max(h.from, 0.0), to = std::min(h.to, len);
@@ -116,10 +199,122 @@ WallFraming wallFraming(const Project &p, const Wall &w)
         f.headers.push_back({h.id, from - t, to + t, size, opt ? units::inches(opt->depthIn) : units::inches(9.25)});
     }
     for (double &c : f.jacks)
-        c = std::clamp(c, t / 2, len - t / 2);
+        c = std::clamp(c, f.from + t / 2, f.to - t / 2);
     for (double &c : f.kings)
-        c = std::clamp(c, t / 2, len - t / 2);
+        c = std::clamp(c, f.from + t / 2, f.to - t / 2);
     return f;
+}
+
+QString framePieceName(FramePiece::Kind kind)
+{
+    switch (kind) {
+    case FramePiece::Kind::BottomPlate: return QStringLiteral("Bottom plate");
+    case FramePiece::Kind::TopPlate: return QStringLiteral("Top plate");
+    case FramePiece::Kind::Stud: return QStringLiteral("Stud");
+    case FramePiece::Kind::King: return QStringLiteral("King stud");
+    case FramePiece::Kind::Jack: return QStringLiteral("Jack stud");
+    case FramePiece::Kind::Header: return QStringLiteral("Header");
+    case FramePiece::Kind::Cripple: return QStringLiteral("Cripple");
+    case FramePiece::Kind::Sill: return QStringLiteral("Rough sill");
+    case FramePiece::Kind::CornerBacker: return QStringLiteral("Corner backer");
+    case FramePiece::Kind::TBacker: return QStringLiteral("T backer");
+    case FramePiece::Kind::FireBlock: return QStringLiteral("Fire block");
+    }
+    return {};
+}
+
+std::vector<double> fireBlockHeights(double height)
+{
+    std::vector<double> out;
+    const double clear = height - 3 * kStudThickness;
+    const int bays = int(std::ceil(clear / units::feet(10) - 1e-6));
+    for (int k = 1; k < bays; ++k)
+        out.push_back(kStudThickness + clear * k / bays);
+    return out;
+}
+
+std::vector<FramePiece> wallFramePieces(const Project &p, const Wall &w)
+{
+    return wallFramePieces(p, w, p.openingsOnWall(w.id), w.height);
+}
+
+std::vector<FramePiece> wallFramePieces(const Project &p, const Wall &w, const std::vector<Opening> &openings, double height)
+{
+    using K = FramePiece::Kind;
+    std::vector<FramePiece> out;
+    const WallFraming f = wallFraming(p, w);
+    if (f.to - f.from < kStudThickness)
+        return out;
+    const double t = kStudThickness;
+    const double plateTop = height - 2 * t;  // underside of the double top plate
+    auto add = [&](K kind, double a, double b, double z0, double z1) {
+        if (b - a > 1.0 && z1 - z0 > 1.0)
+            out.push_back({kind, a, b, z0, z1});
+    };
+    auto stud = [&](K kind, double c, double z0, double z1) { add(kind, c - t / 2, c + t / 2, z0, z1); };
+    add(K::BottomPlate, f.from, f.to, 0, t);
+    add(K::TopPlate, f.from, f.to, plateTop, plateTop + t);
+    add(K::TopPlate, f.from, f.to, plateTop + t, height);
+    for (double c : f.studs)
+        stud(K::Stud, c, t, plateTop);
+    for (double c : f.kings)
+        stud(K::King, c, t, plateTop);
+    for (double c : f.cornerBackers)
+        stud(K::CornerBacker, c, t, plateTop);
+    for (double c : f.tBackers)
+        stud(K::TBacker, c, t, plateTop);
+    struct Hole {
+        double a, b, sill, head;
+    };
+    std::vector<Hole> holes;
+    for (const HeaderSpec &hd : f.headers) {
+        const auto o = std::find_if(openings.begin(), openings.end(), [&](const Opening &x) { return x.id == hd.opening; });
+        if (o == openings.end())
+            continue;
+        const double head = std::min(o->sill + o->height + units::inches(0.5), plateTop - 10);
+        const double top = std::min(head + hd.depth, plateTop);
+        add(K::Header, hd.from, hd.to, head, top);
+        stud(K::Jack, hd.from + t / 2, t, head);
+        stud(K::Jack, hd.to - t / 2, t, head);
+        // Cripples above the header on the 16" layout, and below a window's
+        // rough sill on the layout and against each jack.
+        const double in0 = hd.from + t, in1 = hd.to - t;
+        const bool window = o->kind == OpeningKind::Window;
+        const double sill = o->sill - units::inches(0.5);
+        const bool sillHere = window && sill > 2 * t;
+        if (sillHere)
+            add(K::Sill, in0, in1, sill - t, sill);
+        holes.push_back({in0, in1, sillHere ? sill : 0.0, top});
+        std::vector<double> below;
+        if (sillHere) {
+            below.push_back(in0 + t / 2);
+            below.push_back(in1 - t / 2);
+        }
+        for (double c = std::ceil((in0 - f.from) / kStudSpacing) * kStudSpacing + f.from; c < in1 - t / 2; c += kStudSpacing) {
+            if (top < plateTop - 1)
+                stud(K::Cripple, c, top, plateTop);
+            if (sillHere && std::none_of(below.begin(), below.end(), [&](double b) { return std::abs(b - c) < t; }))
+                below.push_back(c);
+        }
+        for (double c : below)
+            stud(K::Cripple, c, t, sill - t);
+    }
+    // Fire blocking in tall walls: a row of blocks between the uprights.
+    for (double z : fireBlockHeights(height)) {
+        std::vector<std::pair<double, double>> uprights;
+        for (const FramePiece &pc : out)
+            if (pc.vertical() && pc.z0 <= z - t / 2 && pc.z1 >= z + t / 2)
+                uprights.push_back({pc.from, pc.to});
+        std::sort(uprights.begin(), uprights.end());
+        for (size_t i = 0; i + 1 < uprights.size(); ++i) {
+            const double a = uprights[i].second, b = uprights[i + 1].first;
+            const double mid = (a + b) / 2;
+            if (b - a < 10.0 || std::any_of(holes.begin(), holes.end(), [&](const Hole &h) { return mid > h.a && mid < h.b && z > h.sill && z < h.head; }))
+                continue;
+            add(K::FireBlock, a, b, z - t / 2, z + t / 2);
+        }
+    }
+    return out;
 }
 
 OverheadFraming overheadFraming(const Project &p, Id level)
@@ -171,11 +366,117 @@ OverheadFraming overheadFraming(const Project &p, Id level)
     return o;
 }
 
+namespace {
+QString compass(Vec2 outward, double northAngle)
+{
+    double deg = std::atan2(outward.x, outward.y) * 180.0 / 3.14159265358979 - northAngle;
+    deg = std::fmod(deg + 720.0, 360.0);
+    static const char *names[] = {"north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"};
+    return QString::fromLatin1(names[int(std::floor((deg + 22.5) / 45.0)) % 8]);
+}
+} // namespace
+
+WallFramingElevation wallFramingElevation(const Project &p, const Wall &w)
+{
+    WallFramingElevation e;
+    e.wall = w.id;
+    e.level = w.level;
+    const WallFraming f = wallFraming(p, w);
+    e.stud = f.stud;
+    e.height = w.height;
+    e.length = f.to - f.from;
+    const Level *lvl = p.level(w.level);
+    const QString floor = lvl ? lvl->name : QString();
+    const Vec2 dir = (w.end - w.start).normalized(), right{dir.y, -dir.x};
+    bool mirrored = false;
+    if (w.kind == WallKind::Exterior) {
+        // Seen from outside: the start is on the left when the outside is to the wall's right.
+        const Polygon outline = exteriorOutline(p, w.level);
+        const Vec2 mid = (w.start + w.end) * 0.5;
+        const bool rightOutside = outline.size() < 3 || !containsPoint(outline, mid + right * (w.thickness / 2 + 100.0));
+        mirrored = !rightOutside;
+        e.title = QStringLiteral("%1 exterior wall, faces %2").arg(floor, compass(rightOutside ? right : right * -1.0, p.site.northAngle)).trimmed();
+    } else {
+        e.title = QStringLiteral("%1 interior wall").arg(floor).trimmed();
+    }
+    auto X = [&](double along) { return mirrored ? f.to - along : along - f.from; };
+    e.pieces = wallFramePieces(p, w);
+    for (FramePiece &pc : e.pieces) {
+        const double a = X(pc.from), b = X(pc.to);
+        pc.from = std::min(a, b);
+        pc.to = std::max(a, b);
+    }
+    std::sort(e.pieces.begin(), e.pieces.end(), [](const FramePiece &a, const FramePiece &b) { return a.from < b.from; });
+    for (const HeaderSpec &hd : f.headers) {
+        const Opening *o = p.opening(hd.opening);
+        if (!o)
+            continue;
+        const double half = o->width / 2 + units::inches(0.5);
+        const double a = X(o->offset - half), b = X(o->offset + half);
+        const bool door = o->kind == OpeningKind::Door;
+        const double z0 = door ? kStudThickness : o->sill - units::inches(0.5);
+        const double z1 = std::min(o->sill + o->height + units::inches(0.5), w.height - 2 * kStudThickness - 10);
+        e.openings.push_back({std::min(a, b), std::max(a, b), z0, z1, door});
+        e.labels.push_back({std::min(X(hd.from), X(hd.to)), std::max(X(hd.from), X(hd.to)), z1 + hd.depth, hd.size});
+    }
+    // Cut list: like pieces of like length together.
+    for (const FramePiece &pc : e.pieces) {
+        const bool horizontal = !pc.vertical();
+        const double len = horizontal ? pc.to - pc.from : pc.z1 - pc.z0;
+        QString stock = f.stud;
+        if (pc.kind == FramePiece::Kind::Header) {
+            const auto hd = std::find_if(f.headers.begin(), f.headers.end(), [&](const HeaderSpec &h) {
+                return std::abs(std::min(X(h.from), X(h.to)) - pc.from) < 1.0;
+            });
+            stock = hd != f.headers.end() ? hd->size : QString();
+        }
+        const QString part = framePieceName(pc.kind);
+        if (pc.kind == FramePiece::Kind::FireBlock) {
+            // Blocks are cut to fit from stock: listed as one line, by their total length.
+            auto it = std::find_if(e.cutList.begin(), e.cutList.end(), [&](const WallFramingElevation::Cut &c) { return c.total; });
+            if (it == e.cutList.end())
+                e.cutList.push_back({part, stock, len, 1, true});
+            else {
+                it->length += len;
+                ++it->count;
+            }
+            continue;
+        }
+        const double rounded = std::round(len / (25.4 / 8)) * (25.4 / 8);
+        auto it = std::find_if(e.cutList.begin(), e.cutList.end(), [&](const WallFramingElevation::Cut &c) {
+            return c.part == part && c.stock == stock && std::abs(c.length - rounded) < 0.5;
+        });
+        if (it == e.cutList.end())
+            e.cutList.push_back({part, stock, rounded, 1});
+        else
+            ++it->count;
+    }
+    return e;
+}
+
+std::vector<WallFramingElevation> wallFramingElevations(const Project &p)
+{
+    if (p.hasDemolition())
+        return wallFramingElevations(asBuilt(p));
+    std::vector<WallFramingElevation> out;
+    int n = 0;
+    for (const Level &l : p.levels())
+        for (WallKind kind : {WallKind::Exterior, WallKind::Interior})
+            for (const Wall &w : p.walls())
+                if (w.level == l.id && w.kind == kind && w.length() > units::inches(12)) {
+                    WallFramingElevation e = wallFramingElevation(p, w);
+                    if (e.pieces.empty())
+                        continue;
+                    e.mark = QStringLiteral("W%1").arg(++n);
+                    out.push_back(std::move(e));
+                }
+    return out;
+}
+
 QStringList framingNotes(const Project &p, Id level)
 {
     if (p.hasDemolition())
         return framingNotes(asBuilt(p), level);
-    Q_UNUSED(level);
     QStringList notes;
     notes << QStringLiteral("Studs at 16\" on centre; exterior walls 2x6, interior walls 2x4")
           << QStringLiteral("One bottom plate and a double top plate; lap top plate joints at least 48\"")
@@ -183,6 +484,9 @@ QStringList framingNotes(const Project &p, Id level)
           << QStringLiteral("Exterior wall headers sized for one storey and roof above: check with your engineer or local span tables")
           << QStringLiteral("Interior walls drawn as non-bearing: confirm before removing or cutting any wall")
           << QStringLiteral("7/16\" OSB sheathing on exterior walls, nailed 6\" at edges and 12\" in the field");
+    notes << QStringLiteral("Backer studs at every inside corner and where a wall tees in, for drywall nailing; window sills with cripples at 16\" and against each jack");
+    if (std::any_of(p.walls().begin(), p.walls().end(), [&](const Wall &w) { return w.level == level && !fireBlockHeights(w.height).empty(); }))
+        notes << QStringLiteral("Walls over 10' tall: a row of 2x fire blocking so no stud bay is open more than 10' (IRC R602.8)");
     if (p.levels().size() > 1)
         notes << QStringLiteral("Floors above: joists at 16\" on centre with 3/4\" T&G subfloor, glued and screwed");
     return notes;

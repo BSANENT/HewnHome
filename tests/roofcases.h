@@ -143,6 +143,40 @@ inline std::vector<RoofCase> roofCases()
         c.width = 24 * units::inches(1);
         p->chimneys.push_back(c);
     }
+    // Wall framing: 12' walls (a fire block row), a door and windows on the
+    // front, interior walls teed into the front and back and into each other.
+    {
+        Project *p = add(QStringLiteral("framing-details"), RoofStyle::Gable, {{0, 0}, {32, 0}, {32, 24}, {0, 24}});
+        const double f = units::feet(1);
+        for (Wall w : std::vector<Wall>(p->walls().begin(), p->walls().end())) {
+            w.height = units::feet(12);
+            p->replaceWall(w);
+        }
+        roofCaseInterior(*p, {16, 0}, {16, 24});
+        roofCaseInterior(*p, {0, 12}, {16, 12});
+        const Id front = p->walls().front().id;
+        Opening o;
+        o.wallId = front;
+        o.kind = OpeningKind::Window;
+        o.width = units::inches(48);
+        o.height = units::inches(48);
+        o.sill = units::inches(36);
+        o.offset = 6 * f;
+        o.id = p->nextId();
+        p->addOpening(o);
+        o.offset = 25 * f;
+        o.width = units::inches(72);
+        o.id = p->nextId();
+        p->addOpening(o);
+        Opening d;
+        d.wallId = front;
+        d.kind = OpeningKind::Door;
+        d.width = units::inches(36);
+        d.height = units::inches(80);
+        d.offset = 12 * f;
+        d.id = p->nextId();
+        p->addOpening(d);
+    }
     // Mixed pitches: steep ends on a hip, a shallow front slope on a gable L.
     {
         Project *p = add(QStringLiteral("rect-hip-steep-ends"), RoofStyle::Hip, {{0, 0}, {40, 0}, {40, 28}, {0, 28}});

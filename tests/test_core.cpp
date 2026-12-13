@@ -1273,6 +1273,61 @@ private slots:
         QVERIFY(buildMesh(p, 0, o).triangles.size() > buildMesh(it->project, 0, o).triangles.size() / 2);
     }
 
+    void wallFramingDetailsAndElevations()
+    {
+        const auto cases = roofCases();
+        const auto it = std::find_if(cases.begin(), cases.end(), [](const RoofCase &c) { return c.name == QLatin1String("framing-details"); });
+        QVERIFY(it != cases.end());
+        const Project &p = it->project;
+        const auto walls = wallFramingElevations(p);
+        QCOMPARE(walls.size(), size_t(6));
+        using K = FramePiece::Kind;
+        auto count = [](const WallFramingElevation &e, K kind) {
+            return std::count_if(e.pieces.begin(), e.pieces.end(), [&](const FramePiece &pc) { return pc.kind == kind; });
+        };
+        const WallFramingElevation &front = walls[0];
+        QVERIFY(front.title.contains(QLatin1String("exterior")));
+        QCOMPARE(front.openings.size(), size_t(3));
+        QCOMPARE(count(front, K::Header), 3);
+        QCOMPARE(count(front, K::Jack), 6);
+        QCOMPARE(count(front, K::Sill), 2);
+        QVERIFY(count(front, K::Cripple) >= 8);
+        QCOMPARE(count(front, K::TBacker), 2);       // the interior wall teed in
+        QVERIFY(count(front, K::FireBlock) > 10);   // 12' walls get a row
+        // At each corner one wall runs through with a backer; the other butts into it.
+        int backers = 0;
+        for (const WallFramingElevation &e : walls)
+            backers += int(count(e, K::CornerBacker));
+        QCOMPARE(backers, 4);
+        const double f = units::feet(1);
+        QVERIFY(std::abs(front.length - (32 * f + units::inches(6.5))) < 1.0);  // through both corners to the outside faces
+        // The interior walls stop at the faces of the walls they tee into.
+        QVERIFY(std::abs(walls[4].length - (24 * f - 2 * p.walls().front().thickness / 2)) < 1.0);
+        QCOMPARE(count(walls[4], K::FireBlock), 0);  // 9' interior walls
+        QCOMPARE(count(walls[4], K::TBacker), 2);
+        // No two uprights overlap.
+        for (const WallFramingElevation &e : walls) {
+            std::vector<std::pair<double, double>> up;
+            for (const FramePiece &pc : e.pieces)
+                if (pc.vertical() && pc.z0 < units::inches(12))
+                    up.push_back({pc.from, pc.to});
+            std::sort(up.begin(), up.end());
+            for (size_t i = 0; i + 1 < up.size(); ++i)
+                QVERIFY2(up[i + 1].first >= up[i].second - 0.5, qPrintable(e.mark));
+        }
+        // Fire block rows: none to 10', one up to 20'.
+        QVERIFY(fireBlockHeights(units::feet(10)).empty());
+        QCOMPARE(fireBlockHeights(units::feet(12)).size(), size_t(1));
+        QCOMPARE(fireBlockHeights(units::feet(22)).size(), size_t(2));
+        // The plan set offers the sheets, left out until asked for.
+        Project q = p;
+        const auto sheets = planSheets(q);
+        const auto ws = std::find_if(sheets.begin(), sheets.end(), [](const PlanSheet &s) { return s.kind == SheetKind::WallFraming; });
+        QVERIFY(ws != sheets.end());
+        QVERIFY(!ws->include);
+        QCOMPARE(sheetKindFromKey(sheetKindKey(SheetKind::WallFraming)), SheetKind::WallFraming);
+    }
+
     void chimneysGetCricketsAndSave()
     {
         const auto cases = roofCases();

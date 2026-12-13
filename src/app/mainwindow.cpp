@@ -23,6 +23,7 @@
 #include "elevationsdialog.h"
 #include "sectionview.h"
 #include "interiorview.h"
+#include "wallframingview.h"
 #include "dxfexport.h"
 #include "materialsdialog.h"
 #include "pdfexport.h"
@@ -860,6 +861,10 @@ void MainWindow::createActions()
         InteriorElevationsDialog dialog(m_doc->project(), displayName(), this);
         dialog.exec();
     })->setToolTip(tr("Each wall with cabinets, appliances or fixtures, seen from inside the room"));
+    view->addAction(tr("&Wall framing elevations…"), this, [this] {
+        WallFramingDialog dialog(m_doc->project(), displayName(), 0, this);
+        dialog.exec();
+    })->setToolTip(tr("Every wall's studs, plates, headers, cripples, backers and fire blocking, with a cut list"));
     view->addAction(tr("Door and window &schedules…"), this, [this] {
         QDialog dialog(this);
         dialog.setWindowTitle(tr("Door and window schedules"));
@@ -2299,8 +2304,17 @@ void MainWindow::showPlanMenu(QPoint globalPos, Vec2 at, bool selection)
         int walls = 0;
         for (Id id : m_scene->selectedIds())
             walls += p.wall(id) != nullptr;
-        if (walls == 1)
+        if (walls == 1) {
             add(tr("Offset wall…"));
+            Id wallId = 0;
+            for (Id id : m_scene->selectedIds())
+                if (p.wall(id))
+                    wallId = id;
+            menu.addAction(tr("Wall framing…"), this, [this, wallId] {
+                WallFramingDialog dialog(m_doc->project(), displayName(), wallId, this);
+                dialog.exec();
+            });
+        }
         add(tr("Rotate 90° clockwise"));
         add(tr("Mirror left to right"));
         menu.addSeparator();
