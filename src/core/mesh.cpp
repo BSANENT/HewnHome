@@ -431,6 +431,16 @@ void addRoofFramingToMesh(const Project &p, const RoofModel &roof, Mesh &mesh)
             addPlaneBeam(mesh, A, B, n, units::inches(1.75), flat, L);
         }
     }
+    // Eave returns at the foot of each rake. A bird box: the eave sub-fascia
+    // carried out to the rake, level soffit nailers along the rake edge and the
+    // gable wall with blocking between at 16", and an end block under the
+    // barge rafter. A hip return: the same box run out past the rake, framed
+    // as a little hip roof: sub-fascia round it, a ledger on the gable wall,
+    // two hip rafters, a short ridge and jacks at 16".
+    if (p.roof.eaveReturn != EaveReturn::Flush)
+        for (const EaveReturnFrame &f : eaveReturnFraming(roof, p.roof.eaveReturn))
+            for (const EaveReturnFrame::Piece &pc : f.pieces)
+                addSlopedBeam(mesh, pc.a, pc.b, pc.halfWidth, pc.depth, L);
     if (rafters) {
         // Ridge, hip and valley boards, a size deeper than the rafters. A
         // level ridge stops at the walls (it does not run out over the rake).

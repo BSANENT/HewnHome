@@ -1647,6 +1647,101 @@ std::vector<RoofRake> roofRakes(const RoofModel &roof)
     return out;
 }
 
+double EaveReturnFrame::Piece::length() const
+{
+    const Vec3 d = b - a;
+    return std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+}
+
+std::vector<EaveReturnFrame> eaveReturnFraming(const RoofModel &roof, EaveReturn kind)
+{
+    std::vector<EaveReturnFrame> out;
+    if (kind == EaveReturn::Flush)
+        return out;
+    const double o = roof.overhang, t = units::inches(1.5), half = t / 2;
+    const double sheathing = units::inches(0.5), nailer = units::inches(3.5);
+    auto top = [&](Vec2 v, double fallback) {
+        double z = 0;
+        return roofHeightAt(roof, v, z) ? z - sheathing : fallback;
+    };
+    for (const RoofRake &rk : roofRakes(roof)) {
+        const double rakeLen = distance(rk.lowOut, rk.highOut);
+        if (rakeLen < 3 * o)
+            continue;
+        EaveReturnFrame f;
+        const Vec2 C = rk.lowOut, r = (rk.highOut - rk.lowOut).normalized(), e = (rk.lowIn - rk.lowOut).normalized();
+        const double zE = top(C + r * 5.0 + e * 5.0, roof.wallTop);
+        const double k = (top(C + r * o + e * 5.0, zE) - zE) / o;
+        const double len = std::min(std::max(2.0 * o, 450.0), rakeLen);
+        auto P = [&](double along, double in) { return C + r * along + e * in; };
+        auto V = [&](Vec2 q, double z) { return Vec3{q.x, q.y, z}; };
+        auto add = [&](Vec3 a, Vec3 b, double hw, double depth, const char *part) {
+            f.pieces.push_back({a, b, hw, depth, QString::fromLatin1(part)});
+        };
+        const double fasciaDepth = units::inches(5.5);
+        const double zb = zE - fasciaDepth;  // underside of the box
+        if (kind == EaveReturn::BirdBox) {
+            const double in0 = half, in1 = o - half;
+            // The eave sub-fascia carried out to the rake edge.
+            add(V(P(half, 0), zE), V(P(half, o), zE), half, fasciaDepth, "Sub-fascia");
+            // Soffit nailers, level: along the rake edge and against the gable wall.
+            add(V(P(t, in0), zb + t), V(P(len, in0), zb + t), half, t, "Soffit nailer");
+            add(V(P(t, in1), zb + t), V(P(len, in1), zb + t), half, t, "Soffit nailer");
+            // Blocking across at 16", and a closing block at the top end.
+            for (double al = units::inches(16); al < len - t; al += units::inches(16))
+                add(V(P(al, t), zb + nailer), V(P(al, o - t), zb + nailer), half, nailer, "Blocking");
+            add(V(P(len - half, t), zb + nailer), V(P(len - half, o - t), zb + nailer), half, nailer, "Blocking");
+            // Short posts from the nailer up to the barge rafter at each end of the box.
+            for (double al : {t * 1.5, len - t * 1.5}) {
+                const double zTop = std::min(top(P(al, in0), zE + k * al), zE + k * al) - units::inches(3.5);
+                if (zTop > zb + t + 20)
+                    add(V(P(al - half, in0), zTop), V(P(al + half, in0), zTop), half, zTop - (zb + t), "Blocking");
+            }
+        } else {
+            // Hip return: out past the rake by `x`, a hip roof against the gable wall.
+            const double x = 150.0, w = o + x, d = std::min(w, len) / 2;
+            auto Z = [&](double along, double in) { return zE + k * std::max(0.0, std::min({along, in + x, len - along})); };
+            const double inF = -x + half;
+            // Sub-fascia round the box: front, outside and back.
+            add(V(P(half, inF), zE), V(P(half, o), zE), half, fasciaDepth, "Sub-fascia");
+            add(V(P(0, inF), zE), V(P(len, inF), zE), half, fasciaDepth, "Sub-fascia");
+            add(V(P(len - half, inF), zE), V(P(len - half, o), zE), half, fasciaDepth, "Sub-fascia");
+            // Ledger on the gable wall face, under the rafters' high ends.
+            add(V(P(t, o - half), Z(len / 2, o) - nailer), V(P(len - t, o - half), Z(len / 2, o) - nailer), half, nailer,
+                "Ledger");
+            // Hip rafters from the outside corners up to the ridge.
+            const double ridgeIn = -x + d;
+            const Vec2 h0 = P(d, ridgeIn), h1 = P(len - d, ridgeIn);
+            add(V(P(0, -x), zE), V(h0, Z(d, ridgeIn)), half, nailer, "Hip rafter");
+            add(V(P(len, -x), zE), V(h1, Z(len - d, ridgeIn)), half, nailer, "Hip rafter");
+            // The ridge from the hips back to the ledger.
+            const Vec2 mid = P(len / 2, ridgeIn);
+            if (distance(h0, h1) > 10)
+                add(V(h0, Z(d, ridgeIn)), V(h1, Z(len - d, ridgeIn)), half, nailer, "Ridge");
+            if (o - ridgeIn > t)
+                add(V(mid, Z(len / 2, ridgeIn)), V(P(len / 2, o - t), Z(len / 2, o)), half, nailer, "Ridge");
+            // Jacks at 16": on the outside face from the fascia up to a hip or the
+            // ridge, and on the end faces from the fascia up to a hip.
+            const double sp = units::inches(16);
+            for (double al = sp; al < len - t; al += sp) {
+                const double up = std::min({al, len - al, w});
+                if (up < t)
+                    continue;
+                add(V(P(al, -x), zE), V(P(al, -x + up), Z(al, -x + up)), half, nailer, "Jack rafter");
+            }
+            for (double in = -x + sp; in < o - t; in += sp) {
+                const double run = std::min(in + x, d);
+                if (run < t)
+                    continue;
+                add(V(P(0, in), zE), V(P(run, in), Z(run, in)), half, nailer, "Jack rafter");
+                add(V(P(len, in), zE), V(P(len - run, in), Z(len - run, in)), half, nailer, "Jack rafter");
+            }
+        }
+        out.push_back(std::move(f));
+    }
+    return out;
+}
+
 std::vector<RoofMember> roofMembers(const RoofModel &roof, RoofFraming framing)
 {
     const double spacing = roofMemberSpacing(framing);

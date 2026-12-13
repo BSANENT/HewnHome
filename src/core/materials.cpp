@@ -703,6 +703,42 @@ std::vector<MaterialLine> materialsList(const Project &p)
                 gableArea += sqft(g.area);
                 gableRise = std::max(gableRise, ft(g.rise));
             }
+            // Gable overhangs: barge rafters on lookouts every 24".
+            {
+                const std::vector<RoofRake> rakes = roofRakes(roof);
+                double bargeLf = 0;
+                int lookouts = 0;
+                for (const RoofRake &r : rakes) {
+                    const double len = distance(r.lowOut, r.highOut);
+                    bargeLf += ft(len);
+                    lookouts += std::max(0, int(std::ceil((len - units::inches(18)) / units::inches(24))));
+                }
+                if (!rakes.empty()) {
+                    const double reach = ft(roof.overhang + roofMemberSpacing(p.roof.framing));
+                    add(rf, QStringLiteral("2x6 x 16' barge rafters"), up(bargeLf * kWaste / 16), QStringLiteral("pcs"),
+                        QStringLiteral("Along each rake, %1 lin ft").arg(formatQuantity(std::round(bargeLf))));
+                    add(rf, QStringLiteral("2x4 x %1' gable lookouts").arg(stock(reach)), up(lookouts / std::max(1.0, std::floor(stock(reach) / std::max(0.5, reach)))),
+                        QStringLiteral("pcs"),
+                        p.roof.framing == RoofFraming::Trusses
+                            ? QStringLiteral("%1 lookouts at 24\" o.c., flat in the roof plane over the dropped gable truss").arg(lookouts)
+                            : QStringLiteral("%1 blocks at 24\" o.c. between the gable rafter and the barge").arg(lookouts));
+                }
+            }
+            // Bird box or hip return at the foot of each rake.
+            if (p.roof.eaveReturn != EaveReturn::Flush) {
+                const std::vector<EaveReturnFrame> frames = eaveReturnFraming(roof, p.roof.eaveReturn);
+                std::map<QString, double> byPart;
+                for (const EaveReturnFrame &f : frames)
+                    for (const EaveReturnFrame::Piece &pc : f.pieces)
+                        byPart[pc.part] += ft(pc.length());
+                const QString what = p.roof.eaveReturn == EaveReturn::BirdBox ? QStringLiteral("bird boxes") : QStringLiteral("hip returns");
+                for (const auto &[part, lf] : byPart) {
+                    const bool wide = part == QLatin1String("Sub-fascia");
+                    add(rf, QStringLiteral("%1 x 8' %2 (%3)").arg(wide ? QStringLiteral("2x6") : QStringLiteral("2x4"), part.toLower(), what),
+                        up(lf * 1.25 / 8), QStringLiteral("pcs"),
+                        QStringLiteral("%1 lin ft over %2 %3").arg(formatQuantity(std::round(lf))).arg(frames.size()).arg(what));
+                }
+            }
             int ties = 0;
             if (p.roof.framing == RoofFraming::Trusses) {
                 // One truss per line of members across the house.

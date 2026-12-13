@@ -94,6 +94,20 @@ struct RoofRake {
 };
 std::vector<RoofRake> roofRakes(const RoofModel &roof);
 
+// The framing of a bird box or hip return at the foot of one rake, as
+// boards: each from a to b along the centre of its top edge, `halfWidth`
+// either side and `depth` down. `part` names it for the materials list.
+struct EaveReturnFrame {
+    struct Piece {
+        Vec3 a, b;
+        double halfWidth = 0, depth = 0;
+        QString part;  // "Sub-fascia", "Soffit nailer", "Blocking", "Ledger", "Hip rafter", "Jack rafter", "Ridge"
+        double length() const;
+    };
+    std::vector<Piece> pieces;
+};
+std::vector<EaveReturnFrame> eaveReturnFraming(const RoofModel &roof, EaveReturn kind);
+
 // Height of the roof surface over a plan point; false if no face covers it.
 bool roofHeightAt(const RoofModel &roof, Vec2 p, double &z);
 

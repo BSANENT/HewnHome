@@ -2530,6 +2530,43 @@ private slots:
         QVERIFY(std::abs(p.fixture(cab.id)->position.x - leftMid) < 1.0);
     }
 
+    void eaveReturnFramingAndLayout()
+    {
+        const double f = units::feet(1);
+        Project p;
+        const Vec2 c[] = {{0, 0}, {40 * f, 0}, {40 * f, 24 * f}, {0, 24 * f}};
+        for (int i = 0; i < 4; ++i)
+            p.addWall(p.makeWall(c[i], c[(i + 1) % 4]));
+        p.roof.enabled = true;
+        p.roof.style = RoofStyle::Gable;
+        p.roof.framing = RoofFraming::Trusses;
+        const RoofModel roof = buildRoof(p);
+        // Trusses: an end truss at each gable and the rest at 24" from the wall face, never closer than 1".
+        std::vector<double> xs;
+        for (const RoofMember &m : roofMembers(roof, p.roof.framing))
+            if (m.b.y < m.a.y)
+                xs.push_back(m.a.x);
+        std::sort(xs.begin(), xs.end());
+        QVERIFY(xs.size() >= 20);
+        for (size_t i = 1; i < xs.size(); ++i)
+            QVERIFY2(xs[i] - xs[i - 1] > 20 && xs[i] - xs[i - 1] < roofMemberSpacing(p.roof.framing) + 1, qPrintable(QString::number(xs[i] - xs[i - 1])));
+        QVERIFY(eaveReturnFraming(roof, EaveReturn::Flush).empty());
+        for (EaveReturn kind : {EaveReturn::BirdBox, EaveReturn::Hip}) {
+            const auto frames = eaveReturnFraming(roof, kind);
+            QCOMPARE(frames.size(), size_t(4));  // a box at the foot of each of the four rakes
+            QStringList parts;
+            for (const auto &pc : frames[0].pieces)
+                parts << pc.part;
+            QVERIFY(parts.contains("Sub-fascia"));
+            QVERIFY(parts.contains(kind == EaveReturn::Hip ? "Hip rafter" : "Soffit nailer"));
+            p.roof.eaveReturn = kind;
+            bool listed = false;
+            for (const MaterialLine &m : materialsList(p))
+                listed |= m.item.contains(kind == EaveReturn::Hip ? "hip returns" : "bird boxes");
+            QVERIFY(listed);
+        }
+    }
+
     void wallRoofRoles()
     {
         const double f = units::feet(1);
