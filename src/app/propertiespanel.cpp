@@ -1,6 +1,7 @@
 #include "propertiespanel.h"
 #include "openingsizes.h"
 
+#include "beams.h"
 #include "curvedwalls.h"
 #include "deckframingview.h"
 #include "landscape.h"
@@ -98,6 +99,8 @@ void PropertiesPanel::refresh()
         showDeck(*d);
     else if (const FoundationBeam *b = foundationBeam(p, ids.front()))
         showFoundationBeam(*b);
+    else if (const FloorBeam *fb = floorBeam(p, ids.front()))
+        showFloorBeam(*fb);
     else if (const FoundationPost *q = foundationPost(p, ids.front()))
         showFoundationPost(*q);
     else if (const LandscapeItem *it = landscapeItem(p, ids.front()))
@@ -237,6 +240,125 @@ void PropertiesPanel::showFoundationBeam(const FoundationBeam &beam)
     m_layout->addRow(all);
     auto *remove = new QPushButton(tr("Delete girder"), m_form);
     connect(remove, &QPushButton::clicked, this, [this, id] { edit(tr("Delete girder"), [&](Project &p) { removeFoundationSupport(p, id); }); });
+    m_layout->addRow(remove);
+}
+
+void PropertiesPanel::showFloorBeam(const FloorBeam &beam)
+{
+    const Id id = beam.id;
+    const Project &proj = m_doc->project();
+    const auto system = proj.unitSystem;
+    const BeamDesign d = designBeam(proj, beam);
+    m_layout->addRow(new QLabel(QStringLiteral("<b>%1</b>").arg(tr("Beam %1").arg(d.mark)), m_form));
+
+    auto *size = new QComboBox(m_form);
+    size->addItem(tr("Sized from its load (%1)").arg(beam.size.isEmpty() ? d.sizeName : beamSize(autoBeamSize(proj, beam)).name), QString());
+    for (const BeamSize &b : beamSizes())
+        size->addItem(b.name, b.key);
+    size->setCurrentIndex(beam.size.isEmpty() ? 0 : std::max(0, size->findData(beamSize(beam.size).key)));
+    size->setToolTip(tr("Built-up lumber, LVL, glulam or a steel W-shape. Sized from its load, it picks the smallest that carries it."));
+    m_layout->addRow(tr("Size"), size);
+    connect(size, &QComboBox::activated, this, [this, id, size] {
+        const QString key = size->currentData().toString();
+        edit(tr("Change beam size"), [&](Project &p) {
+            if (FloorBeam *b = floorBeam(p, id))
+                b->size = key;
+        });
+    });
+    auto *sits = new QComboBox(m_form);
+    sits->addItem(tr("Dropped: joists sit on top"), false);
+    sits->addItem(tr("Flush: joists in hangers"), true);
+    sits->setCurrentIndex(beam.flush ? 1 : 0);
+    sits->setToolTip(tr("A dropped beam shows below the ceiling. A flush beam's top is level with the joists', so the ceiling stays flat "
+                        "where it is no deeper than they are."));
+    m_layout->addRow(tr("Sits"), sits);
+    connect(sits, &QComboBox::activated, this, [this, id, sits] {
+        const bool flush = sits->currentData().toBool();
+        edit(tr("Change beam"), [&](Project &p) {
+            if (FloorBeam *b = floorBeam(p, id))
+                b->flush = flush;
+        });
+    });
+    lengthField(tr("Length"), d.length, tr("Change beam length"), [id](Project &p, double v) {
+        if (FloorBeam *b = floorBeam(p, id); b && distance(b->a, b->b) > 1) {
+            const double was = distance(b->a, b->b);
+            b->b = b->a + (b->b - b->a).normalized() * v;
+            for (double &x : b->posts)
+                x = x > was - 1.0 ? v : std::min(x, v);
+        }
+    }, units::inches(12));
+    auto *post = new QComboBox(m_form);
+    for (int k = 0; k <= int(kLastBeamPostKind); ++k)
+        post->addItem(beamPostKindName(BeamPostKind(k)), k);
+    post->setCurrentIndex(int(beam.postKind));
+    m_layout->addRow(tr("Posts"), post);
+    connect(post, &QComboBox::activated, this, [this, id, post] {
+        const auto k = BeamPostKind(post->currentData().toInt());
+        edit(tr("Change beam posts"), [&](Project &p) {
+            if (FloorBeam *b = floorBeam(p, id))
+                b->postKind = k;
+        });
+    });
+
+    // The check.
+    auto *check = new QLabel(m_form);
+    check->setWordWrap(true);
+    check->setTextFormat(Qt::RichText);
+    const QString verdict = d.ok() ? tr("<span style='color:#2e7d32'>Spans %1 of %2 allowed</span>")
+                                         .arg(units::formatLength(d.longestSpan, system), units::formatLength(d.allowed, system))
+                                   : tr("<span style='color:#c0392b'>Spans %1, only %2 allowed: needs %3</span>")
+                                         .arg(units::formatLength(d.longestSpan, system), units::formatLength(d.allowed, system), d.needs);
+    check->setText(QStringLiteral("%1<br><span style='color:gray'>%2. %3.</span>").arg(verdict, d.basis.toHtmlEscaped(), d.joists));
+    m_layout->addRow(tr("Check"), check);
+    QStringList lines;
+    for (const BeamSupport &s : d.supports) {
+        QString line = QStringLiteral("%1: %2, %3 lb; %4")
+                           .arg(units::formatLength(s.along, system), s.text.toHtmlEscaped())
+                           .arg(std::round(s.reaction / 10) * 10)
+                           .arg(s.below.toHtmlEscaped());
+        if (!s.belowOk)
+            line = QStringLiteral("<span style='color:#c0392b'>%1</span>").arg(line);
+        lines << line;
+    }
+    for (const QString &problem : d.problems)
+        if (problem != d.undersized)
+            lines << QStringLiteral("<span style='color:#c0392b'>%1</span>").arg(problem.toHtmlEscaped());
+    auto *bearings = new QLabel(lines.join(QStringLiteral("<br>")), m_form);
+    bearings->setWordWrap(true);
+    bearings->setTextFormat(Qt::RichText);
+    m_layout->addRow(tr("Bears on"), bearings);
+
+    auto *toWalls = new QPushButton(tr("Run it to the walls"), m_form);
+    toWalls->setToolTip(tr("Stretch both free ends along its line to the nearest wall, where it bears"));
+    connect(toWalls, &QPushButton::clicked, this, [this, id] { edit(tr("Run beam to walls"), [&](Project &p) { extendFloorBeamToWalls(p, id); }); });
+    auto *posts = new QPushButton(tr("Posts to fit"), m_form);
+    posts->setToolTip(tr("Add posts so no span is longer than its size carries"));
+    connect(posts, &QPushButton::clicked, this, [this, id] { edit(tr("Add posts under beam"), [&](Project &p) { addPostsToSpan(p, id); }); });
+    auto *row = new QHBoxLayout;
+    row->addWidget(toWalls);
+    row->addWidget(posts);
+    m_layout->addRow(row);
+    auto *mid = new QPushButton(tr("Add a post in the middle"), m_form);
+    connect(mid, &QPushButton::clicked, this, [this, id] {
+        edit(tr("Add post"), [&](Project &p) {
+            if (const FloorBeam *b = floorBeam(p, id))
+                addBeamPost(p, id, distance(b->a, b->b) / 2);
+        });
+    });
+    auto *clear = new QPushButton(tr("Remove the posts"), m_form);
+    clear->setToolTip(tr("Take out every post; ends on walls still bear on them"));
+    connect(clear, &QPushButton::clicked, this, [this, id] {
+        edit(tr("Remove posts"), [&](Project &p) {
+            if (FloorBeam *b = floorBeam(p, id))
+                b->posts.clear();
+        });
+    });
+    auto *row2 = new QHBoxLayout;
+    row2->addWidget(mid);
+    row2->addWidget(clear);
+    m_layout->addRow(row2);
+    auto *remove = new QPushButton(tr("Delete beam"), m_form);
+    connect(remove, &QPushButton::clicked, this, [this, id] { edit(tr("Delete beam"), [&](Project &p) { removeFloorBeam(p, id); }); });
     m_layout->addRow(remove);
 }
 

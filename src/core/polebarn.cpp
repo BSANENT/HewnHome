@@ -247,6 +247,16 @@ double addOnReach(const PoleBarn &b, Wall w)
     return r;
 }
 
+QString frameRoleName(FrameRole r)
+{
+    switch (r) {
+    case FrameRole::Header: return tr("Header");
+    case FrameRole::Sill: return tr("Sill");
+    case FrameRole::Jamb: return tr("Jamb");
+    }
+    return {};
+}
+
 QString partitionFinishName(PartitionFinish f)
 {
     switch (f) {
@@ -567,6 +577,58 @@ BarnLayout layout(const PoleBarn &b)
             l.warnings << tr("The %1' opening needs an engineered header.").arg(int(std::round(o.width / units::kMmPerFoot)));
     }
 
+    // ---- Framing around windows and walk doors: header, sill and jambs between the posts.
+    const double face = girtFace(b);
+    for (int i = 0; i < int(b.openings.size()); ++i) {
+        const Opening &o = b.openings[size_t(i)];
+        if (isDoorway(o) || o.width <= 0 || o.height <= 0)
+            continue;
+        const double wl = wallLength(b, o.wall);
+        const double a = o.offset, z = o.offset + o.width;
+        if (a < -kEps || z > wl + kEps)
+            continue;
+        // The posts either side: centre and half their face along this wall.
+        double lc = 0, lh = 0, rc = wl, rh = 0;
+        bool haveL = false, haveR = false;
+        auto consider = [&](double c, double half) {
+            if (c < (a + z) / 2) {
+                if (!haveL || c > lc) {
+                    lc = c;
+                    lh = half;
+                    haveL = true;
+                }
+            } else if (!haveR || c < rc) {
+                rc = c;
+                rh = half;
+                haveR = true;
+            }
+        };
+        for (const Post &p : byWall[o.wall])
+            consider(alongOf(o.wall, p.center), pw / 2);
+        for (double c : cornerAlongs(o.wall))
+            consider(c, pd / 2);
+        if (lc + lh > a + kEps || rc - rh < z - kEps)
+            continue;  // a post stands in the opening: warned about above
+        bool betweenPosts = true;  // false: posts came out for it, so it has jamb posts and a built-up header
+        for (const Header &h : l.headers)
+            if (h.wall == o.wall && std::abs(h.from - a) < kEps && std::abs(h.to - z) < kEps)
+                betweenPosts = false;
+        const bool flat = b.girtMount == GirtMount::Flat;
+        const double from = flat ? lc : lc + lh, to = flat ? rc : rc - rh;  // flat: lapped onto the posts like a girt
+        const double top = openingTop(o), bottom = o.kind == OpeningKind::Window ? o.sill : 0.0;
+        if (betweenPosts)
+            l.openingFrames.push_back({o.wall, FrameRole::Header, from, to, top, top + face, i});
+        if (o.kind == OpeningKind::Window && bottom - face >= splashTop(b) - kEps)
+            l.openingFrames.push_back({o.wall, FrameRole::Sill, from, to, bottom - face, bottom, i});
+        if (!betweenPosts)
+            continue;  // the jamb posts are the jambs
+        // A jamb of the girt lumber turned on edge to the opening, where it fits.
+        if (a - (lc + lh) >= face - kEps)
+            l.openingFrames.push_back({o.wall, FrameRole::Jamb, a - face, a, bottom, top, i});
+        if ((rc - rh) - z >= face - kEps)
+            l.openingFrames.push_back({o.wall, FrameRole::Jamb, z, z + face, bottom, top, i});
+    }
+
     // ---- Trusses
     if (b.bearing == TrussBearing::AtPosts) {
         l.trussSpacing = l.sidewallPostSpacing;
@@ -600,8 +662,7 @@ BarnLayout layout(const PoleBarn &b)
             l.posts.push_back(p);
         }
 
-    // ---- Girts: rows up each wall, broken at openings.
-    const double face = girtFace(b);
+    // ---- Girts: rows up each wall, broken at openings and their framing.
     std::vector<double> rows;
     const double carrierDepth = l.carrierSize.isEmpty() ? 0.0 : carrierFor(l.sidewallPostSpacing).depth;
     for (Wall w : kWalls) {
@@ -627,15 +688,23 @@ BarnLayout layout(const PoleBarn &b)
             for (const Opening &o : b.openings)
                 if (o.wall == w && coversHeight(o, h, h + face))
                     cuts.push_back({o.offset, o.offset + o.width});
+            for (const OpeningFrame &f : l.openingFrames)
+                if (f.wall == w && h < f.top - kEps && h + face > f.bottom + kEps)
+                    cuts.push_back({f.from, f.to});
             std::sort(cuts.begin(), cuts.end());
+            // A scrap shorter than 6" left between a cut and a post is left out.
+            auto piece = [&](double pa, double pz) {
+                if (pz - pa > inches(6) - kEps || (pz - pa > kEps && cuts.empty()))
+                    l.girts.push_back({w, h, pa, pz});
+            };
             double at = from;
             for (auto [ca, cz] : cuts) {
                 if (ca > at + kEps)
-                    l.girts.push_back({w, h, at, std::min(ca, to)});
+                    piece(at, std::min(ca, to));
                 at = std::max(at, cz);
             }
             if (to > at + kEps)
-                l.girts.push_back({w, h, at, to});
+                piece(at, to);
         }
     }
     for (const AddOnGeometry &g : addOnGeometry(b))
@@ -771,6 +840,36 @@ std::vector<MaterialLine> materials(const PoleBarn &b)
         const int ft = roundUpEvenFeet(h.to - h.from + pw * 2);
         t.add(framing, tr("Door header, %1 %2, %3' (%4)").arg(p.lumber).arg(p.plies).arg(ft).arg(wallName(h.wall).toLower()),
               p.plies, tr("ea"), tr("%1-ply").arg(p.plies));
+    }
+    // Headers, sills and jambs at windows and walk doors between the posts.
+    {
+        std::map<int, int> across;  // stock feet -> pieces
+        double jambLf = 0, longestJamb = 0;
+        int jambs = 0;
+        for (const OpeningFrame &f : l.openingFrames) {
+            if (f.role == FrameRole::Jamb) {
+                ++jambs;
+                jambLf += f.top - f.bottom;
+                longestJamb = std::max(longestJamb, f.top - f.bottom);
+            } else {
+                across[std::max(8, roundUpEvenFeet(f.to - f.from))]++;
+            }
+        }
+        const QString kind = b.girtMount == GirtMount::Flat ? tr("flat") : tr("on edge");
+        for (auto [ft, n] : across)
+            t.add(framing, tr("Window and door headers and sills, %1 %2, %3'").arg(girtName(b), kind).arg(ft), n, tr("ea"),
+                  tr("post to post, in the girt line"));
+        if (jambLf > 0) {
+            int stock = 20;
+            for (int s : kStock)
+                if (s * units::kMmPerFoot + kEps >= longestJamb) {
+                    stock = s;
+                    break;
+                }
+            const int perBoard = std::max(1, int(std::floor(feet(stock) / longestJamb + 1e-6)));
+            t.add(framing, tr("Window and door jambs, %1, %2'").arg(girtName(b)).arg(stock), std::ceil(double(jambs) / perBoard), tr("ea"),
+                  tr("%1 lin ft, girts stop at them").arg(int(std::ceil(jambLf / units::kMmPerFoot))));
+        }
     }
     if (b.kneeBraces) {
         int braces = 0;

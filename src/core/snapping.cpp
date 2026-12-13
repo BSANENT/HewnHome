@@ -24,6 +24,31 @@ Vec2 snapAngle(Vec2 anchor, Vec2 p, double stepDegrees)
     return anchor + Vec2{std::cos(angle), std::sin(angle)} * len;
 }
 
+const char *snapKindName(SnapKind kind)
+{
+    switch (kind) {
+    case SnapKind::Endpoint: return "end";
+    case SnapKind::Midpoint: return "midpoint";
+    case SnapKind::OnWall: return "on wall";
+    case SnapKind::Face: return "wall face";
+    case SnapKind::Opening: return "opening";
+    case SnapKind::Angle: return "angle";
+    case SnapKind::Grid: return "grid";
+    case SnapKind::None: break;
+    }
+    return "";
+}
+
+Vec2 projectOnOrtho(Vec2 anchor, Vec2 toward, Vec2 p, double stepDegrees)
+{
+    const Vec2 on = snapAngle(anchor, toward, stepDegrees);
+    const Vec2 d = on - anchor;
+    if (d.length() <= 0.0)
+        return anchor;
+    const Vec2 u = d.normalized();
+    return anchor + u * dot(p - anchor, u);
+}
+
 std::vector<Vec2> wallFaceCorners(const Project &project, Id level)
 {
     struct Box {
@@ -96,7 +121,8 @@ std::vector<Vec2> wallFaceCorners(const Project &project, Id level)
     return out;
 }
 
-SnapResult snapPoint(const Project &project, Vec2 raw, const SnapSettings &s, const Vec2 *anchor)
+namespace {
+SnapResult snapPointFree(const Project &project, Vec2 raw, const SnapSettings &s, const Vec2 *anchor)
 {
     if (s.faceCorners) {
         double best = s.tolerance;
@@ -149,6 +175,35 @@ SnapResult snapPoint(const Project &project, Vec2 raw, const SnapSettings &s, co
             return {*hit, SnapKind::Endpoint};
         offAngleEnd = hit;
     }
+    // Wall middles and door and window edges and centres: points like wall ends, a little weaker.
+    if (s.midpoints || s.openings) {
+        double best = s.tolerance * 0.8;
+        std::optional<SnapResult> hit;
+        auto consider = [&](Vec2 c, SnapKind kind) {
+            const double d = distance(raw, c);
+            if (d <= best && aligned(c)) {
+                best = d;
+                hit = SnapResult{c, kind};
+            }
+        };
+        for (const Wall &w : project.walls()) {
+            if (ignored(w) || w.length() < 1)
+                continue;
+            if (s.midpoints)
+                consider((w.start + w.end) * 0.5, SnapKind::Midpoint);
+        }
+        if (s.openings)
+            for (const Opening &o : project.openings()) {
+                const Wall *w = project.wall(o.wallId);
+                if (!w || ignored(*w) || w->length() < 1)
+                    continue;
+                const Vec2 d = (w->end - w->start).normalized();
+                for (double along : {o.offset - o.width / 2, o.offset, o.offset + o.width / 2})
+                    consider(w->start + d * along, SnapKind::Opening);
+            }
+        if (hit && !offAngleEnd)
+            return *hit;
+    }
 
     if (s.onWall && locked && distance(lockedPoint, *anchor) > 1) {
         const Vec2 u = (lockedPoint - *anchor).normalized();
@@ -179,7 +234,9 @@ SnapResult snapPoint(const Project &project, Vec2 raw, const SnapSettings &s, co
     if (offAngleEnd)
         return {*offAngleEnd, SnapKind::Endpoint};
 
-    if (s.onWall) {
+    auto centreLine = [&]() -> std::optional<SnapResult> {
+        if (!s.onWall)
+            return std::nullopt;
         double best = s.tolerance;
         std::optional<Vec2> hit;
         for (const Wall &w : project.walls()) {
@@ -193,11 +250,56 @@ SnapResult snapPoint(const Project &project, Vec2 raw, const SnapSettings &s, co
             }
         }
         if (hit)
-            return {*hit, SnapKind::OnWall};
+            return SnapResult{*hit, SnapKind::OnWall};
+        return std::nullopt;
+    };
+    auto faces = [&]() -> std::optional<SnapResult> {
+        if (!s.wallFaces)
+            return std::nullopt;
+        // Face corners, then anywhere along a face.
+        double best = s.tolerance;
+        std::optional<SnapResult> hit;
+        for (Vec2 c : wallFaceCorners(project, project.activeLevel()))
+            if (const double d = distance(raw, c); d <= best && aligned(c)) {
+                best = d;
+                hit = SnapResult{c, SnapKind::Face};
+            }
+        if (hit)
+            return hit;
+        best = s.tolerance;
+        for (const Wall &w : project.walls()) {
+            if (ignored(w) || w.length() < 1)
+                continue;
+            const Vec2 n = (w.end - w.start).normalized().perpendicular();
+            for (double side : {-0.5, 0.5}) {
+                const Vec2 a = w.start + n * (w.thickness * side), b = w.end + n * (w.thickness * side);
+                const Vec2 c = closestPointOnSegment(raw, a, b);
+                if (const double d = distance(raw, c); d <= best) {
+                    best = d;
+                    hit = SnapResult{c, SnapKind::Face};
+                }
+            }
+        }
+        return hit;
+    };
+    // Walls join on their centre lines, so the wall tools try those first;
+    // everything else (rooms, dimensions, moves) goes to the faces first.
+    if (s.preferCentreLine) {
+        if (auto r = centreLine())
+            return *r;
+        if (auto r = faces())
+            return *r;
+    } else {
+        if (auto r = faces())
+            return *r;
+        if (auto r = centreLine())
+            return *r;
     }
 
     if (anchor && s.angles) {
-        Vec2 p = snapAngle(*anchor, raw, s.angleStepDegrees);
+        // Ortho measures along its line (the mouse's shadow on it), as in CAD;
+        // the angle snap keeps the mouse's distance from the anchor.
+        Vec2 p = s.ortho ? projectOnOrtho(*anchor, raw, raw, s.angleStepDegrees) : snapAngle(*anchor, raw, s.angleStepDegrees);
         if (s.grid) {
             // Round the length to the grid so dimensions come out clean.
             const Vec2 d = p - *anchor;
@@ -214,6 +316,26 @@ SnapResult snapPoint(const Project &project, Vec2 raw, const SnapSettings &s, co
         return {snapToGrid(raw, s.gridSpacing), SnapKind::Grid};
 
     return {raw, SnapKind::None};
+}
+
+} // namespace
+
+SnapResult snapPoint(const Project &project, Vec2 raw, const SnapSettings &s, const Vec2 *anchor)
+{
+    if (!(s.ortho && anchor))
+        return snapPointFree(project, raw, s, anchor);
+    // Ortho: snap as usual with the angle lock at the ortho step, then slide
+    // anything off the line (a wall end to one side, say) onto it.
+    SnapSettings locked = s;
+    locked.angles = true;
+    locked.angleStepDegrees = s.orthoStepDegrees > 0 ? s.orthoStepDegrees : 90.0;
+    SnapResult r = snapPointFree(project, raw, locked, anchor);
+    if (distance(raw, *anchor) < 1e-6)
+        return r;
+    const Vec2 on = projectOnOrtho(*anchor, raw, r.point, locked.angleStepDegrees);
+    if (distance(on, r.point) > 0.5)
+        r = {on, SnapKind::Angle};
+    return r;
 }
 
 } // namespace hewn
