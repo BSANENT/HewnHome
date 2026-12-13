@@ -334,7 +334,7 @@ Mesh barnMesh(const PoleBarn &b, const MeshOptions &opt)
                     const double y = side == 0 ? h : W - h;
                     const double z = e + heel + h * k;
                     const Vec3 up = normalize(Vec3{0, side == 0 ? -k : k, 1});
-                    const Vec3 across = normalize(Vec3{0, side == 0 ? 1 : -1, side == 0 ? k : k});
+                    const Vec3 across = normalize(Vec3{0, side == 0 ? 1.0 : -1.0, k});
                     B.member(Vec3{-b.gableOverhang, y, z} + up * (pDepth / 2), Vec3{L + b.gableOverhang, y, z} + up * (pDepth / 2), across, up, pw2, pDepth,
                              Surface::Lumber, kWood);
                 }
