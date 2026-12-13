@@ -1,4 +1,5 @@
 #include "mesh.h"
+#include "bonusroom.h"
 
 #include "cabinets.h"
 #include "ceiling.h"
@@ -276,6 +277,8 @@ void addRoofFramingToMesh(const Project &p, const RoofModel &roof, Mesh &mesh)
                 return true;
         return false;
     };
+    // A bonus room: room-in-attic trusses over its length.
+    const BonusRoomLayout bonus = !rafters && bonusRoomLevel(p) ? bonusRoomLayout(p) : BonusRoomLayout{};
     for (const RoofMember &mb : members) {
         const Vec2 d = (mb.b - mb.a).normalized();
         const Vec2 a = mb.a + d * 1.0, b = mb.b - d * 1.0;
@@ -284,6 +287,33 @@ void addRoofFramingToMesh(const Project &p, const RoofModel &roof, Mesh &mesh)
         addSlopedBeam(mesh, {a.x, a.y, topAt(a) - drop}, {b.x, b.y, topAt(b) - drop}, t / 2, depth, L);
         if (rafters)
             continue;
+        const double alongAt = dot(mb.a, bonus.along);
+        if (bonus.valid && drop == 0.0 && alongAt > bonus.from - 1 && alongAt < bonus.to + 1 &&
+            std::abs(dot(mb.a, bonus.across) - bonus.centre) < units::inches(6)) {
+            // Room-in-attic truss (half): a deep bottom chord as the floor joist, a post at
+            // the knee wall, a collar tie under the flat ceiling, webs only outside the room.
+            const Vec2 S = mb.b + (mb.a - mb.b).normalized() * std::min(roof.overhang, distance(mb.a, mb.b));
+            const double chordTop = roof.wallTop + kAtticChordDepth;
+            addSlopedBeam(mesh, {S.x, S.y, chordTop}, {a.x, a.y, chordTop}, t / 2, kAtticChordDepth, L);
+            const double offB = std::abs(dot(b, bonus.across) - bonus.centre), offA = std::abs(dot(a, bonus.across) - bonus.centre);
+            auto pointAtOffset = [&](double off) { return a + (b - a) * ((off - offA) / std::max(1.0, offB - offA)); };
+            const Vec2 knee = pointAtOffset(bonus.width / 2 + kKneeWallThickness / 2);
+            const double kneeTop = topAt(knee) - depth;
+            if (kneeTop > chordTop + 10)
+                addBeam(mesh, knee - d * (t / 2), knee + d * (t / 2), t / 2, chordTop, kneeTop, L);
+            const double collar = bonus.floorZ + bonus.ceiling;
+            const double za = topAt(a) - depth, zb = topAt(b) - depth;
+            if (za > collar + chordH && za > zb) {
+                const Vec2 end = a + (b - a) * std::clamp((za - collar - chordH) / (za - zb), 0.0, 1.0);
+                addSlopedBeam(mesh, {a.x, a.y, collar + chordH}, {end.x, end.y, collar + chordH}, t / 2, chordH, L);
+            }
+            // A web from the knee post's foot out to the top chord, beyond the room.
+            const Vec2 outer = pointAtOffset(bonus.width / 2 + units::feet(2.5));
+            const double outerTop = topAt(outer) - depth;
+            if (outerTop > chordTop + chordH && distance(outer, S) > units::inches(12))
+                addSlopedBeam(mesh, {knee.x, knee.y, chordTop + chordH}, {outer.x, outer.y, outerTop}, t / 2, chordH, L);
+            continue;
+        }
         // A half truss: bottom chord on the plate from the wall's outside face
         // to the high end, a post there, and Fink webs between.
         const Vec2 S = mb.b + (mb.a - mb.b).normalized() * std::min(roof.overhang, distance(mb.a, mb.b));

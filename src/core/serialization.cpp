@@ -101,6 +101,8 @@ QJsonObject toJson(const Project &p)
                                  {"level", idStr(w.level)}}, w.phase);
         if (w.gableEnd)
             wo.insert("gableEnd", true);
+        if (w.kneeWall)
+            wo.insert("kneeWall", true);
         if (!w.sides[0].isDefault() || !w.sides[1].isDefault()) {
             QJsonArray sides;
             for (const WallSide &sd : w.sides) {
@@ -155,6 +157,10 @@ QJsonObject toJson(const Project &p)
                 c.insert("height", r.ceilingHeight);
             if (r.vaultPitch > 0)
                 c.insert("vaultPitch", r.vaultPitch);
+            if (r.vaultTop > 0)
+                c.insert("vaultTop", r.vaultTop);
+            if (r.vaultAlong.length() > 0)
+                c.insert("vaultAlong", QJsonArray{r.vaultAlong.x, r.vaultAlong.y});
             c.insert("trayDepth", r.trayDepth);
             c.insert("trayInset", r.trayInset);
             room.insert("ceiling", c);
@@ -265,7 +271,12 @@ QJsonObject toJson(const Project &p)
 
     QJsonArray levels;
     for (const Level &l : p.levels())
-        levels.append(QJsonObject{{"id", idStr(l.id)}, {"name", l.name}, {"elevation", l.elevation}, {"height", l.height}});
+        levels.append([&] {
+            QJsonObject o{{"id", idStr(l.id)}, {"name", l.name}, {"elevation", l.elevation}, {"height", l.height}};
+            if (l.attic)
+                o.insert("attic", true);
+            return o;
+        }());
 
     // nextId is recomputed on load from the max id, so it is not stored.
     return QJsonObject{
@@ -377,7 +388,12 @@ QJsonObject toJson(const Project &p)
                              {"framing", p.roof.framing == RoofFraming::Rafters ? "rafters" : "trusses"},
                              {"turnRidge", p.roof.turnRidge},
                              {"eaveReturn", p.roof.eaveReturn == EaveReturn::BirdBox ? "birdBox"
-                                            : p.roof.eaveReturn == EaveReturn::Hip ? "hip" : "flush"}}},
+                                            : p.roof.eaveReturn == EaveReturn::Hip ? "hip" : "flush"},
+                             {"bonus", QJsonObject{{"enabled", p.roof.bonus.enabled},
+                                                   {"width", p.roof.bonus.width},
+                                                   {"ceiling", p.roof.bonus.ceiling},
+                                                   {"start", p.roof.bonus.start},
+                                                   {"length", p.roof.bonus.length}}}}},
         {"roofPlanes", [&] {
              QJsonArray planes;
              for (const CustomRoofPlane &c : p.roofPlanes) {
@@ -468,6 +484,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         w.level = idFrom(o["level"]);
         w.phase = phaseFrom(o["phase"]);
         w.gableEnd = o["gableEnd"].toBool();
+        w.kneeWall = o["kneeWall"].toBool();
         const QJsonArray sides = o["sides"].toArray();
         auto readColor = [](const QJsonValue &v) -> unsigned {
             const QString c = v.toString();
@@ -543,6 +560,9 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
             r.ceiling = k == QLatin1String("vaulted") ? CeilingKind::Vaulted : k == QLatin1String("tray") ? CeilingKind::Tray : CeilingKind::Flat;
             r.ceilingHeight = std::clamp(c["height"].toDouble(), 0.0, units::feet(40));
             r.vaultPitch = std::clamp(c["vaultPitch"].toDouble(), 0.0, 24.0);
+            r.vaultTop = std::clamp(c["vaultTop"].toDouble(), 0.0, units::feet(40));
+            if (const QJsonArray a = c["vaultAlong"].toArray(); a.size() == 2)
+                r.vaultAlong = Vec2{a[0].toDouble(), a[1].toDouble()}.normalized();
             r.trayDepth = std::clamp(c["trayDepth"].toDouble(r.trayDepth), units::inches(2), units::feet(4));
             r.trayInset = std::clamp(c["trayInset"].toDouble(r.trayInset), units::inches(4), units::feet(6));
         }
@@ -554,7 +574,8 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
     std::vector<Level> levels;
     for (const QJsonValue &v : json.value("levels").toArray()) {
         const QJsonObject o = v.toObject();
-        levels.push_back(Level{track(idFrom(o["id"])), o["name"].toString(), o["elevation"].toDouble(), o["height"].toDouble()});
+        levels.push_back(Level{track(idFrom(o["id"])), o["name"].toString(), o["elevation"].toDouble(), o["height"].toDouble(),
+                               o["attic"].toBool()});
     }
 
     std::vector<Stair> stairs;
@@ -765,6 +786,14 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
                                   : r == QLatin1String("hip") ? EaveReturn::Hip : EaveReturn::Flush;
     }
     project.roof.overhang = std::clamp(roof.value("overhang").toDouble(units::inches(12)), 0.0, units::feet(4));
+    if (const QJsonObject b = roof.value("bonus").toObject(); !b.isEmpty()) {
+        RoofSettings::BonusRoom &br = project.roof.bonus;
+        br.enabled = b.value("enabled").toBool();
+        br.width = std::clamp(b.value("width").toDouble(br.width), units::feet(4), units::feet(40));
+        br.ceiling = std::clamp(b.value("ceiling").toDouble(br.ceiling), units::feet(5), units::feet(12));
+        br.start = std::clamp(b.value("start").toDouble(), 0.0, units::feet(200));
+        br.length = std::clamp(b.value("length").toDouble(), 0.0, units::feet(200));
+    }
 
     project.setContents(std::move(layers), std::move(walls), std::move(openings), std::move(rooms), maxId + 1,
                         std::move(levels), idFrom(json.value("activeLevel")), std::move(stairs),

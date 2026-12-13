@@ -147,6 +147,24 @@ Id Project::addLevelAbove()
     return l.id;
 }
 
+Id Project::addLevel(Level l)
+{
+    l.id = nextId();
+    m_levels.push_back(l);
+    renumberLevels();
+    return l.id;
+}
+
+bool Project::replaceLevel(const Level &l)
+{
+    auto it = findById(m_levels, l.id);
+    if (it == m_levels.end())
+        return false;
+    *it = l;
+    renumberLevels();
+    return true;
+}
+
 Id Project::addLevelBelow()
 {
     const Level &bottom = m_levels.front();

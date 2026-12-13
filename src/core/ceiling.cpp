@@ -132,7 +132,8 @@ CeilingShape roomCeiling(const Project &p, const Room &r)
                 longest = i;
             }
         }
-        const Vec2 along = (r.boundary[(longest + 1) % r.boundary.size()] - r.boundary[longest]).normalized();
+        const Vec2 along = r.vaultAlong.length() > 0.5 ? r.vaultAlong.normalized()
+                                                       : (r.boundary[(longest + 1) % r.boundary.size()] - r.boundary[longest]).normalized();
         const Vec2 across = along.perpendicular();
         double lo = 1e18, hi = -1e18, alo = 1e18, ahi = -1e18;
         for (Vec2 v : r.boundary) {
@@ -152,6 +153,8 @@ CeilingShape roomCeiling(const Project &p, const Room &r)
             if (roof.valid() && roofHeightAt(roof, centre, rz))
                 cap = rz - units::feet(1);
         }
+        if (r.vaultTop > 0)
+            cap = std::min(cap, floorZ + r.vaultTop);
         auto height = [&](Vec2 v) {
             const double fromSide = half - std::abs(dot(v, across) - mid);
             return std::min(z0 + std::max(0.0, fromSide) * pitch, std::max(z0, cap));

@@ -1,5 +1,7 @@
 #include <QJsonDocument>
 #include "cabinets.h"
+#include "bonusroom.h"
+#include "ceiling.h"
 #include "ceiling.h"
 #include "catalog.h"
 #include "schedule.h"
@@ -2524,6 +2526,67 @@ private slots:
         QVERIFY(centreBetweenWalls(p, cab.id));
         const double leftMid = (p.wall(ids[3])->thickness / 2 + 12 * f - inner->thickness / 2) / 2;
         QVERIFY(std::abs(p.fixture(cab.id)->position.x - leftMid) < 1.0);
+    }
+
+    void bonusRoomInTrusses()
+    {
+        const double f = units::feet(1);
+        Project p;
+        const Vec2 c[] = {{0, 0}, {32 * f, 0}, {32 * f, 24 * f}, {0, 24 * f}};
+        for (int i = 0; i < 4; ++i)
+            p.addWall(p.makeWall(c[i], c[(i + 1) % 4]));
+        p.roof.enabled = true;
+        p.roof.style = RoofStyle::Gable;
+        p.roof.pitch = 10;
+        p.roof.bonus.enabled = true;
+        p.roof.bonus.width = 12 * f;
+        p.roof.bonus.ceiling = units::inches(90);
+        const BonusRoomLayout L = bonusRoomLayout(p);
+        QVERIFY2(L.valid, qPrintable(L.problem));
+        QVERIFY(std::abs(std::abs(L.along.x) - 1) < 1e-6);  // along the 32' ridge
+        QVERIFY(L.kneeHeight > units::feet(3) && L.kneeHeight < units::feet(6));
+        QVERIFY(std::abs(L.ceiling - units::inches(90)) < 1);
+        QVERIFY(L.floorZ > p.defaults.wallHeight + units::inches(11));
+        QVERIFY(L.area5 <= L.area && L.area7 < L.area5);
+        QVERIFY(std::abs(L.width - 12 * f) < 1);
+
+        QVERIFY(applyBonusRoom(p));
+        const Id lvl = bonusRoomLevel(p);
+        QVERIFY(lvl != 0);
+        QVERIFY(p.level(lvl)->attic);
+        QCOMPARE(p.levels().back().id, lvl);  // the top storey
+        QCOMPARE(roofLevel(p), p.levels().front().id);  // the roof still sits on the house walls
+        int knees = 0;
+        for (const Wall &w : p.walls())
+            knees += w.level == lvl && w.kneeWall;
+        QCOMPARE(knees, 2);
+        const Room *room = nullptr;
+        for (const Room &r : p.rooms())
+            if (r.level == lvl)
+                room = &r;
+        QVERIFY(room);
+        QCOMPARE(room->ceiling, CeilingKind::Vaulted);
+        const CeilingShape shape = roomCeiling(p, *room);
+        QVERIFY(std::abs(shape.high - L.ceiling) < 1);  // flat on the collar ties
+        // Rebuilt, not duplicated; turning it off removes the storey.
+        p.roof.bonus.width = 10 * f;
+        QVERIFY(applyBonusRoom(p));
+        knees = 0;
+        for (const Wall &w : p.walls())
+            knees += w.level == bonusRoomLevel(p) && w.kneeWall;
+        QCOMPARE(knees, 2);
+        QCOMPARE(int(p.levels().size()), 2);
+        Project back;
+        QVERIFY(fromJson(toJson(p), back));
+        QVERIFY(back.roof.bonus == p.roof.bonus && back.level(lvl) && back.level(lvl)->attic);
+        p.roof.bonus.enabled = false;
+        QVERIFY(applyBonusRoom(p));
+        QCOMPARE(int(p.levels().size()), 1);
+        // A low roof says why it can't.
+        p.roof.bonus.enabled = true;
+        p.roof.pitch = 4;
+        QVERIFY(!bonusRoomLayout(p).valid);
+        QVERIFY(!bonusRoomLayout(p).problem.isEmpty());
     }
 
     void bathFixtures()

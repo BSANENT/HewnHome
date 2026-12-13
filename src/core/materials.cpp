@@ -1,4 +1,5 @@
 #include "materials.h"
+#include "bonusroom.h"
 
 #include "cabinets.h"
 #include "ceiling.h"
@@ -713,8 +714,24 @@ std::vector<MaterialLine> materialsList(const Project &p)
                     const Vec2 across = d.perpendicular();
                     lines.insert({std::lround(std::atan2(d.y, d.x) * 100), std::lround(dot(m.a, across) / 50.0)});
                 }
-                const int trusses = int(lines.size());
+                int trusses = int(lines.size());
                 ties = 2 * trusses;
+                // A bonus room: room-in-attic trusses over its length, ordered as their own set.
+                if (bonusRoomLevel(p)) {
+                    const BonusRoomLayout b = bonusRoomLayout(p);
+                    if (b.valid) {
+                        const int attic = std::max(1, int(std::floor(b.length() / roofMemberSpacing(RoofFraming::Trusses))) + 1);
+                        trusses = std::max(0, trusses - attic);
+                        add(rf, QStringLiteral("Room-in-attic trusses, %1' span, %2 in 12, %3 room").arg(spanFt).arg(p.roof.pitch)
+                                    .arg(units::formatLength(b.width, units::System::Imperial)),
+                            attic, QStringLiteral("pcs"),
+                            QStringLiteral("24\" o.c.; 2x12 bottom chord floor, %1 knee walls, %2 ceiling; by the truss maker")
+                                .arg(units::formatLength(b.kneeHeight, units::System::Imperial),
+                                     units::formatLength(b.ceiling, units::System::Imperial)));
+                        add(rf, QStringLiteral("3/4\" T&G floor sheathing, 4x8 (bonus room)"), std::ceil(b.area / (units::feet(4) * units::feet(8)) * 1.1),
+                            QStringLiteral("sheets"), QStringLiteral("Glued and screwed to the truss bottom chords"));
+                    }
+                }
                 add(rf, QStringLiteral("Roof trusses, %1' span, %2 in 12").arg(spanFt).arg(p.roof.pitch), trusses, QStringLiteral("pcs"),
                     hipLf > 0 ? QStringLiteral("24\" o.c., including the hip set (girder, step-down and jack trusses); by the truss maker")
                               : QStringLiteral("24\" o.c.; by the truss maker"));

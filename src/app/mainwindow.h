@@ -40,6 +40,7 @@ private:
     void exportPlanSet();
     void createFloorControls();
     void editRoof();
+    void editBonusRoom();
     void editFinishes();
     void editFoundation();
     void editSite();

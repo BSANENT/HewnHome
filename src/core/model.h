@@ -28,6 +28,7 @@ struct Level {
     QString name;
     double elevation = 0.0;  // finished floor height above the first floor
     double height = 0.0;     // floor to floor: wall height plus the floor structure above
+    bool attic = false;      // a bonus room in the roof trusses (see bonusroom.h)
 };
 
 // Smart defaults a first-time user never has to touch.
@@ -92,6 +93,7 @@ struct Wall {
     // Exterior walls: make this a gable end (the roof's ridge runs into it), on hip
     // and gable roofs, like a full gable wall.
     bool gableEnd = false;
+    bool kneeWall = false;  // a bonus room's knee wall, rebuilt with the room
 
     double length() const { return distance(start, end); }
     // The four corners of the wall's footprint (centre-line +/- half thickness).
@@ -155,6 +157,8 @@ struct Room {
     CeilingKind ceiling = CeilingKind::Flat;
     double ceilingHeight = 0;       // flat ceilings and the low edge of others; 0: the wall top
     double vaultPitch = 0;          // rise per 12 for a vault; 0: the roof's pitch
+    double vaultTop = 0;            // vaults: flat at this height above the floor; 0: up to under the roof
+    Vec2 vaultAlong{0, 0};          // vaults: the way the ridge runs; zero: along the longest side
     double trayDepth = units::inches(12);
     double trayInset = units::inches(18);
     Phase phase = Phase::New;  // Existing keeps the floor and paint as they are
@@ -352,6 +356,15 @@ struct RoofSettings {
     RoofFraming framing = RoofFraming::Trusses;
     bool turnRidge = false;  // gable roofs: run the main ridge the other way (gables on the long walls)
     EaveReturn eaveReturn = EaveReturn::Flush;
+    // A bonus room framed into the trusses (room-in-attic trusses) along the main ridge.
+    struct BonusRoom {
+        bool enabled = false;
+        double width = units::feet(12);       // clear floor width, knee wall to knee wall
+        double ceiling = units::inches(90);   // flat ceiling height above the bonus room floor
+        double start = 0;                     // along the ridge from the first gable's inside face
+        double length = 0;                    // 0: all the way to the other gable
+        bool operator==(const BonusRoom &) const = default;
+    } bonus;
 };
 
 // Slab is a monolithic slab with a thickened edge; StemWallSlab is a slab on
@@ -571,6 +584,9 @@ public:
     // (a basement). Returns its id. The caller decides whether to make it active.
     Id addLevelAbove();
     Id addLevelBelow();
+    // Adds a storey as given (its id is set) or changes one; levels stay sorted.
+    Id addLevel(Level l);
+    bool replaceLevel(const Level &l);
     // Removes a storey and everything on it. The last storey cannot be removed.
     bool removeLevel(Id id);
     bool renameLevel(Id id, const QString &name);

@@ -22,6 +22,7 @@
 #include "planview.h"
 #include "fixtures.h"
 #include "roof.h"
+#include "bonusroom.h"
 #include "templates.h"
 #include "presets.h"
 #include "foundation.h"
@@ -1908,6 +1909,122 @@ void MainWindow::editRoof()
         statusBar()->showMessage(tr("This house has angled walls, so the roof follows its outer outline."), 8000);
 }
 
+void MainWindow::editBonusRoom()
+{
+    const Project &p = m_doc->project();
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Bonus room in the trusses"));
+    auto *form = new QFormLayout(&dialog);
+    auto *intro = new QLabel(tr("Frames a room into the roof over the top floor with room-in-attic trusses: "
+                                "deep bottom chords for the floor, knee walls, a sloped ceiling up the top chords "
+                                "and a flat ceiling on the collar ties. It needs a gable roof framed with trusses."),
+                             &dialog);
+    intro->setWordWrap(true);
+    form->addRow(intro);
+
+    const RoofSettings::BonusRoom &b = p.roof.bonus;
+    auto *on = new QCheckBox(tr("Build a bonus room in the trusses"), &dialog);
+    on->setChecked(true);
+    form->addRow(on);
+    auto *width = new QLineEdit(units::formatLength(b.width, p.unitSystem), &dialog);
+    width->setToolTip(tr("Clear floor width, knee wall to knee wall"));
+    form->addRow(tr("Room width"), width);
+    auto *ceiling = new QLineEdit(units::formatLength(b.ceiling, p.unitSystem), &dialog);
+    ceiling->setToolTip(tr("Height of the flat ceiling on the collar ties, from the bonus room floor"));
+    form->addRow(tr("Flat ceiling"), ceiling);
+    auto *start = new QLineEdit(units::formatLength(b.start, p.unitSystem), &dialog);
+    start->setToolTip(tr("How far in from the first gable the room starts"));
+    form->addRow(tr("Starts in from the gable"), start);
+    auto *length = new QLineEdit(b.length > 0 ? units::formatLength(b.length, p.unitSystem) : QString(), &dialog);
+    length->setPlaceholderText(tr("All the way to the other gable"));
+    form->addRow(tr("Room length"), length);
+
+    auto *notes = new QLabel(&dialog);
+    notes->setWordWrap(true);
+    notes->setMinimumWidth(420);
+    notes->setTextFormat(Qt::PlainText);
+    form->addRow(notes);
+
+    auto read = [&](RoofSettings::BonusRoom &out) -> QString {
+        out = b;
+        out.enabled = on->isChecked();
+        const auto w = units::parseLength(width->text(), p.unitSystem);
+        const auto c = units::parseLength(ceiling->text(), p.unitSystem);
+        const auto s = units::parseLength(start->text().trimmed().isEmpty() ? QStringLiteral("0") : start->text(), p.unitSystem);
+        const QString lt = length->text().trimmed();
+        const auto l = lt.isEmpty() ? std::optional<double>(0.0) : units::parseLength(lt, p.unitSystem);
+        if (!w || !c || !s || !l)
+            return tr("Type each size as a length, such as 12' or 7' 6\".");
+        out.width = std::clamp(*w, units::feet(6), units::feet(30));
+        out.ceiling = std::clamp(*c, units::feet(6), units::feet(12));
+        out.start = std::max(0.0, *s);
+        out.length = std::max(0.0, *l);
+        return {};
+    };
+    auto refresh = [&] {
+        RoofSettings::BonusRoom trial;
+        const QString bad = read(trial);
+        if (!bad.isEmpty()) {
+            notes->setText(bad);
+            return;
+        }
+        if (!trial.enabled) {
+            notes->setText(bonusRoomLevel(p) ? tr("OK takes the bonus room out.") : QString());
+            return;
+        }
+        Project copy = p;
+        copy.roof.bonus = trial;
+        const BonusRoomLayout layout = bonusRoomLayout(copy);
+        notes->setText(layout.valid ? bonusRoomNotes(copy, layout).join(QStringLiteral("\n")) : layout.problem);
+    };
+    for (QLineEdit *e : {width, ceiling, start, length})
+        connect(e, &QLineEdit::textChanged, &dialog, refresh);
+    connect(on, &QCheckBox::toggled, &dialog, refresh);
+    refresh();
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        RoofSettings::BonusRoom trial;
+        const QString bad = read(trial);
+        if (!bad.isEmpty()) {
+            QMessageBox::information(&dialog, dialog.windowTitle(), bad);
+            return;
+        }
+        if (trial.enabled) {
+            Project copy = p;
+            copy.roof.bonus = trial;
+            const BonusRoomLayout layout = bonusRoomLayout(copy);
+            if (!layout.valid) {
+                QMessageBox::information(&dialog, dialog.windowTitle(), layout.problem);
+                return;
+            }
+        }
+        dialog.accept();
+    });
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+
+    RoofSettings::BonusRoom next;
+    read(next);
+    if (!next.enabled && !bonusRoomLevel(p) && !p.roof.bonus.enabled)
+        return;
+    Project before = m_doc->project();
+    m_doc->project().roof.bonus = next;
+    QString problem;
+    if (!applyBonusRoom(m_doc->project(), &problem)) {
+        m_doc->project() = std::move(before);
+        QMessageBox::information(this, dialog.windowTitle(), problem);
+        return;
+    }
+    if (const Id level = bonusRoomLevel(m_doc->project()))
+        m_doc->project().setActiveLevel(level);
+    m_doc->notifyChanged();
+    m_doc->undoStack()->push(new SnapshotCommand(m_doc, next.enabled ? tr("Bonus room in the trusses") : tr("Remove bonus room"),
+                                                 std::move(before), m_doc->project()));
+}
+
 void MainWindow::setDarkPlanColours(bool dark)
 {
     QSettings().setValue(QStringLiteral("darkPlan"), dark);
@@ -2060,6 +2177,8 @@ void MainWindow::createFloorControls()
     menu->addAction(tr("Add basement"), this, [this] {
         floorEdit(tr("Add basement"), [](Project &p) { p.setActiveLevel(p.addLevelBelow()); });
     });
+    menu->addAction(tr("Bonus room in the trusses…"), this, &MainWindow::editBonusRoom)
+        ->setToolTip(tr("A room framed into the roof trusses over the top floor: knee walls, sloped ceiling and collar ties"));
     menu->addSeparator();
     menu->addAction(tr("Site and lot…"), this, &MainWindow::editSite)
         ->setToolTip(tr("Lot size, setbacks, where the house sits and which way is north"));
