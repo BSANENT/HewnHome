@@ -16,6 +16,7 @@
 #include "fixtures.h"
 #include "geometry.h"
 #include "materials.h"
+#include "plandims.h"
 #include "refpoints.h"
 #include "storypole.h"
 #include "mesh.h"
@@ -2349,6 +2350,52 @@ private slots:
         resolveReferences(p);
         QCOMPARE(p.annotation(b.id)->host, Id(0));
         QVERIFY(std::abs(p.annotation(b.id)->start.x - 17 * f) < 0.1);
+    }
+
+    void planDimensionStringsAroundHouse()
+    {
+        Project p;
+        const double f = units::feet(1);
+        addLoop(p, {{0, 0}, {40 * f, 0}, {40 * f, 30 * f}, {0, 30 * f}});
+        const Wall *south = nullptr;
+        for (const Wall &w : p.walls())
+            if (std::abs(w.start.y) < 1 && std::abs(w.end.y) < 1)
+                south = &w;
+        const Id southId = south->id;
+        // Two windows on the south wall, and an interior wall meeting it 16' along.
+        for (double at : {8 * f, 28 * f}) {
+            const Wall *s = p.wall(southId);
+            const double off = s->start.x < s->end.x ? at : 40 * f - at;
+            p.addOpening(p.makeOpening(southId, OpeningKind::Window, off));
+        }
+        p.addWall(p.makeWall({16 * f, 0}, {16 * f, 30 * f}, WallKind::Interior));
+        const auto strings = planDimensionStrings(p, p.activeLevel());
+        QVERIFY(!strings.empty());
+        const double t = p.defaults.exteriorWallThickness;
+        int overall = 0, openingStrings = 0;
+        for (const DimensionString &ds : strings) {
+            // Every string's left points away from the house.
+            const Vec2 out = ds.dir.perpendicular();
+            const Vec2 mid = (ds.points.front() + ds.points.back()) * 0.5;
+            QVERIFY(dot(mid - Vec2{20 * f, 15 * f}, out) > 0);
+            if (ds.tier == 2) {
+                ++overall;
+                const double len = distance(ds.points.front(), ds.points.back());
+                QVERIFY(std::abs(len - 40 * f - t) < 1 || std::abs(len - 30 * f - t) < 1);  // outside faces
+            }
+            if (ds.tier == 0) {
+                ++openingStrings;
+                QCOMPARE(ds.points.size(), size_t(4));  // both ends and two window centres
+            }
+            if (ds.tier == 1) {
+                QVERIFY(ds.points.size() == 3);  // ends and the interior wall's centre
+                QVERIFY(std::any_of(ds.points.begin(), ds.points.end(), [&](Vec2 v) { return std::abs(v.x - 16 * f) < 1; }));
+            }
+        }
+        QCOMPARE(overall, 4);
+        QCOMPARE(openingStrings, 1);
+        p.planDims.on = false;
+        QVERIFY(planDimensionStrings(p, p.activeLevel()).empty());
     }
 };
 

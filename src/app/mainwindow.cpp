@@ -608,6 +608,30 @@ void MainWindow::createActions()
     });
     sections->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E));
     sections->setToolTip(tr("A cut through the house, and a wall from footing to roof"));
+    // Dimension strings around the plan, each tier on or off.
+    QMenu *strings = view->addMenu(tr("Plan &dimension strings"));
+    struct DimItem {
+        QString text;
+        bool PlanDimensionSettings::*field;
+    };
+    for (const DimItem &it : std::vector<DimItem>{{tr("Dimension strings around the outside"), &PlanDimensionSettings::on},
+                                                  {tr("Window and door centres"), &PlanDimensionSettings::openings},
+                                                  {tr("Corners, jogs and interior walls"), &PlanDimensionSettings::walls},
+                                                  {tr("Overall"), &PlanDimensionSettings::overall}}) {
+        QAction *a = strings->addAction(it.text);
+        a->setCheckable(true);
+        const auto field = it.field;
+        connect(strings, &QMenu::aboutToShow, a, [this, a, field] { a->setChecked(m_doc->project().planDims.*field); });
+        connect(a, &QAction::triggered, this, [this, field, a](bool on) {
+            Project before = m_doc->project();
+            m_doc->project().planDims.*field = on;
+            m_doc->notifyChanged();
+            m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Change %1").arg(a->text().toLower()), std::move(before),
+                                                         m_doc->project()));
+        });
+        if (field == &PlanDimensionSettings::on)
+            strings->addSeparator();
+    }
     QAction *pole = view->addAction(tr("Story &pole…"), this, &MainWindow::editStoryPole);
     pole->setToolTip(tr("Every height on the job, from the footing to the ridge, beside the elevations and sections"));
     view->addAction(tr("&Kitchen and bath elevations…"), this, [this] {

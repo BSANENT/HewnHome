@@ -20,6 +20,7 @@ add_library(hewn_core STATIC
   ceiling.h ceiling.cpp
   storypole.h storypole.cpp
   refpoints.h refpoints.cpp
+  plandims.h plandims.cpp
   templates.h templates.cpp
   costs.h costs.cpp
   foundation.h foundation.cpp

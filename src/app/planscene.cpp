@@ -1,4 +1,5 @@
 #include "planscene.h"
+#include "plandims.h"
 #include "ceiling.h"
 #include "schedule.h"
 #include "trace.h"
@@ -2175,6 +2176,15 @@ QGraphicsItemGroup *PlanScene::makeDimension(Vec2 a, Vec2 b, double offset, cons
 
     auto *label = new LabelItem({text});
     label->setPos(::toScene((a2 + b2) * 0.5 + n * (offset > 0 ? 120.0 : -120.0)));
+    // Written along the line, readable from the bottom or the right, as on drawings.
+    double angle = std::atan2(-dir.y, dir.x) * 180.0 / M_PI;
+    if (angle > 90.5)
+        angle -= 180;
+    else if (angle <= -89.5)
+        angle += 180;
+    if (std::abs(angle - 90) < 0.6)
+        angle = -90;
+    label->setRotation(angle);
     group->addToGroup(label);
     group->setZValue(20);
     group->setAcceptedMouseButtons(Qt::NoButton);
@@ -2196,9 +2206,37 @@ void PlanScene::addDimensions(const Project &p)
     if (count)
         middle = middle * (1.0 / count);
 
+    // Dimension strings around the outside: openings, walls, overall.
+    const auto strings = planDimensionStrings(p, p.activeLevel());
+    for (const DimensionString &ds : strings) {
+        // How far out to go: clear any deck on that side.
+        double extra = 0;
+        const Vec2 outward = ds.dir.perpendicular();
+        for (const Deck &d : p.decks()) {
+            if (d.level != p.activeLevel() || !p.isLayerVisible(d.layer))
+                continue;
+            double far = -1e18, lo = 1e18, hi = -1e18;
+            for (Vec2 v : d.boundary) {
+                far = std::max(far, dot(v - ds.points.front(), outward));
+                lo = std::min(lo, dot(v - ds.points.front(), ds.dir));
+                hi = std::max(hi, dot(v - ds.points.front(), ds.dir));
+            }
+            if (far > 0 && hi > 0 && lo < dot(ds.points.back() - ds.points.front(), ds.dir))
+                extra = std::max(extra, far);
+        }
+        for (size_t i = 0; i + 1 < ds.points.size(); ++i) {
+            const double len = distance(ds.points[i], ds.points[i + 1]);
+            if (len < 1)
+                continue;
+            track(makeDimension(ds.points[i], ds.points[i + 1], ds.offset + extra, units::formatLength(len, p.unitSystem)));
+        }
+    }
+
     for (const Wall &w : p.walls()) {
         if (w.length() < 1.0 || !p.onActiveLevel(w) || w.phase == Phase::Demolish)
             continue;
+        if (!strings.empty() && w.kind == WallKind::Exterior)
+            continue;  // the strings cover them
         const Vec2 mid = (w.start + w.end) * 0.5;
         const Vec2 n = (w.end - w.start).normalized().perpendicular();
         // Dimensions go outside the rooms. Walls with a room on both sides are

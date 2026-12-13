@@ -416,6 +416,16 @@ struct RemodelSettings {
     bool keepSiding = true;  // side only the new exterior walls
 };
 
+// Automatic dimension strings around the outside of each floor plan: openings,
+// walls and jogs, and the overall size, each a string of its own.
+struct PlanDimensionSettings {
+    bool on = true;        // off: one dimension per exterior wall, as before
+    bool openings = true;  // centres of windows and doors
+    bool walls = true;     // corners, jogs and interior walls meeting the exterior
+    bool overall = true;
+    bool operator==(const PlanDimensionSettings &) const = default;
+};
+
 // The story pole: a stack of heights beside elevations and sections, each kind on or off.
 struct StoryPoleSettings {
     bool show = true;
@@ -448,6 +458,7 @@ public:
     std::vector<CustomRoofPlane> roofPlanes;  // at most one per floor
     PlanSetSettings planSet;
     StoryPoleSettings storyPole;
+    PlanDimensionSettings planDims;
 
     const std::vector<Layer> &layers() const { return m_layers; }
     const std::vector<Wall> &walls() const { return m_walls; }

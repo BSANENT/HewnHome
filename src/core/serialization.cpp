@@ -359,6 +359,8 @@ QJsonObject toJson(const Project &p)
              }
              return planes;
          }()},
+        {"planDims", QJsonObject{{"on", p.planDims.on}, {"openings", p.planDims.openings}, {"walls", p.planDims.walls},
+                                 {"overall", p.planDims.overall}}},
         {"storyPole", [&] {
              const StoryPoleSettings &sp = p.storyPole;
              return QJsonObject{{"points", sp.points}, {"show", sp.show}, {"footing", sp.footing}, {"grade", sp.grade}, {"foundation", sp.foundation}, {"subfloor", sp.subfloor}, {"floors", sp.floors}, {"heads", sp.heads}, {"plates", sp.plates}, {"ceilings", sp.ceilings}, {"ridge", sp.ridge}};
@@ -749,6 +751,13 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
             c.baseEdge = std::clamp(c.baseEdge, 0, int(c.outline.size()) - 1);
             project.roofPlanes.push_back(c);
         }
+    }
+    project.planDims = PlanDimensionSettings{};
+    if (const QJsonObject o = json.value("planDims").toObject(); !o.isEmpty()) {
+        project.planDims.on = o["on"].toBool(true);
+        project.planDims.openings = o["openings"].toBool(true);
+        project.planDims.walls = o["walls"].toBool(true);
+        project.planDims.overall = o["overall"].toBool(true);
     }
     project.storyPole = StoryPoleSettings{};
     if (const QJsonObject o = json.value("storyPole").toObject(); !o.isEmpty()) {
