@@ -139,6 +139,113 @@ QString wallName(Wall w)
 }
 bool isEndwall(Wall w) { return w == Wall::Left || w == Wall::Right; }
 
+QString addOnKindName(AddOnKind k)
+{
+    return k == AddOnKind::LeanTo ? tr("Lean-to") : tr("Gable porch");
+}
+
+double roofRunLeft(const PoleBarn &b)
+{
+    double r = b.gableOverhang;
+    for (const AddOn &a : b.addOns)
+        if (a.kind == AddOnKind::GablePorch && a.wall == Wall::Left)
+            r = std::max(r, a.depth + b.gableOverhang);
+    return r;
+}
+double roofRunRight(const PoleBarn &b)
+{
+    double r = b.gableOverhang;
+    for (const AddOn &a : b.addOns)
+        if (a.kind == AddOnKind::GablePorch && a.wall == Wall::Right)
+            r = std::max(r, a.depth + b.gableOverhang);
+    return r;
+}
+
+std::vector<AddOnGeometry> addOnGeometry(const PoleBarn &b)
+{
+    std::vector<AddOnGeometry> out;
+    const double bay = std::max(b.baySpacing, feet(4));
+    for (const AddOn &a : b.addOns) {
+        AddOnGeometry g;
+        g.kind = a.kind;
+        g.wall = a.wall;
+        const double wl = wallLength(b, a.wall);
+        g.from = std::clamp(a.from, 0.0, wl);
+        g.to = a.to > a.from + 1 ? std::clamp(a.to, g.from, wl) : wl;
+        if (a.kind == AddOnKind::GablePorch) {
+            g.from = 0;
+            g.to = wl;
+        }
+        g.length = g.to - g.from;
+        g.enclosed = a.kind == AddOnKind::LeanTo && a.enclosed;
+        g.slab = a.slab;
+        g.overhang = a.kind == AddOnKind::LeanTo ? std::max(0.0, a.overhang) : b.gableOverhang;
+        g.depth = std::max(a.depth, feet(2));
+        g.a = wallPoint(b, a.wall, g.from);
+        g.b = wallPoint(b, a.wall, g.to);
+        switch (a.wall) {
+        case Wall::Front: g.out = {0, -1}; break;
+        case Wall::Back: g.out = {0, 1}; break;
+        case Wall::Left: g.out = {-1, 0}; break;
+        case Wall::Right: g.out = {1, 0}; break;
+        }
+        const double pd = postDepth(b.postSize);
+        const Vec2 dir = (g.b - g.a).normalized();
+        if (a.kind == AddOnKind::LeanTo) {
+            g.pitch = std::max(a.pitch, 0.5);
+            g.high = a.highHeight > 0 ? a.highHeight : b.eaveHeight - inches(6);
+            g.low = g.high - g.depth * g.pitch / 12.0;
+            g.postHeight = g.low;
+            const double theta = std::atan(g.pitch / 12.0);
+            g.slopeLength = (g.depth + g.overhang) / std::cos(theta);
+            // Posts along the outer line, evenly at no more than the bay spacing.
+            const int n = std::max(1, int(std::ceil(g.length / bay - 1e-6)));
+            for (int i = 0; i <= n; ++i) {
+                const double t = std::clamp(i * g.length / n, pd / 2, g.length - pd / 2);
+                g.posts.push_back(g.a + dir * t + g.out * (g.depth - pd / 2));
+            }
+            g.rafters = int(std::ceil(g.length / feet(4) - 1e-6)) + 1;
+            g.rafterSize = g.depth <= feet(10) + 1 ? QStringLiteral("2x8") : g.depth <= feet(14) + 1 ? QStringLiteral("2x10") : QStringLiteral("2x12");
+            g.rafterDepth = g.rafterSize == QLatin1String("2x8") ? inches(7.25) : g.rafterSize == QLatin1String("2x10") ? inches(9.25) : inches(11.25);
+            g.purlinRows = int(std::ceil(g.slopeLength / inches(24) - 1e-6)) + 1;
+            if (g.low < feet(7))
+                g.warnings << tr("The %1 lean-to's low eave is %2; make it shallower, flatter or higher.").arg(wallName(a.wall).toLower(), len(g.low));
+            if (g.high > b.eaveHeight - inches(4) && !isEndwall(a.wall))
+                g.warnings << tr("The %1 lean-to must tie in under the main eave.").arg(wallName(a.wall).toLower());
+            if (g.depth > feet(20))
+                g.warnings << tr("A lean-to deeper than 20' needs trusses designed for it.");
+        } else {
+            g.pitch = b.pitch;
+            g.high = b.eaveHeight;
+            g.low = b.eaveHeight;
+            g.postHeight = b.bearing == TrussBearing::AtPosts ? b.eaveHeight + inches(5.5) / std::cos(std::atan(b.pitch / 12.0)) : b.eaveHeight;
+            // Posts along both eave lines out to the porch's end.
+            const int n = std::max(1, int(std::ceil(g.depth / bay - 1e-6)));
+            for (double y : {pd / 2, b.width - pd / 2})
+                for (int i = 1; i <= n; ++i) {
+                    const double d = std::min(i * g.depth / n, g.depth - pd / 2);
+                    const double x = a.wall == Wall::Left ? -d : b.length + d;
+                    g.posts.push_back({x, y});
+                }
+            const double ts = b.bearing == TrussBearing::AtPosts ? g.depth / n : std::max(b.trussSpacing, feet(1));
+            g.rafters = std::max(1, int(std::ceil(g.depth / ts - 1e-6)));
+            if (!isEndwall(a.wall))
+                g.warnings << tr("A gable porch goes on an endwall.");
+        }
+        out.push_back(g);
+    }
+    return out;
+}
+
+double addOnReach(const PoleBarn &b, Wall w)
+{
+    double r = 0;
+    for (const AddOnGeometry &g : addOnGeometry(b))
+        if (g.wall == w)
+            r = std::max(r, g.depth + g.overhang);
+    return r;
+}
+
 QString openingKindName(OpeningKind k)
 {
     switch (k) {
@@ -439,6 +546,8 @@ BarnLayout layout(const PoleBarn &b)
                 l.girts.push_back({w, h, at, to});
         }
     }
+    for (const AddOnGeometry &g : addOnGeometry(b))
+        l.warnings << g.warnings;
     return l;
 }
 
@@ -579,7 +688,7 @@ std::vector<MaterialLine> materials(const PoleBarn &b)
         t.add(framing, tr("Knee braces, 2x6, 4'"), braces * (b.bearing == TrussBearing::AtPosts ? 1 : 2), tr("ea"));
     }
     {
-        const double runLf = L + 2 * b.gableOverhang;
+        const double runLf = L + roofRunLeft(b) + roofRunRight(b);
         const int stock = b.purlinMount == PurlinMount::OnEdge && b.bearing == TrussBearing::AtPosts ? stockFor(l.trussSpacing) : 16;
         const double lf = runLf * l.purlinRows * 2;
         t.add(framing, tr("Purlins, %1 %2, %3'").arg(l.purlinSize, b.purlinMount == PurlinMount::OnEdge ? tr("on edge") : tr("flat")).arg(stock),
@@ -601,7 +710,7 @@ std::vector<MaterialLine> materials(const PoleBarn &b)
 
     // ---- Roof
     {
-        const double run = L + 2 * b.gableOverhang;
+        const double run = L + roofRunLeft(b) + roofRunRight(b);
         const int perSide = int(std::ceil(run / kPanelCoverage - 1e-6));
         const double panelLen = l.roofSlopeLength + inches(1.5);
         const int panelIn = int(std::ceil(panelLen / units::kMmPerInch));
@@ -688,6 +797,110 @@ std::vector<MaterialLine> materials(const PoleBarn &b)
         t.add(floor, tr("Gravel base, 4\""), area * inches(4) / cuFt / 27.0, tr("cu yd"));
         t.add(floor, tr("Vapor barrier, 10 mil"), area / std::pow(units::kMmPerFoot, 2) * 1.1, tr("sq ft"));
         t.add(floor, tr("Wire mesh or fiber"), area / std::pow(units::kMmPerFoot, 2), tr("sq ft"));
+    }
+
+    // ---- Insulation and liner
+    {
+        const QString ins = tr("Insulation and liner");
+        const double sqft = std::pow(units::kMmPerFoot, 2);
+        double wallArea = 0;
+        for (Wall w : kWalls) {
+            const double wl = wallLength(b, w);
+            wallArea += wl * b.eaveHeight;
+        }
+        for (const Opening &o : b.openings)
+            wallArea -= o.width * o.height;
+        wallArea = std::max(0.0, wallArea);
+        switch (b.wallInsulation) {
+        case WallInsulation::None: break;
+        case WallInsulation::Batts:
+            t.add(ins, b.girtMount == GirtMount::Bookshelf ? tr("Wall batts, R-19 faced (between bookshelf girts)") : tr("Wall batts, R-13 faced"),
+                  wallArea / sqft * 1.05, tr("sq ft"));
+            t.add(ins, tr("Vapor retarder, 6 mil, inside the walls"), wallArea / sqft * 1.1, tr("sq ft"));
+            break;
+        case WallInsulation::SprayFoam:
+            t.add(ins, tr("Closed-cell spray foam, 2\" on the wall steel"), wallArea / sqft, tr("sq ft"), tr("about R-13"));
+            break;
+        }
+        const double ceilArea = W * L;
+        switch (b.ceilingInsulation) {
+        case CeilingInsulation::None: break;
+        case CeilingInsulation::BlownOnLiner:
+            t.add(ins, tr("Ceiling liner panels, 29 ga white, %1").arg(len(W)), std::ceil(L / kPanelCoverage - 1e-6), tr("ea"),
+                  tr("screwed to the truss bottom chords"));
+            t.add(ins, tr("Blown fiberglass, R-38 (about 15\")"), ceilArea / sqft, tr("sq ft"));
+            t.add(ins, tr("Eave baffles at every truss bay"), 2 * std::max(1, l.trussCount - 1), tr("ea"));
+            break;
+        case CeilingInsulation::BattsOnLiner:
+            t.add(ins, tr("Ceiling liner panels, 29 ga white, %1").arg(len(W)), std::ceil(L / kPanelCoverage - 1e-6), tr("ea"));
+            t.add(ins, tr("Ceiling batts, R-30 unfaced"), ceilArea / sqft * 1.05, tr("sq ft"));
+            break;
+        }
+        if (b.ceilingInsulation != CeilingInsulation::None)
+            t.add(ins, tr("Ceiling strapping, 2x4 at 24\" across the bottom chords, 16'"), std::ceil(W / inches(24) + 1) * std::ceil(L / feet(16)), tr("ea"),
+                  tr("carries the liner when trusses are 4' or more apart"));
+        if (b.wallLiner) {
+            const double h = b.linerHeight > 0 ? std::min(b.linerHeight, b.eaveHeight) : b.eaveHeight;
+            const int panels = int(std::ceil(2 * (W + L) / kPanelCoverage - 1e-6));
+            t.add(ins, tr("Wall liner panels, 29 ga white, %1").arg(len(h)), panels, tr("ea"));
+            t.add(ins, tr("Liner trim (top, corners and openings), 10'6\""), std::ceil(2 * (W + L) / feet(10)) + 4, tr("ea"));
+        }
+    }
+
+    // ---- Lean-tos and porches
+    for (const AddOnGeometry &g : addOnGeometry(b)) {
+        const QString sec = tr("%1, %2").arg(addOnKindName(g.kind), wallName(g.wall).toLower());
+        const int n = int(g.posts.size());
+        const int ft = roundUpEvenFeet(g.postHeight + embed);
+        t.add(sec, QStringLiteral("%1, %2'").arg(postSizeName(b.postSize)).arg(ft), n, tr("ea"));
+        if (b.mount == PostMount::Embedded) {
+            double c = (b.footing == Footing::PouredFooting ? kPi * r * r * b.footingThickness : 0.0) +
+                       (b.collarHeight > 0 ? (kPi * r * r - pw * pd) * b.collarHeight : 0.0);
+            t.add(sec, tr("Post holes, %1 x %2 deep").arg(units::formatInches(b.holeDiameter), len(b.holeDepth)), n, tr("ea"));
+            if (c > 0)
+                t.add(sec, tr("Concrete mix, 80 lb bags"), std::ceil(c * n / cuFt * 1.1 / 0.6), tr("bags"));
+        } else {
+            t.add(sec, tr("Wet-set post brackets and piers"), n, tr("ea"));
+        }
+        const double bay = std::max(b.baySpacing, feet(4));
+        const Ply hdr = carrierFor(bay);
+        if (g.kind == AddOnKind::LeanTo) {
+            const int stock = stockFor(bay);
+            t.add(sec, tr("Outer header, %1 %2'").arg(hdr.lumber).arg(stock), std::ceil(g.length * hdr.plies / feet(stock)), tr("ea"), plyName(hdr));
+            t.add(sec, tr("Ledger on the main posts, 2x10, %1'").arg(stock), std::ceil(g.length * 2 / feet(stock)), tr("ea"), tr("2-ply, bolted to each post"));
+            const int rl = roundUpEvenFeet(g.slopeLength + inches(6));
+            t.add(sec, tr("Rafters, %1 x %2' at 4' o.c.").arg(g.rafterSize).arg(rl), g.rafters, tr("ea"));
+            t.add(sec, tr("Rafter hangers at the ledger"), g.rafters, tr("ea"));
+            t.add(sec, tr("Hurricane ties at the header"), g.rafters, tr("ea"));
+            t.add(sec, tr("Purlins, 2x4 flat at 24\", 16'"), std::ceil(g.length * g.purlinRows / feet(16) * 1.05), tr("ea"), tr("%1 rows").arg(g.purlinRows));
+            const int panelIn = int(std::ceil((g.slopeLength + inches(1.5)) / units::kMmPerInch));
+            t.add(sec, tr("Roof panels, 29 ga, 36\" coverage, %1").arg(inchesName(panelIn)), std::ceil(g.length / kPanelCoverage - 1e-6), tr("ea"));
+            t.add(sec, tr("Eave trim, 10'6\""), std::ceil(g.length / feet(10)), tr("ea"));
+            t.add(sec, tr("Rake trim, 10'6\""), 2 * std::ceil(g.slopeLength / feet(10)), tr("ea"));
+            t.add(sec, tr("Transition flashing where the lean-to meets the wall, 10'6\""), std::ceil(g.length / feet(10)), tr("ea"));
+            t.add(sec, tr("Roof screws"), std::ceil(std::ceil(g.length / kPanelCoverage) * g.purlinRows * 4 * 1.1 / 250.0), tr("bags of 250"));
+            // Enclosed: steel on the outer wall and both ends.
+            if (g.enclosed) {
+                const int outer = int(std::ceil(g.length / kPanelCoverage - 1e-6));
+                t.add(sec, tr("Wall panels, %1 (outer wall)").arg(len(g.low)), outer, tr("ea"));
+                const int ends = int(std::ceil(g.depth / kPanelCoverage - 1e-6));
+                t.add(sec, tr("Wall panels, up to %1, cut to the slope (ends)").arg(len(g.high)), ends * 2, tr("ea"));
+                const double perim = g.length + 2 * g.depth;
+                const int rows = std::max(1, int(std::ceil((g.low - inches(7.25)) / b.girtSpacing)));
+                t.add(sec, tr("Girts, %1, 16'").arg(girtName(b)), std::ceil(perim * (rows + 1) / feet(16) * 1.1), tr("ea"));
+                t.add(sec, tr("Splash board, 2x8 treated, 16'"), std::ceil(perim / feet(16) * 1.05), tr("ea"));
+                t.add(sec, tr("Corner, base and J-trim, 10'6\""), std::ceil(perim / feet(10)) + 4, tr("ea"));
+            }
+        } else {
+            t.add(sec, tr("Eave carriers, %1, both sides").arg(plyName(hdr)), std::ceil(2 * g.depth * hdr.plies / feet(stockFor(bay))), tr("ea"),
+                  tr("%1' pieces").arg(stockFor(bay)));
+            t.add(sec, tr("Common trusses, %1 span (porch)").arg(len(W)), g.rafters, tr("ea"), tr("roof steel and purlins are in the main roof"));
+            t.add(sec, tr("Hurricane ties"), g.rafters * 2, tr("ea"));
+        }
+        if (g.slab) {
+            const double area = g.length * g.depth;
+            t.add(sec, tr("Concrete slab, %1").arg(units::formatInches(b.slabThickness)), area * b.slabThickness / cuFt / 27.0 * 1.05, tr("cu yd"));
+        }
     }
 
     // ---- Hardware
@@ -796,6 +1009,17 @@ QByteArray toJson(const PoleBarn &b)
         ops.append(QJsonObject{{"kind", enumName(op.kind, OPENINGS)}, {"wall", enumName(op.wall, WALLS)}, {"offset", op.offset},
                                {"width", op.width}, {"height", op.height}, {"sill", op.sill}});
     o["openings"] = ops;
+    QJsonArray adds;
+    for (const AddOn &a : b.addOns)
+        adds.append(QJsonObject{{"kind", a.kind == AddOnKind::LeanTo ? QStringLiteral("leanto") : QStringLiteral("porch")},
+                                {"wall", enumName(a.wall, WALLS)}, {"from", a.from}, {"to", a.to}, {"depth", a.depth},
+                                {"highHeight", a.highHeight}, {"pitch", a.pitch}, {"overhang", a.overhang},
+                                {"enclosed", a.enclosed}, {"slab", a.slab}});
+    o["addOns"] = adds;
+    o["wallInsulation"] = enumName(b.wallInsulation, {"none", "batts", "foam"});
+    o["ceilingInsulation"] = enumName(b.ceilingInsulation, {"none", "blown", "batts"});
+    o["wallLiner"] = b.wallLiner;
+    o["linerHeight"] = b.linerHeight;
     return QJsonDocument(o).toJson(QJsonDocument::Indented);
 }
 
@@ -875,6 +1099,25 @@ bool fromJson(const QByteArray &data, PoleBarn *out, QString *error)
         x.sill = op["sill"].toDouble();
         b.openings.push_back(x);
     }
+    for (const QJsonValue &v : o["addOns"].toArray()) {
+        const QJsonObject a = v.toObject();
+        AddOn x;
+        x.kind = a["kind"].toString() == QLatin1String("porch") ? AddOnKind::GablePorch : AddOnKind::LeanTo;
+        x.wall = enumValue(a["wall"], WALLS, Wall::Front);
+        x.from = a["from"].toDouble();
+        x.to = a["to"].toDouble();
+        x.depth = a["depth"].toDouble(x.depth);
+        x.highHeight = a["highHeight"].toDouble();
+        x.pitch = a["pitch"].toDouble(x.pitch);
+        x.overhang = a["overhang"].toDouble(x.overhang);
+        x.enclosed = a["enclosed"].toBool();
+        x.slab = a["slab"].toBool(true);
+        b.addOns.push_back(x);
+    }
+    b.wallInsulation = enumValue(o["wallInsulation"], {"none", "batts", "foam"}, b.wallInsulation);
+    b.ceilingInsulation = enumValue(o["ceilingInsulation"], {"none", "blown", "batts"}, b.ceilingInsulation);
+    flag("wallLiner", b.wallLiner);
+    num("linerHeight", b.linerHeight);
     *out = b;
     return true;
 }

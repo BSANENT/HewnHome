@@ -95,6 +95,15 @@ Mesh barnMesh(const PoleBarn &b, const MeshOptions &opt)
     const double pDepth = b.purlinMount == PurlinMount::Flat ? inches(1.5) : purlinDepth(b);
     const double tc = inches(5.5) / cosT;  // top chord depth, plumb
     const Vec3 Z{0, 0, 1};
+    const std::vector<AddOnGeometry> addOns = addOnGeometry(b);
+    double porchL = 0, porchR = L;  // the carriers run out under a gable porch
+    for (const AddOnGeometry &g : addOns)
+        if (g.kind == AddOnKind::GablePorch && isEndwall(g.wall)) {
+            if (g.wall == Wall::Left)
+                porchL = std::min(porchL, -g.depth);
+            else
+                porchR = std::max(porchR, L + g.depth);
+        }
 
     // Slab
     if (b.slab)
@@ -233,7 +242,7 @@ Mesh barnMesh(const PoleBarn &b, const MeshOptions &opt)
     // ---- Roof
     if (opt.roof && !opt.framing) {
         const double rt = e + heel + pDepth;  // underside of the steel at the wall line
-        const double x0 = -b.gableOverhang - t, x1 = L + b.gableOverhang + t;
+        const double x0 = -roofRunLeft(b) - t, x1 = L + roofRunRight(b) + t;
         for (int side = 0; side < 2; ++side) {
             const double sgn = side == 0 ? 1 : -1;
             const double yEdge = side == 0 ? -b.eaveOverhang - t : W + b.eaveOverhang + t;
@@ -310,11 +319,18 @@ Mesh barnMesh(const PoleBarn &b, const MeshOptions &opt)
         if (!l.carrierSize.isEmpty()) {
             const double cd = l.carrierSize.contains(QLatin1String("2x10")) ? inches(9.25) : inches(11.25);
             for (double y : {-inches(1.5), pd, W - pd - inches(1.5), W})
-                B.box({0, y, e - cd}, {L, 0, 0}, {0, inches(1.5), 0}, {0, 0, cd}, Surface::Lumber, kWood);
+                B.box({porchL, y, e - cd}, {porchR - porchL, 0, 0}, {0, inches(1.5), 0}, {0, 0, cd}, Surface::Lumber, kWood);
         }
-        // Trusses
-        for (size_t i = 0; i < l.trusses.size(); ++i) {
-            const double x = l.trusses[i];
+        // Trusses, the porch trusses after the barn's own
+        std::vector<double> trussXs = l.trusses;
+        for (const AddOnGeometry &g : addOns)
+            if (g.kind == AddOnKind::GablePorch && isEndwall(g.wall))
+                for (int i = 1; i <= g.rafters; ++i) {
+                    const double d = std::min(i * g.depth / g.rafters, g.depth - inches(0.75));
+                    trussXs.push_back(g.wall == Wall::Left ? -d : L + d);
+                }
+        for (size_t i = 0; i < trussXs.size(); ++i) {
+            const double x = trussXs[i];
             const Vec3 side{1, 0, 0};
             auto chord = [&](Vec3 a, Vec3 c, double depth) {
                 const Vec3 along = normalize(c - a);
@@ -331,7 +347,7 @@ Mesh barnMesh(const PoleBarn &b, const MeshOptions &opt)
                 const Vec3 a{x, ya, e + inches(3.5)}, c{x, yb, topAt(yb)};
                 B.member(a, c, side, cross(side, normalize(c - a)), inches(1.5), inches(3.5), Surface::Lumber, kWood);
             };
-            const bool gable = i == 0 || i + 1 == l.trusses.size();
+            const bool gable = i == 0 || i + 1 == l.trusses.size();  // porch trusses come after: common
             if (gable) {
                 for (double y = inches(24); y < W - 1; y += inches(24))
                     if (topAt(y) - e > inches(8))
@@ -355,9 +371,108 @@ Mesh barnMesh(const PoleBarn &b, const MeshOptions &opt)
                     const double z = e + heel + h * k;
                     const Vec3 up = normalize(Vec3{0, side == 0 ? -k : k, 1});
                     const Vec3 across = normalize(Vec3{0, side == 0 ? 1.0 : -1.0, k});
-                    B.member(Vec3{-b.gableOverhang, y, z} + up * (pDepth / 2), Vec3{L + b.gableOverhang, y, z} + up * (pDepth / 2), across, up, pw2, pDepth,
+                    B.member(Vec3{-roofRunLeft(b), y, z} + up * (pDepth / 2), Vec3{L + roofRunRight(b), y, z} + up * (pDepth / 2), across, up, pw2, pDepth,
                              Surface::Lumber, kWood);
                 }
+        }
+    }
+
+    // ---- Lean-tos and gable porches
+    for (const AddOnGeometry &g : addOns) {
+        if (g.kind == AddOnKind::GablePorch && !isEndwall(g.wall))
+            continue;
+        const Vec2 dir = (g.b - g.a).normalized();
+        const Vec3 D{dir.x, dir.y, 0}, O{g.out.x, g.out.y, 0};
+        auto Q = [&](double u, double d, double z) {
+            const Vec2 p = g.a + dir * u + g.out * d;
+            return Vec3{p.x, p.y, z};
+        };
+        const unsigned postColor = opt.framing ? kWood : b.colors.trim;
+        const Surface postSurface = opt.framing ? Surface::Lumber : Surface::Trim;
+        if (g.slab && b.slab)
+            B.box(Q(0, 0, -b.slabThickness), D * g.length, O * g.depth, {0, 0, b.slabThickness}, Surface::Concrete, kConcrete);
+        if (g.kind == AddOnKind::GablePorch) {
+            // Posts along both eave lines, and the eave beams they carry
+            for (Vec2 c : g.posts)
+                B.box({c.x - pw / 2, c.y - pd / 2, 0}, {pw, 0, 0}, {0, pd, 0}, {0, 0, g.postHeight}, postSurface, postColor);
+            if (!opt.framing || l.carrierSize.isEmpty())
+                for (double y : {0.0, W - pd}) {
+                    const double x0 = g.wall == Wall::Left ? -g.depth : L, x1 = g.wall == Wall::Left ? 0 : L + g.depth;
+                    B.box({x0, y, e - inches(11.25)}, {x1 - x0, 0, 0}, {0, pd, 0}, {0, 0, inches(11.25)}, postSurface, postColor);
+                }
+            continue;
+        }
+        // Lean-to: rafters from a ledger on the wall down to a header on the outer posts
+        const double s = g.pitch / 12.0, cosL = std::cos(std::atan(s));
+        const double rd = g.rafterDepth / cosL;          // plumb depth of a rafter
+        const double reach = g.depth + g.overhang;
+        auto under = [&](double d) { return g.high - d * s; };  // rafter underside
+        const double hd = inches(9.25);                   // outer header, 2-ply 2x10
+        for (Vec2 c : g.posts) {
+            const double sx = std::abs(dir.x) > 0.5 ? pw : pd, sy = std::abs(dir.x) > 0.5 ? pd : pw;
+            B.box({c.x - sx / 2, c.y - sy / 2, 0}, {sx, 0, 0}, {0, sy, 0}, {0, 0, g.low}, postSurface, postColor);
+        }
+        const double hIn = g.depth - pd;
+        B.box(Q(0, hIn, g.low - hd), D * g.length, O * pd, {0, 0, hd}, postSurface, postColor);
+        if (opt.framing) {
+            B.box(Q(0, -inches(1.5), g.high - inches(1)), D * g.length, O * inches(1.5), {0, 0, inches(11.25)}, Surface::Lumber, kWood);  // ledger
+            for (int i = 0; i < g.rafters; ++i) {
+                const double u = std::clamp(i * g.length / std::max(1, g.rafters - 1), inches(0.75), g.length - inches(0.75));
+                const Vec3 a = Q(u, 0, g.high + rd / 2), z = Q(u, reach, under(reach) + rd / 2);
+                B.member(a, z, D, normalize(cross(D, z - a)) * (dot3(cross(D, z - a), {0, 0, 1}) < 0 ? -1.0 : 1.0), inches(1.5), g.rafterDepth,
+                         Surface::Lumber, kWood);
+            }
+            if (opt.roof) {
+                const Vec3 up = normalize(O * s + Vec3{0, 0, 1});
+                const Vec3 across = normalize(O - Vec3{0, 0, s});
+                for (int i = 0; i < g.purlinRows; ++i) {
+                    const double d = std::min(inches(6) + i * inches(24) * cosL, reach - inches(2));
+                    const double z = under(d) + rd + inches(0.75);
+                    B.member(Q(0, d, z), Q(g.length, d, z), across, up, inches(3.5), inches(1.5), Surface::Lumber, kWood);
+                }
+            }
+        } else {
+            if (opt.roof) {
+                // Steel roof, soffit, fascia and rakes
+                const double top = rd + inches(1.5);
+                const Vec3 up = normalize(O * s + Vec3{0, 0, 1});
+                const Vec3 a = Q(-inches(2), 0, under(0) + top), bq = Q(g.length + inches(2), 0, under(0) + top);
+                const Vec3 c = Q(g.length + inches(2), reach, under(reach) + top), d = Q(-inches(2), reach, under(reach) + top);
+                const Vec3 lift{0, 0, inches(1)};
+                B.quad(a + lift, bq + lift, c + lift, d + lift, up, Surface::Roof, b.colors.roof);
+                const Vec3 soff{0, 0, rd};
+                B.quad(a - soff, bq - soff, c - soff, d - soff, Vec3{0, 0, -1}, Surface::Trim, b.colors.trim);
+                B.box(Q(-inches(2), reach, under(reach) - inches(1)), D * (g.length + inches(4)), O * inches(1), {0, 0, top + inches(2)}, Surface::Trim,
+                      b.colors.trim);
+                for (double u : {-inches(3), g.length + inches(2)})
+                    B.member(Q(u + inches(0.5), 0, under(0) + top / 2), Q(u + inches(0.5), reach, under(reach) + top / 2), D, Vec3{0, 0, 1}, inches(1),
+                             top + inches(2), Surface::Trim, b.colors.trim);
+            }
+            if (g.enclosed) {
+                // Steel on the outer side and both ends, wainscot along the bottom
+                const double ft = inches(0.5);
+                const double wz = std::min(b.wainscotHeight, g.low);
+                auto wallQuad = [&](Vec3 p0, Vec3 p1, double z0a, double z1a, double z0b, double z1b, Vec3 out, unsigned color, Surface sf) {
+                    B.quad(p0 + Vec3{0, 0, z0a}, p1 + Vec3{0, 0, z0b}, p1 + Vec3{0, 0, z1b}, p0 + Vec3{0, 0, z1a}, out, sf, color);
+                };
+                // Outer wall
+                const Vec3 o0 = Q(0, g.depth + ft, 0), o1 = Q(g.length, g.depth + ft, 0);
+                if (wz > 0)
+                    wallQuad(o0, o1, 0, wz, 0, wz, O, b.colors.wainscot, Surface::Siding);
+                wallQuad(o0, o1, wz, g.low, wz, g.low, O, b.colors.walls, Surface::Siding);
+                // Ends
+                for (int end = 0; end < 2; ++end) {
+                    const double u = end == 0 ? -ft : g.length + ft;
+                    const Vec3 out = end == 0 ? D * -1.0 : D;
+                    const Vec3 p0 = Q(u, 0, 0), p1 = Q(u, g.depth + ft, 0);
+                    if (wz > 0)
+                        wallQuad(p0, p1, 0, wz, 0, wz, out, b.colors.wainscot, Surface::Siding);
+                    wallQuad(p0, p1, wz, under(0), wz, g.low, out, b.colors.walls, Surface::Siding);
+                }
+                // Corner trim
+                for (double u : {0.0, g.length})
+                    B.member(Q(u, g.depth, 0), Q(u, g.depth, g.low), D, O, inches(4), inches(4), Surface::Trim, b.colors.trim);
+            }
         }
     }
 

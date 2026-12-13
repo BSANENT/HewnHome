@@ -3,6 +3,9 @@
 #include <QTabBar>
 #include "drawingtab.h"
 #include "layouttab.h"
+#include "projectinfodialog.h"
+#include "sitesurvey.h"
+#include "electricaldialog.h"
 #include "polebarnworkspace.h"
 
 #include "cabinets.h"
@@ -197,6 +200,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     createStepBar();
     createFloorControls();  // on the step bar's row, where there is room
     createToolbarMenus();
+    createDraftingTools();
     setMetric(QSettings().value(QStringLiteral("metric"), false).toBool(), false);
     refresh();
     m_view->setTool(Tool::Room);
@@ -254,6 +258,8 @@ void MainWindow::createActions()
             statusBar()->showMessage(tr("Saved %1").arg(QFileInfo(path).fileName()), 5000);
         m_scene->rebuild(m_doc->project());
     })->setToolTip(tr("The plot plan on its own sheet for a permit: lot lines, setbacks, easements, the house and its distances"));
+    file->addAction(tr("Project &information…"), this, [this] { editProjectInfo(m_doc, this); })
+        ->setToolTip(tr("Owner, address, permits, code and design loads, team and revisions: shown on the cover and in the title block"));
     file->addAction(tr("&Layout sheets"), this, [this] { openViewTab(QStringLiteral("layout")); })
         ->setToolTip(tr("The plan set as sheets: place plans, elevations, sections and details at a scale, with your title block, and export a PDF at any architectural paper size"));
     QAction *planSet = file->addAction(tr("Plan &set…"), this, &MainWindow::exportPlanSet);
@@ -787,6 +793,13 @@ void MainWindow::createActions()
     m_metric->setIconText(tr("Metric"));
     m_metric->setToolTip(tr("Show and type lengths in metres and millimetres, with metric drawing scales"));
     connect(m_metric, &QAction::triggered, this, [this](bool on) { setMetric(on, true); });
+    m_wiringAction = view->addAction(tr("Show switch &wiring"));
+    m_wiringAction->setCheckable(true);
+    m_wiringAction->setToolTip(tr("Dashed arcs from each switch to the lights and fans it turns on"));
+    connect(m_wiringAction, &QAction::toggled, this, [this](bool on) {
+        m_scene->setShowWiring(on);
+        refresh();
+    });
     QAction *dark = m_darkAction = view->addAction(tr("&Dark plan"));
     dark->setCheckable(true);
     dark->setChecked(theme().darkPlan);
@@ -1370,7 +1383,7 @@ void MainWindow::createLayersPanel()
             else if (which == QLatin1String("trade:hvac"))
                 hidden = {p.furnitureLayer(), p.electricalLayer(), p.plumbingLayer(), p.deckLayer()}, mode = PlanMode::Hvac;
             else if (which == QLatin1String("trade:electrical"))
-                hidden = {p.furnitureLayer(), p.plumbingLayer(), p.deckLayer()};
+                hidden = {p.furnitureLayer(), p.plumbingLayer(), p.deckLayer(), p.roofLayer(), p.roofNoteLayer()};
             else if (which == QLatin1String("trade:site"))
                 hidden = {p.furnitureLayer(), p.electricalLayer(), p.plumbingLayer(), p.fixtureLayer()}, mode = PlanMode::Site;
             else if (which == QLatin1String("furniture"))
@@ -1383,6 +1396,8 @@ void MainWindow::createLayersPanel()
             hidden = it->second;
         for (const Layer &l : std::vector<Layer>(p.layers()))
             p.setLayerVisible(l.id, std::find(hidden.begin(), hidden.end(), l.id) == hidden.end());
+        if (m_wiringAction)
+            m_wiringAction->setChecked(name == QLatin1String("*electrical") || name == QLatin1String("*trade:electrical"));
         if (mode && (*mode != PlanMode::Floor || name.startsWith(QLatin1String("*trade:"))))
             setPlanMode(*mode);
         refresh();
@@ -1459,6 +1474,8 @@ void MainWindow::setPlanMode(PlanMode mode)
 {
     if (mode != PlanMode::Floor && m_view->tool() != Tool::Select)
         m_view->setTool(Tool::Select);
+    if (mode != PlanMode::Foundation && m_view->foundationTool())
+        m_view->startFoundationTool(0);
     m_scene->setMode(mode);
     m_scene->rebuild(m_doc->project());
     if (m_planMode)
@@ -1472,7 +1489,10 @@ void MainWindow::setPlanMode(PlanMode mode)
                                      : tr("The lot shown is a placeholder. Floors > Site and lot… sets its real size and setbacks."),
                                  10000);
     if (mode == PlanMode::Foundation)
-        statusBar()->showMessage(tr("The foundation follows the first floor's exterior walls. Foundation… on the top bar (or right-click the concrete in 3D) changes its type and sizes."), 10000);
+        statusBar()->showMessage(hasFramedFloor(m_doc->project().foundation.kind)
+                                     ? tr("Click a post, pier or girder to move it or change it in Details; drag a girder's end to stretch it. Add more from the Foundation menu.")
+                                     : tr("The foundation follows the first floor's exterior walls. Foundation… on the top bar (or right-click the concrete in 3D) changes its type and sizes."),
+                                 10000);
 }
 
 void MainWindow::editFoundation()
@@ -2465,9 +2485,64 @@ void MainWindow::createFloorControls()
     menu->addAction(tr("Site and lot…"), this, &MainWindow::editSite)
         ->setToolTip(tr("Lot size, setbacks, where the house sits and which way is north"));
     menu->addAction(tr("Show site plan"), this, [this] { setPlanMode(PlanMode::Site); });
+    menu->addAction(tr("Import survey points…"), this, [this] {
+        if (importSurveyFile(m_doc, this))
+            setPlanMode(PlanMode::Site);
+    })->setToolTip(tr("A surveyor's point file (CSV in PNEZD order, or DXF) for the ground and its contours"));
+    menu->addAction(tr("Ground from USGS by address…"), this, [this] {
+        if (lookupUsgsElevations(m_doc, this))
+            setPlanMode(PlanMode::Site);
+    })->setToolTip(tr("Looks up ground elevations over the lot from the USGS 3D Elevation Program (US addresses)"));
+    menu->addAction(tr("Grades and floor height…"), this, [this] { editSiteGrades(m_doc, this); })
+        ->setToolTip(tr("Ground at the house corners, a benchmark, and a suggested finished floor elevation"));
+    menu->addAction(tr("Clear survey"), this, [this] { clearSurvey(m_doc, this); });
     menu->addAction(tr("Foundation…"), this, &MainWindow::editFoundation)
         ->setToolTip(tr("Slab or crawlspace, footing sizes and frost depth"));
     menu->addAction(tr("Show foundation plan"), this, [this] { setPlanMode(PlanMode::Foundation); });
+    menu->addAction(tr("Electrical plan for this floor…"), this, &MainWindow::autoElectricalPlan)
+        ->setToolTip(tr("Outlets spaced to code, counter and bath GFCIs, lights and fans by room, switches at the doors and smoke alarms"));
+    // Posts, piers and girders under a framed floor.
+    auto framedOnly = [this] {
+        if (hasFramedFloor(m_doc->project().foundation.kind))
+            return true;
+        QMessageBox::information(this, tr("Posts and girders"),
+                                 tr("Posts and girders carry a framed floor: choose a crawlspace or basement under Foundation… first."));
+        return false;
+    };
+    menu->addAction(tr("Add post or pier"), this, [this, framedOnly] {
+        if (!framedOnly())
+            return;
+        setPlanMode(PlanMode::Foundation);
+        m_view->startFoundationTool(1);
+    })->setToolTip(tr("Click on the foundation plan to place a post or pier; near a girder it lands on its line"));
+    menu->addAction(tr("Add girder"), this, [this, framedOnly] {
+        if (!framedOnly())
+            return;
+        setPlanMode(PlanMode::Foundation);
+        m_view->startFoundationTool(2);
+    })->setToolTip(tr("Click where a girder starts and ends; ends on a foundation wall bear in a pocket"));
+    QMenu *joists = menu->addMenu(tr("Floor joists run"));
+    for (const auto &[run, name] : {std::pair{JoistRun::Auto, tr("The short way (automatic)")}, std::pair{JoistRun::NorthSouth, tr("Up and down the plan")},
+                                    std::pair{JoistRun::EastWest, tr("Across the plan")}}) {
+        QAction *a = joists->addAction(name, this, [this, run] {
+            if (m_doc->project().foundation.joistRun == run)
+                return;
+            Project before = m_doc->project();
+            m_doc->project().foundation.joistRun = run;
+            m_doc->notifyChanged();
+            m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Change joist direction"), std::move(before), m_doc->project()));
+        });
+        a->setCheckable(true);
+        connect(joists, &QMenu::aboutToShow, a, [this, a, run] { a->setChecked(m_doc->project().foundation.joistRun == run); });
+    }
+    menu->addAction(tr("Posts and girders back to automatic"), this, [this] {
+        if (!m_doc->project().foundation.customSupports)
+            return;
+        Project before = m_doc->project();
+        resetSupports(m_doc->project());
+        m_doc->notifyChanged();
+        m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Automatic posts and girders"), std::move(before), m_doc->project()));
+    })->setToolTip(tr("Forget the posts and girders placed by hand and work them out from the walls again"));
     menu->addSeparator();
     menu->addAction(tr("Rename this floor…"), this, [this] {
         const Level *l = m_doc->project().level(m_doc->project().activeLevel());
@@ -2566,7 +2641,9 @@ void MainWindow::createToolbarMenus()
     insertAfter(findTool(tr("Stairs")), floors);
 
     QAction *site = dropDown(tr("Terrain"), "terrain", tr("The lot, terrain and site plan: lot lines, setbacks, grades and the plot plan"),
-                             {QStringLiteral("Site and lot"), QStringLiteral("Show site plan"), QStringLiteral("-"), QStringLiteral("Export plot plan")});
+                             {QStringLiteral("Site and lot"), QStringLiteral("Show site plan"), QStringLiteral("-"), QStringLiteral("Import survey points"),
+                              QStringLiteral("Ground from USGS by address"), QStringLiteral("Grades and floor height"), QStringLiteral("Clear survey"),
+                              QStringLiteral("-"), QStringLiteral("Export plot plan")});
     QAction *foundation = findTool(tr("Foundation"));
     insertAfter(foundation, site);
     if (foundation) {
@@ -2574,8 +2651,9 @@ void MainWindow::createToolbarMenus()
         auto *menu = new QMenu(this);
         if (QAction *f = find(QStringLiteral("Foundation")))
             menu->addAction(f);
-        if (QAction *f = find(QStringLiteral("Show foundation plan")))
-            menu->addAction(f);
+        for (const char *name : {"Show foundation plan", "Add post or pier", "Add girder", "Floor joists run", "Posts and girders back to automatic"})
+            if (QAction *f = find(QString::fromLatin1(name)))
+                menu->addAction(f);
         foundation->setMenu(menu);
         if (auto *button = qobject_cast<QToolButton *>(m_toolsBar->widgetForAction(foundation)))
             button->setPopupMode(QToolButton::MenuButtonPopup);
@@ -2586,7 +2664,7 @@ void MainWindow::createToolbarMenus()
                                   QStringLiteral("Kitchen and bath elevations"), QStringLiteral("Door and window schedules"),
                                   QStringLiteral("Story pole"), QStringLiteral("-"), QStringLiteral("Plan dimension strings")});
     QAction *planSet = dropDown(tr("Plan Set"), "planset", tr("Put the drawings on sheets and export them: PDF, DXF for CAD, plot plan"),
-                                {QStringLiteral("Layout sheets"), QStringLiteral("Plan set"), QStringLiteral("Export plan as PDF"), QStringLiteral("Export for CAD (DXF)"),
+                                {QStringLiteral("Layout sheets"), QStringLiteral("Project information"), QStringLiteral("Plan set"), QStringLiteral("Export plan as PDF"), QStringLiteral("Export for CAD (DXF)"),
                                  QStringLiteral("Export plot plan"), QStringLiteral("-"), QStringLiteral("Materials and costs")});
     QAction *show3d = findTool(tr("3D"));
     insertAfter(show3d, drawings);
@@ -3499,4 +3577,13 @@ void MainWindow::showViewTab(int index)
         m_drawingPages[kind] = page;
     }
     m_viewStack->setCurrentWidget(page);
+}
+
+void MainWindow::autoElectricalPlan()
+{
+    if (runElectricalDialog(m_doc, this)) {
+        setPlanMode(PlanMode::Floor);
+        if (m_wiringAction)
+            m_wiringAction->setChecked(true);
+    }
 }

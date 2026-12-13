@@ -4,6 +4,8 @@
 #include "mesh.h"
 
 #include <algorithm>
+#include <functional>
+#include <map>
 #include <cmath>
 
 namespace hewn {
@@ -192,6 +194,31 @@ QString backsplashName(Backsplash b)
     return {};
 }
 
+QString counterEdgeName(CounterEdge e)
+{
+    switch (e) {
+    case CounterEdge::Eased: return QStringLiteral("Eased");
+    case CounterEdge::Bevel: return QStringLiteral("Bevel");
+    case CounterEdge::HalfBullnose: return QStringLiteral("Half bullnose");
+    case CounterEdge::FullBullnose: return QStringLiteral("Full bullnose");
+    case CounterEdge::Ogee: return QStringLiteral("Ogee");
+    case CounterEdge::Mitered: return QStringLiteral("Mitered 3\" apron");
+    }
+    return {};
+}
+
+bool takesSeatingOverhang(FixtureKind k)
+{
+    return k == K::Island || k == K::BaseCabinet || k == K::DrawerBase;
+}
+
+int seatingStools(const Fixture &f)
+{
+    if (!takesSeatingOverhang(f.kind) || f.seatingOverhang < in(9.5))
+        return 0;
+    return int(std::floor((f.width + in(1)) / in(24)));
+}
+
 bool hasCountertop(FixtureKind k)
 {
     switch (k) {
@@ -237,7 +264,7 @@ CabinetShape cabinetShape(const Fixture &f)
         if (s.toe > 0)
             s.toeKick.push_back(rect(0, 0, W, face - in(3)));
         if (counter)
-            s.counter.push_back(rect(0, 0, W, D));
+            s.counter.push_back(rect(0, takesSeatingOverhang(f.kind) ? -f.seatingOverhang : 0, W, D));
         s.outline = rect(0, 0, W, D);
         s.faces.push_back({{0, face}, {W, face}, {0, 1}, std::move(fronts)});
     };
@@ -660,6 +687,183 @@ void addCabinetToMesh(const Project &p, const Fixture &f, double floorZ, Mesh &m
             }
         }
     }
+}
+
+namespace {
+
+double segmentDistance(Vec2 p, Vec2 a, Vec2 b)
+{
+    const Vec2 ab = b - a;
+    const double len2 = dot(ab, ab);
+    const double t = len2 > 0 ? std::clamp(dot(p - a, ab) / len2, 0.0, 1.0) : 0.0;
+    const Vec2 c = a + ab * t;
+    return (p - c).length();
+}
+
+} // namespace
+
+std::vector<CountertopPiece> countertopTakeoff(const Project &p)
+{
+    struct Top {
+        const Fixture *f;
+        std::vector<Polygon> polys;
+        int material;  // -1: takes its neighbour's (a dishwasher)
+        bool vanity;
+    };
+    std::vector<Top> tops;
+    for (const Fixture &f : p.fixtures()) {
+        if (f.elevation > in(1) || f.phase == Phase::Existing || f.phase == Phase::Demolish)
+            continue;
+        Top t{&f, {}, int(f.counter), f.kind == K::Vanity || f.kind == K::DoubleVanity || f.kind == K::VanityDrawers};
+        if (f.kind == K::Dishwasher) {
+            t.polys.push_back({cabinetToPlan(f, {0, 0}), cabinetToPlan(f, {f.width, 0}), cabinetToPlan(f, {f.width, f.depth}), cabinetToPlan(f, {0, f.depth})});
+            t.material = -1;
+        } else if (isCabinet(f.kind) && hasCountertop(f.kind)) {
+            for (const Polygon &c : cabinetShape(f).counter) {
+                Polygon poly;
+                for (Vec2 v : c)
+                    poly.push_back(cabinetToPlan(f, v));
+                t.polys.push_back(poly);
+            }
+        }
+        if (!t.polys.empty())
+            tops.push_back(std::move(t));
+    }
+    const size_t n = tops.size();
+    std::vector<size_t> parent(n);
+    for (size_t i = 0; i < n; ++i)
+        parent[i] = i;
+    std::function<size_t(size_t)> root = [&](size_t i) { return parent[i] == i ? i : parent[i] = root(parent[i]); };
+    auto inside = [&](size_t j, Vec2 q) {
+        for (const Polygon &poly : tops[j].polys)
+            if (containsPoint(poly, q))
+                return true;
+        return false;
+    };
+    // Boxes, to only look at what is near each top.
+    struct Box { Vec2 lo, hi; };
+    auto boxOf = [](const std::vector<Polygon> &polys, double grow) {
+        Box b{{1e300, 1e300}, {-1e300, -1e300}};
+        for (const Polygon &poly : polys)
+            for (Vec2 v : poly)
+                b.lo = {std::min(b.lo.x, v.x), std::min(b.lo.y, v.y)}, b.hi = {std::max(b.hi.x, v.x), std::max(b.hi.y, v.y)};
+        b.lo = b.lo - Vec2{grow, grow}, b.hi = b.hi + Vec2{grow, grow};
+        return b;
+    };
+    auto overlaps = [](const Box &a, const Box &b) { return a.lo.x <= b.hi.x && b.lo.x <= a.hi.x && a.lo.y <= b.hi.y && b.lo.y <= a.hi.y; };
+    std::vector<Box> boxes;
+    for (const Top &t : tops)
+        boxes.push_back(boxOf(t.polys, in(2)));
+    // Walk every edge of every top in 1" steps, a half inch outside it.
+    std::vector<double> finished(n, 0.0);
+    const double step = in(1);
+    for (size_t i = 0; i < n; ++i) {
+        const Id level = tops[i].f->level;
+        std::vector<size_t> nearTops;
+        for (size_t j = 0; j < n; ++j)
+            if (j != i && tops[j].f->level == level && overlaps(boxes[i], boxes[j]))
+                nearTops.push_back(j);
+        std::vector<const Wall *> nearWalls;
+        for (const Wall &w : p.walls()) {
+            if (w.level != level)
+                continue;
+            const Box wb = boxOf({{w.start, w.end}}, w.thickness / 2 + in(2));
+            if (overlaps(boxes[i], wb))
+                nearWalls.push_back(&w);
+        }
+        std::vector<const Fixture *> nearTall;
+        for (const Fixture &g : p.fixtures())
+            if (g.level == level && g.id != tops[i].f->id &&
+                (g.kind == K::Refrigerator || g.kind == K::TallCabinet || g.kind == K::OvenCabinet || g.kind == K::LinenCabinet || g.kind == K::TallFiller) &&
+                overlaps(boxes[i], boxOf({g.outline()}, 0)))
+                nearTall.push_back(&g);
+        for (const Polygon &poly : tops[i].polys) {
+            for (size_t e = 0; e < poly.size(); ++e) {
+                const Vec2 a = poly[e], b = poly[(e + 1) % poly.size()];
+                const double len = (b - a).length();
+                if (len < 1)
+                    continue;
+                const Vec2 dir = (b - a) * (1.0 / len);
+                Vec2 out{dir.y, -dir.x};
+                const Vec2 mid = (a + b) * 0.5;
+                if (containsPoint(poly, mid + out * in(0.5)))
+                    out = out * -1.0;
+                const int samples = std::max(1, int(std::round(len / step)));
+                for (int k = 0; k < samples; ++k) {
+                    const Vec2 q = a + dir * (len * (k + 0.5) / samples) + out * in(0.5);
+                    if (inside(i, q))
+                        continue;  // inside its own other part (an L corner)
+                    bool shared = false;
+                    for (size_t j : nearTops)
+                        if (inside(j, q)) {
+                            shared = true;
+                            const int mi = tops[i].material, mj = tops[j].material;
+                            if (mi < 0 || mj < 0 || (mi == mj && tops[i].vanity == tops[j].vanity))
+                                parent[root(i)] = root(j);
+                            break;
+                        }
+                    if (shared)
+                        continue;
+                    bool against = false;
+                    for (const Wall *w : nearWalls)
+                        if (segmentDistance(q, w->start, w->end) <= w->thickness / 2 + in(1)) {
+                            against = true;
+                            break;
+                        }
+                    for (const Fixture *g : nearTall)
+                        if (!against && containsPoint(g->outline(), q))
+                            against = true;
+                    if (!against)
+                        finished[i] += len / samples;
+                }
+            }
+        }
+    }
+    std::map<size_t, CountertopPiece> pieces;
+    std::map<size_t, bool> hasMaterial;
+    for (size_t i = 0; i < n; ++i) {
+        CountertopPiece &pc = pieces[root(i)];
+        const Fixture &f = *tops[i].f;
+        if (tops[i].material >= 0 && !hasMaterial[root(i)]) {
+            hasMaterial[root(i)] = true;
+            pc.material = CounterKind(tops[i].material);
+            pc.edge = f.counterEdge;
+            pc.vanity = tops[i].vanity;
+        }
+        pc.cabinets.push_back(f.id);
+        for (const Polygon &poly : tops[i].polys)
+            pc.area += std::abs(area(poly));
+        pc.finishedEdge += finished[i];
+        if (f.kind == K::SinkBase || f.kind == K::Vanity)
+            ++pc.sinkCutouts;
+        if (f.kind == K::DoubleVanity)
+            pc.sinkCutouts += 2;
+        if (f.backsplash == Backsplash::Short && f.kind != K::Island && f.kind != K::Dishwasher)
+            pc.splashLength += f.width;
+        pc.seats += seatingStools(f);
+        if (pc.room.isEmpty())
+            for (const Room &r : p.rooms())
+                if (r.level == f.level && containsPoint(r.boundary, f.position)) {
+                    pc.room = r.name;
+                    break;
+                }
+    }
+    std::vector<CountertopPiece> out;
+    for (auto &[k, pc] : pieces) {
+        // A top that is only a dishwasher has nothing over it to quote.
+        bool real = false;
+        for (Id id : pc.cabinets)
+            if (const Fixture *f = p.fixture(id); f && f->kind != K::Dishwasher)
+                real = true;
+        if (real)
+            out.push_back(pc);
+    }
+    std::sort(out.begin(), out.end(), [](const CountertopPiece &a, const CountertopPiece &b) {
+        if (a.vanity != b.vanity)
+            return !a.vanity;
+        return a.area > b.area;
+    });
+    return out;
 }
 
 } // namespace hewn

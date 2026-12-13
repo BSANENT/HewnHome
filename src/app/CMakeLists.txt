@@ -4,7 +4,11 @@ add_library(hewn_ui STATIC
   autosave.h autosave.cpp
   commands.h commands.cpp
   planscene.h planscene.cpp
-  planview.h planview.cpp
+  planview.h planview.cpp planviewdrafting.cpp
+  checkerpanel.h checkerpanel.cpp
+  hovertips.h hovertips.cpp
+  tutorial.h tutorial.cpp
+  mainwindow_drafting.cpp
   pdfexport.h pdfexport.cpp
   materialsdialog.h materialsdialog.cpp
   finishesdialog.h finishesdialog.cpp
@@ -28,9 +32,12 @@ add_library(hewn_ui STATIC
   drawingtab.h drawingtab.cpp
   layoutpaint.h layoutpaint.cpp
   layouttab.h layouttab.cpp
+  projectinfodialog.h projectinfodialog.cpp
+  sitesurvey.h sitesurvey.cpp
+  electricaldialog.h electricaldialog.cpp
 )
 target_include_directories(hewn_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(hewn_ui PUBLIC hewn_core Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets)
+target_link_libraries(hewn_ui PUBLIC hewn_core Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Network)
 if(TARGET Qt6::Pdf)
   target_link_libraries(hewn_ui PUBLIC Qt6::Pdf)
   target_compile_definitions(hewn_ui PUBLIC HEWN_HAVE_PDF)

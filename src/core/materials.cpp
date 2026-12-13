@@ -22,6 +22,7 @@
 #include <QLocale>
 #include <algorithm>
 #include <cmath>
+#include <array>
 #include <map>
 #include <numeric>
 
@@ -433,6 +434,19 @@ std::vector<MaterialLine> materialsList(const Project &p)
         for (const auto &[k, lf] : vanityLf)
             add(cab, QStringLiteral("Vanity top, %1").arg(counterName(CounterKind(k)).toLower()), std::round(lf * 10) / 10, QStringLiteral("lin ft"));
         add(cab, QStringLiteral("4\" backsplash"), std::round(splashLf * 10) / 10, QStringLiteral("lin ft"), QStringLiteral("Of the countertop material"));
+        // What the fabricator quotes: area by material and edge, finished edge and cutouts.
+        {
+            std::map<std::pair<int, int>, std::array<double, 3>> fab;  // (material, edge) -> sq ft, edge lf, sinks
+            for (const CountertopPiece &c : countertopTakeoff(p)) {
+                auto &v = fab[{int(c.material), int(c.edge)}];
+                v[0] += c.area / (304.8 * 304.8);
+                v[1] += ft(c.finishedEdge);
+                v[2] += c.sinkCutouts;
+            }
+            for (const auto &[key, v] : fab)
+                add(cab, QStringLiteral("Countertop fabrication, %1").arg(counterName(CounterKind(key.first)).toLower()), std::ceil(v[0]), QStringLiteral("sq ft"),
+                    QStringLiteral("%1 edge, %2 lin ft finished; %3 sink cutouts").arg(counterEdgeName(CounterEdge(key.second)).toLower()).arg(std::round(v[1])).arg(v[2]));
+        }
         add(cab, QStringLiteral("Backsplash tile"), std::ceil(tileSqFt * 1.1), QStringLiteral("sq ft"), QStringLiteral("Up to the wall cabinets, 10% waste"));
         static const char *panelNames[] = {"Finished end panel, base", "Finished end panel, wall", "Finished end panel, tall"};
         for (int i = 0; i < 3; ++i)

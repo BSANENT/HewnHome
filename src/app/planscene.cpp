@@ -17,6 +17,8 @@
 #include "roof.h"
 #include "foundation.h"
 #include "site.h"
+#include "survey.h"
+#include "electrical.h"
 #include "section.h"
 #include "dxf.h"
 #include "framing.h"
@@ -24,6 +26,7 @@
 #include "stairs.h"
 
 #include <QFont>
+#include <QHash>
 #include <QFontMetricsF>
 #include <QGraphicsPathItem>
 #include <QGraphicsPolygonItem>
@@ -93,6 +96,34 @@ private:
     QBrush m_fill, m_selectedFill;
 };
 
+// A post, pier or girder on the foundation plan: picked, it draws in the
+// selection colour.
+class SupportItem : public QGraphicsPathItem {
+public:
+    using QGraphicsPathItem::QGraphicsPathItem;
+    void paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidget *) override
+    {
+        QPen p = pen();
+        QBrush b = brush();
+        if (isSelected() && !SelectablePolygon::printMode) {
+            p.setColor(theme().selection);
+            p.setWidthF(p.widthF() * 1.6);
+            if (b.style() != Qt::NoBrush)
+                b.setColor(theme().selection);
+        }
+        painter->setPen(p);
+        painter->setBrush(b);
+        painter->drawPath(path());
+    }
+    QPainterPath shape() const override
+    {
+        // Easy to pick: the outline widened a little.
+        QPainterPathStroker stroker;
+        stroker.setWidth(units::inches(8));
+        return stroker.createStroke(path()) + path();
+    }
+};
+
 } // namespace
 
 // ---------------------------------------------------------------- LabelItem
@@ -154,6 +185,30 @@ std::vector<Id> PlanScene::selectedIds() const
     return ids;
 }
 
+void PlanScene::addWiring(const Project &p)
+{
+    if (!p.isLayerVisible(p.electricalLayer()))
+        return;
+    QPen leg(theme().ink, 0.9, Qt::DashLine);
+    leg.setCosmetic(true);
+    QPen traveller(theme().ink, 0.9, Qt::DashDotLine);
+    traveller.setCosmetic(true);
+    for (const SwitchLeg &l : switchLegs(p, p.activeLevel())) {
+        // A gentle arc, bowed to the left of the run, the way wiring is drawn.
+        const QPointF a = ::toScene(l.a), b = ::toScene(l.b);
+        const QPointF d = b - a;
+        const QPointF bow(-d.y() * 0.18, d.x() * 0.18);
+        QPainterPath path(a);
+        path.quadTo((a + b) / 2 + bow, b);
+        auto *item = new QGraphicsPathItem(path);
+        item->setPen(l.traveller ? traveller : leg);
+        item->setZValue(14);
+        item->setAcceptedMouseButtons(Qt::NoButton);
+        item->setData(kKindRole, QStringLiteral("wiring"));
+        track(item);
+    }
+}
+
 void PlanScene::setPrintMode(bool on)
 {
     SelectablePolygon::printMode = on;
@@ -203,6 +258,8 @@ void PlanScene::rebuild(const Project &project)
     layer("A-DOOR");
     addOpenings(project);
     addFixtures(project);
+    if (m_showWiring)
+        addWiring(project);
     layer("A-FLOR-STRS");
     addStairs(project);
     layer("A-ROOF-OTLN");
@@ -921,6 +978,17 @@ QPainterPath PlanScene::fixtureSymbol(const Fixture &f)
             }
         }
     }
+    if (takesSeatingOverhang(f.kind) && f.seatingOverhang > 0) {
+        // The top past the back for seating, and stools tucked under it.
+        // (The library cabinets' frame is mirrored: x from the right.)
+        const double o = f.seatingOverhang;
+        s.addRect(0, -o, w, o);
+        const int stools = seatingStools(f);
+        for (int i = 0; i < stools; ++i) {
+            const double x = w * (i + 0.5) / stools;
+            s.addEllipse(QPointF(x, -o + 2 * in), 7.5 * in, 7.5 * in);
+        }
+    }
     const bool cabinetLibrary = library && (isCabinet(f.kind) || f.kind == FixtureKind::RangeHood || f.kind == FixtureKind::Microwave);
     switch (cabinetLibrary ? FixtureKind::Refrigerator : f.kind) {  // (Refrigerator: nothing more to draw)
     case FixtureKind::BaseCabinet:
@@ -1208,11 +1276,18 @@ QPainterPath PlanScene::fixtureText(const Fixture &f)
             return {};
         break;
     }
-    QFont font;
-    font.setPixelSize(100);
-    font.setBold(true);
-    QPainterPath path;
-    path.addText(0, 0, font, text);
+    static QHash<QString, QPainterPath> shaped;  // see modelText
+    if (!shaped.contains(text)) {
+        QFont font;
+        font.setPixelSize(100);
+        font.setBold(true);
+        QPainterPath shape;
+        shape.addText(0, 0, font, text);
+        if (shaped.size() > 2000)
+            shaped.clear();
+        shaped.insert(text, shape);
+    }
+    const QPainterPath path = shaped.value(text);
     const QRectF r = path.boundingRect();
     double height = units::inches(5);
     Vec2 at = f.position;
@@ -1238,14 +1313,25 @@ QPainterPath PlanScene::fixtureText(const Fixture &f)
 
 QPainterPath PlanScene::modelText(const QStringList &lines, QPointF topLeft, double lineHeight, bool bold)
 {
-    QFont font;
-    font.setPixelSize(100);
-    font.setBold(bold);
-    const QFontMetricsF fm(font);
-    QPainterPath path;
-    for (int i = 0; i < lines.size(); ++i)
-        path.addText(0, fm.ascent() + i * fm.lineSpacing(), font, lines[i]);
-    const double scale = lineHeight / fm.lineSpacing();
+    // Shaping text into outlines is slow, and plans repeat the same few words
+    // (door marks, sizes, room names), so the outlines are kept by text.
+    static QHash<QString, std::pair<QPainterPath, double>> cache;
+    const QString key = (bold ? QStringLiteral("b\x1f") : QStringLiteral("r\x1f")) + lines.join(QChar(0x1e));
+    auto it = cache.constFind(key);
+    if (it == cache.constEnd()) {
+        QFont font;
+        font.setPixelSize(100);
+        font.setBold(bold);
+        const QFontMetricsF fm(font);
+        QPainterPath path;
+        for (int i = 0; i < lines.size(); ++i)
+            path.addText(0, fm.ascent() + i * fm.lineSpacing(), font, lines[i]);
+        if (cache.size() > 4000)
+            cache.clear();
+        it = cache.insert(key, {path, fm.lineSpacing()});
+    }
+    const QPainterPath &path = it->first;
+    const double scale = lineHeight / it->second;
     QTransform t;
     t.translate(topLeft.x(), topLeft.y());
     t.scale(scale, scale);
@@ -1309,23 +1395,90 @@ void PlanScene::addFoundation(const Project &p)
             pathItem(inner, Qt::NoPen, QBrush(concrete, Qt::Dense5Pattern), 2);  // slab inside the walls
     }
     if (hasFramedFloor(f.kind)) {
-        // Girders on piers or steel columns, and the way the joists run.
-        QPen girder(theme().ink, 2.4, Qt::DashDotLine);
-        girder.setCosmetic(true);
-        QPainterPath girders, piers, pads;
-        for (const Segment &g : plan.girders) {
-            girders.moveTo(::toScene(g.a));
-            girders.lineTo(::toScene(g.b));
+        // Girders, the posts and piers under them, and the wall pockets.
+        // Each is picked and moved on its own (see PlanView).
+        QPen beamPen(theme().ink, 1.4, Qt::DashLine);
+        beamPen.setCosmetic(true);
+        QPen centre(theme().ink, 2.2, Qt::DashDotLine);
+        centre.setCosmetic(true);
+        auto support = [&](const QPainterPath &path, const QPen &pen, const QBrush &brush, double z, Id id, const QString &key,
+                           const QString &tip) {
+            auto *item = new SupportItem(path);
+            item->setPen(pen);
+            item->setBrush(brush);
+            item->setZValue(z);
+            item->setFlag(QGraphicsItem::ItemIsSelectable);
+            item->setAcceptedMouseButtons(Qt::LeftButton);
+            if (id)
+                item->setData(kIdRole, QVariant::fromValue<qulonglong>(id));
+            item->setData(kKindRole, key);
+            item->setToolTip(tip);
+            track(item);
+            return item;
+        };
+        for (size_t i = 0; i < plan.beams.size(); ++i) {
+            const FoundationBeam &b = plan.beams[i];
+            const double len = distance(b.a, b.b);
+            if (len < 1)
+                continue;
+            const BeamSize &size = beamSize(b.size);
+            const Vec2 u = (b.b - b.a) * (1.0 / len), n = u.perpendicular() * (size.width / 2);
+            QPainterPath body;
+            body.addPolygon(poly({b.a + n, b.b + n, b.b - n, b.a - n}));
+            QPainterPath line;
+            line.moveTo(::toScene(b.a));
+            line.lineTo(::toScene(b.b));
+            const QString tip = QObject::tr("%1 %2: drag to move it, drag an end to stretch it; its size and supports are in Details")
+                                    .arg(size.name, b.flush ? QObject::tr("flush beam") : QObject::tr("girder"));
+            support(body, b.flush ? ink : beamPen, Qt::NoBrush, 4, b.id, QStringLiteral("fbeam:%1").arg(i), tip);
+            pathItem(line, centre, Qt::NoBrush, 4);
+            // Its size along it, reading left to right.
+            const QString label = QStringLiteral("%1 %2").arg(b.size.toUpper(), b.flush ? QObject::tr("FLUSH BEAM") : QObject::tr("GIRDER"));
+            const double h = units::inches(7);
+            QPainterPath text = modelText({label}, QPointF(0, 0), h);
+            Vec2 along = u;
+            if (along.x < -1e-6 || (std::abs(along.x) < 1e-6 && along.y < 0))
+                along = along * -1.0;
+            const Vec2 mid = (b.a + b.b) * 0.5 + along.perpendicular() * (size.width / 2 + units::inches(4));
+            QTransform t;
+            t.translate(::toScene(mid).x(), ::toScene(mid).y());
+            t.rotate(-std::atan2(along.y, along.x) * 180.0 / M_PI);
+            t.translate(-text.boundingRect().width() / 2, -text.boundingRect().height());
+            pathItem(t.map(text), Qt::NoPen, theme().ink, 6);
         }
-        const double pier = units::inches(16), pad = units::inches(24);
-        for (Vec2 c : plan.piers) {
-            const QPointF s = ::toScene(c);
-            piers.addRect(QRectF(s.x() - pier / 2, s.y() - pier / 2, pier, pier));
-            pads.addRect(QRectF(s.x() - pad / 2, s.y() - pad / 2, pad, pad));
+        for (size_t i = 0; i < plan.posts.size(); ++i) {
+            const FoundationPost &q = plan.posts[i];
+            const QPointF c = ::toScene(q.at);
+            const double w = supportWidth(q.kind), pad = q.padSize;
+            QPainterPath padPath;
+            padPath.addRect(QRectF(c.x() - pad / 2, c.y() - pad / 2, pad, pad));
+            pathItem(padPath, hidden, Qt::NoBrush, 4);
+            QPainterPath body;
+            QBrush fill(concrete.darker(125));
+            switch (q.kind) {
+            case SupportKind::CmuPier: body.addRect(QRectF(c.x() - w / 2, c.y() - w / 2, w, w)); break;
+            case SupportKind::ConcretePier: body.addEllipse(c, w / 2, w / 2); break;
+            case SupportKind::WoodPost:
+                body.addRect(QRectF(c.x() - w / 2, c.y() - w / 2, w, w));
+                body.moveTo(c + QPointF(-w / 2, -w / 2));
+                body.lineTo(c + QPointF(w / 2, w / 2));
+                body.moveTo(c + QPointF(w / 2, -w / 2));
+                body.lineTo(c + QPointF(-w / 2, w / 2));
+                fill = QBrush(Qt::NoBrush);
+                break;
+            case SupportKind::SteelColumn: body.addEllipse(c, w / 2, w / 2); fill = QBrush(theme().ink); break;
+            }
+            support(body, ink, fill, 5, q.id, QStringLiteral("fpost:%1").arg(i),
+                    QObject::tr("%1 on a %2 pad: drag to move it, Delete to remove it").arg(supportKindName(q.kind),
+                                                                                         units::formatLength(q.padSize, p.unitSystem)));
         }
-        pathItem(girders, girder, Qt::NoBrush, 4);
-        pathItem(pads, hidden, Qt::NoBrush, 4);
-        pathItem(piers, ink, concrete.darker(125), 5);
+        QPainterPath pockets;
+        for (const BeamPocket &k : plan.pockets) {
+            const Vec2 side = k.into.perpendicular() * (k.width / 2 + units::inches(0.5));
+            const Vec2 deep = k.into * units::inches(4);
+            pockets.addPolygon(poly({k.at + side, k.at + side + deep, k.at - side + deep, k.at - side}));
+        }
+        pathItem(pockets, ink, theme().darkPlan ? QColor(0x2a, 0x27, 0x24) : Qt::white, 4.5);
         // Joist arrow in the middle of each bay.
         Vec2 lo{1e18, 1e18}, hi{-1e18, -1e18};
         for (Vec2 v : plan.wallInner) {
@@ -1350,7 +1503,8 @@ void PlanScene::addFoundation(const Project &p)
                 arrows.lineTo(::toScene(tip + back * head - across * (head / 2)));
             }
             const Vec2 c = (a + z) * 0.5 + across * units::inches(8);
-            QPainterPath t = modelText({QStringLiteral("2x10 joists @ 16\" o.c.")}, ::toScene(c), units::inches(9));
+            QPainterPath t = modelText({QStringLiteral("%1 joists @ %2 o.c.").arg(floorJoistName(f.joist), units::formatInches(f.joistSpacing))},
+                                       ::toScene(c), units::inches(9));
             pathItem(t, Qt::NoPen, theme().ink, 6);
         }
         pathItem(arrows, thin, Qt::NoBrush, 6);
@@ -1512,6 +1666,37 @@ void PlanScene::addSite(const Project &p)
             const Vec2 at = plan.lot[i] + (middle - plan.lot[i]).normalized() * units::feet(4);
             label({QStringLiteral("× ") + elevation(s.cornerElevations[i])}, at, {1, 0}, text * 0.9, false);
         }
+    // Survey shots: a small cross with the elevation (thinned when there are many).
+    if (!s.surveyPoints.empty()) {
+        QPen shot(theme().faintInk, 0.8);
+        shot.setCosmetic(true);
+        const size_t step = std::max<size_t>(1, s.surveyPoints.size() / 250);
+        for (size_t i = 0; i < s.surveyPoints.size(); i += step) {
+            const SurveyPoint &sp = s.surveyPoints[i];
+            const double r = units::inches(9);
+            QPainterPath cross;
+            cross.moveTo(::toScene(sp.at + Vec2{-r, 0}));
+            cross.lineTo(::toScene(sp.at + Vec2{r, 0}));
+            cross.moveTo(::toScene(sp.at + Vec2{0, -r}));
+            cross.lineTo(::toScene(sp.at + Vec2{0, r}));
+            pathItem(cross, shot, Qt::NoBrush, 0.7);
+            if (step == 1 || i % (step * 3) == 0)
+                label({elevation(sp.z)}, sp.at + Vec2{units::feet(1.5), units::feet(1)}, {1, 0}, text * 0.7, false, 2);
+        }
+        if (s.benchmarkSet)
+            label({QObject::tr("BM %1").arg(elevation(s.benchmarkElevation))}, s.benchmarkAt + Vec2{0, units::feet(2)}, {1, 0}, text * 0.85, true);
+        const HouseGrades g = houseGrades(p);
+        Vec2 middleOfHouse;
+        for (const auto &c : g.corners)
+            middleOfHouse = middleOfHouse + c.first;
+        if (!g.corners.empty())
+            middleOfHouse = middleOfHouse * (1.0 / double(g.corners.size()));
+        if (g.valid)
+            for (const auto &[at, z] : g.corners) {
+                const Vec2 out = (at - middleOfHouse).normalized();
+                label({QObject::tr("EG %1").arg(elevation(z))}, at + out * units::feet(3), {1, 0}, text * 0.8, false, 2);
+            }
+    }
     if (!plan.buildable.empty()) {
         pathItem(shape(plan.buildable), dashed, Qt::NoBrush, 1);
         const Vec2 b = plan.buildable.front();

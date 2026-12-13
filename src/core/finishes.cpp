@@ -1,4 +1,6 @@
 #include "finishes.h"
+
+#include <QHash>
 #include "catalog.h"
 
 #include "roof.h"
@@ -7,6 +9,8 @@
 #include <map>
 
 namespace hewn {
+
+RoomType roomTypeFromNameUncached(const QString &name);
 
 QString sidingName(SidingKind k)
 {
@@ -252,6 +256,19 @@ RoomType roomTypeFromKey(const QString &key)
 }
 
 RoomType roomTypeFromName(const QString &name)
+{
+    // Asked for every room many times over a redraw: remember the answers.
+    thread_local QHash<QString, RoomType> known;
+    if (auto it = known.constFind(name); it != known.constEnd())
+        return *it;
+    if (known.size() > 2000)
+        known.clear();
+    const RoomType t = roomTypeFromNameUncached(name);
+    known.insert(name, t);
+    return t;
+}
+
+RoomType roomTypeFromNameUncached(const QString &name)
 {
     const QString n = name.toLower();
     static const std::pair<const char *, RoomType> words[] = {

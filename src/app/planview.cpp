@@ -1,4 +1,5 @@
 #include "planview.h"
+#include "drafting.h"
 #include "plandims.h"
 #include "section.h"
 #include <QContextMenuEvent>
@@ -79,6 +80,10 @@ PlanView::PlanView(Document *doc, PlanScene *scene, QWidget *parent)
 
 void PlanView::setTool(Tool tool)
 {
+    if (m_tool != Tool::Select && tool != m_tool)
+        m_lastTool = m_tool;  // Space or Enter in Select brings it back
+    m_connectFirst = 0;
+    m_splitRoom = 0;
     cancelTool();
     emit cursorInfo({});
     if (tool != Tool::Note)
@@ -167,6 +172,9 @@ QString PlanView::hintForTool() const
         return tr("%1 door: point at a wall to see where it goes, then click. Pick another style above.").arg(doorStyleName(m_doorStyle));
     case Tool::Window:
         return tr("%1 window: point at a wall to see where it goes, then click. Pick another style above.").arg(windowStyleName(m_windowStyle));
+    case Tool::SplitRoom:
+    case Tool::ConnectRooms:
+        return draftingHint();
     case Tool::ElevationCamera:
         return m_anchor ? tr("Point the way to look and click. Everything behind you is cut away.")
                         : tr("Click where to stand for an elevation: outside the house, or inside it for a cut-away view.");
@@ -277,6 +285,9 @@ void PlanView::drawBackground(QPainter *painter, const QRectF &rect)
 
 void PlanView::clearPreview()
 {
+    clearReadouts();
+    delete m_closingGhost;
+    m_closingGhost = nullptr;
     delete m_preview;  // deleting a QGraphicsItem removes it from its scene
     m_preview = nullptr;
     delete m_previewDim;
@@ -347,6 +358,7 @@ void PlanView::updatePreview(const Vec2 &p)
         emit cursorInfo(tr("Length %1 · %2°")
                             .arg(units::formatLength(distance(*m_anchor, p), proj.unitSystem))
                             .arg(QString::number(std::fmod(std::round(deg * 10) / 10, 360.0))));
+        updateClosingGhost();
     } else if (m_tool == Tool::MovePoints) {
         path.moveTo(toScene(*m_anchor));
         path.lineTo(toScene(p));
@@ -515,7 +527,9 @@ void PlanView::finishCustomRoom()
         return;
     }
     if (m_points.size() >= 3 && area(m_points) > 1.0)
-        m_doc->undoStack()->push(makeRoomWithWallsCommand(m_doc, m_points, m_buildWalls));
+        // Built walls go inside the outline drawn: its size is the outside of the walls.
+        m_doc->undoStack()->push(makeRoomWithWallsCommand(
+            m_doc, m_buildWalls ? roomOutlineForOutsideFaces(m_doc->project(), m_points) : m_points, m_buildWalls));
     cancelTool();
 }
 
@@ -611,6 +625,7 @@ void PlanView::showFixturePreview(const Vec2 &cursor)
     m_preview = m_scene->addPath(path, pen, QColor(theme().selection.red(), theme().selection.green(), theme().selection.blue(), 30));
     m_preview->setZValue(50);
     m_preview->setData(kKindRole, QStringLiteral("preview"));
+    showReadouts(f.outline(), {});
     emit cursorInfo(tr("%1, %2 wide%3").arg(fixtureSpec(f.kind).name, units::formatLength(f.width, m_doc->project().unitSystem),
                                              centred ? tr(" · centred") : QString()));
 }
@@ -704,6 +719,13 @@ std::optional<Opening> PlanView::openingAt(const Vec2 &p, QString *problem)
     if (const auto c = nearestWallCentre(*best, offset))
         offset = *c;
     o.offset = std::clamp(offset, o.width / 2, len - o.width / 2);
+    // Smart guides: line up with the centre of a door or window across the plan.
+    if (const auto g = guidedOffset(*best, o, o.offset, nullptr))
+        o.offset = *g;
+    // New windows share the head height most windows on this floor have.
+    if (kind == OpeningKind::Window && !m_openingTemplate)
+        if (const auto head = commonWindowHead(proj, best->level); head && *head - o.height >= units::inches(12))
+            o.sill = *head - o.height;
     if (kind == OpeningKind::Door) {
         // Smart default: doors swing into the room (outside doors into the house).
         const Vec2 c = best->start + dir * o.offset;
@@ -741,6 +763,9 @@ void PlanView::showOpeningPreview(const Vec2 &p)
     const bool centred = isWallCentre(*w, o->offset);
     if (centred)
         path.addPath(centreMark(*w, o->offset));
+    QPainterPath guide;
+    const bool lined = guidedOffset(*w, *o, o->offset, &guide).has_value();
+    path.addPath(guide);
     QPen pen(theme().selection, 2.0);
     pen.setCosmetic(true);
     m_preview = m_scene->addPath(path, pen, QColor(theme().selection.red(), theme().selection.green(), theme().selection.blue(), 70));
@@ -753,7 +778,9 @@ void PlanView::showOpeningPreview(const Vec2 &p)
                         .arg(o->kind == OpeningKind::Door ? doorStyleName(o->doorStyle) : windowStyleName(o->windowStyle),
                              o->kind == OpeningKind::Door ? tr("door") : tr("window"),
                              units::formatLength(o->width, system), units::formatLength(left, system),
-                             units::formatLength(right, system), centred ? tr(" · centred") : QString()));
+                             units::formatLength(right, system), centred ? tr(" · centred") : QString()) +
+                    (lined ? tr(" · lined up") : QString()) +
+                    (o->kind == OpeningKind::Window ? tr(" · head %1").arg(units::formatLength(o->sill + o->height, system)) : QString()));
 }
 
 void PlanView::placeOpening(const Vec2 &p)
@@ -809,6 +836,8 @@ void PlanView::mousePressEvent(QMouseEvent *event)
         cancelTool();
         return;
     }
+    if (m_scene->mode() == PlanMode::Foundation && event->button() == Qt::LeftButton && foundationPress(event))
+        return;  // posts and girders under a framed floor
     if (m_scene->mode() != PlanMode::Floor)
         return;  // the foundation and framing plans are worked out from the floor plan, not drawn
     if (m_tool == Tool::Select && event->button() == Qt::LeftButton && editSpanAt(event->pos()))
@@ -860,6 +889,14 @@ void PlanView::mousePressEvent(QMouseEvent *event)
     }
     if (m_tool == Tool::Door || m_tool == Tool::Window) {
         placeOpening(toModel(mapToScene(event->pos())));
+        return;
+    }
+    if (m_tool == Tool::SplitRoom) {
+        commitSplit(std::nullopt);
+        return;
+    }
+    if (m_tool == Tool::ConnectRooms) {
+        connectRoomsClick(toModel(mapToScene(event->pos())));
         return;
     }
     if (m_tool == Tool::Point) {
@@ -997,11 +1034,15 @@ void PlanView::commitPoint(Vec2 point)
                     const Id prevId = prev->id;
                     const double change = distance(prev->start, *corner) - prev->length();
                     const Wall closingWall = makeWall(*corner, point);
+                    std::vector<Id> run = m_chainWalls;
+                    run.push_back(closingWall.id);
                     applyEdit(tr("Close walls square"), [&](Project &p) {
                         Wall w = *p.wall(prevId);
                         w.end = *corner;
                         p.replaceWall(w);
                         p.addWall(closingWall);
+                        // A closed outline of exterior walls measures to their outside faces.
+                        insetClosedRun(p, run);
                     });
                     emit cursorInfo(tr("Closed square: the last wall was %1 %2 to line up")
                                         .arg(change > 0 ? tr("stretched") : tr("shortened"),
@@ -1024,6 +1065,14 @@ void PlanView::commitPoint(Vec2 point)
             m_doc->undoStack()->push(new AddWallCommand(m_doc, wall));
         }
         if (closing) {
+            // A closed outline of exterior walls measures to their outside faces, like the lines drawn.
+            std::vector<Id> run = m_chainWalls;
+            run.push_back(wall.id);
+            Project trialRun = m_doc->project();
+            if (insetClosedRun(trialRun, run)) {
+                applyEdit(tr("Walls to the outside face"), [&](Project &p) { insetClosedRun(p, run); });
+                emit cursorInfo(tr("Closed: the walls' outside faces are on the lines you drew"));
+            }
             cancelTool();
             return;
         }
@@ -1101,7 +1150,9 @@ void PlanView::commitPoint(Vec2 point)
                     const Deck deck = proj.makeDeck(boundary, m_outdoorKind);
                     applyEdit(tr("Add %1").arg(deck.name.toLower()), [&](Project &p) { p.addDeck(deck); });
                 } else {
-                    m_doc->undoStack()->push(makeRoomWithWallsCommand(m_doc, boundary, m_buildWalls));
+                    // Built walls go inside the outline drawn: a typed 36 x 36 measures 36' to the outside.
+                    m_doc->undoStack()->push(makeRoomWithWallsCommand(
+                        m_doc, m_buildWalls ? roomOutlineForOutsideFaces(proj, boundary) : boundary, m_buildWalls));
                 }
             }
             finishRoom();
@@ -1132,7 +1183,7 @@ bool PlanView::beginDrag(QMouseEvent *event)
     const Vec2 p = toModel(mapToScene(event->pos()));
     const Hit hit = hitTest(m_doc->project(), p, kSnapPixels / transform().m11());
     if (hit.kind == HitKind::None)
-        return false;
+        return beginRoomEdgeDrag(event);  // a side of a room, walls or not
     if (hit.kind == HitKind::Corner)
         m_scene->clearSelection();
     else
@@ -1158,6 +1209,24 @@ void PlanView::updateDrag(QMouseEvent *event)
     Project &proj = m_doc->project();
     proj = d.before;
 
+    if (d.roomEdge >= 0) {
+        const Room *r = proj.room(d.hit.id);
+        const size_t n = r->boundary.size();
+        const Vec2 a = r->boundary[size_t(d.roomEdge)], b = r->boundary[(size_t(d.roomEdge) + 1) % n];
+        const Vec2 out = (b - a).normalized().perpendicular() * (signedArea(r->boundary) >= 0 ? -1.0 : 1.0);
+        double dist = dot(raw - d.pressModel, out);
+        if (m_snapOn)
+            dist = std::round(dist / units::inches(1)) * units::inches(1);
+        const QString name = r->name;
+        pushRoomEdge(proj, d.hit.id, d.roomEdge, dist);
+        const Room *now = proj.room(d.hit.id);
+        emit cursorInfo(tr("%1: side moved %2 %3 · now %4").arg(name, dist >= 0 ? tr("out") : tr("in"),
+                                                              units::formatLength(std::abs(dist), system),
+                                                              units::formatArea(now->area(), system)));
+        m_doc->notifyChanged();
+        showDragReadouts();
+        return;
+    }
     switch (d.hit.kind) {
     case HitKind::Corner: {
         SnapSettings s;
@@ -1272,9 +1341,52 @@ void PlanView::updateDrag(QMouseEvent *event)
         o.offset = slideOffset(*w, o, raw + dir * grab);
         if (const auto c = nearestWallCentre(*w, o.offset))
             o.offset = std::clamp(*c, o.width / 2, w->length() - o.width / 2);
+        if (const auto g = guidedOffset(*w, o, o.offset, nullptr))
+            o.offset = *g;
         proj.replaceOpening(o);
         emit cursorInfo(tr("%1 from the wall's end to its edge")
                             .arg(units::formatLength(o.offset - o.width / 2, system)));
+        break;
+    }
+    case HitKind::FoundationPost: {
+        FoundationPost *q = foundationPost(proj, d.hit.id);
+        if (!q)
+            break;
+        Vec2 delta = raw - d.pressModel;
+        if (m_snapOn)
+            delta = snapToGrid(delta, units::inches(1));
+        const Vec2 was = q->at;
+        // Onto a girder's line when near one.
+        q->at = snapToBeam(foundationPlan(d.before), was + delta, kSnapPixels / transform().m11());
+        emit cursorInfo(tr("Moved %1").arg(units::formatLength(distance(was, q->at), system)));
+        break;
+    }
+    case HitKind::FoundationBeam: {
+        FoundationBeam *b = foundationBeam(proj, d.hit.id);
+        if (!b)
+            break;
+        Vec2 delta = raw - d.pressModel;
+        if (m_snapOn)
+            delta = snapToGrid(delta, units::inches(1));
+        b->a = b->a + delta, b->b = b->b + delta;
+        emit cursorInfo(tr("Moved %1").arg(units::formatLength(delta.length(), system)));
+        break;
+    }
+    case HitKind::FoundationBeamEnd: {
+        FoundationBeam *b = foundationBeam(proj, d.hit.id);
+        if (!b)
+            break;
+        const bool atStart = d.hit.edge == 0;
+        const Vec2 other = atStart ? b->b : b->a;
+        Vec2 at = m_snapOn ? snapToGrid(raw, units::inches(1)) : raw;
+        // Square with the house when nearly so, then onto a wall face or post.
+        if (std::abs(at.x - other.x) < std::abs(at.y - other.y) * 0.08)
+            at.x = other.x;
+        else if (std::abs(at.y - other.y) < std::abs(at.x - other.x) * 0.08)
+            at.y = other.y;
+        at = snapBeamEnd(foundationPlan(d.before), at, kSnapPixels / transform().m11());
+        (atStart ? b->a : b->b) = at;
+        emit cursorInfo(tr("Girder %1 long").arg(units::formatLength(distance(b->a, b->b), system)));
         break;
     }
     case HitKind::None:
@@ -1282,6 +1394,101 @@ void PlanView::updateDrag(QMouseEvent *event)
     }
     clampOpenings(proj);
     m_doc->notifyChanged();
+    showDragReadouts();
+}
+
+// ----------------------------------------------------------------- foundation supports
+
+void PlanView::startFoundationTool(int kind)
+{
+    stopFoundationTool();
+    if (kind == 0)
+        return;
+    m_foundationTool = kind;
+    viewport()->setCursor(Qt::CrossCursor);
+    emit hintChanged(kind == 1 ? tr("Click to place a post or pier. Near a girder it lands on the girder's line. Esc when done.")
+                               : tr("Click where the girder starts, then where it ends: on a wall face it bears in a pocket. Esc when done."));
+}
+
+void PlanView::stopFoundationTool()
+{
+    m_foundationTool = 0;
+    m_beamStart.reset();
+    if (m_beamPreview) {
+        m_scene->removeItem(m_beamPreview);
+        delete m_beamPreview;
+        m_beamPreview = nullptr;
+    }
+    viewport()->setCursor(Qt::ArrowCursor);
+}
+
+bool PlanView::foundationPress(QMouseEvent *event)
+{
+    const Project &proj = m_doc->project();
+    if (!hasFramedFloor(proj.foundation.kind))
+        return false;
+    const double tol = kSnapPixels / transform().m11();
+    const Vec2 raw = toModel(mapToScene(event->pos()));
+    const Vec2 grid = m_snapOn ? snapToGrid(raw, units::inches(1)) : raw;
+    const FoundationPlan plan = foundationPlan(proj);
+    if (m_foundationTool == 1) {
+        const Vec2 at = snapToBeam(plan, grid, tol * 2);
+        Id id = 0;
+        applyEdit(tr("Add post"), [&](Project &p) { id = addFoundationPost(p, at); });
+        selectIds({id});
+        return true;
+    }
+    if (m_foundationTool == 2) {
+        Vec2 at = snapBeamEnd(plan, grid, tol * 2);
+        if (!m_beamStart) {
+            m_beamStart = at;
+            if (!m_beamPreview) {
+                QPen pen(theme().selection, 2, Qt::DashLine);
+                pen.setCosmetic(true);
+                m_beamPreview = m_scene->addLine(QLineF(toScene(at), toScene(at)), pen);
+                m_beamPreview->setZValue(60);
+                m_beamPreview->setData(kKindRole, QStringLiteral("preview"));
+            }
+            return true;
+        }
+        const Vec2 a = *m_beamStart;
+        if (std::abs(at.x - a.x) < std::abs(at.y - a.y) * 0.08)
+            at.x = a.x;
+        else if (std::abs(at.y - a.y) < std::abs(at.x - a.x) * 0.08)
+            at.y = a.y;
+        m_beamStart.reset();
+        if (m_beamPreview) {
+            m_scene->removeItem(m_beamPreview);
+            delete m_beamPreview;
+            m_beamPreview = nullptr;
+        }
+        if (distance(a, at) < units::inches(12))
+            return true;
+        Id id = 0;
+        applyEdit(tr("Add girder"), [&](Project &p) { id = addFoundationBeam(p, a, at); });
+        selectIds({id});
+        return true;
+    }
+    // Nothing else is drawn on the foundation plan, so any tool picks here.
+    const FoundationHit h = hitFoundation(plan, raw, tol);
+    if (h.kind == FoundationHit::None) {
+        m_scene->clearSelection();
+        return true;
+    }
+    if (!proj.foundation.customSupports)
+        applyEdit(tr("Edit foundation supports"), [](Project &p) { makeSupportsEditable(p); });
+    const FoundationSettings &f = m_doc->project().foundation;
+    const bool post = h.kind == FoundationHit::Post;
+    if (h.index < 0 || h.index >= int(post ? f.posts.size() : f.beams.size()))
+        return true;
+    Hit hit;
+    hit.kind = post ? HitKind::FoundationPost : h.kind == FoundationHit::Beam ? HitKind::FoundationBeam : HitKind::FoundationBeamEnd;
+    hit.id = post ? f.posts[size_t(h.index)].id : f.beams[size_t(h.index)].id;
+    hit.edge = h.atStart ? 0 : 1;
+    hit.point = raw;
+    selectOnly(hit.id);
+    m_drag = Drag{hit, raw, event->pos(), m_doc->project(), false};
+    return true;
 }
 
 void PlanView::endDrag()
@@ -1290,9 +1497,14 @@ void PlanView::endDrag()
     m_drag.reset();
     viewport()->setCursor(Qt::ArrowCursor);
     emit cursorInfo({});
+    clearReadouts();
     if (!d.active)
         return;
     QString text;
+    if (d.roomEdge >= 0) {
+        m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Resize room"), std::move(d.before), m_doc->project()));
+        return;
+    }
     switch (d.hit.kind) {
     case HitKind::Corner: text = tr("Move corner"); break;
     case HitKind::Wall: text = tr("Move wall"); break;
@@ -1308,6 +1520,9 @@ void PlanView::endDrag()
         break;
     case HitKind::Fixture: text = tr("Move %1").arg(fixtureSpec(m_doc->project().fixture(d.hit.id)->kind).name.toLower()); break;
     case HitKind::Opening: text = tr("Slide %1").arg(m_doc->project().opening(d.hit.id)->kind == OpeningKind::Door ? tr("door") : tr("window")); break;
+    case HitKind::FoundationPost: text = tr("Move post"); break;
+    case HitKind::FoundationBeam: text = tr("Move girder"); break;
+    case HitKind::FoundationBeamEnd: text = tr("Stretch girder"); break;
     case HitKind::None: return;
     }
     m_doc->undoStack()->push(new SnapshotCommand(m_doc, text, std::move(d.before), m_doc->project()));
@@ -1469,6 +1684,14 @@ void PlanView::nudgeSelection(Vec2 delta)
 
 void PlanView::updateHoverCursor(QPointF viewPos)
 {
+    if (m_scene->mode() == PlanMode::Foundation) {
+        const FoundationHit h = hitFoundation(foundationPlan(m_doc->project()), toModel(mapToScene(viewPos.toPoint())),
+                                              kSnapPixels / transform().m11());
+        viewport()->setCursor(h.kind == FoundationHit::BeamEnd ? Qt::SizeAllCursor
+                              : h.kind != FoundationHit::None  ? Qt::OpenHandCursor
+                                                               : Qt::ArrowCursor);
+        return;
+    }
     const Hit hit = hitTest(m_doc->project(), toModel(mapToScene(viewPos.toPoint())), kSnapPixels / transform().m11());
     switch (hit.kind) {
     case HitKind::DeckEdge: {
@@ -1484,13 +1707,31 @@ void PlanView::updateHoverCursor(QPointF viewPos)
     case HitKind::Fixture:
     case HitKind::Annotation:
     case HitKind::Opening: viewport()->setCursor(Qt::OpenHandCursor); break;
-    case HitKind::None: viewport()->setCursor(Qt::ArrowCursor); break;
+    case HitKind::FoundationPost:
+    case HitKind::FoundationBeam:
+    case HitKind::FoundationBeamEnd: viewport()->setCursor(Qt::ArrowCursor); break;
+    case HitKind::None: {
+        // A side of a room: drag it to resize the room (and whatever shares that side).
+        Id room = 0;
+        int edge = -1;
+        if (roomEdgeUnder(toModel(mapToScene(viewPos.toPoint())), &room, &edge)) {
+            const Room *r = m_doc->project().room(room);
+            const Vec2 e = r->boundary[(size_t(edge) + 1) % r->boundary.size()] - r->boundary[size_t(edge)];
+            viewport()->setCursor(std::abs(e.x) > std::abs(e.y) ? Qt::SizeVerCursor : Qt::SizeHorCursor);
+        } else {
+            viewport()->setCursor(Qt::ArrowCursor);
+        }
+        break;
+    }
     }
 }
 
 // ----------------------------------------------------------------- typed lengths
 
-bool PlanView::acceptsTyping() const { return isDrawingTool() && m_anchor.has_value() && !m_dimEnd; }
+bool PlanView::acceptsTyping() const
+{
+    return (isDrawingTool() && m_anchor.has_value() && !m_dimEnd) || (m_tool == Tool::SplitRoom && m_splitRoom);
+}
 
 double PlanView::dimensionOffset(const Vec2 &cursor) const
 {
@@ -1614,7 +1855,9 @@ void PlanView::setTyped(const QString &text)
 {
     m_typed = text;
     updateEntryLabel();
-    if (m_anchor)
+    if (m_tool == Tool::SplitRoom)
+        updateSplitPreview(m_cursor);
+    else if (m_anchor)
         updatePreview(effectivePoint());
 }
 
@@ -1624,8 +1867,9 @@ void PlanView::updateEntryLabel()
         m_entry->hide();
         return;
     }
-    const bool ok = typedPoint().has_value();
-    const QString what = isRectTool() ? tr("Size") : drawsLines() ? tr("Length < angle") : tr("Length");
+    const bool split = m_tool == Tool::SplitRoom;
+    const bool ok = split ? units::parseLength(m_typed, m_doc->project().unitSystem).has_value() : typedPoint().has_value();
+    const QString what = split ? tr("From the side") : isRectTool() ? tr("Size") : drawsLines() ? tr("Length < angle") : tr("Length");
     m_entry->setText(ok ? QStringLiteral("%1: %2").arg(what, m_typed)
                         : QStringLiteral("%1: %2  <span style='color:#b91c1c'>?</span>").arg(what, m_typed.toHtmlEscaped()));
     m_entry->setTextFormat(ok ? Qt::PlainText : Qt::RichText);
@@ -1673,6 +1917,10 @@ void PlanView::mouseMoveEvent(QMouseEvent *event)
         updateDrag(event);
         return;
     }
+    if (m_foundationTool == 2 && m_beamStart && m_beamPreview) {
+        m_beamPreview->setLine(QLineF(toScene(*m_beamStart), mapToScene(event->pos())));
+        return;
+    }
     if (m_tool == Tool::Select && !(event->buttons() & Qt::LeftButton))
         updateHoverCursor(event->position());
 
@@ -1709,6 +1957,8 @@ void PlanView::mouseMoveEvent(QMouseEvent *event)
         showOpeningPreview(toModel(mapToScene(event->pos())));
     if (m_tool == Tool::Preset)
         showPresetPreview(snap(event->position(), nullptr).point);
+    if (m_tool == Tool::SplitRoom)
+        updateSplitPreview(toModel(mapToScene(event->pos())));
     QGraphicsView::mouseMoveEvent(event);
 }
 
@@ -1932,7 +2182,20 @@ void PlanView::deleteSelection()
         });
         emit cursorInfo(tr("Deleted %n dimension(s)", nullptr, int(autoDims.size())));
     }
-    const auto ids = m_scene->selectedIds();
+    auto ids = m_scene->selectedIds();
+    // Posts and girders under the floor.
+    std::vector<Id> supports;
+    for (Id id : ids)
+        if (foundationBeam(m_doc->project(), id) || foundationPost(m_doc->project(), id))
+            supports.push_back(id);
+    if (!supports.empty()) {
+        applyEdit(tr("Delete foundation support"), [&](Project &p) {
+            for (Id id : supports)
+                removeFoundationSupport(p, id);
+        });
+        ids.erase(std::remove_if(ids.begin(), ids.end(), [&](Id id) { return std::find(supports.begin(), supports.end(), id) != supports.end(); }),
+                  ids.end());
+    }
     if (ids.empty())
         return;
     auto *cmd = new DeleteCommand(m_doc, ids);
@@ -1959,6 +2222,34 @@ void PlanView::keyPressEvent(QKeyEvent *event)
     }
     if (isTypingKey(event)) {
         setTyped(m_typed + event->text());
+        return;
+    }
+    if (m_tool == Tool::SplitRoom && !m_typed.isEmpty()) {
+        switch (event->key()) {
+        case Qt::Key_Return:
+        case Qt::Key_Enter:
+            commitSplit(units::parseLength(m_typed, m_doc->project().unitSystem));
+            return;
+        case Qt::Key_Backspace:
+            setTyped(m_typed.chopped(1));
+            return;
+        case Qt::Key_Escape:
+            setTyped({});
+            return;
+        default:
+            break;
+        }
+    }
+    // C closes a run of walls back to where it started (square, when it is nearly).
+    if (isWallTool() && m_anchor && m_chainStart && m_chainWalls.size() >= 2 && m_typed.isEmpty() &&
+        event->key() == Qt::Key_C && !(event->modifiers() & (Qt::ControlModifier | Qt::MetaModifier | Qt::AltModifier))) {
+        commitPoint(*m_chainStart);
+        return;
+    }
+    // Enter with nothing in hand repeats the last command, like CAD.
+    if (m_tool == Tool::Select && !m_drag && (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) &&
+        !(event->modifiers() & (Qt::ControlModifier | Qt::MetaModifier | Qt::AltModifier))) {
+        emit repeatRequested();
         return;
     }
     if (acceptsTyping() && !m_typed.isEmpty()) {
@@ -1996,6 +2287,11 @@ void PlanView::keyPressEvent(QKeyEvent *event)
             updatePreview(effectivePoint());
             return;
         }
+    }
+    if (m_foundationTool && event->key() == Qt::Key_Escape) {
+        stopFoundationTool();
+        emit hintChanged(hintForTool());
+        return;
     }
     switch (event->key()) {
     case Qt::Key_Escape:
@@ -2043,9 +2339,17 @@ void PlanView::keyPressEvent(QKeyEvent *event)
 void PlanView::keyReleaseEvent(QKeyEvent *event)
 {
     if (event->key() == Qt::Key_Space && !event->isAutoRepeat()) {
+        // A space typed into a size ("36 x 28") isn't a tap of Space: it was never pressed as one.
+        if (!m_spaceDown)
+            return;
         m_spaceDown = false;
         if (!m_spacePanned && !m_panning && m_tool != Tool::Select) {
             setTool(Tool::Select);  // a tap of Space: back to Select
+            return;
+        }
+        if (!m_spacePanned && !m_panning && m_tool == Tool::Select && !m_drag) {
+            viewport()->setCursor(Qt::ArrowCursor);
+            emit repeatRequested();  // a tap of Space in Select: the last command again
             return;
         }
         viewport()->setCursor(m_tool == Tool::Select ? Qt::ArrowCursor : Qt::CrossCursor);

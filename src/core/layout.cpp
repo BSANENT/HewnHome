@@ -1,4 +1,5 @@
 #include "layout.h"
+#include "schedule.h"
 
 #include "details.h"
 #include "units.h"
@@ -52,9 +53,11 @@ const KindInfo kKinds[] = {
     {LayoutViewKind::Plumbing, "plumbing", "Plumbing plan"}, {LayoutViewKind::Hvac, "hvac", "Heating and cooling plan"},
     {LayoutViewKind::Elevation, "elevation", "Elevation"},  {LayoutViewKind::Section, "section", "Building section"},
     {LayoutViewKind::WallSection, "wallSection", "Typical wall section"}, {LayoutViewKind::Detail, "detail", "Construction detail"},
-    {LayoutViewKind::Picture3D, "picture3d", "3D view"},    {LayoutViewKind::Schedules, "schedules", "Door and window schedules"},
+    {LayoutViewKind::Picture3D, "picture3d", "3D view"},    {LayoutViewKind::Schedules, "schedules", "Schedules"},
     {LayoutViewKind::Notes, "notes", "General notes"},      {LayoutViewKind::SheetList, "sheetList", "Sheet index"},
     {LayoutViewKind::Text, "text", "Text"},                 {LayoutViewKind::Image, "image", "Picture or drawing"},
+    {LayoutViewKind::ProjectInfo, "projectInfo", "Project information"},
+    {LayoutViewKind::Electrical, "electrical", "Electrical plan"},
 };
 } // namespace
 
@@ -95,6 +98,7 @@ QString layoutViewTitle(const Project &p, const LayoutView &v)
     case LayoutViewKind::Framing: return levelName(QObject::tr("framing plan"));
     case LayoutViewKind::Plumbing: return levelName(QObject::tr("plumbing plan"));
     case LayoutViewKind::Hvac: return levelName(QObject::tr("heating and cooling plan"));
+    case LayoutViewKind::Electrical: return levelName(QObject::tr("electrical plan"));
     case LayoutViewKind::Elevation: {
         const QString f = v.arg.toUpper();
         return f == QLatin1String("N") ? QObject::tr("Back elevation") : f == QLatin1String("E") ? QObject::tr("Right elevation")
@@ -106,6 +110,11 @@ QString layoutViewTitle(const Project &p, const LayoutView &v)
                 return QStringLiteral("%1  %2").arg(d.id, d.title);
         return v.arg;
     }
+    case LayoutViewKind::Schedules:
+        for (const auto &[key, name] : schedulePartNames())
+            if (key == v.arg)
+                return name;
+        return QObject::tr("Schedules");
     case LayoutViewKind::Text:
     case LayoutViewKind::Image: return {};
     default: return layoutViewKindName(v.kind);
@@ -116,14 +125,24 @@ LayoutRect layoutTitleBlockArea(const LayoutSettings &s)
 {
     const auto [W, H] = layoutSheetSize(s);
     const double m = s.tmpl.margin, t = s.tmpl.titleBlockSize;
-    return s.tmpl.titleBlockRight ? LayoutRect{W - m - t, m, t, H - 2 * m} : LayoutRect{m, H - m - t, W - 2 * m, t};
+    switch (s.tmpl.style) {
+    case TitleBlockStyle::Right: return {W - m - t, m, t, H - 2 * m};
+    case TitleBlockStyle::Bottom: return {m, H - m - t, W - 2 * m, t};
+    case TitleBlockStyle::Header: return {m, m, W - 2 * m, t};
+    }
+    return {W - m - t, m, t, H - 2 * m};
 }
 
 LayoutRect layoutDrawingArea(const LayoutSettings &s)
 {
     const auto [W, H] = layoutSheetSize(s);
     const double m = s.tmpl.margin + 0.25, t = s.tmpl.titleBlockSize;
-    return s.tmpl.titleBlockRight ? LayoutRect{m, m, W - 2 * m - t, H - 2 * m} : LayoutRect{m, m, W - 2 * m, H - 2 * m - t};
+    switch (s.tmpl.style) {
+    case TitleBlockStyle::Right: return {m, m, W - 2 * m - t, H - 2 * m};
+    case TitleBlockStyle::Bottom: return {m, m, W - 2 * m, H - 2 * m - t};
+    case TitleBlockStyle::Header: return {m, m + t, W - 2 * m - 0.9, H - 2 * m - t};  // the sheet number sits bottom right
+    }
+    return {m, m, W - 2 * m - t, H - 2 * m};
 }
 
 void refitLayoutViews(LayoutSettings &s, const LayoutSettings &before)
@@ -164,14 +183,17 @@ std::vector<LayoutSheet> defaultLayoutSheets(const Project &p, const LayoutSetti
         for (const LayoutSheet &sh : out)
             if (sh.number.startsWith(prefix))
                 ++count;
-        out.push_back({QStringLiteral("%1%2").arg(prefix).arg(count), title, std::move(views)});
+        out.push_back({QStringLiteral("%1%2").arg(prefix).arg(count, s.tmpl.numberDigits, 10, QLatin1Char('0')), title, std::move(views)});
         ++n;
     };
     {
-        LayoutView v = cell(LayoutViewKind::Picture3D, 0, 0, 2, 1);
-        LayoutView list = cell(LayoutViewKind::SheetList, 1, 0, 2, 2);
-        LayoutView notes = cell(LayoutViewKind::Notes, 1, 1, 2, 2);
-        sheet(QStringLiteral("G"), QObject::tr("Cover, sheet index and notes"), {v, list, notes});
+        // Like a builder's cover: notes and the job's information down the left, the house large.
+        LayoutView notes = cell(LayoutViewKind::Notes, 0, 0, 3, 2);
+        LayoutView info = cell(LayoutViewKind::ProjectInfo, 0, 1, 3, 2);
+        LayoutView v = cell(LayoutViewKind::Picture3D, 1, 0, 3, 1);
+        v.w = a.w * 2 / 3 - 0.3;
+        notes.showTitle = info.showTitle = false;
+        sheet(QStringLiteral("G"), QObject::tr("Project summary"), {notes, info, v});
     }
     sheet(QStringLiteral("C"), QObject::tr("Site plan"), {full(LayoutViewKind::Site)});
     for (const Level &l : p.levels())
@@ -189,7 +211,13 @@ std::vector<LayoutSheet> defaultLayoutSheets(const Project &p, const LayoutSetti
         LayoutSheet &sh = out.back();
         sh.views[0].w = a.w * 2 / 3 - 0.3;
     }
-    sheet(QStringLiteral("A"), QObject::tr("Door and window schedules"), {full(LayoutViewKind::Schedules)});
+    // Doors and windows side by side over the room finishes.
+    sheet(QStringLiteral("A"), QObject::tr("Schedules"),
+          {cell(LayoutViewKind::Schedules, 0, 0, 2, 2, QStringLiteral("doors")), cell(LayoutViewKind::Schedules, 1, 0, 2, 2, QStringLiteral("windows")),
+           [&] {
+               LayoutView v = cell(LayoutViewKind::Schedules, 0, 1, 1, 2, QStringLiteral("rooms"));
+               return v;
+           }()});
     sheet(QStringLiteral("S"), QObject::tr("Foundation plan"), {full(LayoutViewKind::Foundation)});
     for (const Level &l : p.levels())
         sheet(QStringLiteral("S"), p.levels().size() > 1 ? QObject::tr("%1 framing plan").arg(l.name) : QObject::tr("Framing plan"),
@@ -200,6 +228,15 @@ std::vector<LayoutSheet> defaultLayoutSheets(const Project &p, const LayoutSetti
         for (int j = 0; j < 6 && i + j < details.size(); ++j)
             views.push_back(cell(LayoutViewKind::Detail, j % 3, j / 3, 3, 2, details[i + j]));
         sheet(QStringLiteral("S"), QObject::tr("Construction details"), std::move(views));
+    }
+    for (const Level &l : p.levels()) {
+        // The plan with the electrical notes down the right side.
+        LayoutView el = full(LayoutViewKind::Electrical, l.id);
+        el.w = a.w * 0.78 - 0.3;
+        LayoutView notes = cell(LayoutViewKind::Notes, 0, 0, 1, 1, QStringLiteral("electrical"));
+        notes.x = a.x + a.w * 0.78 + 0.15, notes.w = a.w * 0.22 - 0.3;
+        notes.showTitle = false;
+        sheet(QStringLiteral("E"), p.levels().size() > 1 ? QObject::tr("%1 electrical plan").arg(l.name) : QObject::tr("Electrical plan"), {el, notes});
     }
     for (const Level &l : p.levels()) {
         LayoutView pl = full(LayoutViewKind::Plumbing, l.id);
@@ -249,22 +286,47 @@ LayoutView viewFromJson(const QJsonObject &o)
 
 QJsonObject layoutTemplateToJson(const LayoutTemplate &t, const QString &paper, bool landscape)
 {
-    return QJsonObject{{"name", t.name}, {"border", t.border}, {"margin", t.margin}, {"titleBlockRight", t.titleBlockRight},
-                       {"titleBlockSize", t.titleBlockSize}, {"firmName", t.firmName}, {"firmLine2", t.firmLine2},
-                       {"showSheetList", t.showSheetList}, {"paper", paper}, {"landscape", landscape}};
+    static const char *styles[] = {"right", "bottom", "header"};
+    static const char *borders[] = {"none", "single", "double", "crossed"};
+    QJsonObject o{{"name", t.name}, {"borderStyle", borders[int(t.border)]}, {"margin", t.margin}, {"style", styles[int(t.style)]},
+                  {"titleBlockSize", t.titleBlockSize}, {"firmName", t.firmName}, {"firmLine2", t.firmLine2},
+                  {"showSheetList", t.showSheetList}, {"paper", paper}, {"landscape", landscape}, {"watermark", t.watermark},
+                  {"watermarkOpacity", t.watermarkOpacity}, {"titleFont", t.titleFont}, {"bodyFont", t.bodyFont},
+                  {"textScale", t.textScale}, {"lineColor", t.lineColor}, {"accentColor", t.accentColor}, {"lineWeight", t.lineWeight},
+                  {"numberDigits", t.numberDigits}};
+    if (!t.logo.isEmpty())
+        o.insert("logo", QString::fromLatin1(t.logo.toBase64()));
+    return o;
 }
 
 LayoutTemplate layoutTemplateFromJson(const QJsonObject &o, QString *paper, bool *landscape)
 {
     LayoutTemplate t;
     t.name = o["name"].toString(t.name);
-    t.border = o["border"].toBool(true);
-    t.margin = o["margin"].toDouble(0.5);
-    t.titleBlockRight = o["titleBlockRight"].toBool(true);
-    t.titleBlockSize = o["titleBlockSize"].toDouble(2.75);
+    const QString border = o["borderStyle"].toString();
+    t.border = border == QLatin1String("none") ? BorderStyle::None : border == QLatin1String("double") ? BorderStyle::Double
+               : border == QLatin1String("crossed") ? BorderStyle::Crossed : BorderStyle::Single;
+    if (border.isEmpty() && !o["border"].toBool(true))
+        t.border = BorderStyle::None;  // older templates
+    t.margin = std::clamp(o["margin"].toDouble(0.5), 0.0, 3.0);
+    const QString style = o["style"].toString();
+    t.style = style == QLatin1String("header") ? TitleBlockStyle::Header
+              : style == QLatin1String("bottom") || (style.isEmpty() && !o["titleBlockRight"].toBool(true)) ? TitleBlockStyle::Bottom
+                                                                                                          : TitleBlockStyle::Right;
+    t.titleBlockSize = std::clamp(o["titleBlockSize"].toDouble(2.75), 0.5, 8.0);
     t.firmName = o["firmName"].toString();
     t.firmLine2 = o["firmLine2"].toString();
     t.showSheetList = o["showSheetList"].toBool(false);
+    t.logo = QByteArray::fromBase64(o["logo"].toString().toLatin1());
+    t.watermark = o["watermark"].toBool(false);
+    t.watermarkOpacity = std::clamp(o["watermarkOpacity"].toDouble(0.06), 0.01, 0.5);
+    t.titleFont = o["titleFont"].toString();
+    t.bodyFont = o["bodyFont"].toString();
+    t.textScale = std::clamp(o["textScale"].toDouble(1.0), 0.5, 3.0);
+    t.lineColor = o["lineColor"].toString(t.lineColor);
+    t.accentColor = o["accentColor"].toString(t.accentColor);
+    t.lineWeight = std::clamp(o["lineWeight"].toDouble(1.0), 0.25, 4.0);
+    t.numberDigits = std::clamp(o["numberDigits"].toInt(1), 1, 3);
     if (paper && o.contains("paper"))
         *paper = o["paper"].toString();
     if (landscape && o.contains("landscape"))

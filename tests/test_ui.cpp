@@ -5,6 +5,7 @@
 // exported to PDF. Needs a display (on Linux CI, xvfb-run); the 3D view is
 // checked only where OpenGL is available.
 #include "document.h"
+#include "drafting.h"
 #include "layouttab.h"
 #include "mainwindow.h"
 #include "pdfexport.h"
@@ -232,7 +233,12 @@ private slots:
         const Project &p = doc->project();
         QCOMPARE(int(p.rooms().size()), 1);
         QCOMPARE(int(p.walls().size()), 4);
-        QVERIFY2(std::abs(p.rooms().front().area() - ft(20) * ft(14)) < ft(1) * ft(1) * 2, "room is not 20' x 14'");
+        // The corners clicked are the outside faces of the walls; the room
+        // runs along the walls' centre lines.
+        const double t = p.walls().front().thickness;
+        const double expect = (ft(20) - t) * (ft(14) - t);
+        QVERIFY2(std::abs(p.rooms().front().area() - expect) < ft(1) * ft(1),
+                 qPrintable(QStringLiteral("room is %1 sq ft, expected %2").arg(p.rooms().front().area() / ft(1) / ft(1)).arg(expect / ft(1) / ft(1))));
         VERIFY_VALID(p);
         QVERIFY(idsInPlan().count(p.rooms().front().id));
         QCOMPARE(doc->undoStack()->count(), 1);
@@ -815,11 +821,15 @@ private slots:
         const qint64 drop = t.restart();
         VERIFY_VALID(doc->project());
 
+        t.restart();
+        const auto issues = checkDrafting(doc->project());
+        const qint64 checker = t.restart();
         qInfo("%zu walls, %zu rooms, %zu fixtures: first draw %lld ms, rebuild %lld ms, paint %lld ms, hover select/wall/door %lld/%lld/%lld ms, "
-              "drag step %lld ms, drop %lld ms",
-              p.walls().size(), p.rooms().size(), p.fixtures().size(), load, rebuild, paint, hoverSelect, hoverWall, hoverDoor, drag, drop);
+              "drag step %lld ms, drop %lld ms, plan checker %lld ms (%zu notes)",
+              p.walls().size(), p.rooms().size(), p.fixtures().size(), load, rebuild, paint, hoverSelect, hoverWall, hoverDoor, drag, drop,
+              checker, issues.size());
         if (copies <= 8)
-            QVERIFY2(rebuild < 3000 && paint < 3000 && hoverWall < 1000 && drag < 3000, "a large plan is too slow");
+            QVERIFY2(rebuild < 3000 && paint < 3000 && hoverWall < 1000 && drag < 3000 && checker < 3000, "a large plan is too slow");
     }
 };
 

@@ -6,6 +6,10 @@ qt_add_executable(test_polebarn test_polebarn.cpp)
 target_link_libraries(test_polebarn PRIVATE hewn_core Qt6::Test)
 add_test(NAME test_polebarn COMMAND test_polebarn)
 
+qt_add_executable(test_drafting test_drafting.cpp)
+target_link_libraries(test_drafting PRIVATE hewn_core Qt6::Test)
+add_test(NAME test_drafting COMMAND test_drafting)
+
 qt_add_executable(test_plans test_plans.cpp)
 target_link_libraries(test_plans PRIVATE hewn_core Qt6::Test)
 add_test(NAME test_plans COMMAND test_plans)

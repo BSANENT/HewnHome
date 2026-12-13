@@ -69,6 +69,27 @@ struct Colors {
     unsigned wainscot = 0x2b2b2b;
 };
 
+// Add-ons: a lean-to (a shed roof against one wall, open or enclosed), or a
+// porch on a gable end that carries the main roof out over posts.
+enum class AddOnKind { LeanTo, GablePorch };
+QString addOnKindName(AddOnKind k);
+
+struct AddOn {
+    AddOnKind kind = AddOnKind::LeanTo;
+    Wall wall = Wall::Front;
+    double from = 0, to = 0;   // along the wall from its left corner seen from outside; to = 0: the whole wall
+    double depth = units::feet(12);  // out from the wall
+    double highHeight = 0;     // lean-to: slab to the underside of its rafters at the wall; 0: 6" under the main eave
+    double pitch = 3;          // lean-to roof, in 12
+    double overhang = units::inches(12);  // lean-to eave overhang
+    bool enclosed = false;     // lean-to: steel walls on its open sides
+    bool slab = true;
+};
+
+// Insulation and liner.
+enum class WallInsulation { None, Batts, SprayFoam };
+enum class CeilingInsulation { None, BlownOnLiner, BattsOnLiner };
+
 struct PoleBarn {
     QString name = QStringLiteral("Pole barn");
 
@@ -108,6 +129,12 @@ struct PoleBarn {
     double purlinSpacing = units::inches(24);
     Condensation condensation = Condensation::DripStop;
 
+    // Insulation and liner
+    WallInsulation wallInsulation = WallInsulation::None;
+    CeilingInsulation ceilingInsulation = CeilingInsulation::None;
+    bool wallLiner = false;        // steel liner panels inside the walls
+    double linerHeight = 0;        // 0: full height
+
     // Floor
     bool slab = true;
     double slabThickness = units::inches(4);
@@ -121,6 +148,7 @@ struct PoleBarn {
 
     Colors colors;
     std::vector<Opening> openings;
+    std::vector<AddOn> addOns;
 };
 
 // The two usual roof systems.
@@ -175,6 +203,36 @@ struct BarnLayout {
 };
 
 BarnLayout layout(const PoleBarn &barn);
+
+// ---- Lean-tos and porches, worked out
+
+struct AddOnGeometry {
+    AddOnKind kind = AddOnKind::LeanTo;
+    Wall wall = Wall::Front;
+    double from = 0, to = 0;   // along the wall
+    double length = 0;         // to - from
+    double depth = 0;
+    Vec2 a, b;                 // plan: the wall line ends (from, to)
+    Vec2 out;                  // plan: outward unit vector
+    double high = 0, low = 0;  // lean-to: rafter underside at the wall and at the outer posts
+    double pitch = 0;
+    double overhang = 0;
+    bool enclosed = false, slab = false;
+    double slopeLength = 0;    // lean-to roof, wall to drip edge (overhang included)
+    std::vector<Vec2> posts;   // plan centres
+    double postHeight = 0;
+    int rafters = 0;           // lean-to rafters, or porch trusses
+    QString rafterSize;
+    double rafterDepth = 0;    // lean-to rafter depth
+    int purlinRows = 0;
+    QStringList warnings;
+};
+std::vector<AddOnGeometry> addOnGeometry(const PoleBarn &barn);
+// How far the main roof runs past each endwall: the gable overhang, plus a gable porch.
+double roofRunLeft(const PoleBarn &barn);
+double roofRunRight(const PoleBarn &barn);
+// How far add-ons reach out past each wall (for drawing sizes).
+double addOnReach(const PoleBarn &barn, Wall w);
 
 // Wall helpers
 double wallLength(const PoleBarn &barn, Wall w);

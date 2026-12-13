@@ -43,6 +43,20 @@ protected:
 
 private:
     void createActions();
+    // Drafting helpers (mainwindow_drafting.cpp): plan checker, tutorial, hover tips,
+    // live cost, the 3D preview in the plan's corner and repeat-last-command.
+    void createDraftingTools();
+    void repeatLastCommand();
+    void placeGhost3d();
+    class CheckerPanel *m_checker = nullptr;
+    class TutorialPanel *m_tutorial = nullptr;
+    View3D *m_ghost3d = nullptr;
+    QAction *m_ghostAction = nullptr;
+    QLabel *m_costLabel = nullptr;
+    class QToolButton *m_issueButton = nullptr;
+    class QTimer *m_costTimer = nullptr;
+    QPointer<QAction> m_lastCommand;
+    qint64 m_lastCommandAt = 0, m_lastToolAt = 0;
     void createLayersPanel();
     void createFixturePanel();
     void createStepBar();
@@ -78,6 +92,8 @@ private:
     Document *m_doc;
     Autosave *m_autosave;
     PlanScene *m_scene;
+    QAction *m_wiringAction = nullptr;
+    void autoElectricalPlan();
     PlanView *m_view;
     View3D *m_view3d;
     QSplitter *m_split;

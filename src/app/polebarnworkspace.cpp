@@ -805,6 +805,62 @@ QWidget *PoleBarnWorkspace::buildSettings()
     combo(f, tr("Under the steel"), {tr("Nothing"), tr("Drip stop"), tr("Faced blanket")},
           [](const PoleBarn &b) { return int(b.condensation); }, [](PoleBarn &b, int i) { b.condensation = Condensation(i); });
 
+    // ---- Lean-tos and porches
+    {
+        auto *g = new QGroupBox(tr("Lean-tos and porches"));
+        auto *gv = new QVBoxLayout(g);
+        m_addOnsLayout = new QVBoxLayout;
+        m_addOnsLayout->setContentsMargins(0, 0, 0, 0);
+        gv->addLayout(m_addOnsLayout);
+        auto *row = new QWidget;
+        auto *h = new QHBoxLayout(row);
+        h->setContentsMargins(0, 0, 0, 0);
+        auto *leanTo = new QPushButton(tr("Add lean-to"));
+        leanTo->setToolTip(tr("A shed roof on posts against a wall, open or enclosed"));
+        auto *porch = new QPushButton(tr("Add gable porch"));
+        porch->setToolTip(tr("Carry the main roof out past an endwall on posts"));
+        h->addWidget(leanTo);
+        h->addWidget(porch);
+        h->addStretch(1);
+        gv->addWidget(row);
+        connect(leanTo, &QPushButton::clicked, this, [this] {
+            change(tr("Add lean-to"), [](PoleBarn &b) {
+                // The first wall without one: the back sidewall, then the front, then the endwalls.
+                AddOn a;
+                a.wall = Wall::Back;
+                for (Wall w : {Wall::Back, Wall::Front, Wall::Left, Wall::Right}) {
+                    const bool used = std::any_of(b.addOns.begin(), b.addOns.end(), [w](const AddOn &x) { return x.wall == w; });
+                    if (!used) {
+                        a.wall = w;
+                        break;
+                    }
+                }
+                a.depth = isEndwall(a.wall) ? std::min(feet(12), b.length / 2) : feet(12);
+                b.addOns.push_back(a);
+            });
+        });
+        connect(porch, &QPushButton::clicked, this, [this] {
+            change(tr("Add gable porch"), [](PoleBarn &b) {
+                AddOn a;
+                a.kind = AddOnKind::GablePorch;
+                const bool leftUsed = std::any_of(b.addOns.begin(), b.addOns.end(), [](const AddOn &x) { return x.wall == Wall::Left; });
+                a.wall = leftUsed ? Wall::Right : Wall::Left;
+                a.depth = std::max(feet(4), std::round(b.baySpacing / feet(1)) * feet(1));
+                b.addOns.push_back(a);
+            });
+        });
+        v->addWidget(g);
+    }
+
+    // ---- Insulation
+    f = group(tr("Insulation and liner"));
+    combo(f, tr("Walls"), {tr("None"), tr("Faced batts"), tr("Closed-cell spray foam")}, [](const PoleBarn &b) { return int(b.wallInsulation); },
+          [](PoleBarn &b, int i) { b.wallInsulation = WallInsulation(i); });
+    combo(f, tr("Ceiling"), {tr("None"), tr("Blown, on a steel liner"), tr("Batts, on a steel liner")},
+          [](const PoleBarn &b) { return int(b.ceilingInsulation); }, [](PoleBarn &b, int i) { b.ceilingInsulation = CeilingInsulation(i); });
+    check(f, tr("Steel liner inside the walls"), &PoleBarn::wallLiner);
+    length(f, tr("Liner height"), &PoleBarn::linerHeight, tr("0 for full height"));
+
     // ---- Floor
     f = group(tr("Floor"));
     check(f, tr("Concrete slab"), &PoleBarn::slab);
@@ -865,6 +921,120 @@ QWidget *PoleBarnWorkspace::buildSettings()
     v->addWidget(m_warnings);
     v->addStretch(1);
     return panel;
+}
+
+void PoleBarnWorkspace::refreshAddOns()
+{
+    QString shape;
+    for (const AddOn &a : m_barn.addOns)
+        shape += a.kind == AddOnKind::LeanTo ? QLatin1Char('l') : QLatin1Char('p');
+    if (shape == m_addOnsShape && m_addOnsList) {
+        m_refreshing = true;
+        for (auto &r : m_addOnRefreshers)
+            r();
+        m_refreshing = false;
+        return;
+    }
+    m_addOnsShape = shape;
+    m_addOnRefreshers.clear();
+    if (m_addOnsList) {
+        m_addOnsList->hide();
+        m_addOnsList->deleteLater();
+    }
+    m_addOnsList = new QWidget;
+    auto *v = new QVBoxLayout(m_addOnsList);
+    v->setContentsMargins(0, 0, 0, 0);
+    if (m_barn.addOns.empty()) {
+        auto *none = new QLabel(tr("None yet. A lean-to adds a shed roof along a wall; a gable porch carries the roof out past an endwall."));
+        none->setWordWrap(true);
+        none->setStyleSheet(QStringLiteral("color:%1;").arg(theme().mutedText.name()));
+        v->addWidget(none);
+    }
+    for (int i = 0; i < int(m_barn.addOns.size()); ++i) {
+        const bool lean = m_barn.addOns[size_t(i)].kind == AddOnKind::LeanTo;
+        auto *box = new QGroupBox(QStringLiteral("%1 %2").arg(addOnKindName(m_barn.addOns[size_t(i)].kind)).arg(i + 1));
+        box->setFlat(true);
+        auto *f = new QFormLayout(box);
+        f->setContentsMargins(0, 6, 0, 0);
+        f->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
+        auto cur = [this, i]() -> const AddOn & { return m_barn.addOns[size_t(i)]; };
+        auto edit = [this, i](const QString &what, std::function<void(AddOn &)> fn) {
+            change(what, [&](PoleBarn &b) {
+                if (i < int(b.addOns.size()))
+                    fn(b.addOns[size_t(i)]);
+            });
+        };
+        auto *wall = new QComboBox;
+        const std::vector<Wall> walls = lean ? std::vector<Wall>{Wall::Front, Wall::Back, Wall::Left, Wall::Right} : std::vector<Wall>{Wall::Left, Wall::Right};
+        for (Wall w : walls)
+            wall->addItem(wallName(w), int(w));
+        f->addRow(tr("Wall"), wall);
+        m_addOnRefreshers.push_back([wall, cur] { wall->setCurrentIndex(std::max(0, wall->findData(int(cur().wall)))); });
+        connect(wall, &QComboBox::activated, this, [edit, wall](int idx) {
+            const Wall w = Wall(wall->itemData(idx).toInt());
+            edit(tr("Move add-on"), [w](AddOn &a) {
+                a.wall = w;
+                a.from = 0;
+                a.to = 0;
+            });
+        });
+        auto lengthRow = [&](const QString &label, double AddOn::*field, const QString &tip, std::function<double(const AddOn &)> shown = {}) {
+            auto *e = new LengthEdit;
+            e->setToolTip(tip);
+            f->addRow(label, e);
+            m_addOnRefreshers.push_back([e, cur, field, shown] { e->setValue(shown ? shown(cur()) : cur().*field); });
+            connect(e, &LengthEdit::committed, this, [edit, field, label](double mm) {
+                edit(tr("Change %1").arg(label.toLower()), [&](AddOn &a) { a.*field = std::max(0.0, mm); });
+            });
+            return e;
+        };
+        lengthRow(tr("Depth"), &AddOn::depth, tr("Out from the wall to the outside of the posts"));
+        if (lean) {
+            const int at = i;
+            auto geo = [this, at]() {
+                const auto gs = addOnGeometry(m_barn);
+                return at < int(gs.size()) ? gs[size_t(at)] : AddOnGeometry{};
+            };
+            lengthRow(tr("From"), &AddOn::from, tr("Along the wall from its left corner, seen from outside"));
+            lengthRow(tr("To"), &AddOn::to, tr("Along the wall; the far corner for the whole wall"), [geo](const AddOn &) { return geo().to; });
+            lengthRow(tr("Height at wall"), &AddOn::highHeight, tr("Slab to the underside of the rafters at the wall; 0 for 6\" under the main eave"),
+                      [geo](const AddOn &) { return geo().high; });
+            auto *pitch = new QDoubleSpinBox;
+            pitch->setRange(0.5, 6);
+            pitch->setSingleStep(0.5);
+            pitch->setSuffix(tr(" in 12"));
+            pitch->setKeyboardTracking(false);
+            f->addRow(tr("Pitch"), pitch);
+            m_addOnRefreshers.push_back([pitch, cur] { pitch->setValue(cur().pitch); });
+            connect(pitch, &QDoubleSpinBox::valueChanged, this, [this, edit](double p) {
+                if (!m_refreshing)
+                    edit(tr("Change lean-to pitch"), [p](AddOn &a) { a.pitch = p; });
+            });
+            lengthRow(tr("Overhang"), &AddOn::overhang, tr("Past the outer posts"));
+            auto *enclosed = new QCheckBox(tr("Enclosed with steel walls"));
+            f->addRow(QString(), enclosed);
+            m_addOnRefreshers.push_back([enclosed, cur] { enclosed->setChecked(cur().enclosed); });
+            connect(enclosed, &QCheckBox::clicked, this, [edit](bool on) { edit(tr("Enclose lean-to"), [on](AddOn &a) { a.enclosed = on; }); });
+        }
+        auto *slab = new QCheckBox(tr("Concrete slab under it"));
+        f->addRow(QString(), slab);
+        m_addOnRefreshers.push_back([slab, cur] { slab->setChecked(cur().slab); });
+        connect(slab, &QCheckBox::clicked, this, [edit](bool on) { edit(tr("Change add-on slab"), [on](AddOn &a) { a.slab = on; }); });
+        auto *del = new QPushButton(tr("Remove"));
+        f->addRow(QString(), del);
+        connect(del, &QPushButton::clicked, this, [this, i] {
+            change(tr("Remove add-on"), [i](PoleBarn &b) {
+                if (i < int(b.addOns.size()))
+                    b.addOns.erase(b.addOns.begin() + i);
+            });
+        });
+        v->addWidget(box);
+    }
+    m_addOnsLayout->addWidget(m_addOnsList);
+    m_refreshing = true;
+    for (auto &r : m_addOnRefreshers)
+        r();
+    m_refreshing = false;
 }
 
 void PoleBarnWorkspace::refreshOpenings()
@@ -966,6 +1136,7 @@ void PoleBarnWorkspace::refresh()
         r();
     m_refreshing = false;
     refreshOpenings();
+    refreshAddOns();
     refreshDetails();
     refreshMaterials();
     m_canvas->update();
@@ -1000,6 +1171,12 @@ PoleBarn sane(PoleBarn next)
     for (Opening &o : next.openings) {
         o.width = std::max(o.width, inches(12));
         o.height = std::max(o.height, inches(12));
+    }
+    for (AddOn &a : next.addOns) {
+        a.depth = std::clamp(a.depth, feet(2), feet(40));
+        a.pitch = std::clamp(a.pitch, 0.5, 12.0);
+        if (a.kind == AddOnKind::GablePorch && !isEndwall(a.wall))
+            a.wall = Wall::Left;
     }
     return next;
 }

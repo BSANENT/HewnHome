@@ -44,6 +44,8 @@ enum class CounterKind { Quartz, Granite, Laminate, ButcherBlock, SolidSurface }
 constexpr CounterKind kLastCounterKind = CounterKind::SolidSurface;
 enum class Backsplash { None, Short, FullHeight };  // Short: a 4" splash; FullHeight: tile up to the wall cabinets
 constexpr Backsplash kLastBacksplash = Backsplash::FullHeight;
+enum class CounterEdge { Eased, Bevel, HalfBullnose, FullBullnose, Ogee, Mitered };
+constexpr CounterEdge kLastCounterEdge = CounterEdge::Mitered;
 
 struct Defaults {
     double exteriorWallThickness = units::inches(6.5);  // 2x6 framing + sheathing + drywall
@@ -259,6 +261,11 @@ struct Fixture {
     bool lightRail = false;  // light rail molding under the front (wall cabinets)
     CounterKind counter = CounterKind::Quartz;
     Backsplash backsplash = Backsplash::Short;
+    CounterEdge counterEdge = CounterEdge::Eased;
+    double seatingOverhang = 0;  // islands and peninsulas: the counter past the back, for stools
+    // Lights and fans: the switch that turns them on (0: the nearest in the room).
+    // A 3-way switch: its partner at the room's other door.
+    Id switchedBy = 0;
 
     Polygon outline() const;  // back-left, back-right, front-right, front-left
 };
@@ -396,6 +403,29 @@ enum class FloorJoist { TwoBy8, TwoBy10, TwoBy12, IJoist9_5, IJoist11_875, IJois
 constexpr FloorJoist kLastFloorJoist = FloorJoist::IJoist14;
 constexpr FoundationKind kLastFoundationKind = FoundationKind::Basement;
 
+// Under a framed floor: a post or pier on its footing pad, and a girder (beam)
+// that carries the joists. Placed by hand once the supports are edited (see
+// FoundationSettings::customSupports); until then they are worked out.
+enum class SupportKind { CmuPier, ConcretePier, WoodPost, SteelColumn };
+constexpr SupportKind kLastSupportKind = SupportKind::SteelColumn;
+struct FoundationPost {
+    Id id = 0;
+    Vec2 at;
+    SupportKind kind = SupportKind::CmuPier;
+    double padSize = units::inches(24);   // square footing pad
+    double padDepth = units::inches(10);
+    bool operator==(const FoundationPost &) const = default;
+};
+struct FoundationBeam {
+    Id id = 0;
+    Vec2 a, b;
+    QString size = QStringLiteral("3-2x10");  // see beamSizes() in foundation.h
+    bool flush = false;  // top level with the joists' (joists hang in hangers); else the joists sit on it
+    bool operator==(const FoundationBeam &) const = default;
+};
+// Which way the floor joists run.
+enum class JoistRun { Auto, NorthSouth, EastWest };
+
 // What the house sits on. The foundation plan is drawn from the lowest
 // floor's exterior walls (see foundation.h).
 struct FoundationSettings {
@@ -412,6 +442,11 @@ struct FoundationSettings {
     FloorJoist joist = FloorJoist::TwoBy10;
     double joistSpacing = units::inches(16);
     double subfloorThickness = units::inches(0.75);
+    JoistRun joistRun = JoistRun::Auto;
+    bool customSupports = false;             // the posts and beams below are placed by hand
+    std::vector<FoundationPost> posts;
+    std::vector<FoundationBeam> beams;
+    QString autoBeamSize = QStringLiteral("3-2x10");  // the girders worked out automatically
     bool operator==(const FoundationSettings &) const = default;
 };
 
@@ -423,6 +458,14 @@ struct LotCourse {
     double bearing = 0;   // azimuth, degrees clockwise from north
     double distance = 0;  // mm
     bool operator==(const LotCourse &) const = default;
+};
+// A surveyed ground shot: where it is on the plan, its elevation, and the
+// surveyor's code ("TOPO", "IP", "EP").
+struct SurveyPoint {
+    Vec2 at;
+    double z = 0;  // mm, the survey's datum
+    QString code;
+    bool operator==(const SurveyPoint &) const = default;
 };
 // A strip along a lot line that can't be built on: utilities, drainage, access.
 struct Easement {
@@ -451,6 +494,13 @@ struct SiteSettings {
     std::vector<double> cornerElevations;
     double contourInterval = units::feet(1);
     double floorElevation = 0;  // finished floor elevation; 0: not given
+    // Survey shots (imported, or looked up by address): when there are three or
+    // more, the ground and its contours come from them instead of the corners.
+    std::vector<SurveyPoint> surveyPoints;
+    QString surveySource;       // "survey.csv", "USGS 3DEP"
+    Vec2 benchmarkAt;           // a known elevation on the site
+    double benchmarkElevation = 0;
+    bool benchmarkSet = false;
     bool showWater = false, showSewer = false, showGas = false, showElectric = false;  // service lines from the street
     bool operator==(const SiteSettings &) const = default;
 };
@@ -477,13 +527,33 @@ struct PlanSetSettings {
     bool operator==(const PlanSetSettings &) const = default;
 };
 
+// About the job: who it is for, where, who drew and builds it, the code and
+// design loads it is drawn to, permits, and its revisions. Shown on the cover
+// sheet and in the title block. The designer's own details (company, contact)
+// are in PlanSetSettings.
+struct Revision {
+    QString number, date, description;
+    bool operator==(const Revision &) const = default;
+};
+struct ProjectInfo {
+    QString owner, projectName, address, cityStateZip, parcel, legalDescription;
+    QString jurisdiction, codeEdition = QStringLiteral("2021 IRC"), occupancy = QStringLiteral("R-3"),
+                          constructionType = QStringLiteral("V-B"), climateZone;
+    QString snowLoad, windSpeed, seismicCategory, frostDepth;  // empty frost depth: from the foundation
+    QString fireDistrict, waterSewer, stormWaterPermit, buildingPermit, siteDisturbance;
+    QString designer, designConsultant, builder, engineering;
+    QString disclaimer;  // shown on the cover under the notes
+    std::vector<Revision> revisions;
+    bool operator==(const ProjectInfo &) const = default;
+};
+
 // Layout: sheets of paper with views of the drawings placed on them, at a
 // chosen scale and cropped by their frame, plus a border and title block from
 // a template that can be saved and reused. Sizes on the sheet are in inches
 // from its top-left corner. See layout.h.
 enum class LayoutViewKind { Plan, Site, Foundation, Framing, Plumbing, Hvac, Elevation, Section, WallSection, Detail,
-                            Picture3D, Schedules, Notes, SheetList, Text, Image };
-constexpr LayoutViewKind kLastLayoutViewKind = LayoutViewKind::Image;
+                            Picture3D, Schedules, Notes, SheetList, Text, Image, ProjectInfo, Electrical };
+constexpr LayoutViewKind kLastLayoutViewKind = LayoutViewKind::Electrical;
 struct LayoutView {
     LayoutViewKind kind = LayoutViewKind::Plan;
     Id level = 0;        // plans: which floor (0: the first)
@@ -500,14 +570,28 @@ struct LayoutSheet {
     std::vector<LayoutView> views;
     bool operator==(const LayoutSheet &) const = default;
 };
+// Where the title block goes: a strip down the right, along the bottom, or a
+// header across the top (job name, sheet title, logo) with the sheet number
+// in the bottom corner.
+enum class TitleBlockStyle { Right, Bottom, Header };
+enum class BorderStyle { None, Single, Double, Crossed };  // crossed: double lines that run past the corners
 struct LayoutTemplate {
     QString name = QStringLiteral("Standard");
-    bool border = true;
+    BorderStyle border = BorderStyle::Single;
     double margin = 0.5;              // inches, all round
-    bool titleBlockRight = true;      // a strip down the right edge (false: across the bottom)
-    double titleBlockSize = 2.75;     // its width (right) or height (bottom), inches
+    TitleBlockStyle style = TitleBlockStyle::Right;
+    double titleBlockSize = 2.75;     // its width (right) or height (bottom, header), inches
     QString firmName, firmLine2;      // shown at the top of the title block
     bool showSheetList = false;       // a sheet index in the title block
+    QByteArray logo;                  // PNG; shown in the title block
+    bool watermark = false;           // the logo, faint, repeated across the sheet
+    double watermarkOpacity = 0.06;
+    QString titleFont, bodyFont;      // font families; empty: the usual sans-serif
+    double textScale = 1.0;           // all title block text bigger or smaller
+    QString lineColor = QStringLiteral("#000000");   // border and title block lines
+    QString accentColor = QStringLiteral("#000000"); // the job name and sheet number
+    double lineWeight = 1.0;          // border and title block lines, times the usual
+    int numberDigits = 1;             // sheet numbers: A1 (1) or A01 (2)
     bool operator==(const LayoutTemplate &) const = default;
 };
 struct LayoutSettings {
@@ -593,6 +677,7 @@ public:
     std::vector<TraceImage> traces;
     std::vector<CustomRoofPlane> roofPlanes;  // at most one per floor
     PlanSetSettings planSet;
+    ProjectInfo info;
     LayoutSettings layout;
     StoryPoleSettings storyPole;
     PlanDimensionSettings planDims;

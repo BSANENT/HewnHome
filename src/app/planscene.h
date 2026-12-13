@@ -66,6 +66,9 @@ public:
 
     // Used by PDF export: hide selection highlights while printing.
     void setPrintMode(bool on);
+    // Electrical plans: dashed switch legs from each switch to what it turns on.
+    void setShowWiring(bool on) { m_showWiring = on; }
+    bool showWiring() const { return m_showWiring; }
 
 private:
     void addFoundation(const hewn::Project &p);
@@ -94,4 +97,6 @@ private:
 
     std::vector<QGraphicsItem *> m_modelItems;
     PlanMode m_mode = PlanMode::Floor;
+    bool m_showWiring = false;
+    void addWiring(const hewn::Project &p);
 };

@@ -39,6 +39,23 @@ struct CabinetEntry {
 };
 std::vector<CabinetEntry> cabinetSchedule(const Project &project);
 
+// Room finishes: floor, base, walls and ceiling for every named room.
+struct RoomFinishEntry {
+    QString number;       // "101"
+    QString name;
+    QString level;
+    double area = 0;
+    QString floor, base, walls, ceiling;
+    double ceilingHeight = 0;
+    QString notes;
+};
+std::vector<RoomFinishEntry> roomFinishSchedule(const Project &project);
+
+// One schedule as an HTML table: "doors", "windows", "cabinets" or "rooms".
+QString scheduleHtml(const Project &project, const QString &part);
+// The schedules a layout view can show, as (key, name).
+std::vector<std::pair<QString, QString>> schedulePartNames();
+
 // The schedules as comma-separated text, for a spreadsheet.
 QString schedulesCsv(const Project &project);
 // The schedules as HTML tables, for the screen and the plan set.

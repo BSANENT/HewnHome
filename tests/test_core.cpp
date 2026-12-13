@@ -5,6 +5,8 @@
 #include "ceiling.h"
 #include "catalog.h"
 #include "schedule.h"
+#include "electrical.h"
+#include <set>
 #include "planset.h"
 #include "templates.h"
 #include "annotations.h"
@@ -38,6 +40,7 @@
 #include <QTemporaryDir>
 #include "trace.h"
 #include "site.h"
+#include "survey.h"
 #include "section.h"
 #include "layout.h"
 #include "interior.h"
@@ -2531,6 +2534,210 @@ private slots:
         QVERIFY(std::abs(p.fixture(cab.id)->position.x - leftMid) < 1.0);
     }
 
+    void autoElectricalPlan()
+    {
+        Project p = buildTemplate(starterTemplates().front().kind);
+        // Start clean so the counts come from the rooms alone.
+        ElectricalOptions o;
+        o.replace = true;
+        const ElectricalLayout layout = autoElectrical(p, p.activeLevel(), o);
+        int outlets = 0, gfci = 0, lights = 0, switches = 0, alarms = 0;
+        for (const Fixture &f : layout.add) {
+            outlets += f.kind == FixtureKind::Outlet;
+            gfci += f.kind == FixtureKind::GfciOutlet;
+            lights += isLightFixture(f.kind);
+            switches += isSwitchFixture(f.kind);
+            alarms += f.kind == FixtureKind::SmokeAlarm;
+        }
+        QVERIFY(outlets >= 10);
+        QVERIFY(gfci >= 3);
+        QVERIFY(lights >= 8);
+        QVERIFY(switches >= 5);
+        QVERIFY(alarms >= 3);
+        applyElectrical(p, layout);
+        // Every new light is wired, and the legs reach a switch in its room.
+        const auto legs = switchLegs(p, p.activeLevel());
+        QVERIFY(int(legs.size()) >= lights - 2);
+        for (const Fixture &f : p.fixtures())
+            if (isLightFixture(f.kind) && f.switchedBy)
+                QVERIFY(p.fixture(f.switchedBy) && isSwitchFixture(p.fixture(f.switchedBy)->kind));
+        // Ids stay unique after applying.
+        std::set<Id> ids;
+        for (const Fixture &f : p.fixtures())
+            QVERIFY(ids.insert(f.id).second);
+        QVERIFY(p.nextId() > *ids.rbegin());
+        // Living room walls: no point along the wall more than 6' from an outlet.
+        for (const Room &r : p.rooms()) {
+            if (roomTypeOf(r) != RoomType::Bedroom)
+                continue;
+            int here = 0;
+            for (const Fixture &f : p.fixtures())
+                here += f.kind == FixtureKind::Outlet && containsPoint(r.boundary, f.position);
+            double perim = 0;
+            for (size_t i = 0; i < r.boundary.size(); ++i)
+                perim += distance(r.boundary[i], r.boundary[(i + 1) % r.boundary.size()]);
+            QVERIFY(here >= int(std::floor(perim / units::feet(12) - 1)));
+        }
+        // Saved and read back with the switch links.
+        Project q;
+        QVERIFY(fromJson(toJson(p), q));
+        QCOMPARE(switchLegs(q, q.activeLevel()).size(), legs.size());
+        // Running it again adds nothing new to rooms that have it all.
+        QVERIFY(autoElectrical(p, p.activeLevel()).add.size() < layout.add.size() / 4);
+    }
+
+    void countertopTakeoffAndSeating()
+    {
+        const double in = units::inches(1);
+        Project k;
+        Fixture isl = k.makeFixture(FixtureKind::Island, {0, 0}, {0, -1});
+        isl.width = 72 * in;
+        isl.depth = 36 * in;
+        isl.seatingOverhang = 12 * in;
+        isl.counterEdge = CounterEdge::Ogee;
+        k.addFixture(isl);
+        QCOMPARE(seatingStools(isl), 3);
+        const auto pieces = countertopTakeoff(k);
+        QCOMPARE(int(pieces.size()), 1);
+        QVERIFY(std::abs(pieces[0].area / (in * in) - 72 * 48) < 30);
+        QVERIFY(std::abs(pieces[0].finishedEdge / in - 240) < 4);
+        QCOMPARE(pieces[0].seats, 3);
+        QCOMPARE(pieces[0].edge, CounterEdge::Ogee);
+        // A run of two base cabinets and a sink base: one top, one cutout, the shared seams not finished.
+        Fixture a = k.makeFixture(FixtureKind::BaseCabinet, {0, 3000}, {0, -1});
+        a.width = 30 * in;
+        Fixture b = k.makeFixture(FixtureKind::SinkBase, a.position + Vec2{30 * in, 0}, {0, -1});
+        b.width = 30 * in;
+        k.addFixture(a);
+        k.addFixture(b);
+        const auto two = countertopTakeoff(k);
+        QCOMPARE(int(two.size()), 2);
+        const CountertopPiece &run = two[0].cabinets.size() == 2 ? two[0] : two[1];
+        QCOMPARE(run.sinkCutouts, 1);
+        // Free-standing: the front, back and two ends are finished (60 + 60 + 2 x depth), not the seam.
+        QVERIFY(run.finishedEdge / in < 120 + 2 * a.depth / in + 4);
+        QVERIFY(scheduleHtml(k, QStringLiteral("countertops")).contains(QStringLiteral("Ogee")));
+        Project q;
+        QVERIFY(fromJson(toJson(k), q));
+        QVERIFY(std::abs(q.fixtures().front().seatingOverhang - 12 * in) < 0.01);
+    }
+
+    void roomFinishSchedule()
+    {
+        const Project p = buildTemplate(starterTemplates().front().kind);
+        const auto rooms = hewn::roomFinishSchedule(p);
+        QVERIFY(!rooms.empty());
+        QCOMPARE(rooms.front().number, QStringLiteral("101"));
+        QVERIFY(!rooms.front().floor.isEmpty());
+        QVERIFY(rooms.front().ceilingHeight > 0);
+        QVERIFY(scheduleHtml(p, QStringLiteral("rooms")).contains(QStringLiteral("Room finishes")));
+        QVERIFY(scheduleHtml(p, QStringLiteral("doors")).contains(QStringLiteral("D1")));
+    }
+
+    void surveyPointsAndGrades()
+    {
+        // A CSV in PNEZD order with a header, in feet: a plane rising 1' per 10' east.
+        QString csv = QStringLiteral("P,N,E,Z,D\n");
+        int n = 1;
+        for (int i = 0; i <= 10; ++i)
+            for (int j = 0; j <= 10; ++j)
+                csv += QStringLiteral("%1,%2,%3,%4,GS\n").arg(n++).arg(5000 + j * 20).arg(1000 + i * 20).arg(100.0 + i * 2.0);
+        QString order, error;
+        const auto raw = parseSurveyCsv(csv, 304.8, &order, &error);
+        QCOMPARE(int(raw.size()), 121);
+        QVERIFY(!order.isEmpty());
+        QCOMPARE(raw[1].code, QStringLiteral("GS"));
+        // No header: still read as PNEZD.
+        QCOMPARE(int(parseSurveyCsv(QStringLiteral("1,500,200,98.5,TP\n2,520,200,99\n3,500,230,97\n"), 304.8).size()), 3);
+        QCOMPARE(int(delaunay({{0, 0}, {10, 0}, {0, 10}, {10, 10}}).size()), 2);
+
+        Project p = buildTemplate(starterTemplates().front().kind);
+        p.site.placed = true;
+        const SitePlan plan = sitePlan(p);
+        Vec2 c;
+        for (Vec2 v : plan.lot)
+            c = c + v;
+        c = c * (1.0 / double(plan.lot.size()));
+        p.site.surveyPoints = placeSurveyPoints(raw, p.site, c);
+        QCOMPARE(int(p.site.surveyPoints.size()), 121);
+        // The ground at the lot centre is the middle of the plane.
+        const auto mid = groundElevation(p.site, c);
+        QVERIFY(mid);
+        QVERIFY(std::abs(*mid - units::feet(110)) < units::inches(1));
+        // East is uphill: contours run north-south, every foot.
+        p.site.contourInterval = units::feet(1);
+        const auto lines = surveyContours(p.site, units::feet(1));
+        QVERIFY(lines.size() >= 18);
+        // Grades at the house: a floor above the highest corner.
+        const HouseGrades g = houseGrades(p);
+        QVERIFY(g.valid);
+        QVERIFY(g.highest > g.lowest);
+        QVERIFY(g.suggestedFloor > g.highest);
+        QVERIFY(g.suggestedGarage < g.suggestedFloor);
+        // Saved and read back.
+        Project q;
+        QVERIFY(fromJson(toJson(p), q));
+        QCOMPARE(q.site.surveyPoints.size(), p.site.surveyPoints.size());
+    }
+
+    void editableFoundationSupports()
+    {
+        Project p = buildTemplate(starterTemplates().front().kind);
+        p.foundation.kind = FoundationKind::Crawlspace;
+        const FoundationPlan autoPlan = foundationPlan(p);
+        QVERIFY(!autoPlan.beams.empty());
+        QVERIFY(!autoPlan.posts.empty());
+        QCOMPARE(autoPlan.pockets.size(), autoPlan.beams.size() * 2);  // each girder in a pocket at both ends
+        // Editable: the same supports, now with ids.
+        makeSupportsEditable(p);
+        QVERIFY(p.foundation.customSupports);
+        QCOMPARE(p.foundation.beams.size(), autoPlan.beams.size());
+        QCOMPARE(p.foundation.posts.size(), autoPlan.posts.size());
+        QVERIFY(p.foundation.beams.front().id != 0);
+        // A new girder run to the walls bears in two pockets; posts fill its spans.
+        const FoundationPlan before = foundationPlan(p);
+        Vec2 lo{1e18, 1e18}, hi{-1e18, -1e18};
+        for (Vec2 v : before.wallInner)
+            lo = {std::min(lo.x, v.x), std::min(lo.y, v.y)}, hi = {std::max(hi.x, v.x), std::max(hi.y, v.y)};
+        const double x = lo.x + (hi.x - lo.x) * 0.3;
+        const Id beam = addFoundationBeam(p, {x, lo.y + units::feet(4)}, {x, lo.y + units::feet(8)});
+        extendBeamToWalls(p, beam);
+        const FoundationBeam *b = foundationBeam(p, beam);
+        QVERIFY(std::abs(b->a.y - lo.y) < 1 || std::abs(b->b.y - lo.y) < 1);
+        QVERIFY(std::abs(distance(b->a, b->b) - (hi.y - lo.y)) < 1);
+        QCOMPARE(addPostsUnderBeam(p, beam, units::feet(8)) > 0, true);
+        const FoundationPlan after = foundationPlan(p);
+        const BeamBearing bearing = beamBearing(after, *foundationBeam(p, beam));
+        QVERIFY(bearing.startSupported && bearing.endSupported);
+        QVERIFY(bearing.longestSpan <= units::feet(8) + 1);
+        // Sizes and kinds; steel and posts reach the materials list.
+        foundationBeam(p, beam)->size = QStringLiteral("W8x18");
+        foundationPost(p, p.foundation.posts.back().id)->kind = SupportKind::WoodPost;
+        std::vector<MaterialLine> lines;
+        addFoundationMaterials(p, lines);
+        bool steel = false, posts = false;
+        for (const MaterialLine &l : lines) {
+            steel |= l.item.contains(QStringLiteral("W8x18"));
+            posts |= l.item.contains(QStringLiteral("6x6"));
+        }
+        QVERIFY(steel && posts);
+        // Saved and loaded.
+        Project q;
+        QVERIFY(fromJson(toJson(p), q));
+        QCOMPARE(q.foundation.beams.size(), p.foundation.beams.size());
+        QCOMPARE(q.foundation.beams.back().size, QStringLiteral("W8x18"));
+        QCOMPARE(q.foundation.posts.back().kind, SupportKind::WoodPost);
+        QVERIFY(q.foundation.beams.front().id != 0);
+        // Joists turned: the automatic girders turn with them.
+        resetSupports(p);
+        p.foundation.joistRun = JoistRun::EastWest;
+        const FoundationPlan turned = foundationPlan(p);
+        QCOMPARE(turned.joistDirection.x, 1.0);
+        for (const FoundationBeam &g : turned.beams)
+            QVERIFY(std::abs(g.a.x - g.b.x) < 1);  // girders run up and down
+        QVERIFY(removeFoundationSupport(q, q.foundation.posts.front().id));
+    }
+
     void layoutSheetsAndTemplates()
     {
         // Paper: ARCH D is 24 x 36, landscape swaps; unknown keys fall back to ARCH D.
@@ -2566,7 +2773,10 @@ private slots:
         QCOMPARE(detailRefs(p).size(), size_t(2));
         // Saved with the plan, and templates on their own.
         p.layout.tmpl.firmName = QStringLiteral("Hewn Builders");
-        p.layout.tmpl.titleBlockRight = false;
+        p.layout.tmpl.style = TitleBlockStyle::Header;
+        p.layout.tmpl.logo = QByteArray("png");
+        p.layout.tmpl.border = BorderStyle::Crossed;
+        p.layout.tmpl.titleFont = QStringLiteral("Didot");
         p.layout.sheets.front().views.front().panX = 1.5;
         p.layout.sheets.front().views.front().scale = 6;
         Project q;

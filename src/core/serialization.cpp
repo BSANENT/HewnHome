@@ -1,4 +1,5 @@
 #include "serialization.h"
+#include "projectinfo.h"
 #include "layout.h"
 #include "planset.h"
 
@@ -219,6 +220,12 @@ QJsonObject toJson(const Project &p)
             fo.insert("counter", int(f.counter));
         if (f.backsplash != Backsplash::Short)
             fo.insert("backsplash", int(f.backsplash));
+        if (f.counterEdge != CounterEdge::Eased)
+            fo.insert("counterEdge", int(f.counterEdge));
+        if (f.seatingOverhang > 0)
+            fo.insert("seatingOverhang", f.seatingOverhang);
+        if (f.switchedBy)
+            fo.insert("switchedBy", idStr(f.switchedBy));
         fixtures.append(fo);
     }
 
@@ -347,7 +354,22 @@ QJsonObject toJson(const Project &p)
                                    {"slabThickness", p.foundation.slabThickness},
                                    {"joist", int(p.foundation.joist)},
                                    {"joistSpacing", p.foundation.joistSpacing},
-                                   {"subfloorThickness", p.foundation.subfloorThickness}}},
+                                   {"subfloorThickness", p.foundation.subfloorThickness},
+                                   {"joistRun", int(p.foundation.joistRun)},
+                                   {"autoBeamSize", p.foundation.autoBeamSize},
+                                   {"customSupports", p.foundation.customSupports},
+                                   {"beams", [&] {
+                                        QJsonArray a;
+                                        for (const FoundationBeam &b : p.foundation.beams)
+                                            a.append(QJsonObject{{"a", pointToJson(b.a)}, {"b", pointToJson(b.b)}, {"size", b.size}, {"flush", b.flush}});
+                                        return a;
+                                    }()},
+                                   {"posts", [&] {
+                                        QJsonArray a;
+                                        for (const FoundationPost &q : p.foundation.posts)
+                                            a.append(QJsonObject{{"at", pointToJson(q.at)}, {"kind", int(q.kind)}, {"pad", q.padSize}, {"padDepth", q.padDepth}});
+                                        return a;
+                                    }()}}},
         {"site", QJsonObject{{"placed", p.site.placed},
                              {"lotWidth", p.site.lotWidth},
                              {"lotDepth", p.site.lotDepth},
@@ -370,6 +392,14 @@ QJsonObject toJson(const Project &p)
                                       a.append(QJsonObject{{"line", e.line}, {"width", e.width}, {"label", e.label}});
                                   return a;
                               }()},
+                             {"surveyPoints", [&] {
+                                  QJsonArray a;
+                                  for (const SurveyPoint &sp : p.site.surveyPoints)
+                                      a.append(QJsonArray{sp.at.x, sp.at.y, sp.z, sp.code});
+                                  return a;
+                              }()},
+                             {"surveySource", p.site.surveySource},
+                             {"benchmark", p.site.benchmarkSet ? QJsonValue(QJsonArray{p.site.benchmarkAt.x, p.site.benchmarkAt.y, p.site.benchmarkElevation}) : QJsonValue()},
                              {"cornerElevations", [&] {
                                   QJsonArray a;
                                   for (double z : p.site.cornerElevations)
@@ -442,6 +472,7 @@ QJsonObject toJson(const Project &p)
              const StoryPoleSettings &sp = p.storyPole;
              return QJsonObject{{"points", sp.points}, {"show", sp.show}, {"footing", sp.footing}, {"grade", sp.grade}, {"foundation", sp.foundation}, {"subfloor", sp.subfloor}, {"floors", sp.floors}, {"heads", sp.heads}, {"plates", sp.plates}, {"ceilings", sp.ceilings}, {"ridge", sp.ridge}};
          }()},
+        {"info", projectInfoToJson(p.info)},
         {"planSet", [&] {
              const PlanSetSettings &ps = p.planSet;
              QJsonObject o{{"paper", paperKey(ps.paper)}};
@@ -650,6 +681,9 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         f.lightRail = o["lightRail"].toBool(false);
         f.counter = CounterKind(std::clamp(o["counter"].toInt(0), 0, int(kLastCounterKind)));
         f.backsplash = Backsplash(std::clamp(o["backsplash"].toInt(1), 0, int(kLastBacksplash)));
+        f.counterEdge = CounterEdge(std::clamp(o["counterEdge"].toInt(0), 0, int(kLastCounterEdge)));
+        f.seatingOverhang = std::clamp(o["seatingOverhang"].toDouble(0), 0.0, units::inches(24));
+        f.switchedBy = o.contains("switchedBy") ? idFrom(o["switchedBy"]) : 0;
         fixtures.push_back(f);
     }
 
@@ -728,6 +762,26 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         fs.joist = FloorJoist(std::clamp(f.value("joist").toInt(int(fs.joist)), 0, int(kLastFloorJoist)));
         fs.joistSpacing = len("joistSpacing", fs.joistSpacing, units::inches(12), units::inches(24));
         fs.subfloorThickness = len("subfloorThickness", fs.subfloorThickness, units::inches(0.625), units::inches(1.125));
+        fs.joistRun = JoistRun(std::clamp(f.value("joistRun").toInt(0), 0, 2));
+        fs.autoBeamSize = f.value("autoBeamSize").toString(fs.autoBeamSize);
+        fs.customSupports = f.value("customSupports").toBool(false);
+        for (const QJsonValue &v : f.value("beams").toArray()) {
+            const QJsonObject o = v.toObject();
+            FoundationBeam b;
+            b.a = pointFromJson(o["a"]), b.b = pointFromJson(o["b"]);
+            b.size = o["size"].toString(b.size);
+            b.flush = o["flush"].toBool(false);
+            fs.beams.push_back(b);
+        }
+        for (const QJsonValue &v : f.value("posts").toArray()) {
+            const QJsonObject o = v.toObject();
+            FoundationPost q;
+            q.at = pointFromJson(o["at"]);
+            q.kind = SupportKind(std::clamp(o["kind"].toInt(0), 0, int(kLastSupportKind)));
+            q.padSize = std::clamp(o["pad"].toDouble(q.padSize), units::inches(12), units::inches(72));
+            q.padDepth = std::clamp(o["padDepth"].toDouble(q.padDepth), units::inches(6), units::inches(36));
+            fs.posts.push_back(q);
+        }
     }
 
     project.site = SiteSettings{};
@@ -759,6 +813,17 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         }
         for (const QJsonValue &v : o.value("cornerElevations").toArray())
             st.cornerElevations.push_back(v.toDouble());
+        for (const QJsonValue &v : o.value("surveyPoints").toArray()) {
+            const QJsonArray a = v.toArray();
+            if (a.size() >= 3)
+                st.surveyPoints.push_back({{a[0].toDouble(), a[1].toDouble()}, a[2].toDouble(), a.size() > 3 ? a[3].toString() : QString()});
+        }
+        st.surveySource = o.value("surveySource").toString();
+        if (const QJsonArray b = o.value("benchmark").toArray(); b.size() == 3) {
+            st.benchmarkSet = true;
+            st.benchmarkAt = {b[0].toDouble(), b[1].toDouble()};
+            st.benchmarkElevation = b[2].toDouble();
+        }
         st.contourInterval = len("contourInterval", st.contourInterval, 10.0, units::feet(100));
         st.floorElevation = o.value("floorElevation").toDouble(0);
         const QJsonObject services = o.value("services").toObject();
@@ -845,6 +910,11 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         if (!project.layer(d.layer))
             d.layer = project.deckLayer();
     project.setDecks(std::move(decks));
+    // Fresh ids for the foundation's posts and girders: nothing refers to them across saves.
+    for (FoundationBeam &b : project.foundation.beams)
+        b.id = project.nextId();
+    for (FoundationPost &q : project.foundation.posts)
+        q.id = project.nextId();
     project.traces.clear();
     for (const QJsonValue &v : json.value("traces").toArray()) {
         const QJsonObject o = v.toObject();
@@ -919,6 +989,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         sp.ridge = o["ridge"].toBool(sp.ridge);
         sp.points = o["points"].toBool(sp.points);
     }
+    project.info = projectInfoFromJson(json.value("info").toObject());
     project.planSet = PlanSetSettings{};
     if (const QJsonObject o = json.value("planSet").toObject(); !o.isEmpty()) {
         PlanSetSettings &ps = project.planSet;

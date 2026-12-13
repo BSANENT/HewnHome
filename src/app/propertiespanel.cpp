@@ -1,4 +1,5 @@
 #include "propertiespanel.h"
+#include "electrical.h"
 
 #include "cabinets.h"
 #include "refpoints.h"
@@ -87,6 +88,135 @@ void PropertiesPanel::refresh()
         showAnnotation(*a);
     else if (const Deck *d = p.deck(ids.front()))
         showDeck(*d);
+    else if (const FoundationBeam *b = foundationBeam(p, ids.front()))
+        showFoundationBeam(*b);
+    else if (const FoundationPost *q = foundationPost(p, ids.front()))
+        showFoundationPost(*q);
+}
+
+void PropertiesPanel::showFoundationBeam(const FoundationBeam &beam)
+{
+    const Id id = beam.id;
+    const Project &proj = m_doc->project();
+    const auto system = proj.unitSystem;
+    m_layout->addRow(new QLabel(QStringLiteral("<b>%1</b>").arg(beam.flush ? tr("Flush beam") : tr("Girder")), m_form));
+
+    auto *size = new QComboBox(m_form);
+    for (const BeamSize &b : beamSizes())
+        size->addItem(b.name, b.key);
+    size->setCurrentIndex(std::max(0, size->findData(beamSize(beam.size).key)));
+    size->setToolTip(tr("Built-up lumber, LVL, glulam or a steel W-shape. Have the size checked for the load it carries."));
+    m_layout->addRow(tr("Size"), size);
+    connect(size, &QComboBox::activated, this, [this, id, size] {
+        const QString key = size->currentData().toString();
+        edit(tr("Change girder size"), [&](Project &p) {
+            if (FoundationBeam *b = foundationBeam(p, id))
+                b->size = key;
+        });
+    });
+    auto *sits = new QComboBox(m_form);
+    sits->addItem(tr("Under the joists (dropped)"), false);
+    sits->addItem(tr("Flush, joists in hangers"), true);
+    sits->setCurrentIndex(beam.flush ? 1 : 0);
+    m_layout->addRow(tr("Sits"), sits);
+    connect(sits, &QComboBox::activated, this, [this, id, sits] {
+        const bool flush = sits->currentData().toBool();
+        edit(tr("Change girder"), [&](Project &p) {
+            if (FoundationBeam *b = foundationBeam(p, id))
+                b->flush = flush;
+        });
+    });
+    const double len = distance(beam.a, beam.b);
+    lengthField(tr("Length"), len, tr("Change girder length"), [id](Project &p, double v) {
+        if (FoundationBeam *b = foundationBeam(p, id); b && distance(b->a, b->b) > 1)
+            b->b = b->a + (b->b - b->a).normalized() * v;
+    }, units::inches(12));
+    const Vec2 u = (beam.b - beam.a).normalized();
+    m_layout->addRow(tr("Runs"), new QLabel(std::abs(u.x) < 0.02 ? tr("Up and down the plan")
+                                            : std::abs(u.y) < 0.02 ? tr("Across the plan")
+                                                                   : tr("At an angle"), m_form));
+    // What carries it.
+    const FoundationPlan plan = foundationPlan(proj);
+    const BeamBearing bearing = beamBearing(plan, beam);
+    QStringList lines;
+    for (int i = 0; i < bearing.supports.size(); ++i)
+        lines << QStringLiteral("%1: %2").arg(units::formatLength(bearing.at[size_t(i)], system), bearing.supports[i]);
+    if (!bearing.startSupported)
+        lines.prepend(tr("<span style='color:#c0392b'>Start end has no support</span>"));
+    if (!bearing.endSupported)
+        lines << tr("<span style='color:#c0392b'>Far end has no support</span>");
+    auto *bearings = new QLabel(lines.join(QStringLiteral("<br>")), m_form);
+    bearings->setWordWrap(true);
+    m_layout->addRow(tr("Bears on"), bearings);
+    m_layout->addRow(tr("Longest span"), new QLabel(units::formatLength(bearing.longestSpan, system), m_form));
+
+    auto *toWalls = new QPushButton(tr("Run it to the walls"), m_form);
+    toWalls->setToolTip(tr("Stretch both ends to the foundation walls, where it bears in pockets"));
+    connect(toWalls, &QPushButton::clicked, this, [this, id] { edit(tr("Run girder to walls"), [&](Project &p) { extendBeamToWalls(p, id); }); });
+    auto *posts = new QPushButton(tr("Posts under it"), m_form);
+    posts->setToolTip(tr("Add posts so no span is longer than 8'"));
+    connect(posts, &QPushButton::clicked, this, [this, id] { edit(tr("Add posts under girder"), [&](Project &p) { addPostsUnderBeam(p, id); }); });
+    auto *row = new QHBoxLayout;
+    row->addWidget(toWalls);
+    row->addWidget(posts);
+    m_layout->addRow(row);
+    auto *all = new QPushButton(tr("Make every girder this size"), m_form);
+    connect(all, &QPushButton::clicked, this, [this, id] {
+        edit(tr("Change girder sizes"), [&](Project &p) {
+            const FoundationBeam *b = foundationBeam(p, id);
+            if (!b)
+                return;
+            const QString key = b->size;
+            for (FoundationBeam &other : p.foundation.beams)
+                other.size = key;
+            p.foundation.autoBeamSize = key;
+        });
+    });
+    m_layout->addRow(all);
+    auto *remove = new QPushButton(tr("Delete girder"), m_form);
+    connect(remove, &QPushButton::clicked, this, [this, id] { edit(tr("Delete girder"), [&](Project &p) { removeFoundationSupport(p, id); }); });
+    m_layout->addRow(remove);
+}
+
+void PropertiesPanel::showFoundationPost(const FoundationPost &post)
+{
+    const Id id = post.id;
+    m_layout->addRow(new QLabel(QStringLiteral("<b>%1</b>").arg(tr("Post or pier")), m_form));
+    auto *kind = new QComboBox(m_form);
+    for (int k = 0; k <= int(kLastSupportKind); ++k)
+        kind->addItem(supportKindName(SupportKind(k)), k);
+    kind->setCurrentIndex(int(post.kind));
+    m_layout->addRow(tr("Kind"), kind);
+    connect(kind, &QComboBox::activated, this, [this, id, kind] {
+        const auto k = SupportKind(kind->currentData().toInt());
+        edit(tr("Change post"), [&](Project &p) {
+            if (FoundationPost *q = foundationPost(p, id))
+                q->kind = k;
+        });
+    });
+    lengthField(tr("Footing pad"), post.padSize, tr("Change pad size"), [id](Project &p, double v) {
+        if (FoundationPost *q = foundationPost(p, id))
+            q->padSize = std::clamp(v, units::inches(12), units::inches(72));
+    }, units::inches(12));
+    lengthField(tr("Pad thickness"), post.padDepth, tr("Change pad thickness"), [id](Project &p, double v) {
+        if (FoundationPost *q = foundationPost(p, id))
+            q->padDepth = std::clamp(v, units::inches(6), units::inches(36));
+    }, units::inches(6));
+    auto *all = new QPushButton(tr("Make every post like this"), m_form);
+    connect(all, &QPushButton::clicked, this, [this, id] {
+        edit(tr("Change posts"), [&](Project &p) {
+            const FoundationPost *q = foundationPost(p, id);
+            if (!q)
+                return;
+            const FoundationPost like = *q;
+            for (FoundationPost &other : p.foundation.posts)
+                other.kind = like.kind, other.padSize = like.padSize, other.padDepth = like.padDepth;
+        });
+    });
+    m_layout->addRow(all);
+    auto *remove = new QPushButton(tr("Delete post"), m_form);
+    connect(remove, &QPushButton::clicked, this, [this, id] { edit(tr("Delete post"), [&](Project &p) { removeFoundationSupport(p, id); }); });
+    m_layout->addRow(remove);
 }
 
 void PropertiesPanel::showDeck(const Deck &deck)
@@ -409,6 +539,39 @@ void PropertiesPanel::showFixture(const Fixture &fixture)
             f.depth = v;  // a fan's blade sweep is round
         p.replaceFixture(f);
     };
+    if (isLightFixture(fixture.kind) || fixture.kind == FixtureKind::ThreeWaySwitch) {
+        // Which switch turns it on (a 3-way: its partner at the other door).
+        const Project &pr = m_doc->project();
+        auto *pick = new QComboBox(m_form);
+        const bool partner = fixture.kind == FixtureKind::ThreeWaySwitch;
+        pick->addItem(partner ? tr("None (the first of a pair)") : tr("Nearest switch in the room"), QVariant::fromValue<qulonglong>(0));
+        std::vector<std::pair<double, const Fixture *>> near;
+        for (const Fixture &g : pr.fixtures())
+            if (g.level == fixture.level && g.id != fixture.id && isSwitchFixture(g.kind) && (!partner || g.kind == FixtureKind::ThreeWaySwitch))
+                near.push_back({distance(g.position, fixture.position), &g});
+        std::sort(near.begin(), near.end(), [](auto a, auto b) { return a.first < b.first; });
+        int current = 0;
+        for (const auto &[d, g] : near) {
+            const Room *r = roomAt(pr, g->level, g->position + g->facing.normalized() * units::inches(6));
+            pick->addItem(tr("%1 in %2, %3 away")
+                              .arg(g->kind == FixtureKind::ThreeWaySwitch ? tr("3-way switch") : tr("Switch"),
+                                   r && !r->name.isEmpty() ? r->name : tr("this floor"), units::formatLength(d, system)),
+                          QVariant::fromValue<qulonglong>(g->id));
+            if (g->id == fixture.switchedBy)
+                current = pick->count() - 1;
+        }
+        pick->setCurrentIndex(current);
+        pick->setToolTip(partner ? tr("The other 3-way switch, drawn with a traveller between them") : tr("The switch leg on the electrical plan"));
+        m_layout->addRow(partner ? tr("Partner switch") : tr("Switched from"), pick);
+        connect(pick, &QComboBox::currentIndexChanged, this, [this, pick, id](int index) {
+            const Id s = Id(pick->itemData(index).toULongLong());
+            edit(tr("Change switch"), [&](Project &p) {
+                Fixture f = *p.fixture(id);
+                f.switchedBy = s;
+                p.replaceFixture(f);
+            });
+        });
+    }
     const bool electrical = isElectrical(fixture.kind);
     if (electrical && spec.widths.empty()) {
         // Outlets, switches and lights: only where they sit matters.
@@ -534,6 +697,22 @@ void PropertiesPanel::showFixture(const Fixture &fixture)
                 combo(tr("Backsplash"), splashes, int(fixture.backsplash), tr("A 4\" splash of the counter material, or tile up to the wall cabinets"),
                       [](Fixture &f, int i) { f.backsplash = Backsplash(i); });
             }
+            QStringList edges;
+            for (int i = 0; i <= int(kLastCounterEdge); ++i)
+                edges << counterEdgeName(CounterEdge(i));
+            combo(tr("Counter edge"), edges, int(fixture.counterEdge), tr("The profile on the finished edges, for the fabricator"),
+                  [](Fixture &f, int i) { f.counterEdge = CounterEdge(i); });
+            if (takesSeatingOverhang(fixture.kind)) {
+                const QStringList overhangs{tr("None"), tr("10\" (counter stools)"), tr("12\" (counter stools)"), tr("15\" (comfortable)")};
+                const double values[] = {0, units::inches(10), units::inches(12), units::inches(15)};
+                int current = 0;
+                for (int i = 0; i < 4; ++i)
+                    if (std::abs(fixture.seatingOverhang - values[i]) < 1)
+                        current = i;
+                combo(tr("Seating overhang"), overhangs, current,
+                      tr("The top runs past the back for stools. Over 10\" needs corbels or brackets for stone; 15\" gives knee room"),
+                      [values](Fixture &f, int i) { f.seatingOverhang = values[std::clamp(i, 0, 3)]; });
+            }
         }
         if (fixture.kind != FixtureKind::BaseFiller && fixture.kind != FixtureKind::WallFiller && fixture.kind != FixtureKind::TallFiller) {
             QStringList ends;
@@ -565,6 +744,7 @@ void PropertiesPanel::showFixture(const Fixture &fixture)
                     if (hasCountertop(model.kind)) {
                         f.counter = model.counter;
                         f.backsplash = model.backsplash;
+                        f.counterEdge = model.counterEdge;
                     }
                     if (takesCrown(model.kind) && takesCrown(f.kind))
                         f.crown = model.crown;
