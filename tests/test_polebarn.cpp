@@ -76,6 +76,66 @@ private slots:
             }
         QVERIFY(gable);
     }
+    void windowAndWalkDoorAreFramedBetweenPosts()
+    {
+        PoleBarn b;  // 8' bays, 2x4 girts flat at 24"
+        b.openings = {{OpeningKind::Window, Wall::Front, feet(10), inches(36), inches(36), inches(48)},
+                      {OpeningKind::WalkDoor, Wall::Back, feet(2), inches(36), inches(80), 0}};
+        const BarnLayout l = layout(b);
+        int headers = 0, sills = 0, jambs = 0;
+        for (const OpeningFrame &f : l.openingFrames) {
+            if (f.opening != 0)
+                continue;
+            QCOMPARE(f.wall, Wall::Front);
+            switch (f.role) {
+            case FrameRole::Header:
+                ++headers;
+                QCOMPARE(f.bottom, inches(84));
+                // Post to post: the posts stand at 8' and 16' (flat girts lap to their centres).
+                QVERIFY(std::abs(f.from - feet(8)) < inches(3));
+                QVERIFY(std::abs(f.to - feet(16)) < inches(3));
+                break;
+            case FrameRole::Sill:
+                ++sills;
+                QCOMPARE(f.top, inches(48));
+                break;
+            case FrameRole::Jamb:
+                ++jambs;
+                QCOMPARE(f.bottom, inches(48));
+                QCOMPARE(f.top, inches(84));
+                QVERIFY(f.to <= feet(10) + 1 || f.from >= feet(13) - 1);
+                break;
+            }
+        }
+        QCOMPARE(headers, 1);
+        QCOMPARE(sills, 1);
+        QCOMPARE(jambs, 2);
+        // No girt crosses the window or its framing between those posts.
+        for (const Girt &g : l.girts)
+            if (g.wall == Wall::Front && g.to > feet(10) - inches(3.5) + 1 && g.from < feet(13) + inches(3.5) - 1)
+                QVERIFY(g.height + inches(3.5) <= inches(48) - inches(3.5) + 1 || g.height >= inches(87.5) - 1);
+        // The walk door: a header and two jambs down to the slab, no sill.
+        int door = 0;
+        for (const OpeningFrame &f : l.openingFrames)
+            if (f.opening == 1) {
+                ++door;
+                QVERIFY(f.role != FrameRole::Sill);
+                if (f.role == FrameRole::Jamb)
+                    QCOMPARE(f.bottom, 0.0);
+            }
+        QCOMPARE(door, 3);
+        // The materials list counts them.
+        bool hs = false, jb = false;
+        for (const MaterialLine &m : materials(b)) {
+            hs |= m.item.startsWith(QStringLiteral("Window and door headers and sills"));
+            jb |= m.item.startsWith(QStringLiteral("Window and door jambs"));
+        }
+        QVERIFY(hs);
+        QVERIFY(jb);
+        // An overhead door keeps its jamb posts and built-up header, with no girt-size framing.
+        for (const OpeningFrame &f : layout(defaultBarn()).openingFrames)
+            QVERIFY(f.wall != Wall::Right);
+    }
     void tooWideOpeningWarns()
     {
         PoleBarn b;
