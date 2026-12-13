@@ -33,6 +33,7 @@
 #include "interiorview.h"
 #include "wallframingview.h"
 #include "trussorderdialog.h"
+#include "takeoffdialogs.h"
 #include "dxfexport.h"
 #include "materialsdialog.h"
 #include "pdfexport.h"
@@ -252,6 +253,14 @@ void MainWindow::createActions()
         TrussOrderDialog dialog(m_doc->project(), displayName(), this);
         dialog.exec();
     })->setToolTip(tr("Every truss on the roof by mark, with spans, pitches, heels and overhangs, to send the truss maker"));
+    file->addAction(tr("Stud packs and c&ut lists…"), this, [this] {
+        StudPacksDialog dialog(m_doc->project(), displayName(), this);
+        dialog.exec();
+    })->setToolTip(tr("Each wall's framing as a pack with its cut list, panels for a panel shop, and the stock to order"));
+    file->addAction(tr("Takeoff by &phase…"), this, [this] {
+        PhasedTakeoffDialog dialog(m_doc, displayName(), this);
+        dialog.exec();
+    })->setToolTip(tr("Materials and costs by phase (foundation, framing, dry-in, finish), with a draw schedule"));
     file->addAction(tr("Export p&lot plan…"), this, [this] {
         if (sitePlan(m_doc->project()).empty()) {
             QMessageBox::information(this, tr("Plot plan"), tr("Draw the first floor's exterior walls first."));
