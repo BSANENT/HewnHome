@@ -8,6 +8,7 @@
 #include "schedule.h"
 #include "section.h"
 #include "site.h"
+#include "wallsections.h"
 
 #include <algorithm>
 #include <map>
@@ -125,7 +126,7 @@ std::vector<PlanSheet> planSheets(const Project &p)
         out.insert(at, s);
     }
     // Details picked since the list was saved get their sheet before the 3D picture and materials.
-    if (!p.details.isEmpty() &&
+    if (!detailsOnSheets(p).isEmpty() &&
         std::none_of(out.begin(), out.end(), [](const PlanSheet &s) { return s.kind == SheetKind::Details; })) {
         auto at = std::find_if(out.begin(), out.end(), [](const PlanSheet &s) {
             return s.kind == SheetKind::Picture3D || s.kind == SheetKind::Materials;
@@ -148,8 +149,8 @@ QString sheetName(const Project &p, const PlanSheet &s)
     case SheetKind::Site: return QStringLiteral("Plot plan");
     case SheetKind::Floor: return p.levels().size() > 1 ? floor + QStringLiteral(" plan") : QStringLiteral("Floor plan");
     case SheetKind::Elevations: return QStringLiteral("Exterior elevations");
-    case SheetKind::Sections: return QStringLiteral("Building section and wall detail");
-    case SheetKind::Interiors: return QStringLiteral("Kitchen and bath elevations");
+    case SheetKind::Sections: return QStringLiteral("Building section and wall sections");
+    case SheetKind::Interiors: return QStringLiteral("Interior elevations");
     case SheetKind::Schedules: return QStringLiteral("Door and window schedules");
     case SheetKind::Foundation: return QStringLiteral("Foundation plan");
     case SheetKind::Framing: return floor + QStringLiteral(" framing");
@@ -176,7 +177,7 @@ bool sheetHasContent(const Project &p, const PlanSheet &s)
     case SheetKind::Sections: return !buildingSection(p, defaultSectionCut(p)).empty();
     case SheetKind::Interiors: return !interiorElevations(p).empty();
     case SheetKind::Schedules: return !p.openings().empty();
-    case SheetKind::Details: return std::any_of(p.details.begin(), p.details.end(), [](const QString &id) { return detailIsDrawn(id); });
+    case SheetKind::Details: return !detailsOnSheets(p).isEmpty();
     case SheetKind::Foundation: return !foundationPlan(p).empty();
     case SheetKind::WallFraming: return !p.walls().empty();
     case SheetKind::Plumbing: return p.level(s.level) && !plumbingPlan(p, s.level).empty();
@@ -205,6 +206,8 @@ std::vector<NumberedSheet> numberedSheets(const Project &p)
         NumberedSheet n;
         n.sheet = s;
         n.name = sheetName(p, s);
+        if (s.kind == SheetKind::Sections)
+            n.pages = sectionsPages(p);
         if (s.kind == SheetKind::Interiors)
             n.pages = std::max(1, int((interiorElevations(p).size() + kInteriorsPerSheet - 1) / kInteriorsPerSheet));
         if (s.kind == SheetKind::WallFraming)

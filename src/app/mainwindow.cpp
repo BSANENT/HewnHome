@@ -884,7 +884,7 @@ void MainWindow::createActions()
     })->setToolTip(tr("Standard permit details (footings, sills, headers, portal frames, deck ledgers, stairs) drawn for this plan"));
     QAction *pole = view->addAction(tr("Story &pole…"), this, &MainWindow::editStoryPole);
     pole->setToolTip(tr("Every height on the job, from the footing to the ridge, beside the elevations and sections"));
-    view->addAction(tr("&Kitchen and bath elevations…"), this, [this] {
+    view->addAction(tr("&Interior elevations…"), this, [this] {
         InteriorElevationsDialog dialog(m_doc->project(), displayName(), this);
         dialog.exec();
     })->setToolTip(tr("Each wall with cabinets, appliances or fixtures, seen from inside the room"));
@@ -2955,7 +2955,7 @@ void MainWindow::createToolbarMenus()
 
     QAction *drawings = dropDown(tr("Drawings"), "drawings", tr("Elevations, sections, construction details, schedules and the story pole"),
                                  {QStringLiteral("Elevations"), QStringLiteral("Sections"), QStringLiteral("Construction details"),
-                                  QStringLiteral("Kitchen and bath elevations"), QStringLiteral("Door and window schedules"),
+                                  QStringLiteral("Interior elevations"), QStringLiteral("Door and window schedules"),
                                   QStringLiteral("Story pole"), QStringLiteral("-"), QStringLiteral("Plan dimension strings")});
     QAction *planSet = dropDown(tr("Plan Set"), "planset", tr("Put the drawings on sheets and export them: PDF, DXF for CAD, plot plan"),
                                 {QStringLiteral("Layout sheets"), QStringLiteral("Project information"), QStringLiteral("Plan set"), QStringLiteral("Export plan as PDF"), QStringLiteral("Export for CAD (DXF)"),

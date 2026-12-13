@@ -529,7 +529,16 @@ bool exportPlanSet(PlanScene *scene, hewn::Project &project, const QString &titl
         case hewn::SheetKind::Plumbing: plan(PlanMode::Plumbing, n.sheet.level, n); break;
         case hewn::SheetKind::Hvac: plan(PlanMode::Hvac, n.sheet.level, n); break;
         case hewn::SheetKind::Elevations: paintElevationsSheet(painter, printable, project, title, n.number); break;
-        case hewn::SheetKind::Sections: paintSectionsSheet(painter, printable, project, title, n.number); break;
+        case hewn::SheetKind::Sections: {
+            const QString prefix = n.number.left(2);
+            const int start = n.number.mid(2).section(QLatin1Char(' '), 0, 0).toInt();
+            for (int i = 0; i < n.pages; ++i) {
+                if (i > 0)
+                    pdf.newPage();
+                paintSectionsSheet(painter, printable, project, title, prefix + QString::number(start + i), i);
+            }
+            break;
+        }
         case hewn::SheetKind::Interiors: {
             const auto interiors = hewn::interiorElevations(project);
             const QString prefix = n.number.left(2);

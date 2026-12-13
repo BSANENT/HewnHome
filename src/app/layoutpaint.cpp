@@ -8,6 +8,7 @@
 #include "planset.h"
 #include "schedule.h"
 #include "section.h"
+#include "wallsections.h"
 #include "details.h"
 #include "sectionview.h"
 #include "theme.h"
@@ -200,7 +201,16 @@ QString paintView(QPainter &painter, const QRectF &frame, const LayoutView &v, c
                 return {};
             d = buildingSection(p, cut);
         } else if (v.kind == LayoutViewKind::WallSection) {
-            d = wallSectionDetail(p);
+            // A wall assembly by its key; an empty key is the house's most common one.
+            const std::vector<WallSectionType> types = wallSectionTypes(p);
+            const auto it = std::find_if(types.begin(), types.end(), [&](const WallSectionType &t) { return t.key == v.arg; });
+            if (it != types.end())
+                d = wallSectionDrawing(p, *it);
+            else if (v.arg.isEmpty() && !types.empty())
+                d = wallSectionDrawing(p, types.front());
+            else
+                d = wallSectionDetail(p);
+            addDetailReferences(d, detailRefs(p));
         } else {
             d = buildDetail(p, v.arg);
         }
