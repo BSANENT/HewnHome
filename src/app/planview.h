@@ -16,6 +16,8 @@ class QGraphicsItemGroup;
 class QGraphicsPathItem;
 class QGraphicsEllipseItem;
 class QLabel;
+class QLineEdit;
+class QFrame;
 
 enum class Tool { Select, Wall, InsideWall, Room, CustomRoom, Door, Window, Stairs, Fixture, Note, Dimension, Deck, Preset, TraceScale, TraceMove, RoofPlane, OutdoorShape, Point, MovePoints, ElevationCamera,
                   SplitRoom, ConnectRooms,  // see planviewdrafting.cpp
@@ -242,7 +244,17 @@ private:
         double value = 0;
         hewn::Vec2 label;
         QString what;
+        hewn::Id opening = 0;  // a door or window's distance to a wall face: moves the opening
+        bool before = false;   // the face before the opening along its wall (else after)
     };
+    // Typing a new size into a temporary dimension, right on the plan.
+    QLineEdit *m_spanEdit = nullptr;
+    void applySpanValue(const SpanDim &dim, hewn::Id wallId, double value);
+    void addSpanDim(hewn::Vec2 a, hewn::Vec2 b, hewn::Vec2 side, double value, const QString &what, const SpanDim &base);
+    // Quick tools beside a selected door, window or other object (planviewquick.cpp).
+    QFrame *m_quick = nullptr;
+    void updateQuickTools();
+    void placeQuickTools();
     std::vector<SpanDim> m_spanDims;
     std::vector<QGraphicsItem *> m_spanItems;
     hewn::Id m_spanWall = 0;

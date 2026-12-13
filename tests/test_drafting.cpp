@@ -49,7 +49,14 @@ private slots:
         drawRoom(p, rect(0, 0, ft(36), ft(36)));
         QCOMPARE(units::formatLength(overall(p)), QStringLiteral("36' 0\""));
         for (const Wall &w : p.walls())
-            QVERIFY(std::abs(w.length() - (ft(36) - p.defaults.exteriorWallThickness)) < 0.01);
+            QVERIFY(std::abs(w.length() - (ft(36) - units::inches(5.5))) < 0.01);  // framed 36' to the outside of the 2x6s
+        // With finish dimensions the outside of the wall is 36'.
+        Project q;
+        q.planDims.face = DimensionFace::Finish;
+        drawRoom(q, rect(0, 0, ft(36), ft(36)));
+        QCOMPARE(units::formatLength(overall(q)), QStringLiteral("36' 0\""));
+        for (const Wall &w : q.walls())
+            QVERIFY(std::abs(w.length() - (ft(36) - q.defaults.exteriorWallThickness)) < 0.01);
     }
 
     void roomAgainstWallsKeepsItsOutline()
