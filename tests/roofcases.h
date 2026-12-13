@@ -98,6 +98,37 @@ inline std::vector<RoofCase> roofCases()
     add(QStringLiteral("L-mansard"), RoofStyle::Mansard, L);
     add(QStringLiteral("L-gambrel"), RoofStyle::Gambrel, L);
     add(QStringLiteral("L-shed"), RoofStyle::Gable, L, {R::LowShed});
+    // Dormers on a steep gable roof: gable, hip and shed.
+    {
+        Project *p = add(QStringLiteral("dormers-gable-roof"), RoofStyle::Gable, {{0, 0}, {44, 0}, {44, 28}, {0, 28}}, {}, 10);
+        const double f = units::feet(1);
+        for (int i = 0; i < 3; ++i) {
+            Dormer d;
+            d.id = p->nextId();
+            d.kind = DormerKind(i);
+            d.at = Vec2{8.0 + 14.0 * i, 3.5} * f;
+            p->dormers.push_back(d);
+        }
+        Dormer back;
+        back.id = p->nextId();
+        back.kind = DormerKind::Shed;
+        back.at = Vec2{22, 24.5} * f;
+        back.width = 20 * f;
+        back.windowWidth = 6 * f;
+        p->dormers.push_back(back);
+    }
+    {
+        Project *p = add(QStringLiteral("dormers-hip-L"), RoofStyle::Hip, L, {}, 9);
+        const double f = units::feet(1);
+        Dormer d;
+        d.id = p->nextId();
+        d.at = Vec2{12, 3.5} * f;
+        p->dormers.push_back(d);
+        d.id = p->nextId();
+        d.kind = DormerKind::Hip;
+        d.at = Vec2{36.5, 12} * f;
+        p->dormers.push_back(d);
+    }
     // Mixed pitches: steep ends on a hip, a shallow front slope on a gable L.
     {
         Project *p = add(QStringLiteral("rect-hip-steep-ends"), RoofStyle::Hip, {{0, 0}, {40, 0}, {40, 28}, {0, 28}});

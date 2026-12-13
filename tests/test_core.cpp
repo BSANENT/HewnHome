@@ -31,6 +31,8 @@
 #include "serialization.h"
 #include "snapping.h"
 #include "roof.h"
+#include "roofcases.h"
+#include "skeleton.h"
 #include "stairs.h"
 #include "templates.h"
 #include "units.h"
@@ -1187,6 +1189,86 @@ private slots:
             a += area(poly);
         }
         return a;
+    }
+
+    // Every tricky footprint gets a roof that covers its eave line once (no
+    // gaps, no overlaps), with no fallback to a convex outline.
+    void roofEngineCoversTrickyFootprints()
+    {
+        for (const RoofCase &c : roofCases()) {
+            const RoofModel r = buildRoof(c.project);
+            QVERIFY2(r.valid(), qPrintable(c.name));
+            QVERIFY2(!r.simplified, qPrintable(c.name));
+            QVERIFY2(r.ridgeHeight > r.eaveHeight, qPrintable(c.name));
+            if (!c.project.dormers.empty()) {
+                QCOMPARE(r.dormers.size(), c.project.dormers.size());
+                continue;
+            }
+            if (c.name.startsWith(QLatin1String("offset")) || c.name.startsWith(QLatin1String("step")))
+                continue;  // a higher overhang runs over the lower roof there
+            const double a = faceArea(r), e = area(r.eaves);
+            QVERIFY2(std::abs(a - e) < 2e-3 * e, qPrintable(QStringLiteral("%1: faces %2 eaves %3").arg(c.name).arg(a).arg(e)));
+        }
+    }
+
+    void straightSkeletonBasics()
+    {
+        // A 20 x 10 box: hips meet a 10' ridge 5' up; with gable ends the ridge runs end to end.
+        const Polygon box{{0, 0}, {2000, 0}, {2000, 1000}, {0, 1000}};
+        Skeleton s = straightSkeleton(box, std::vector<SkeletonEdge>(4), 0);
+        QVERIFY(s.ok);
+        QCOMPARE(s.faces.size(), size_t(4));
+        QVERIFY(std::abs(s.topZ - 500) < 1e-6);
+        const SkeletonEdge hip{}, gable{0};
+        s = straightSkeleton(box, {hip, gable, hip, gable}, 0);
+        QVERIFY(s.ok);
+        bool ridge = false;
+        for (const SkeletonArc &a : s.arcs)
+            ridge = ridge || (std::abs(a.a.z - 500) < 1e-6 && std::abs(a.b.z - 500) < 1e-6 && std::hypot(a.a.x - a.b.x, a.a.y - a.b.y) > 1999);
+        QVERIFY(ridge);
+        // An L with an angled end: every face accounted for.
+        const Polygon l{{0, 0}, {4000, 0}, {4800, 800}, {4800, 2000}, {2000, 2000}, {2000, 4000}, {0, 4000}};
+        s = straightSkeleton(l, std::vector<SkeletonEdge>(l.size()), 0);
+        QVERIFY(s.ok);
+        double total = 0;
+        for (const SkeletonFace &f : s.faces) {
+            Polygon q;
+            for (const Vec3 &v : f.loop)
+                q.push_back({v.x, v.y});
+            total += signedArea(q);
+        }
+        QVERIFY(std::abs(total - signedArea(l)) < 1e-3 * signedArea(l));
+    }
+
+    void dormersAndWallPitchesSave()
+    {
+        const auto cases = roofCases();
+        const auto it = std::find_if(cases.begin(), cases.end(), [](const RoofCase &c) { return c.name == QLatin1String("dormers-gable-roof"); });
+        QVERIFY(it != cases.end());
+        Project p = it->project;
+        const RoofModel r = buildRoof(p);
+        QCOMPARE(r.dormers.size(), size_t(4));
+        for (const auto &d : r.dormers) {
+            QVERIFY(!d.walls.empty());
+            QVERIFY(d.zPlate > d.zBase + units::feet(2));
+            // Its roof is above the main roof over its front wall.
+            double z = 0;
+            QVERIFY(roofHeightAt(r, d.front + d.up * 50.0, z));
+            QVERIFY(z > d.zPlate);
+        }
+        Wall w = p.walls().front();
+        w.roofPitch = 4;
+        p.replaceWall(w);
+        Project back;
+        QVERIFY(fromJson(toJson(p), back));
+        QCOMPARE(back.dormers.size(), p.dormers.size());
+        QVERIFY(back.dormers[1].kind == DormerKind::Hip);
+        QVERIFY(std::abs(back.dormers[3].width - p.dormers[3].width) < 0.01);
+        QCOMPARE(back.walls().front().roofPitch, 4.0);
+        // The framing view frames them.
+        MeshOptions o;
+        o.framing = true;
+        QVERIFY(buildMesh(p, 0, o).triangles.size() > buildMesh(it->project, 0, o).triangles.size() / 2);
     }
 
     void hipRoofOnRectangle()

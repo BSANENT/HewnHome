@@ -58,6 +58,28 @@ struct RoofModel {
     std::vector<std::array<Vec3, 4>> stepRakes;
     // Eave edges of a lower roof carried on under a higher overhang: top of the fascia.
     std::vector<std::array<Vec3, 2>> stepEaves;
+    // Dormers standing on the roof (see Dormer in model.h).
+    struct DormerModel {
+        Id id = 0;
+        DormerKind kind = DormerKind::Gable;
+        Vec2 front;          // middle of the front wall's outside face
+        Vec2 up, across;     // up the main roof's slope; along the front wall (to the left looking up)
+        double width = 0;    // outside of the cheek walls
+        double zBase = 0;    // main roof surface at the front wall
+        double zPlate = 0;   // top of the front and cheek walls' top plates
+        double heel = 0;     // its roof above the plate at the wall face
+        double slope = 0;    // its roof's rise per run
+        double mainSlope = 0;
+        RoofPlane mainPlane; // the roof it stands on
+        double cheek = 0;    // how far back the cheek walls run (where their plate meets the main roof)
+        double back = 0;     // how far back its roof runs before dying into the main roof
+        Polygon eaves;       // its eave line, counter-clockwise (the back part is under the main roof)
+        bool window = false;
+        double windowWidth = 0, sill = 0, head = 0;
+        std::vector<std::array<Vec3, 3>> walls;  // front and cheek walls, sided
+        std::vector<Triangle> parts;             // window glass and trim
+    };
+    std::vector<DormerModel> dormers;
     bool simplified = false;  // angled walls: the roof follows the convex outline
     bool valid() const { return !faces.empty(); }
     double surfaceArea() const;  // area of the roof surface itself, along the slope

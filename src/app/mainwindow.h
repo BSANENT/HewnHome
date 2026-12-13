@@ -49,6 +49,7 @@ private:
     void exportPlanSet();
     void createFloorControls();
     void createToolbarMenus();  // buttons that bring the menu-only commands onto the toolbar
+    void addDormer(hewn::Vec2 at, hewn::DormerKind kind, const QString &name);
     void editRoof();
     void editBonusRoom();
     void placeExteriorDims(bool place);

@@ -369,6 +369,25 @@ struct CustomRoofPlane {
     double baseHeight = 0; // eave height above that storey's floor; 0: the wall top
 };
 
+// A dormer standing on the roof: its front wall faces down the slope under
+// `at`, and its roof runs back until it dies into the main roof. Gable: a
+// ridge running back with a gable over the window. Hip: the same with a hip at
+// the front. Shed: one shallow slope back to the main roof.
+enum class DormerKind { Gable, Hip, Shed };
+constexpr DormerKind kLastDormerKind = DormerKind::Shed;
+struct Dormer {
+    Id id = 0;
+    DormerKind kind = DormerKind::Gable;
+    Vec2 at;                                  // plan point: the middle of the front wall's outside face
+    double width = units::feet(6);            // outside of the cheek walls
+    double wallHeight = units::inches(54);    // front wall, from the main roof up to the top plate
+    double pitch = 0;                         // its roof's rise per 12; 0: the house's (sheds: 3 in 12)
+    bool window = true;                       // a window in the front wall
+    double windowWidth = units::inches(36);
+    double windowHeight = units::inches(36);
+    bool operator==(const Dormer &) const = default;
+};
+
 // The automatic roof. It is built from the exterior walls of the top floor,
 // so it follows the plan as walls change. Pitch is rise in inches per 12" run.
 // Where a gable's rake overhang meets the level eave: the eave soffit runs out
@@ -676,6 +695,7 @@ public:
     RemodelSettings remodel;
     std::vector<TraceImage> traces;
     std::vector<CustomRoofPlane> roofPlanes;  // at most one per floor
+    std::vector<Dormer> dormers;               // on the automatic roof
     PlanSetSettings planSet;
     ProjectInfo info;
     LayoutSettings layout;

@@ -13,6 +13,7 @@
 #include <QDir>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
 using namespace hewn;
 
@@ -160,6 +161,7 @@ int main(int argc, char **argv)
         const RoofModel r = buildRoof(c.project);
         MeshOptions o;
         o.furniture = false;
+        o.framing = std::getenv("FRAMING") != nullptr;
         Mesh m = buildMesh(c.project, 0, o);
         // Drop the ground and floors for clarity.
         std::vector<Triangle> keep;

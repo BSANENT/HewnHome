@@ -2387,6 +2387,28 @@ void PlanScene::addRoof(const Project &p)
         arrowItem->setAcceptedMouseButtons(Qt::NoButton);
         track(arrowItem);
     }
+    // Dormers: their eaves dashed, their front and cheek walls solid.
+    QPainterPath dormerWalls;
+    for (const RoofModel::DormerModel &d : roof.dormers) {
+        const double half = d.width / 2, o = roof.overhang;
+        auto P = [&](double t, double s) { return ::toScene(d.front + d.up * t + d.across * s); };
+        const double sideEnd = std::max(0.0, (d.zPlate + d.heel - d.slope * o - d.zBase) / std::max(1e-3, d.mainSlope - (d.kind == DormerKind::Shed ? d.slope : 0.0)));
+        outline.moveTo(P(sideEnd, -half - o));
+        outline.lineTo(P(-o, -half - o));
+        outline.lineTo(P(-o, half + o));
+        outline.lineTo(P(sideEnd, half + o));
+        dormerWalls.moveTo(P(d.cheek, -half));
+        dormerWalls.lineTo(P(0, -half));
+        dormerWalls.lineTo(P(0, half));
+        dormerWalls.lineTo(P(d.cheek, half));
+    }
+    if (!dormerWalls.isEmpty()) {
+        auto *walls = new QGraphicsPathItem(dormerWalls);
+        walls->setPen(lines);
+        walls->setZValue(18);
+        walls->setAcceptedMouseButtons(Qt::NoButton);
+        track(walls);
+    }
     auto *edge = new QGraphicsPathItem(outline);
     edge->setPen(eaves);
     edge->setZValue(18);

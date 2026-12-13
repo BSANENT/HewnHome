@@ -3,8 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
-#include <cstdio>
-#include <cstdlib>
 
 namespace hewn {
 
@@ -323,16 +321,6 @@ private:
         }
         if (kind == None)
             return false;
-        if (std::getenv("SKEL_DEBUG")) {
-            std::fprintf(stderr, "T=%.3f +%.3f kind=%d loop=%zu k=%zu k2=%zu loops:", m_T, best, int(kind), bl, bk, bk2);
-            for (auto &l : m_loops) {
-                std::fprintf(stderr, " [");
-                for (int vi : l)
-                    std::fprintf(stderr, " %d/%d(%.1f,%.1f)", m_verts[size_t(vi)].in, m_verts[size_t(vi)].out, m_verts[size_t(vi)].p.x, m_verts[size_t(vi)].p.y);
-                std::fprintf(stderr, " ]");
-            }
-            std::fprintf(stderr, "\n");
-        }
         // Move up.
         m_T += best;
         for (auto &l : m_loops)
