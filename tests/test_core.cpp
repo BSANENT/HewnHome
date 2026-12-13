@@ -21,6 +21,8 @@
 #include "materials.h"
 #include "porch.h"
 #include "plandims.h"
+#include "details.h"
+#include "planset.h"
 #include "refpoints.h"
 #include "storypole.h"
 #include "mesh.h"
@@ -2526,6 +2528,38 @@ private slots:
         QVERIFY(centreBetweenWalls(p, cab.id));
         const double leftMid = (p.wall(ids[3])->thickness / 2 + 12 * f - inner->thickness / 2) / 2;
         QVERIFY(std::abs(p.fixture(cab.id)->position.x - leftMid) < 1.0);
+    }
+
+    void detailLibrary()
+    {
+        QCOMPARE(int(detailCatalog().size()), 182);
+        Project p;
+        const double f = units::feet(1);
+        const Vec2 c[] = {{0, 0}, {30 * f, 0}, {30 * f, 20 * f}, {0, 20 * f}};
+        for (int i = 0; i < 4; ++i)
+            p.addWall(p.makeWall(c[i], c[(i + 1) % 4]));
+        for (const QString &id : drawnDetails()) {
+            QVERIFY2(detailInfo(id), qPrintable(id));
+            const SectionDrawing d = buildDetail(p, id);
+            QVERIFY2(!d.empty() && !d.callouts.empty(), qPrintable(id));
+            QVERIFY(d.xMax > d.xMin && d.yMax > d.yMin);
+        }
+        QVERIFY(buildDetail(p, QStringLiteral("OT-26")).empty() || detailIsDrawn(QStringLiteral("OT-26")));
+        p.foundation.kind = FoundationKind::Crawlspace;
+        const QStringList sug = suggestedDetails(p);
+        QVERIFY(sug.contains(QStringLiteral("FD-04")) && sug.contains(QStringLiteral("FL-01")));
+        // On the plan set: a details sheet, numbered, and bubbles that point at it.
+        p.details = sug;
+        bool sheet = false;
+        for (const NumberedSheet &n : numberedSheets(p))
+            sheet = sheet || n.sheet.kind == SheetKind::Details;
+        QVERIFY(sheet);
+        const DetailRef ref = detailRef(p, sug.at(1));
+        QCOMPARE(ref.number, 2);
+        QVERIFY(ref.sheet.startsWith(QLatin1Char('A')));
+        Project q;
+        QVERIFY(fromJson(toJson(p), q));
+        QCOMPARE(q.details, p.details);
     }
 
     void layerSetsSaved()

@@ -10,7 +10,10 @@
 
 namespace hewn {
 
-enum class SectionPart { Earth, Gravel, Concrete, Framing, Lumber, Insulation, Board, Siding, Roofing, Glass };
+// LumberEnd: a board cut across its length (an X through it). Rigid: foam board.
+// Steel: bolts, straps, connectors and rebar, filled dark. Membrane: flashing, tape, gaskets.
+enum class SectionPart { Earth, Gravel, Concrete, Framing, Lumber, Insulation, Board, Siding, Roofing, Glass,
+                         LumberEnd, Rigid, Steel, Membrane };
 
 struct SectionShape {
     SectionPart part = SectionPart::Framing;
@@ -30,11 +33,21 @@ struct SectionCallout {
     bool left = false;  // the column on the outside of the wall
 };
 
+// A dimension in the drawing: a to b, with the line `offset` to the left of a->b.
+// Empty text shows the length.
+struct SectionDim {
+    Vec2 a, b;
+    double offset = 0;
+    QString text;
+};
+
 struct SectionDrawing {
     std::vector<SectionShape> shapes;
     std::vector<std::pair<Vec2, Vec2>> lines;   // grade, vapour barriers, break lines
     std::vector<SectionLabel> labels;           // room names
     std::vector<SectionCallout> callouts;
+    std::vector<SectionDim> dims;
+    std::vector<std::pair<Vec2, Vec2>> dashed;  // hidden or beyond: vents, bolts in concrete, outlines
     std::vector<std::pair<double, QString>> marks;  // heights to mark at the side ("First floor"), bottom to top
     bool storyPole = false;
     units::System unitSystem = units::System::Imperial;  // draw the marks as a story pole, with the distances between them

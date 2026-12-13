@@ -6,6 +6,7 @@
 
 #include <QByteArray>
 #include <QString>
+#include <QStringList>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -438,8 +439,8 @@ struct SiteSettings {
 
 // The plan set: paper, title block and which sheets go in it, in order.
 enum class PaperSize { Tabloid, ArchC, ArchD, Letter, A3, A1 };
-enum class SheetKind { Cover, Site, Floor, Elevations, Sections, Interiors, Schedules, Foundation, Framing, Plumbing, Hvac, Picture3D, Materials };
-constexpr SheetKind kLastSheetKind = SheetKind::Materials;
+enum class SheetKind { Cover, Site, Floor, Elevations, Sections, Interiors, Schedules, Foundation, Framing, Plumbing, Hvac, Picture3D, Materials, Details };
+constexpr SheetKind kLastSheetKind = SheetKind::Details;
 struct PlanSheet {
     SheetKind kind = SheetKind::Floor;
     Id level = 0;       // floor, framing, plumbing and heating sheets: which floor
@@ -537,6 +538,10 @@ public:
     PlanDimensionSettings planDims;
     // Saved layer sets: a name and the layers it hides (layers added later show).
     std::map<QString, std::vector<Id>> layerSets;
+    // Construction details on the plan set's details sheets (details.h), in order,
+    // and the note those sheets carry (empty: the standard one).
+    QStringList details;
+    QString detailNote;
 
     const std::vector<Layer> &layers() const { return m_layers; }
     const std::vector<Wall> &walls() const { return m_walls; }

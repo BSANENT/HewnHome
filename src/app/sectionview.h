@@ -31,6 +31,15 @@ void paintSection(QPainter &painter, QPointF topLeft, const hewn::SectionDrawing
 bool paintSectionsSheet(QPainter &painter, const QRectF &printable, const hewn::Project &project, const QString &title,
                         const QString &sheet);
 
+// One sheet of construction details (details.h): up to six in a grid, each
+// numbered from `firstNumber`, with the details note above the title block.
+void paintDetailsSheet(QPainter &painter, const QRectF &printable, const hewn::Project &project, const QStringList &ids,
+                       int firstNumber, const QString &title, const QString &sheet);
+
+// A detail drawn to fit `size` (logical pixels), on white, for previews.
+class QPixmap;
+QPixmap detailPreview(const hewn::Project &project, const QString &id, QSize size, qreal dpr);
+
 // Shows both drawings in tabs, with PDF export.
 class SectionsDialog : public QDialog {
     Q_OBJECT

@@ -1,4 +1,6 @@
 #include "pdfexport.h"
+#include "details.h"
+#include "sectionview.h"
 #include "site.h"
 #include "remodel.h"
 #include "theme.h"
@@ -546,6 +548,18 @@ bool exportPlanSet(PlanScene *scene, hewn::Project &project, const QString &titl
             break;
         case hewn::SheetKind::Picture3D: paintPicturesSheet(painter, printable, pictures, title, n.number, n.name); break;
         case hewn::SheetKind::Materials: paintMaterialsPages(painter, pdf, printable, project, title, n.number); break;
+        case hewn::SheetKind::Details: {
+            const QStringList ids = hewn::detailsOnSheets(project);
+            const QString prefix = n.number.left(2);
+            const int start = n.number.mid(2).section(QLatin1Char(' '), 0, 0).toInt();
+            for (int i = 0; i < ids.size(); i += hewn::kDetailsPerSheet) {
+                if (i > 0)
+                    pdf.newPage();
+                paintDetailsSheet(painter, printable, project, ids.mid(i, hewn::kDetailsPerSheet), i + 1, title,
+                                  prefix + QString::number(start + i / hewn::kDetailsPerSheet));
+            }
+            break;
+        }
         }
     }
     scene->setMode(PlanMode::Floor);

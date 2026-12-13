@@ -1,4 +1,5 @@
 #include "sectionview.h"
+#include "details.h"
 #include "elevation.h"
 
 #include "pdfexport.h"
@@ -11,6 +12,7 @@
 #include <QMessageBox>
 #include <QPageLayout>
 #include <QPainter>
+#include <QPixmap>
 #include <QPainterPath>
 #include <QPdfWriter>
 #include <QPushButton>
@@ -145,6 +147,10 @@ void paintSection(QPainter &painter, QPointF topLeft, const SectionDrawing &d, c
         case SectionPart::Siding: fill = QColor(0xf2, 0xee, 0xe6); break;
         case SectionPart::Roofing: fill = QColor(0x5a, 0x5d, 0x62); break;
         case SectionPart::Glass: fill = QColor(0xc4, 0xdf, 0xee); break;
+        case SectionPart::LumberEnd: fill = QColor(0xe6, 0xcf, 0xa4); break;
+        case SectionPart::Rigid: fill = QColor(0xdc, 0xe8, 0xf0); break;
+        case SectionPart::Steel: fill = QColor(0x50, 0x52, 0x56); break;
+        case SectionPart::Membrane: fill = QColor(0x30, 0x30, 0x30); break;
         }
         painter.setPen(Qt::NoPen);
         painter.setBrush(fill);
@@ -177,6 +183,16 @@ void paintSection(QPainter &painter, QPointF topLeft, const SectionDrawing &d, c
             painter.setPen(QPen(QColor(0xc0, 0x6a, 0x7a), 0.5));
             wave(painter, r);
             break;
+        case SectionPart::LumberEnd:
+            painter.setPen(QPen(QColor(0x8a, 0x6a, 0x3a), 0.4));
+            painter.drawLine(r.topLeft(), r.bottomRight());
+            painter.drawLine(r.bottomLeft(), r.topRight());
+            break;
+        case SectionPart::Rigid:
+            painter.setPen(QPen(QColor(0x6a, 0x8a, 0xa8), 0.4));
+            hatch(painter, r, 3, true);
+            hatch(painter, r, 3, false);
+            break;
         case SectionPart::Siding:
             painter.setPen(QPen(QColor(0x8a, 0x84, 0x78), 0.4));
             hatch(painter, r, 2.5, false);
@@ -193,6 +209,42 @@ void paintSection(QPainter &painter, QPointF topLeft, const SectionDrawing &d, c
     painter.setPen(QPen(Qt::black, 1.0));
     for (const auto &[a, b] : d.lines)
         painter.drawLine(map(a), map(b));
+    painter.setPen(QPen(Qt::black, 0.5, Qt::DashLine));
+    for (const auto &[a, b] : d.dashed)
+        painter.drawLine(map(a), map(b));
+
+    // Dimensions: extension lines, ticks and the length over the line.
+    if (!d.dims.empty()) {
+        painter.setFont(sectionFont(l.fontPt));
+        const QFontMetricsF dfm(painter.font());
+        for (const SectionDim &dm : d.dims) {
+            const Vec2 dir = (dm.b - dm.a).normalized();
+            const Vec2 n = dir.perpendicular();
+            const Vec2 a = dm.a + n * dm.offset, b = dm.b + n * dm.offset;
+            const QPointF pa = map(a), pb = map(b);
+            painter.setPen(QPen(Qt::black, 0.35));
+            const double gap = 2 / k * (dm.offset >= 0 ? 1 : -1);
+            painter.drawLine(map(dm.a + n * gap), map(a + n * (gap * 1.5)));
+            painter.drawLine(map(dm.b + n * gap), map(b + n * (gap * 1.5)));
+            painter.drawLine(pa, pb);
+            const Vec2 t = (dir + n) * (2.2 / k);
+            painter.setPen(QPen(Qt::black, 0.8));
+            painter.drawLine(map(a - t), map(a + t));
+            painter.drawLine(map(b - t), map(b + t));
+            const QString text = dm.text.isEmpty() ? units::formatLength(distance(dm.a, dm.b), d.unitSystem) : dm.text;
+            const QPointF mid = (pa + pb) / 2;
+            double angle = std::atan2(pb.y() - pa.y(), pb.x() - pa.x()) * 180 / std::numbers::pi;
+            if (angle > 90.01 || angle < -89.99)
+                angle += 180;
+            painter.save();
+            painter.translate(mid);
+            painter.rotate(angle);
+            const double w = dfm.horizontalAdvance(text);
+            painter.setPen(Qt::black);
+            painter.drawText(QRectF(-w / 2 - 1, -dfm.height() - 0.5, w + 2, dfm.height()), Qt::AlignCenter, text);
+            painter.restore();
+        }
+    }
 
     painter.setFont(sectionFont(l.fontPt + 0.5, true));
     const QFontMetricsF bfm(painter.font());
@@ -349,6 +401,115 @@ bool paintSectionsSheet(QPainter &painter, const QRectF &printable, const Projec
                     {title, QStringLiteral("%1  %2").arg(sheet, QObject::tr("Sections")), QObject::tr("As noted"),
                      QDate::currentDate().toString(Qt::ISODate)});
     return true;
+}
+
+namespace {
+
+// Height the callouts need when stacked, at this font size.
+double calloutStack(const SectionDrawing &d, const SectionLayout &l)
+{
+    QFont f(QStringLiteral("Helvetica"));
+    f.setPointSizeF(l.fontPt);
+    const QFontMetricsF fm(f);
+    double left = 0, right = 0;
+    for (const SectionCallout &c : d.callouts) {
+        const double w = c.left ? l.leftCol : l.rightCol;
+        const double h = fm.boundingRect(QRectF(0, 0, w, 10000), Qt::TextWordWrap, c.text).height() + 3;
+        (c.left ? left : right) += h;
+    }
+    return std::max(left, right);
+}
+
+// One detail in its cell: the largest standard scale where the drawing and its
+// callouts fit, then a numbered bubble and the title under it.
+void paintDetailCell(QPainter &painter, const QRectF &cell, const Project &project, const QString &id, int number, const QString &sheet)
+{
+    const SectionDrawing d = buildDetail(project, id);
+    if (d.empty())
+        return;
+    const DetailInfo *info = detailInfo(id);
+    const double captionH = 34, fontPt = 6.5;
+    const auto scales = detailScales(project.unitSystem);
+    const DrawingScale *chosen = &scales.back();
+    for (const DrawingScale &s : scales) {
+        const SectionLayout l = layoutSection(d, s.ptPerMm, fontPt);
+        const double h = std::max(l.size().height(), calloutStack(d, l));
+        if (l.size().width() <= cell.width() && h + captionH + 8 <= cell.height()) {
+            chosen = &s;
+            break;
+        }
+    }
+    const SectionLayout l = layoutSection(d, chosen->ptPerMm, fontPt);
+    const double h = std::max(l.size().height(), calloutStack(d, l));
+    const double top = cell.top() + std::max(4.0, (cell.height() - captionH - h) / 2);
+    paintSection(painter, QPointF(cell.left() + std::max(0.0, (cell.width() - l.size().width()) / 2), top), d, l);
+
+    // Bubble: detail number over sheet number, then the title and scale.
+    painter.save();
+    const double capY = cell.bottom() - captionH + 4, r = 13;
+    const QPointF c(cell.left() + r + 4, capY + r);
+    painter.setPen(QPen(Qt::black, 0.9));
+    painter.setBrush(Qt::white);
+    painter.drawEllipse(c, r, r);
+    painter.drawLine(QPointF(c.x() - r, c.y()), QPointF(c.x() + r, c.y()));
+    painter.setFont(sectionFont(8.5, true));
+    painter.drawText(QRectF(c.x() - r, c.y() - r, 2 * r, r), Qt::AlignCenter, QString::number(number));
+    painter.setFont(sectionFont(6));
+    painter.drawText(QRectF(c.x() - r, c.y(), 2 * r, r), Qt::AlignCenter, sheet);
+    const QRectF text(c.x() + r + 6, capY, cell.right() - c.x() - r - 6, captionH);
+    painter.setFont(sectionFont(9, true));
+    const QFontMetricsF fm(painter.font());
+    const QString title = fm.elidedText((info ? info->title : id).toUpper(), Qt::ElideRight, text.width());
+    painter.drawText(QRectF(text.left(), text.top(), text.width(), 13), Qt::AlignLeft | Qt::AlignVCenter, title);
+    painter.drawLine(QPointF(text.left(), text.top() + 14), QPointF(text.right(), text.top() + 14));
+    painter.setFont(sectionFont(7));
+    painter.drawText(QRectF(text.left(), text.top() + 15, text.width(), 11), Qt::AlignLeft | Qt::AlignVCenter,
+                     QStringLiteral("%1   ·   %2").arg(chosen->label, id));
+    painter.restore();
+}
+
+} // namespace
+
+void paintDetailsSheet(QPainter &painter, const QRectF &printable, const Project &project, const QStringList &ids, int firstNumber,
+                       const QString &title, const QString &sheet)
+{
+    const double noteH = 30;
+    const QRectF area = printable.adjusted(0, 0, 0, -kTitleBlockHeight - 8 - noteH);
+    const int cols = 2, rows = 2;
+    const double cw = area.width() / cols, ch = area.height() / rows;
+    for (int i = 0; i < ids.size() && i < cols * rows; ++i) {
+        const QRectF cell(area.left() + (i % cols) * cw + 8, area.top() + (i / cols) * ch + 6, cw - 16, ch - 12);
+        paintDetailCell(painter, cell, project, ids[i], firstNumber + i, sheet);
+    }
+    painter.save();
+    painter.setPen(QPen(Qt::black, 0.5));
+    painter.drawLine(QPointF(area.left() + cw, area.top() + 8), QPointF(area.left() + cw, area.bottom() - 8));
+    painter.drawLine(QPointF(area.left() + 8, area.top() + ch), QPointF(area.right() - 8, area.top() + ch));
+    painter.setFont(sectionFont(7.5));
+    painter.drawText(QRectF(area.left(), area.bottom() + 4, area.width(), noteH - 4), Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap,
+                     QObject::tr("NOTE: %1").arg(detailNote(project)));
+    painter.restore();
+    paintTitleBlock(painter, printable, {QObject::tr("Project"), QObject::tr("Sheet"), QObject::tr("Scale"), QObject::tr("Date")},
+                    {title, QStringLiteral("%1  %2").arg(sheet, QObject::tr("Construction details")), QObject::tr("As noted"),
+                     QDate::currentDate().toString(Qt::ISODate)});
+}
+
+QPixmap detailPreview(const Project &project, const QString &id, QSize size, qreal dpr)
+{
+    QPixmap pm(size * dpr);
+    pm.setDevicePixelRatio(dpr);
+    pm.fill(Qt::white);
+    const SectionDrawing d = buildDetail(project, id);
+    if (d.empty())
+        return pm;
+    const double fontPt = 7.5;
+    const SectionLayout probe = layoutSection(d, 1.0, fontPt);
+    const double cols = probe.size().width() - probe.drawing.width();
+    const double k = std::min((size.width() - 30 - cols) / (d.xMax - d.xMin), (size.height() - 30) / (d.yMax - d.yMin));
+    const SectionLayout l = layoutSection(d, std::max(0.01, k), fontPt);
+    QPainter p(&pm);
+    paintSection(p, QPointF((size.width() - l.size().width()) / 2, (size.height() - l.size().height()) / 2), d, l);
+    return pm;
 }
 
 namespace {

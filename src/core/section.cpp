@@ -71,6 +71,12 @@ void SectionDrawing::fit()
             add(v);
     for (const auto &[a, b] : lines)
         add(a), add(b);
+    for (const auto &[a, b] : dashed)
+        add(a), add(b);
+    for (const SectionDim &dm : dims) {
+        const Vec2 n = (dm.b - dm.a).normalized().perpendicular() * dm.offset;
+        add(dm.a + n), add(dm.b + n);
+    }
     if (xMin > xMax)
         xMin = xMax = yMin = yMax = 0;
 }

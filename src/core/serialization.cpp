@@ -413,6 +413,8 @@ QJsonObject toJson(const Project &p)
              }
              return planes;
          }()},
+        {"details", QJsonArray::fromStringList(p.details)},
+        {"detailNote", p.detailNote},
         {"layerSets", [&] {
              QJsonArray sets;
              for (const auto &[name, hidden] : p.layerSets) {
@@ -851,6 +853,11 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
             project.roofPlanes.push_back(c);
         }
     }
+    project.details.clear();
+    for (const QJsonValue &v : json.value("details").toArray())
+        if (!v.toString().isEmpty() && !project.details.contains(v.toString()))
+            project.details << v.toString();
+    project.detailNote = json.value("detailNote").toString();
     project.layerSets.clear();
     for (const QJsonValue &v : json.value("layerSets").toArray()) {
         const QJsonObject o = v.toObject();

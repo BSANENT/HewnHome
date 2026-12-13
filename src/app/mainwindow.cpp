@@ -23,6 +23,7 @@
 #include "fixtures.h"
 #include "roof.h"
 #include "bonusroom.h"
+#include "detailsdialog.h"
 #include "plandims.h"
 #include "templates.h"
 #include "presets.h"
@@ -783,6 +784,10 @@ void MainWindow::createActions()
         const Level *l = m_doc->project().level(m_doc->project().activeLevel());
         backToAuto->setEnabled(l && l->placedExteriorDims);
     });
+    view->addAction(tr("Construction &details…"), this, [this] {
+        DetailsDialog dialog(m_doc, this);
+        dialog.exec();
+    })->setToolTip(tr("Standard permit details (footings, sills, headers, portal frames, deck ledgers, stairs) drawn for this plan"));
     QAction *pole = view->addAction(tr("Story &pole…"), this, &MainWindow::editStoryPole);
     pole->setToolTip(tr("Every height on the job, from the footing to the ridge, beside the elevations and sections"));
     view->addAction(tr("&Kitchen and bath elevations…"), this, [this] {

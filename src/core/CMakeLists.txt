@@ -10,6 +10,7 @@ add_library(hewn_core STATIC
   stairs.h stairs.cpp
   roof.h roof.cpp
   bonusroom.h bonusroom.cpp
+  details.h details.cpp detailcatalog.inc
   materials.h materials.cpp
   fixtures.h fixtures.cpp
   cabinets.h cabinets.cpp
