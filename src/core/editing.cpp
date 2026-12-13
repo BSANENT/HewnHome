@@ -215,28 +215,43 @@ void pushWall(Project &project, Id wallId, double dist)
 
 void setWallLength(Project &project, Id wallId, double length)
 {
+    stretchWallEnd(project, wallId, false, length);
+}
+
+void stretchWallEnd(Project &project, Id wallId, bool atStart, double length)
+{
     const Wall *w = project.wall(wallId);
     if (!w || length <= 0.0 || w->curve)
         return;
-    const Vec2 dir = (w->end - w->start).normalized();
+    const Vec2 fixed = atStart ? w->end : w->start, end = atStart ? w->start : w->end;
+    const Vec2 dir = (end - fixed).normalized();
     const double delta = length - w->length();
-    const Vec2 end = w->end;
 
     std::vector<WallEnd> joined;
     for (const WallEnd &e : wallEndsAt(project, end, kSame))
         if (e.wall != wallId)
             joined.push_back(e);
 
+    bool pushed = false;
     if (joined.size() == 1) {
         const Wall *other = project.wall(joined.front().wall);
         const Vec2 n = (other->end - other->start).normalized().perpendicular();
         const double along = dot(n, dir);
-        if (std::abs(along) > 0.999) {  // square corner
+        if (!other->curve && std::abs(along) > 0.999) {  // square corner
             pushWall(project, other->id, delta / along);
-            return;
+            pushed = true;
         }
     }
-    moveCorner(project, end, w->start + dir * length);
+    if (!pushed)
+        moveCorner(project, end, fixed + dir * length);
+    // Doors and windows measure from the wall's start: when the start moves,
+    // they shift by as much so they stay put in the plan.
+    if (atStart && delta != 0.0)
+        for (Opening o : project.openings())
+            if (o.wallId == wallId) {
+                o.offset += delta;
+                project.replaceOpening(o);
+            }
 }
 
 double slideOffset(const Wall &wall, const Opening &opening, Vec2 p)

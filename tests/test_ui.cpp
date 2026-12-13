@@ -884,6 +884,100 @@ private slots:
         saveSnapOptions(SnapSettings{});
     }
 
+    // Walls drawn a little off square come out square; a clear angle stays an angle.
+    void wallsKeepStraight()
+    {
+        saveSnapOptions(SnapSettings{});
+        frame({0, 0}, {ft(30), ft(20)});
+        view->setTool(Tool::Wall);
+        click({ft(2), ft(2)});
+        click({ft(20), ft(2) + ft(18) * std::tan(4 * M_PI / 180)});  // 4 degrees off level
+        key(Qt::Key_Escape);
+        QApplication::processEvents();
+        QCOMPARE(int(doc->project().walls().size()), 1);
+        const Wall level = doc->project().walls().front();
+        QVERIFY2(std::abs(level.start.y - level.end.y) < 0.5, qPrintable(QStringLiteral("%1 vs %2").arg(level.start.y).arg(level.end.y)));
+        view->setTool(Tool::Wall);
+        click({ft(2), ft(8)});
+        click({ft(14), ft(8) + ft(12) * std::tan(45 * M_PI / 180)});
+        key(Qt::Key_Escape);
+        QApplication::processEvents();
+        const Wall angled = doc->project().walls().back();
+        const double deg = std::atan2(angled.end.y - angled.start.y, angled.end.x - angled.start.x) * 180 / M_PI;
+        QVERIFY2(std::abs(std::abs(deg) - 45) < 0.5, qPrintable(QString::number(deg)));
+        saveSnapOptions(SnapSettings{});
+    }
+
+    // A selected wall shows handles on its ends: drag one to stretch the wall
+    // along its line (a joined square wall slides with it), or clearly off it to angle it.
+    void wallEndHandles()
+    {
+        saveSnapOptions(SnapSettings{});
+        Project p;
+        const std::vector<Vec2> c{{0, 0}, {ft(20), 0}, {ft(20), ft(12)}, {0, ft(12)}};
+        for (size_t i = 0; i < 4; ++i)
+            p.addWall(p.makeWall(c[i], c[(i + 1) % 4], WallKind::Exterior));
+        p.addWall(p.makeWall({ft(30), ft(4)}, {ft(40), ft(4)}, WallKind::Interior));  // on its own
+        doc->newProject(p);
+        QApplication::processEvents();
+        frame({0, 0}, {ft(45), ft(16)});
+        view->setTool(Tool::Select);
+        const Id bottom = doc->project().walls().front().id, lone = doc->project().walls().back().id;
+        auto drag = [&](Vec2 a, Vec2 b) {
+            moveTo(a);
+            QTest::mousePress(view->viewport(), Qt::LeftButton, {}, px(a));
+            for (int k = 1; k <= 6; ++k) {
+                const Vec2 at = a + (b - a) * (k / 6.0);
+                QMouseEvent move(QEvent::MouseMove, px(at), view->viewport()->mapToGlobal(px(at)), Qt::NoButton, Qt::LeftButton, {});
+                QApplication::sendEvent(view->viewport(), &move);
+                QApplication::processEvents();
+            }
+            QTest::mouseRelease(view->viewport(), Qt::LeftButton, {}, px(b));
+            QApplication::processEvents();
+        };
+        auto handles = [&] {
+            int n = 0;
+            for (QGraphicsItem *item : scene->items())
+                n += item->data(kKindRole).toString() == QStringLiteral("wallHandle");
+            return n;
+        };
+        // Select the bottom wall: two handles.
+        click({ft(10), 0});
+        QApplication::processEvents();
+        QCOMPARE(scene->selectedIds(), std::vector<Id>{bottom});
+        QCOMPARE(handles(), 2);
+        // Drag its right end 4' further, a little off the line: 24' long, still level, the right wall moved with it.
+        drag({ft(20), 0}, {ft(24), ft(0.4)});
+        const Wall *b = doc->project().wall(bottom);
+        QVERIFY2(std::abs(b->length() - ft(24)) < 1.0, qPrintable(QString::number(b->length() / 304.8)));
+        QVERIFY(std::abs(b->end.y) < 0.5);
+        int movedRight = 0;
+        for (const Wall &w : doc->project().walls())
+            movedRight += std::abs(w.start.x - ft(24)) < 1.0 && std::abs(w.end.x - ft(24)) < 1.0;
+        QCOMPARE(movedRight, 1);
+        QCOMPARE(doc->undoStack()->undoText(), QStringLiteral("Stretch wall"));
+        // Undo puts it back.
+        doc->undoStack()->undo();
+        QApplication::processEvents();
+        QVERIFY(std::abs(doc->project().wall(bottom)->length() - ft(20)) < 1.0);
+        // The lone wall: shorten it from its start, then swing its end clearly off to 30 degrees.
+        click({ft(35), ft(4)});
+        QApplication::processEvents();
+        QCOMPARE(scene->selectedIds(), std::vector<Id>{lone});
+        drag({ft(30), ft(4)}, {ft(33), ft(4) + ft(0.2)});
+        const Wall *l = doc->project().wall(lone);
+        QVERIFY2(std::abs(l->start.x - ft(33)) < 1.0 && std::abs(l->start.y - ft(4)) < 0.5,
+                 qPrintable(QStringLiteral("%1, %2").arg(l->start.x / 304.8).arg(l->start.y / 304.8)));
+        click({ft(36), ft(4)});
+        QApplication::processEvents();
+        const Vec2 swing = Vec2{ft(33), ft(4)} + Vec2{std::cos(M_PI / 6), std::sin(M_PI / 6)} * ft(7);
+        drag({ft(40), ft(4)}, swing);
+        l = doc->project().wall(lone);
+        const double deg = std::atan2(l->end.y - l->start.y, l->end.x - l->start.x) * 180 / M_PI;
+        QVERIFY2(std::abs(deg - 30) < 0.5, qPrintable(QString::number(deg)));
+        saveSnapOptions(SnapSettings{});
+    }
+
     // Each view on the Show list switches to its own layers, and the floor plan gets its own back.
     void layerSetsPerView()
     {

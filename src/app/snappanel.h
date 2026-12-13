@@ -23,7 +23,7 @@ signals:
 
 private:
     hewn::SnapSettings m_options;
-    QCheckBox *m_grid, *m_endpoints, *m_midpoints, *m_faces, *m_openings, *m_onWall, *m_angles;
+    QCheckBox *m_grid, *m_endpoints, *m_midpoints, *m_faces, *m_openings, *m_onWall, *m_angles, *m_straight;
     QComboBox *m_gridSize, *m_orthoStep;
     bool m_filling = false;
 };
