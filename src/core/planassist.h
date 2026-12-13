@@ -52,6 +52,8 @@ std::optional<Id> bumpOut(Project &project, Id wallId, double centre, double wid
 std::vector<Id> thinPlumbingWalls(const Project &project, Id level);
 // Makes them 2x6 (6 1/2" finished), keeping their centre lines. Returns how many.
 int thickenPlumbingWalls(Project &project, Id level);
+// The same for just these walls.
+int thickenWalls(Project &project, Id level, const std::vector<Id> &walls);
 constexpr double kPlumbingWallThickness = 165.1;  // 6 1/2"
 
 // ------------------------------------------------------------ windows by side

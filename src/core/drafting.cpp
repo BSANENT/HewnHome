@@ -7,6 +7,7 @@
 
 #include <QObject>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 #include <set>
@@ -109,6 +110,16 @@ const Room *roomContaining(const Project &p, Id level, Vec2 at)
 
 double overlapArea(const Polygon &a, const Polygon &b)
 {
+    // Most pairs are far apart: skip the clipping when the bounding boxes miss.
+    auto bounds = [](const Polygon &p) {
+        double x0 = 1e300, y0 = 1e300, x1 = -1e300, y1 = -1e300;
+        for (Vec2 v : p)
+            x0 = std::min(x0, v.x), y0 = std::min(y0, v.y), x1 = std::max(x1, v.x), y1 = std::max(y1, v.y);
+        return std::array<double, 4>{x0, y0, x1, y1};
+    };
+    const auto A = bounds(a), B = bounds(b);
+    if (A[2] <= B[0] || B[2] <= A[0] || A[3] <= B[1] || B[3] <= A[1])
+        return 0;
     double rest = 0;
     for (const Polygon &piece : subtractConvex(a, b))
         rest += area(piece);

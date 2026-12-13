@@ -9,6 +9,7 @@
 #include "document.h"
 #include "drafting.h"
 #include "hovertips.h"
+#include "planassist.h"
 #include "planscene.h"
 #include "planview.h"
 #include "theme.h"
@@ -144,8 +145,8 @@ void MainWindow::createDraftingTools()
     addAction(spaceEvenly);
 
     // --- The plan checker panel and its button in the status bar.
-    m_checker = new CheckerPanel(m_doc, [](const Project &p) { return checkDrafting(p); },
-                                 [](Project &p, const PlanIssue &i) { return fixDraftingIssue(p, i); }, this);
+    m_checker = new CheckerPanel(m_doc, [](const Project &p) { return checkPlan(p); },
+                                 [](Project &p, const PlanIssue &i) { return fixPlanIssue(p, i); }, this);
     addDockWidget(Qt::RightDockWidgetArea, m_checker);
     m_checker->hide();
     connect(m_checker, &CheckerPanel::showRequested, this, [this](Id level, Vec2 at, const std::vector<Id> &ids) {

@@ -201,6 +201,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     createFloorControls();  // on the step bar's row, where there is room
     createToolbarMenus();
     createDraftingTools();
+    createPlanAssistTools();
     setMetric(QSettings().value(QStringLiteral("metric"), false).toBool(), false);
     refresh();
     m_view->setTool(Tool::Room);
@@ -3134,6 +3135,8 @@ void MainWindow::createStepBar()
 
 void MainWindow::exportPlanSet()
 {
+    if (!checkBeforePrint())  // mainwindow_planassist.cpp
+        return;
     PlanSetDialog dialog(m_doc->project(), this);
     if (dialog.exec() != QDialog::Accepted)
         return;
@@ -3310,6 +3313,8 @@ bool MainWindow::saveAs()
 
 void MainWindow::exportPdf()
 {
+    if (!checkBeforePrint())
+        return;
     QString path = QFileDialog::getSaveFileName(
         this, tr("Export plan as PDF"),
         QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + QLatin1Char('/') + displayName() +

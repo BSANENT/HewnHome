@@ -9,6 +9,9 @@ qt_add_executable(HewnHome
   hovertips.h hovertips.cpp
   tutorial.h tutorial.cpp
   mainwindow_drafting.cpp
+  mainwindow_planassist.cpp
+  planscene_overlays.cpp
+  planviewassist.cpp
   pdfexport.h pdfexport.cpp
   materialsdialog.h materialsdialog.cpp
   finishesdialog.h finishesdialog.cpp

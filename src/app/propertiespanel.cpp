@@ -1,4 +1,5 @@
 #include "propertiespanel.h"
+#include "planassist.h"
 #include "electrical.h"
 
 #include "cabinets.h"
@@ -1272,6 +1273,27 @@ void PropertiesPanel::showRoom(const Room &room)
     if (const QString note = ceilingNote(m_doc->project(), room); !note.isEmpty())
         m_layout->addRow(QString(), new QLabel(note, m_form));
 
+    {
+        // Wall height for this room alone: a tall great room with 9' elsewhere, the plates step.
+        auto *plate = new QLineEdit(room.plateHeight > 0 ? units::formatLength(room.plateHeight, system) : QString(), m_form);
+        plate->setPlaceholderText(tr("usual, %1").arg(units::formatLength(usualWallHeight(m_doc->project(), room.level), system)));
+        plate->setToolTip(tr("Walls around this room are raised (or lowered) to this height; a wall shared with a taller room "
+                             "stays tall, and long walls are split where the room ends so the top plates step. Clear it for the usual height."));
+        m_layout->addRow(tr("Wall height"), plate);
+        connect(plate, &QLineEdit::editingFinished, this, [this, id, plate, system] {
+            const QString text = plate->text().trimmed();
+            double v = 0;
+            if (!text.isEmpty()) {
+                const auto parsed = units::parseLength(text, system);
+                if (!parsed)
+                    return;
+                v = std::clamp(*parsed, units::feet(6), units::feet(30));
+            }
+            if (std::abs(v - m_doc->project().room(id)->plateHeight) < 0.5)
+                return;
+            edit(tr("Change room wall height"), [&](Project &p) { setRoomPlateHeight(p, id, v); });
+        });
+    }
     m_layout->addRow(tr("Floor area"), new QLabel(units::formatArea(room.area(), system), m_form));
     double perimeter = 0.0;
     for (size_t i = 0; i < room.boundary.size(); ++i)
@@ -1423,6 +1445,34 @@ void PropertiesPanel::showOpening(const Opening &opening)
                         p.replaceOpening(o);
                     },
                     0.0);
+    if (!door) {
+        auto *grids = new QCheckBox(tr("Grilles dividing the glass"), m_form);
+        grids->setChecked(opening.grids);
+        m_layout->addRow(tr("Grids"), grids);
+        connect(grids, &QCheckBox::toggled, this, [this, id](bool on) {
+            edit(on ? tr("Add window grids") : tr("Remove window grids"), [&](Project &p) {
+                Opening o = *p.opening(id);
+                o.grids = on;
+                p.replaceOpening(o);
+            });
+        });
+        // The same style and size on every window on this side of the house.
+        for (HouseSide side : {HouseSide::Front, HouseSide::Back, HouseSide::Left, HouseSide::Right}) {
+            const auto ids = windowsOnSide(m_doc->project(), side);
+            if (ids.size() < 2 || std::find(ids.begin(), ids.end(), id) == ids.end())
+                continue;
+            auto *all = new QPushButton(tr("Use on all %n %1 window(s)", nullptr, int(ids.size())).arg(houseSideName(side).toLower()), m_form);
+            all->setToolTip(tr("Gives every window on the %1 this style, grids and size, keeping each one's head height and centre.")
+                                .arg(houseSideName(side).toLower()));
+            m_layout->addRow(QString(), all);
+            connect(all, &QPushButton::clicked, this, [this, id, side] {
+                const Opening like = *m_doc->project().opening(id);
+                edit(tr("Windows on the %1").arg(houseSideName(side).toLower()),
+                     [&](Project &p) { applyWindowsToSide(p, side, like, true); });
+            });
+            break;
+        }
+    }
     lengthField(tr("From corner"), opening.offset - opening.width / 2, door ? tr("Move door") : tr("Move window"),
                 [id](Project &p, double v) {
                     Opening o = *p.opening(id);

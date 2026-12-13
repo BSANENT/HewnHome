@@ -1,5 +1,8 @@
 #include "checkerpanel.h"
 
+#include <QElapsedTimer>
+#include <algorithm>
+
 #include "commands.h"
 #include "document.h"
 #include "theme.h"
@@ -77,7 +80,11 @@ int CheckerPanel::errorCount() const
 
 void CheckerPanel::refreshNow()
 {
+    QElapsedTimer took;
+    took.start();
     m_issues = m_check(m_doc->project());
+    // On a big plan the check takes a while: wait longer after each change so drawing stays quick.
+    m_timer.setInterval(int(std::clamp<qint64>(400 + took.elapsed() * 8, 400, 5000)));
     const int errors = errorCount();
     emit countChanged(errors, int(m_issues.size()) - errors);
     if (isVisible())

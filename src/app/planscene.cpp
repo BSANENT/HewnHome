@@ -214,6 +214,9 @@ void PlanScene::setPrintMode(bool on)
     SelectablePolygon::printMode = on;
     if (m_traceItem)
         m_traceItem->setVisible(!on);  // a traced sketch is never printed
+    for (QGraphicsItem *item : m_modelItems)
+        if (item->data(kKindRole).toString() == QLatin1String("screen-only"))
+            item->setVisible(!on);  // clearance zones are for drawing, not for the prints
     update();
 }
 
@@ -260,6 +263,7 @@ void PlanScene::rebuild(const Project &project)
     addFixtures(project);
     if (m_showWiring)
         addWiring(project);
+    addPlanOverlays(project);  // planscene_overlays.cpp
     layer("A-FLOR-STRS");
     addStairs(project);
     layer("A-ROOF-OTLN");
