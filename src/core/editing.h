@@ -54,6 +54,11 @@ void pushWall(Project &project, Id wallId, double distance);
 // walls stretch.
 void setWallLength(Project &project, Id wallId, double length);
 
+// The same from either end: the end at the start (atStart) or the end moves
+// along the wall's own line so the wall is `length` long; the other end stays.
+// Used by the end handles of a selected wall.
+void stretchWallEnd(Project &project, Id wallId, bool atStart, double length);
+
 // The offset along the host wall that puts an opening's centre nearest `p`,
 // rounded to the inch and kept fully inside the wall.
 double slideOffset(const Wall &wall, const Opening &opening, Vec2 p);

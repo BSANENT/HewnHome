@@ -67,7 +67,12 @@ add_library(hewn_core STATIC
   bid.h bid.cpp
   changeorder.h changeorder.cpp
   jobfolder.h jobfolder.cpp
+  studpacks.h studpacks.cpp
+  phases.h phases.cpp
+  pricesheet.h pricesheet.cpp
 )
 target_include_directories(hewn_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # The core only uses QtCore (JSON, strings). No widgets, no GUI.
-target_link_libraries(hewn_core PUBLIC Qt6::Core)
+# zlib reads Excel workbooks (zip archives) for supplier price sheets.
+find_package(ZLIB REQUIRED)
+target_link_libraries(hewn_core PUBLIC Qt6::Core PRIVATE ZLIB::ZLIB)

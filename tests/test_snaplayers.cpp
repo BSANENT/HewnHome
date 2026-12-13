@@ -1,5 +1,6 @@
 // Snap settings (midpoints, wall faces, doors and windows, the ortho lock)
 // and layer sets (built-in, your own, per view, per sheet, print presets).
+#include "editing.h"
 #include "layersets.h"
 #include "layout.h"
 #include "library.h"
@@ -123,6 +124,104 @@ private slots:
         s.orthoStepDegrees = 90;
         r = snapPoint(p, {ft(10), ft(1)}, s, &a);
         QVERIFY(std::abs(r.point.y) < 0.01);
+    }
+
+    void keepStraight()
+    {
+        Project p;  // nothing to snap to
+        SnapSettings s;
+        s.tolerance = units::inches(9);
+        s.grid = false;
+        const Vec2 a{0, 0};
+        // A wall drawn 3 degrees off level is level, keeping the mouse's reach along it.
+        SnapResult r = snapPoint(p, {ft(10), ft(10) * std::tan(3 * M_PI / 180)}, s, &a);
+        QVERIFY2(std::abs(r.point.y) < 0.01, qPrintable(QString::number(r.point.y)));
+        // ...with the 15-degree snap off too.
+        s.angles = false;
+        r = snapPoint(p, {ft(10), ft(10) * std::tan(3 * M_PI / 180)}, s, &a);
+        QVERIFY(std::abs(r.point.y) < 0.01);
+        // Clearly off (20 degrees): free with the angle snap off, 15 degrees with it on.
+        r = snapPoint(p, {ft(10) * std::cos(20 * M_PI / 180), ft(10) * std::sin(20 * M_PI / 180)}, s, &a);
+        QVERIFY(std::abs(std::atan2(r.point.y, r.point.x) * 180 / M_PI - 20) < 0.01);
+        s.angles = true;
+        r = snapPoint(p, {ft(10) * std::cos(20 * M_PI / 180), ft(10) * std::sin(20 * M_PI / 180)}, s, &a);
+        QVERIFY(std::abs(std::atan2(r.point.y, r.point.x) * 180 / M_PI - 15) < 0.01);
+        // Turned off, a slight angle stays.
+        s.keepStraight = false;
+        s.angles = false;
+        r = snapPoint(p, {ft(10), ft(10) * std::tan(3 * M_PI / 180)}, s, &a);
+        QVERIFY(std::abs(r.point.y) > ft(0.4));
+    }
+
+    void keepStraightToWallsAlreadyDrawn()
+    {
+        // A wall at 22.5 degrees: a new wall started elsewhere holds to that angle, and to square to it.
+        Project p;
+        const double t = 22.5 * M_PI / 180;
+        p.addWall(p.makeWall({0, 0}, {ft(20) * std::cos(t), ft(20) * std::sin(t)}, WallKind::Exterior));
+        SnapSettings s;
+        s.tolerance = units::inches(9);
+        s.grid = false;
+        s.angles = false;
+        const Vec2 a{ft(40), ft(-20)};
+        auto angleOf = [&](Vec2 v) { return std::atan2(v.y - a.y, v.x - a.x) * 180 / M_PI; };
+        SnapResult r = snapPoint(p, a + Vec2{std::cos(t + 0.06), std::sin(t + 0.06)} * ft(12), s, &a);
+        QVERIFY2(std::abs(angleOf(r.point) - 22.5) < 0.01, qPrintable(QString::number(angleOf(r.point))));
+        r = snapPoint(p, a + Vec2{std::cos(t + M_PI / 2 - 0.05), std::sin(t + M_PI / 2 - 0.05)} * ft(12), s, &a);
+        QVERIFY(std::abs(angleOf(r.point) - 112.5) < 0.01);
+        // Square still wins near level.
+        r = snapPoint(p, a + Vec2{ft(12), ft(0.3)}, s, &a);
+        QVERIFY(std::abs(r.point.y - a.y) < 0.01);
+        QVERIFY(straightBase(p, a, a + Vec2{ft(12), ft(0.3)}, s).value() == 0.0);
+    }
+
+    void keepStraightSlidesNearbyEndsOntoTheLine()
+    {
+        // A wall end 4" above the level line: drawing level toward it stays level and stops in line with it.
+        Project p;
+        p.addWall(p.makeWall({ft(10), units::inches(4)}, {ft(10), ft(10)}, WallKind::Interior));
+        SnapSettings s;
+        s.tolerance = units::inches(12);
+        const Vec2 a{0, 0};
+        const SnapResult r = snapPoint(p, {ft(10) - units::inches(1), units::inches(3)}, s, &a);
+        QVERIFY2(std::abs(r.point.y) < 0.01, qPrintable(QString::number(r.point.y)));
+        QVERIFY(std::abs(r.point.x - ft(10)) < 0.5);
+    }
+
+    void stretchWallEndKeepsJoinsAndOpenings()
+    {
+        // A 20' x 12' box; stretch the bottom wall's start 3' to the left.
+        Project p;
+        const std::vector<Vec2> c{{0, 0}, {ft(20), 0}, {ft(20), ft(12)}, {0, ft(12)}};
+        std::vector<Id> ids;
+        for (size_t i = 0; i < 4; ++i) {
+            const Wall w = p.makeWall(c[i], c[(i + 1) % 4], WallKind::Exterior);
+            p.addWall(w);
+            ids.push_back(w.id);
+        }
+        Opening d = p.makeOpening(ids[0], OpeningKind::Door, ft(10));
+        d.width = ft(3);
+        p.addOpening(d);
+        stretchWallEnd(p, ids[0], true, ft(23));
+        const Wall *bottom = p.wall(ids[0]), *left = p.wall(ids[3]), *top = p.wall(ids[2]);
+        QVERIFY(near(bottom->start, {ft(-3), 0}));
+        QVERIFY(near(bottom->end, {ft(20), 0}));
+        // The left wall slid with it, still square; the top wall stretched to meet it.
+        QVERIFY(near(left->start, {ft(-3), ft(12)}) && near(left->end, {ft(-3), 0}));
+        QVERIFY(near(top->end, {ft(-3), ft(12)}));
+        // The door stayed where it was in the plan.
+        QVERIFY(std::abs(p.opening(d.id)->offset - ft(13)) < 0.5);
+        // Shorten from the far end: the right wall comes in.
+        stretchWallEnd(p, ids[0], false, ft(18));
+        QVERIFY(near(p.wall(ids[0])->end, {ft(15), 0}));
+        QVERIFY(near(p.wall(ids[1])->start, {ft(15), 0}));
+        QVERIFY(std::abs(p.opening(d.id)->offset - ft(13)) < 0.5);
+        // A free end just moves along the line.
+        Project q;
+        const Wall lone = q.makeWall({0, 0}, {ft(8), ft(6)}, WallKind::Interior);
+        q.addWall(lone);
+        stretchWallEnd(q, lone.id, false, ft(20));
+        QVERIFY(near(q.wall(lone.id)->end, {ft(16), ft(12)}));
     }
 
     void orthoSlidesSnapsOntoItsLine()

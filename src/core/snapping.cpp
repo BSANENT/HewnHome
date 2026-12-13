@@ -13,14 +13,15 @@ Vec2 snapToGrid(Vec2 p, double spacing)
     return {std::round(p.x / spacing) * spacing, std::round(p.y / spacing) * spacing};
 }
 
-Vec2 snapAngle(Vec2 anchor, Vec2 p, double stepDegrees)
+Vec2 snapAngle(Vec2 anchor, Vec2 p, double stepDegrees, double baseDegrees)
 {
     const Vec2 d = p - anchor;
     const double len = d.length();
     if (len <= 0.0 || stepDegrees <= 0.0)
         return p;
     const double step = stepDegrees * std::numbers::pi / 180.0;
-    const double angle = std::round(std::atan2(d.y, d.x) / step) * step;
+    const double base = baseDegrees * std::numbers::pi / 180.0;
+    const double angle = base + std::round((std::atan2(d.y, d.x) - base) / step) * step;
     return anchor + Vec2{std::cos(angle), std::sin(angle)} * len;
 }
 
@@ -39,14 +40,59 @@ const char *snapKindName(SnapKind kind)
     return "";
 }
 
-Vec2 projectOnOrtho(Vec2 anchor, Vec2 toward, Vec2 p, double stepDegrees)
+Vec2 projectOnOrtho(Vec2 anchor, Vec2 toward, Vec2 p, double stepDegrees, double baseDegrees)
 {
-    const Vec2 on = snapAngle(anchor, toward, stepDegrees);
+    const Vec2 on = snapAngle(anchor, toward, stepDegrees, baseDegrees);
     const Vec2 d = on - anchor;
     if (d.length() <= 0.0)
         return anchor;
     const Vec2 u = d.normalized();
     return anchor + u * dot(p - anchor, u);
+}
+
+std::optional<double> straightBase(const Project &project, Vec2 anchor, Vec2 raw, const SnapSettings &s,
+                                   const double *preferDegrees)
+{
+    const Vec2 d = raw - anchor;
+    const double len = d.length();
+    if (len < 1.0)
+        return std::nullopt;
+    const double deg = std::atan2(d.y, d.x) * 180.0 / std::numbers::pi;
+    // How far (degrees) the mouse's direction is from the nearest line of a square set starting at base.
+    auto off = [&](double base) {
+        const double r = std::fmod(deg - base, 90.0);
+        const double m = r < 0 ? r + 90.0 : r;
+        return std::min(m, 90.0 - m);
+    };
+    auto close = [&](double offDeg) {
+        const double side = len * std::sin(offDeg * std::numbers::pi / 180.0);
+        return offDeg <= s.straightToleranceDegrees || side <= s.tolerance;
+    };
+    auto norm = [](double a) {
+        const double m = std::fmod(a, 90.0);
+        return m < 0 ? m + 90.0 : m;
+    };
+    if (preferDegrees && close(off(*preferDegrees)))
+        return norm(*preferDegrees);
+    // Square first; the angles of the walls already drawn (and square to them) too.
+    std::optional<double> best;
+    double bestOff = 1e9;
+    auto consider = [&](double base, double bias) {
+        const double o = off(base) - bias;
+        if (o < bestOff && close(off(base))) {
+            bestOff = o;
+            best = norm(base);
+        }
+    };
+    consider(0.0, 0.5);  // square wins a near tie
+    for (const Wall &w : project.walls()) {
+        if (!project.onActiveLevel(w) || w.curve || w.length() < units::inches(12) ||
+            std::find(s.ignoreWalls.begin(), s.ignoreWalls.end(), w.id) != s.ignoreWalls.end())
+            continue;
+        const Vec2 v = w.end - w.start;
+        consider(std::atan2(v.y, v.x) * 180.0 / std::numbers::pi, 0.0);
+    }
+    return best;
 }
 
 std::vector<Vec2> wallFaceCorners(const Project &project, Id level)
@@ -146,14 +192,14 @@ SnapResult snapPointFree(const Project &project, Vec2 raw, const SnapSettings &s
     // Drawing from an anchor with angle lock: the line keeps its angle and stops
     // where it meets a wall, rather than bending to the nearest point on it.
     const bool locked = anchor && s.angles;
-    const Vec2 lockedPoint = locked ? snapAngle(*anchor, raw, s.angleStepDegrees) : raw;
+    const Vec2 lockedPoint = locked ? snapAngle(*anchor, raw, s.angleStepDegrees, s.angleBaseDegrees) : raw;
     auto aligned = [&](Vec2 e) {
         if (!locked)
             return true;
         const Vec2 d = e - *anchor;
         if (d.length() < 1)
             return false;
-        const Vec2 on = snapAngle(*anchor, e, s.angleStepDegrees);
+        const Vec2 on = snapAngle(*anchor, e, s.angleStepDegrees, s.angleBaseDegrees);
         return distance(on, e) <= std::max(1.0, d.length() * 0.0035);  // within about 0.2 degrees
     };
     std::optional<Vec2> offAngleEnd;
@@ -299,7 +345,7 @@ SnapResult snapPointFree(const Project &project, Vec2 raw, const SnapSettings &s
     if (anchor && s.angles) {
         // Ortho measures along its line (the mouse's shadow on it), as in CAD;
         // the angle snap keeps the mouse's distance from the anchor.
-        Vec2 p = s.ortho ? projectOnOrtho(*anchor, raw, raw, s.angleStepDegrees) : snapAngle(*anchor, raw, s.angleStepDegrees);
+        Vec2 p = s.ortho ? projectOnOrtho(*anchor, raw, raw, s.angleStepDegrees, s.angleBaseDegrees) : snapAngle(*anchor, raw, s.angleStepDegrees, s.angleBaseDegrees);
         if (s.grid) {
             // Round the length to the grid so dimensions come out clean.
             const Vec2 d = p - *anchor;
@@ -322,6 +368,22 @@ SnapResult snapPointFree(const Project &project, Vec2 raw, const SnapSettings &s
 
 SnapResult snapPoint(const Project &project, Vec2 raw, const SnapSettings &s, const Vec2 *anchor)
 {
+    if (anchor && !s.ortho && s.keepStraight) {
+        // Near square, or near the line of a wall already drawn: snap as usual
+        // with the angle lock on that set of lines, then slide anything off the
+        // line (a wall end a few inches to one side, say) onto it.
+        if (const auto base = straightBase(project, *anchor, raw, s)) {
+            SnapSettings locked = s;
+            locked.angles = true;
+            locked.angleStepDegrees = 90.0;
+            locked.angleBaseDegrees = *base;
+            SnapResult r = snapPointFree(project, raw, locked, anchor);
+            const Vec2 on = projectOnOrtho(*anchor, raw, r.point, 90.0, *base);
+            if (distance(on, r.point) > 0.5)
+                r = {on, SnapKind::Angle};
+            return r;
+        }
+    }
     if (!(s.ortho && anchor))
         return snapPointFree(project, raw, s, anchor);
     // Ortho: snap as usual with the angle lock at the ortho step, then slide
@@ -329,6 +391,7 @@ SnapResult snapPoint(const Project &project, Vec2 raw, const SnapSettings &s, co
     SnapSettings locked = s;
     locked.angles = true;
     locked.angleStepDegrees = s.orthoStepDegrees > 0 ? s.orthoStepDegrees : 90.0;
+    locked.angleBaseDegrees = 0.0;
     SnapResult r = snapPointFree(project, raw, locked, anchor);
     if (distance(raw, *anchor) < 1e-6)
         return r;
