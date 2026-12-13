@@ -97,6 +97,8 @@ void transformInPlace(Project &project, const Selection &sel, const PointMap &ma
     for (Wall w : sel.walls) {
         w.start = map(w.start);
         w.end = map(w.end);
+        if (mirrors && w.hold != WallFace::Centre)  // the held face is now on the other hand
+            w.hold = w.hold == WallFace::Left ? WallFace::Right : WallFace::Left;
         w.curveCentre = map(w.curveCentre);
         project.replaceWall(w);
     }

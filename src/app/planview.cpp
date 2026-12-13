@@ -940,6 +940,8 @@ void PlanView::mousePressEvent(QMouseEvent *event)
         return;  // the foundation and framing plans are worked out from the floor plan, not drawn
     if (m_tool == Tool::Select && event->button() == Qt::LeftButton && editSpanAt(event->pos()))
         return;
+    if (m_tool == Tool::Select && event->button() == Qt::LeftButton && shiftClickSelect(event))
+        return;
     if (m_tool == Tool::Select && event->button() == Qt::LeftButton && beginDrag(event))
         return;
     if (event->button() != Qt::LeftButton || m_tool == Tool::Select) {
@@ -1284,6 +1286,29 @@ void PlanView::selectOnly(Id id)
             item->setSelected(true);
 }
 
+bool PlanView::shiftClickSelect(QMouseEvent *event)
+{
+    // Shift-click adds a wall (or anything else) to the selection, or takes it out.
+    if (!(event->modifiers() & Qt::ShiftModifier) || (event->modifiers() & (Qt::ControlModifier | Qt::MetaModifier)))
+        return false;
+    const Hit hit = hitTest(m_doc->project(), toModel(mapToScene(event->pos())), kSnapPixels / transform().m11());
+    if (hit.kind == HitKind::None || hit.kind == HitKind::Corner || !hit.id)
+        return false;
+    std::vector<QGraphicsItem *> items;
+    bool selected = false;
+    for (QGraphicsItem *item : m_scene->items())
+        if ((item->flags() & QGraphicsItem::ItemIsSelectable) && item->data(kIdRole).toULongLong() == hit.id) {
+            items.push_back(item);
+            selected = selected || item->isSelected();
+        }
+    if (items.empty())
+        return false;
+    for (QGraphicsItem *item : items)
+        item->setSelected(!selected);
+    event->accept();
+    return true;
+}
+
 bool PlanView::beginDrag(QMouseEvent *event)
 {
     if (event->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier | Qt::MetaModifier))
@@ -1301,11 +1326,23 @@ bool PlanView::beginDrag(QMouseEvent *event)
     const Hit hit = hitTest(m_doc->project(), p, kSnapPixels / transform().m11());
     if (hit.kind == HitKind::None)
         return beginRoomEdgeDrag(event);  // a side of a room, walls or not
+    // Pressing on one of several selected walls drags them all together.
+    std::vector<Id> walls;
+    if (hit.kind == HitKind::Wall) {
+        const auto ids = m_scene->selectedIds();
+        if (std::find(ids.begin(), ids.end(), hit.id) != ids.end())
+            for (Id id : ids)
+                if (m_doc->project().wall(id))
+                    walls.push_back(id);
+        if (walls.size() < 2)
+            walls = {hit.id};
+    }
     if (hit.kind == HitKind::Corner)
         m_scene->clearSelection();
-    else
+    else if (walls.size() < 2)
         selectOnly(hit.id);
     m_drag = Drag{hit, p, event->pos(), m_doc->project(), false};
+    m_drag->walls = std::move(walls);
     return true;
 }
 
@@ -1388,12 +1425,31 @@ void PlanView::updateDrag(QMouseEvent *event)
     }
     case HitKind::Wall: {
         const Wall *w = proj.wall(d.hit.id);
+        const std::vector<Id> walls = d.walls.empty() ? std::vector<Id>{d.hit.id} : d.walls;
+        const QString what = walls.size() > 1 ? tr("Moved %1 walls").arg(walls.size()) : tr("Moved wall");
+        if (!wallsParallel(proj, walls)) {
+            // Walls running different ways move freely, on the grid.
+            Vec2 delta = raw - d.pressModel;
+            if (gridSnapOn())
+                delta = snapToGrid(delta, proj.defaults.gridSpacing);
+            moveWalls(proj, walls, delta);
+            emit cursorInfo(tr("%1 %2").arg(what, units::formatLength(delta.length(), system)));
+            break;
+        }
         const Vec2 n = (w->end - w->start).normalized().perpendicular();
         double dist = dot(raw - d.pressModel, n);
-        if (gridSnapOn())
+        QString lined;
+        // A face (or the centre line) flush with a parallel wall's beats the grid.
+        const double reach = kSnapPixels / transform().m11();
+        const auto ups = m_snapOn && m_snapOptions.wallFaces ? faceLineUps(proj, d.hit.id, walls, dist) : std::vector<FaceLineUp>{};
+        if (!ups.empty() && std::abs(ups.front().distance - dist) <= reach) {
+            dist = ups.front().distance;
+            lined = ups.front().centres ? tr(" · centre in line with a wall") : tr(" · face flush with a wall");
+        } else if (gridSnapOn()) {
             dist = std::round(dist / proj.defaults.gridSpacing) * proj.defaults.gridSpacing;
-        pushWall(proj, d.hit.id, dist);
-        emit cursorInfo(tr("Moved wall %1").arg(units::formatLength(std::abs(dist), system)));
+        }
+        moveWalls(proj, walls, n * dist);
+        emit cursorInfo(tr("%1 %2%3").arg(what, units::formatLength(std::abs(dist), system), lined));
         break;
     }
     case HitKind::Fixture: {
@@ -1735,7 +1791,7 @@ void PlanView::endDrag()
     }
     switch (d.hit.kind) {
     case HitKind::Corner: text = tr("Move corner"); break;
-    case HitKind::Wall: text = tr("Move wall"); break;
+    case HitKind::Wall: text = d.walls.size() > 1 ? tr("Move walls") : tr("Move wall"); break;
     case HitKind::DeckEdge: text = tr("Resize %1").arg(outdoorKindName(m_doc->project().deck(d.hit.id)->kind).toLower()); break;
     case HitKind::Deck: text = tr("Move %1").arg(outdoorKindName(m_doc->project().deck(d.hit.id)->kind).toLower()); break;
     case HitKind::Stair: text = tr("Move stairs"); break;
@@ -3076,9 +3132,111 @@ void PlanView::offsetSelectedWall()
         selectIds({made});
 }
 
+namespace {
+// What is on one side of a wall, for naming its faces: "the Kitchen side",
+// "the inside", "the outside", or a direction on the plan.
+QString wallSideName(const Project &p, const Wall &w, bool left)
+{
+    const double len = w.length();
+    if (len < 1)
+        return {};
+    const Vec2 n = ((w.end - w.start) * (1.0 / len)).perpendicular() * (left ? 1.0 : -1.0);
+    const Vec2 at = (w.start + w.end) * 0.5 + n * (w.thickness / 2 + 100);
+    const Room *room = nullptr;
+    for (const Room &r : p.rooms())
+        if (r.level == w.level && containsPoint(r.boundary, at)) {
+            room = &r;
+            break;
+        }
+    if (w.kind == WallKind::Exterior)
+        return room ? PlanView::tr("the inside") : PlanView::tr("the outside");
+    if (room && !room->name.isEmpty())
+        return PlanView::tr("the %1 side").arg(room->name);
+    return std::abs(n.x) > std::abs(n.y) ? (n.x > 0 ? PlanView::tr("the right side") : PlanView::tr("the left side"))
+                                          : (n.y > 0 ? PlanView::tr("the top side") : PlanView::tr("the bottom side"));
+}
+} // namespace
+
+void PlanView::lineUpWallFaces()
+{
+    const Project &p = m_doc->project();
+    std::vector<Id> walls;
+    for (Id id : m_scene->selectedIds())
+        if (p.wall(id))
+            walls.push_back(id);
+    const auto fit = walls.size() == 2 ? faceAlignment(p, walls[0], walls[1]) : std::nullopt;
+    if (!fit) {
+        emit hintChanged(tr("Select two walls that run the same way (Shift-click the second) to line up their faces."));
+        return;
+    }
+    const Wall &mv = *p.wall(fit->moving), &tg = *p.wall(fit->target);
+    const auto system = p.unitSystem;
+    const QString thick = units::formatLength(mv.thickness, system);
+    struct Choice {
+        QString text;
+        double shift;
+    };
+    std::vector<Choice> choices;
+    auto moveText = [&](double s) {
+        return std::abs(s) < 0.5 ? tr("already there") : tr("moves the %1 wall %2").arg(thick, units::formatLength(std::abs(s), system));
+    };
+    const QString leftName = wallSideName(p, tg, true), rightName = wallSideName(p, tg, false);
+    choices.push_back({tr("Faces flush on %1 (%2)").arg(leftName == rightName ? leftName + tr(", left") : leftName, moveText(fit->leftShift)), fit->leftShift});
+    choices.push_back({tr("Faces flush on %1 (%2)").arg(leftName == rightName ? rightName + tr(", right") : rightName, moveText(fit->rightShift)), fit->rightShift});
+    choices.push_back({tr("Centre lines in line (%1)").arg(moveText(fit->centreShift)), fit->centreShift});
+    // Start on the face that moves least; on a tie, the inside of an exterior wall.
+    int pick = std::abs(fit->leftShift) <= std::abs(fit->rightShift) ? 0 : 1;
+    if (std::abs(std::abs(fit->leftShift) - std::abs(fit->rightShift)) < 0.5 && tg.kind == WallKind::Exterior)
+        pick = leftName == tr("the inside") ? 0 : rightName == tr("the inside") ? 1 : pick;
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Line up wall faces"));
+    auto *form = new QFormLayout(&dialog);
+    form->addRow(new QLabel(tr("The %1 wall moves sideways; the %2 wall stays put.")
+                                .arg(thick, units::formatLength(tg.thickness, system)),
+                            &dialog));
+    auto *how = new QComboBox(&dialog);
+    for (const Choice &c : choices)
+        how->addItem(c.text);
+    how->setCurrentIndex(pick);
+    form->addRow(tr("Line up"), how);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    const double shift = choices[size_t(how->currentIndex())].shift;
+    const Vec2 n = (tg.end - tg.start).normalized().perpendicular();
+    const Id moving = mv.id;
+    const auto ids = m_scene->selectedIds();
+    applyEdit(tr("Line up wall faces"), [&](Project &q) { moveWalls(q, {moving}, n * shift); });
+    selectIds(ids);
+}
+
 void PlanView::centreSelectionBetweenWalls()
 {
     const auto ids = m_scene->selectedIds();
+    std::vector<Id> walls;
+    for (Id id : ids)
+        if (m_doc->project().wall(id))
+            walls.push_back(id);
+    if (!walls.empty()) {
+        // Walls: the group slides sideways to the middle of the space it stands in.
+        const auto shift = centreWallsShift(m_doc->project(), walls);
+        if (!shift) {
+            emit hintChanged(wallsParallel(m_doc->project(), walls)
+                                 ? tr("There needs to be a wall running the same way on each side to centre between.")
+                                 : tr("To centre walls, select walls that all run the same way."));
+            return;
+        }
+        const Wall &first = *m_doc->project().wall(walls.front());
+        const Vec2 n = (first.end - first.start).normalized().perpendicular();
+        applyEdit(walls.size() > 1 ? tr("Centre walls between walls") : tr("Centre wall between walls"),
+                  [&](Project &q) { moveWalls(q, walls, n * *shift); });
+        selectIds(ids);
+        return;
+    }
     std::vector<Id> movable;
     for (Id id : ids) {
         const Project &p = m_doc->project();

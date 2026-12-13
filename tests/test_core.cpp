@@ -15,6 +15,7 @@
 #include "costs.h"
 #include "decks.h"
 #include "editing.h"
+#include "drafting.h"
 #include "finishes.h"
 #include "foundation.h"
 #include "framing.h"
@@ -261,6 +262,107 @@ private slots:
         QCOMPARE(units::formatLength(p.wall(ids[0])->length()), QStringLiteral("12' 0\""));
         QCOMPARE(units::formatLength(p.wall(ids[2])->length()), QStringLiteral("12' 0\""));
         QCOMPARE(units::formatArea(p.rooms().front().area()), QStringLiteral("120 sq ft"));
+    }
+
+    void wallFacesLineUp()
+    {
+        // A 2x4 interior wall carries straight on from a 2x6 exterior wall at a corner.
+        const double in = units::inches(1);
+        Project p;
+        Wall up = p.makeWall({0, units::feet(10)}, {0, 0});  // exterior, down to the corner
+        p.addWall(up);
+        Wall across = p.makeWall({0, 0}, {units::feet(20), 0});
+        p.addWall(across);
+        Wall down = p.makeWall({0, 0}, {0, -units::feet(10)}, WallKind::Interior);
+        p.addWall(down);
+        QVERIFY(up.thickness > down.thickness);
+        const auto fit = faceAlignment(p, up.id, down.id);
+        QVERIFY(fit);
+        QCOMPARE(fit->moving, down.id);  // the thinner one moves
+        QVERIFY(std::abs(std::abs(fit->leftShift) - (up.thickness - down.thickness) / 2) < 0.01);
+        const Vec2 n = (up.end - up.start).normalized().perpendicular();
+        moveWalls(p, {down.id}, n * fit->rightShift);
+        // The 2x6 and the wall across stay put; the 2x4 jogs over so the faces are flush.
+        QCOMPARE(p.wall(up.id)->end, up.end);
+        QCOMPARE(p.wall(across.id)->start, across.start);
+        const Wall &d = *p.wall(down.id);
+        QVERIFY(std::abs(std::abs(d.start.x) - (up.thickness - down.thickness) / 2) < 0.01);
+        const double upFace = up.start.x - n.x * up.thickness / 2, downFace = d.start.x - n.x * d.thickness / 2;
+        QVERIFY(std::abs(upFace - downFace) < 0.01);
+        // The step is on purpose: the plan checker leaves it alone.
+        for (const auto &i : checkDrafting(p))
+            QVERIFY2(i.category != QStringLiteral("Walls"), qPrintable(i.text));
+        // Dragging close snaps there too.
+        const auto ups = faceLineUps(p, down.id, {}, 0.3 * in);
+        QVERIFY(!ups.empty());
+        QVERIFY(std::abs(ups.front().distance) < 0.01);
+
+        // A big move still takes the corner with it, as before.
+        Project q;
+        Wall a = q.makeWall({0, units::feet(10)}, {0, 0});
+        q.addWall(a);
+        Wall b = q.makeWall({0, 0}, {0, -units::feet(10)});
+        q.addWall(b);
+        shiftWall(q, b.id, units::feet(3));
+        QCOMPARE(q.wall(a.id)->end, q.wall(b.id)->start);
+    }
+
+    void thicknessKeepsHeldFace()
+    {
+        Project p;
+        Wall w = p.makeWall({0, 0}, {units::feet(12), 0}, WallKind::Interior);
+        w.hold = WallFace::Left;  // the face toward +y
+        p.addWall(w);
+        const double face = w.thickness / 2;
+        setWallThickness(p, w.id, units::inches(5.5));
+        const Wall &now = *p.wall(w.id);
+        QVERIFY(std::abs(now.start.y + now.thickness / 2 - face) < 0.01);
+        QVERIFY(std::abs(now.thickness - units::inches(5.5)) < 0.01);
+        // Centre held: the centre line stays.
+        Wall c = p.makeWall({0, units::feet(5)}, {units::feet(12), units::feet(5)}, WallKind::Interior);
+        p.addWall(c);
+        setWallThickness(p, c.id, units::inches(5.5));
+        QCOMPARE(p.wall(c.id)->start.y, units::feet(5));
+        // The held face is saved.
+        Project back;
+        QVERIFY(fromJson(toJson(p), back));
+        QCOMPARE(back.wall(w.id)->hold, WallFace::Left);
+        QCOMPARE(back.wall(c.id)->hold, WallFace::Centre);
+    }
+
+    void twoWallsMoveAndCentreTogether()
+    {
+        // A 30' x 12' box with two interior walls across it.
+        const double f = units::feet(1);
+        Project p;
+        const Polygon box{{0, 0}, {30 * f, 0}, {30 * f, 12 * f}, {0, 12 * f}};
+        for (size_t i = 0; i < 4; ++i)
+            p.addWall(p.makeWall(box[i], box[(i + 1) % 4]));
+        Wall a = p.makeWall({10 * f, 0}, {10 * f, 12 * f}, WallKind::Interior);
+        Wall b = p.makeWall({13 * f, 0}, {13 * f, 12 * f}, WallKind::Interior);
+        p.addWall(a);
+        p.addWall(b);
+        QVERIFY(wallsParallel(p, {a.id, b.id}));
+        moveWalls(p, {a.id, b.id}, {2 * f, 0});
+        QCOMPARE(p.wall(a.id)->start.x, 12 * f);
+        QCOMPARE(p.wall(b.id)->end.x, 15 * f);
+        QCOMPARE(p.wall(a.id)->start.y, 0.0);  // still on the outside walls
+        const auto shift = centreWallsShift(p, {a.id, b.id});
+        QVERIFY(shift);
+        // Along a's left normal (-x): the pair's middle goes to 15'.
+        moveWalls(p, {a.id, b.id}, Vec2{-1, 0} * *shift);
+        QVERIFY(std::abs((p.wall(a.id)->start.x + p.wall(b.id)->start.x) / 2 - 15 * f) < 0.01);
+        // Two walls joined at a corner move together, the corner with them.
+        Project q;
+        Wall c = q.makeWall({0, 0}, {10 * f, 0});
+        Wall d = q.makeWall({10 * f, 0}, {10 * f, 10 * f});
+        Wall e = q.makeWall({10 * f, 10 * f}, {0, 10 * f});
+        q.addWall(c);
+        q.addWall(d);
+        q.addWall(e);
+        moveWalls(q, {c.id, d.id}, {f, f});
+        QCOMPARE(q.wall(d.id)->end, q.wall(e.id)->start);  // e stretches to follow
+        QCOMPARE(q.wall(c.id)->end, (Vec2{11 * f, f}));
     }
 
     void settingWallLengthKeepsRectangles()

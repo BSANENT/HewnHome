@@ -120,6 +120,8 @@ public:
     void distributeSelection(bool acrossX);
     void spaceSelection(bool acrossX);
     void offsetSelectedWall();
+    // Two parallel walls selected: moves the thinner so a face is flush with the other's.
+    void lineUpWallFaces();
     // Next click on the plan is what the bubble points at, the one after that where the bubble goes.
     void startDetailCallout(const QString &detailId);
     // "north", "southeast" and so on, for a direction on the plan.
@@ -215,6 +217,7 @@ private:
     void endDrag();
     void selectOnly(hewn::Id id);
     void selectIds(const std::vector<hewn::Id> &ids);
+    bool shiftClickSelect(QMouseEvent *event);
     void updateHoverCursor(QPointF viewPos);
     QString hintForTool() const;
     // Drafting helpers (planviewdrafting.cpp).
@@ -337,6 +340,7 @@ private:
         hewn::Project before;
         bool active = false;
         int roomEdge = -1;  // dragging a side of room hit.id (no wall on it needed)
+        std::vector<hewn::Id> walls;  // the selected walls that move together (hit.id among them)
         int wallEnd = -1;   // dragging the end handle of wall hit.id: 0 its start, 1 its end
     };
     // End handles of a selected straight wall: which end (0 start, 1 end) is under p, or -1.
