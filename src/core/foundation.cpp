@@ -145,12 +145,13 @@ bool roomOnSlab(const Project &p, const Room &r)
 {
     if (r.floorKind == RoomFloor::House)
         return false;
-    if (r.level != foundationLevel(p))
-        return false;
-    if (r.floorKind == RoomFloor::Slab)
-        return true;
-    const RoomType t = roomTypeOf(r);
-    return t == RoomType::Garage || t == RoomType::Porch;
+    if (r.floorKind == RoomFloor::Auto) {
+        const RoomType t = roomTypeOf(r);
+        if (t != RoomType::Garage && t != RoomType::Porch)
+            return false;
+    }
+    // Last: finding the foundation floor walks every exterior wall.
+    return r.level == foundationLevel(p);
 }
 
 double usualStepDown(const Project &p)

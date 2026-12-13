@@ -721,17 +721,19 @@ private slots:
         }
     }
 
-    // Big two-storey plan: a full redraw of the plan stays quick.
-    void largePlanRedraw()
+    // Big two-storey plan: redraws, hovering, drawing and dragging stay quick.
+    // HEWN_PERF_COPIES=30 makes it bigger for profiling.
+    void largePlan()
     {
         Project p = buildTemplate(StarterTemplate::TwoStory);
-        // Copy the house eight times across, on both floors.
+        const int copies = qEnvironmentVariableIntValue("HEWN_PERF_COPIES") ?: 8;
         const auto walls = p.walls();
         const auto rooms = p.rooms();
         const auto openings = p.openings();
         const auto fixtures = p.fixtures();
-        for (int copy = 1; copy < 8; ++copy) {
-            const Vec2 shift{ft(60) * copy, 0};
+        const auto stairs = p.stairs();
+        for (int copy = 1; copy < copies; ++copy) {
+            const Vec2 shift{ft(60) * (copy % 6), ft(50) * (copy / 6)};
             std::map<Id, Id> wallIds;
             for (Wall wl : walls) {
                 const Id old = wl.id;
@@ -757,8 +759,15 @@ private slots:
                 f.position = f.position + shift;
                 p.addFixture(f);
             }
+            for (Stair st : stairs) {
+                st.id = p.nextId();
+                st.start = st.start + shift;
+                p.addStair(st);
+            }
         }
+        p.setActiveLevel(p.levels().front().id);
         VERIFY_VALID(p);
+
         QElapsedTimer t;
         t.start();
         doc->newProject(p);
@@ -766,9 +775,51 @@ private slots:
         const qint64 load = t.restart();
         for (int i = 0; i < 5; ++i)
             doc->notifyChanged();
-        const qint64 rebuild = t.elapsed() / 5;
-        qInfo("%zu walls, %zu rooms: first draw %lld ms, each rebuild %lld ms", p.walls().size(), p.rooms().size(), load, rebuild);
-        QVERIFY2(rebuild < 3000, "redrawing a large plan is too slow");
+        const qint64 rebuild = t.restart() / 5;
+        frame({0, 0}, {ft(60) * std::min(copies, 6), ft(50) * ((copies + 5) / 6)});
+        t.restart();
+        for (int i = 0; i < 3; ++i)
+            view->viewport()->grab();
+        const qint64 paint = t.restart() / 3;
+
+        auto hover = [&](Tool tool) {
+            view->setTool(tool);
+            QApplication::processEvents();
+            QElapsedTimer h;
+            h.start();
+            for (int i = 0; i < 20; ++i) {
+                moveTo({ft(3) + ft(7) * i, ft(5) + ft(2) * i});
+                QApplication::processEvents();
+            }
+            return h.elapsed() / 20;
+        };
+        const qint64 hoverSelect = hover(Tool::Select), hoverWall = hover(Tool::Wall), hoverDoor = hover(Tool::Door);
+        key(Qt::Key_Escape);
+
+        // Drag the first wall's middle a few feet.
+        view->setTool(Tool::Select);
+        const Wall w0 = doc->project().walls().front();
+        const Vec2 mid = (w0.start + w0.end) * 0.5, n = (w0.end - w0.start).normalized().perpendicular();
+        moveTo(mid);
+        QTest::mousePress(view->viewport(), Qt::LeftButton, {}, px(mid));
+        t.restart();
+        for (int k = 1; k <= 10; ++k) {
+            const Vec2 at = mid + n * (ft(0.5) * k);
+            QMouseEvent move(QEvent::MouseMove, px(at), view->viewport()->mapToGlobal(px(at)), Qt::NoButton, Qt::LeftButton, {});
+            QApplication::sendEvent(view->viewport(), &move);
+            QApplication::processEvents();
+        }
+        const qint64 drag = t.restart() / 10;
+        QTest::mouseRelease(view->viewport(), Qt::LeftButton, {}, px(mid + n * ft(5)));
+        QApplication::processEvents();
+        const qint64 drop = t.restart();
+        VERIFY_VALID(doc->project());
+
+        qInfo("%zu walls, %zu rooms, %zu fixtures: first draw %lld ms, rebuild %lld ms, paint %lld ms, hover select/wall/door %lld/%lld/%lld ms, "
+              "drag step %lld ms, drop %lld ms",
+              p.walls().size(), p.rooms().size(), p.fixtures().size(), load, rebuild, paint, hoverSelect, hoverWall, hoverDoor, drag, drop);
+        if (copies <= 8)
+            QVERIFY2(rebuild < 3000 && paint < 3000 && hoverWall < 1000 && drag < 3000, "a large plan is too slow");
     }
 };
 
