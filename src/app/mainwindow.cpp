@@ -106,6 +106,7 @@
 #include <QHeaderView>
 #include <QRegularExpression>
 #include <QToolBar>
+#include <QResizeEvent>
 #include <QWidgetAction>
 #include <QToolButton>
 #include <QUndoStack>
@@ -459,6 +460,15 @@ void MainWindow::createActions()
                             type.kind == WallKind::Exterior ? tr("Exterior wall with sheathing and siding") : tr("Interior wall, drywall both sides"),
                             key, [this, i] { m_view->setWallType(i); });
         a->setChecked(i == 0);
+        static const char *wallIcons[] = {"wall-ext", "wall-ext4", "wall-int", "wall-plumb", "wall-half"};
+        static const char *wallShort[] = {QT_TR_NOOP("Exterior 2x6"), QT_TR_NOOP("Exterior 2x4"), QT_TR_NOOP("Interior"),
+                                          QT_TR_NOOP("Plumbing 2x6"), QT_TR_NOOP("Half wall")};
+        if (i < 5) {
+            a->setIcon(toolIcon(QLatin1String(wallIcons[i])));
+            a->setIconText(tr(wallShort[i]));
+        }
+        if (i == 0) a->setProperty("hotkey", QStringLiteral("W"));
+        if (i == 2) a->setProperty("hotkey", QStringLiteral("I"));
         wallMenu->addAction(a);
     }
     m_options[Tool::Wall] = wallTypes->actions();
@@ -476,6 +486,12 @@ void MainWindow::createActions()
         for (const auto &[shape, label, tip] : kinds) {
             QAction *a = option(shapes, label, tip, QKeySequence(), [this, shape = shape] { m_view->setWallShape(shape); });
             a->setChecked(shape == PlanView::WallShape::Straight);
+            a->setIcon(toolIcon(shape == PlanView::WallShape::Straight ? QStringLiteral("wallshape-straight")
+                                : shape == PlanView::WallShape::Arc  ? QStringLiteral("wallshape-arc")
+                                                                     : QStringLiteral("wallshape-centre")));
+            if (shape == PlanView::WallShape::ArcFromCentre)
+                a->setIconText(tr("From centre"));
+            a->setProperty("iconOnly", true);  // the wall bar is long; the drawings say it, the hover card names it
             wallMenu->addAction(a);
             m_options[Tool::Wall].push_back(a);
         }
@@ -499,10 +515,16 @@ void MainWindow::createActions()
                                   m_view->setRoomPreset(m_presetList->currentItem()->data(Qt::UserRole).toInt());
                               });
     rectRoom->setChecked(true);
+    rectRoom->setIcon(toolIcon(QStringLiteral("room-rect")));
+    anyRoom->setIcon(toolIcon(QStringLiteral("room-any")));
+    presets->setIcon(toolIcon(QStringLiteral("room-preset")));
+    presets->setIconText(tr("Ready-made"));
     QAction *buildWalls = new QAction(tr("Build walls around rooms"), this);
     buildWalls->setCheckable(true);
     buildWalls->setChecked(m_view->buildWallsForRooms());
     buildWalls->setToolTip(tr("When on, drawing a room also builds the walls around it"));
+    buildWalls->setIcon(toolIcon(QStringLiteral("room-walls")));
+    buildWalls->setIconText(tr("Build walls"));
     connect(buildWalls, &QAction::toggled, m_view, &PlanView::setBuildWallsForRooms);
     for (QAction *a : {rectRoom, anyRoom, presets})
         roomMenu->addAction(a);
@@ -532,6 +554,11 @@ void MainWindow::createActions()
                             tr("%1 door, %2 wide").arg(doorStyleName(st), units::formatLength(typicalWidth(st), units::System::Imperial)),
                             i == 0 ? QKeySequence(Qt::Key_D) : QKeySequence(), [this, st] { m_view->setDoorStyle(st); });
         a->setChecked(i == 0);
+        static const char *doorIcons[] = {"door-hinged", "door-double", "door-sliding", "door-pocket", "door-bifold", "door-garage"};
+        static const char *doorShort[] = {QT_TR_NOOP("Hinged"), QT_TR_NOOP("Double"), QT_TR_NOOP("Sliding"),
+                                          QT_TR_NOOP("Pocket"), QT_TR_NOOP("Bifold"), QT_TR_NOOP("Garage")};
+        a->setIcon(toolIcon(QLatin1String(doorIcons[i])));
+        a->setIconText(tr(doorShort[i]));
         doorMenu->addAction(a);
     }
     m_options[Tool::Door] = doorStyles->actions();
@@ -546,6 +573,10 @@ void MainWindow::createActions()
                             tr("%1 window, %2 wide").arg(windowStyleName(st), units::formatLength(typicalWidth(st), units::System::Imperial)),
                             i == 0 ? QKeySequence(Qt::Key_N) : QKeySequence(), [this, st] { m_view->setWindowStyle(st); });
         a->setChecked(st == m_view->windowStyle());
+        static const char *windowIcons[] = {"window-fixed", "window-sliding", "window-casement", "window-doublehung"};
+        static const char *windowShort[] = {QT_TR_NOOP("Fixed"), QT_TR_NOOP("Sliding"), QT_TR_NOOP("Casement"), QT_TR_NOOP("Double hung")};
+        a->setIcon(toolIcon(QLatin1String(windowIcons[i])));
+        a->setIconText(tr(windowShort[i]));
         windowMenu->addAction(a);
     }
     m_options[Tool::Window] = windowStyles->actions();
@@ -576,17 +607,25 @@ void MainWindow::createActions()
     stairs->setShortcut(QKeySequence(Qt::Key_S));
     {
         auto *shapes = new QActionGroup(this);
-        const std::pair<StairShape, QString> kinds[] = {
-            {StairShape::Straight, tr("Straight")},           {StairShape::StraightLanding, tr("Straight + landing")},
-            {StairShape::LTurnLeft, tr("L left")},            {StairShape::LTurnRight, tr("L right")},
-            {StairShape::WinderLeft, tr("Winder left")},      {StairShape::WinderRight, tr("Winder right")},
-            {StairShape::UTurnLeft, tr("U left")},            {StairShape::UTurnRight, tr("U right")}};
-        for (const auto &[shape, label] : kinds) {
-            QAction *a = option(shapes, label, shapeName(shape), QKeySequence(), [this, shape = shape] {
+        struct Kind {
+            StairShape shape;
+            QString label;
+            const char *icon;
+        };
+        const Kind kinds[] = {
+            {StairShape::Straight, tr("Straight"), "stair-straight"}, {StairShape::StraightLanding, tr("Straight + landing"), "stair-landing"},
+            {StairShape::LTurnLeft, tr("L left"), "stair-l"},         {StairShape::LTurnRight, tr("L right"), "stair-l-r"},
+            {StairShape::WinderLeft, tr("Winder left"), "stair-winder"}, {StairShape::WinderRight, tr("Winder right"), "stair-winder-r"},
+            {StairShape::UTurnLeft, tr("U left"), "stair-u"},         {StairShape::UTurnRight, tr("U right"), "stair-u-r"}};
+        for (const Kind &k : kinds) {
+            QAction *a = option(shapes, k.label, shapeName(k.shape), QKeySequence(), [this, shape = k.shape] {
                 m_view->setStairShape(shape);
                 m_view->setTool(Tool::Stairs);
             });
-            a->setChecked(shape == StairShape::Straight);
+            a->setChecked(k.shape == StairShape::Straight);
+            a->setIcon(toolIcon(QLatin1String(k.icon)));
+            if (k.shape == StairShape::StraightLanding)
+                a->setIconText(tr("Landing"));
         }
         m_options[Tool::Stairs] = shapes->actions();
     }
@@ -610,6 +649,13 @@ void MainWindow::createActions()
         QAction *a = option(outdoorKinds, outdoorKindName(k), tr(tips[i]), QKeySequence(),
                             [this, k] { m_view->setOutdoor(k, m_view->outdoorAnyShape()); });
         a->setChecked(i == 0);
+        static const char *outdoorIcons[] = {"outdoor-deck", "outdoor-patio", "outdoor-pavers", "outdoor-walk", "outdoor-driveway", "outdoor-shed"};
+        static const char *outdoorShort[] = {QT_TR_NOOP("Deck"), QT_TR_NOOP("Patio"), QT_TR_NOOP("Pavers"),
+                                             QT_TR_NOOP("Sidewalk"), QT_TR_NOOP("Driveway"), QT_TR_NOOP("Shed")};
+        if (i < 6) {
+            a->setIcon(toolIcon(QLatin1String(outdoorIcons[i])));
+            a->setIconText(tr(outdoorShort[i]));
+        }
     }
     auto *outdoorShapes = new QActionGroup(this);
     QAction *outdoorRect = option(outdoorShapes, tr("Rectangle"), tr("Click two corners, or type a size"), QKeySequence(),
@@ -617,6 +663,8 @@ void MainWindow::createActions()
     QAction *outdoorAny = option(outdoorShapes, tr("Any shape"), tr("Click each corner, for angled walks and curved patios"), QKeySequence(),
                                  [this] { m_view->setOutdoor(m_view->outdoorKind(), true); });
     outdoorRect->setChecked(true);
+    outdoorRect->setIcon(toolIcon(QStringLiteral("shape-rect")));
+    outdoorAny->setIcon(toolIcon(QStringLiteral("shape-any")));
     m_options[Tool::Deck] = outdoorKinds->actions();
     m_options[Tool::Deck] << nullptr << outdoorRect << outdoorAny;
     m_options[Tool::OutdoorShape] = m_options[Tool::Deck];
@@ -637,6 +685,7 @@ void MainWindow::createActions()
                             QKeySequence(), [this, pitch] { m_view->setRoofPlanePitch(pitch); });
         a->setChecked(pitch == 4);
         a->setData(pitch);
+        a->setIcon(toolIcon(QStringLiteral("pitch-%1").arg(pitch)));
     }
     m_options[Tool::RoofPlane] = roofPitches->actions();
     QAction *roofPlane = mainTool(tr("Roof plane"),
@@ -666,12 +715,20 @@ void MainWindow::createActions()
                                "Dimensions to it follow it when things move (Shift+M)"),
                             QKeySequence(Qt::SHIFT | Qt::Key_M), [this] { m_view->setTool(Tool::Point); });
     dimension->setChecked(true);
+    dimension->setIcon(toolIcon(QStringLiteral("dimension")));
+    note->setIcon(toolIcon(QStringLiteral("note")));
+    leader->setIcon(toolIcon(QStringLiteral("leader")));
+    point->setIcon(toolIcon(QStringLiteral("refpoint")));
+    point->setIconText(tr("Point"));
     auto *autoDims = new QAction(tr("Auto exterior dimensions"), this);
     autoDims->setToolTip(tr("Place this floor's outside dimension strings as dimension lines you can move, "
                             "relabel or delete. Click again after changing walls to place them fresh"));
     connect(autoDims, &QAction::triggered, this, [this] { placeExteriorDims(true); });
+    autoDims->setIcon(toolIcon(QStringLiteral("autodims")));
+    autoDims->setIconText(tr("Auto dimensions"));
     auto *callout = new QAction(tr("Detail callout"), this);
     callout->setToolTip(tr("A bubble pointing to a construction detail, with its number and sheet kept up to date"));
+    callout->setIcon(toolIcon(QStringLiteral("callout")));
     connect(callout, &QAction::triggered, this, [this] {
         const Project &p = m_doc->project();
         QStringList ids = detailsOnSheets(p);
@@ -811,12 +868,16 @@ void MainWindow::createActions()
     addToolBarBreak();
     m_optionsBar = addToolBar(tr("Tool options"));
     m_optionsBar->setMovable(false);
-    m_optionsBar->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    // Each version has its icon with a short name beside it; the full name, what it
+    // does and its hotkey are on the hover card.
+    m_optionsBar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_optionsBar->setIconSize(QSize(18, 18));
     m_optionsBar->setObjectName(QStringLiteral("optionsBar"));
     m_snapAction = new QAction(tr("Snap"), this);
     m_snapAction->setCheckable(true);
     m_snapAction->setChecked(true);
     m_snapAction->setToolTip(tr("Snap to the grid, wall ends and 15° angles"));
+    m_snapAction->setIcon(toolIcon(QStringLiteral("snap")));
     m_snapAction->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_G));
     addAction(m_snapAction);
     connect(m_snapAction, &QAction::toggled, m_view, &PlanView::setSnappingEnabled);
@@ -843,6 +904,7 @@ void MainWindow::createActions()
     m_metric->setCheckable(true);
     m_metric->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_M));
     m_metric->setIconText(tr("Metric"));
+    m_metric->setIcon(toolIcon(QStringLiteral("metric")));
     m_metric->setToolTip(tr("Show and type lengths in metres and millimetres, with metric drawing scales"));
     connect(m_metric, &QAction::triggered, this, [this](bool on) { setMetric(on, true); });
     m_wiringAction = view->addAction(tr("Show switch &wiring"));
@@ -859,6 +921,8 @@ void MainWindow::createActions()
     QAction *dark = m_darkAction = view->addAction(tr("&Dark plan"));
     dark->setCheckable(true);
     dark->setChecked(theme().darkPlan);
+    dark->setIcon(toolIcon(QStringLiteral("darkplan")));
+    dark->setIconText(tr("Dark plan"));
     dark->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_D));
     dark->setToolTip(tr("Draw on a dark background, easier on the eyes. Printing and PDFs stay on white paper."));
     connect(dark, &QAction::toggled, this, &MainWindow::setDarkPlanColours);
@@ -2628,6 +2692,39 @@ void MainWindow::setDarkPlanColours(bool dark)
     m_view->viewport()->update();
 }
 
+void MainWindow::resizeEvent(QResizeEvent *event)
+{
+    QMainWindow::resizeEvent(event);
+    fitToolbars();
+}
+
+void MainWindow::fitToolbars()
+{
+    if (!m_toolsBar || !m_optionsBar)
+        return;
+    if (m_toolsBar->toolButtonStyle() == Qt::ToolButtonTextUnderIcon)
+        m_toolsFullWidth = m_toolsBar->sizeHint().width();
+    m_toolsBar->setToolButtonStyle(m_toolsFullWidth <= width() ? Qt::ToolButtonTextUnderIcon : Qt::ToolButtonIconOnly);
+    // The options bar is rebuilt at each tool change, so it is measured with its labels each time.
+    // When it is tight, the captions (the tool's name, "Floor", "Show") go first, then the labels.
+    auto showCaptions = [this](bool on) {
+        for (QAction *a : m_optionsBar->actions())
+            if (a->property("caption").toBool())
+                a->setVisible(on);
+        if (m_viewControls)
+            if (QWidget *box = m_viewControls->defaultWidget())
+                for (QLabel *l : box->findChildren<QLabel *>(QStringLiteral("optionsCaption")))
+                    l->setVisible(on);
+    };
+    m_optionsBar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    showCaptions(true);
+    if (m_optionsBar->sizeHint().width() > width()) {
+        showCaptions(false);
+        if (m_optionsBar->sizeHint().width() > width())
+            m_optionsBar->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    }
+}
+
 void MainWindow::updateOptionsBar(Tool tool)
 {
     QToolBar *bar = m_optionsBar;
@@ -2640,6 +2737,8 @@ void MainWindow::updateOptionsBar(Tool tool)
         {Tool::Stairs, QT_TR_NOOP("Stairs")},    {Tool::Fixture, QT_TR_NOOP("Cabinets and fixtures")},
         {Tool::Deck, QT_TR_NOOP("Outdoor")},     {Tool::OutdoorShape, QT_TR_NOOP("Outdoor")},        {Tool::Dimension, QT_TR_NOOP("Annotate")},
         {Tool::Note, QT_TR_NOOP("Annotate")},    {Tool::Point, QT_TR_NOOP("Annotate")},    {Tool::RoofPlane, QT_TR_NOOP("Roof plane slope")},
+        {Tool::BumpOut, QT_TR_NOOP("Wall type")},   {Tool::SplitRoom, QT_TR_NOOP("Room")},   {Tool::ConnectRooms, QT_TR_NOOP("Room")},
+        {Tool::ElevationCamera, QT_TR_NOOP("Elevation camera")},
         {Tool::Beam, QT_TR_NOOP("Beam")},
     };
     auto label = [bar](const QString &text, bool strong) {
@@ -2651,15 +2750,43 @@ void MainWindow::updateOptionsBar(Tool tool)
             l->setStyleSheet(QStringLiteral("font-weight: 600;"));
         bar->addWidget(l);
     };
-    if (auto it = names.find(tool); it != names.end())
+    // The bar leads with the tool's own icon and name, so it reads as "this tool's versions".
+    static const std::map<Tool, const char *> icons = {
+        {Tool::Select, "select"},   {Tool::Wall, "wall"},        {Tool::InsideWall, "wall"},  {Tool::BumpOut, "wall"},
+        {Tool::Room, "room"},       {Tool::CustomRoom, "room"},  {Tool::Preset, "room"},      {Tool::SplitRoom, "room"},
+        {Tool::ConnectRooms, "room"}, {Tool::Door, "door"},      {Tool::Window, "window"},    {Tool::Stairs, "stairs"},
+        {Tool::Fixture, "cabinets"}, {Tool::Deck, "outdoor"},    {Tool::OutdoorShape, "outdoor"}, {Tool::Dimension, "annotate"},
+        {Tool::Note, "annotate"},   {Tool::Point, "annotate"},   {Tool::RoofPlane, "roofplane"}, {Tool::ElevationCamera, "camera"},
+        {Tool::Beam, "beam"}};
+    const auto iconIt = icons.find(tool);
+    if (iconIt != icons.end()) {
+        auto *pic = new QLabel(bar);
+        pic->setPixmap(toolIcon(QLatin1String(iconIt->second)).pixmap(QSize(18, 18)));
+        pic->setContentsMargins(6, 0, 0, 0);
+        bar->addWidget(pic);
+    }
+    if (auto it = names.find(tool); it != names.end()) {
         label(tr(it->second), true);
+        bar->actions().constLast()->setProperty("caption", true);  // dropped first when the bar is tight
+    }
+    // Which hover-card animation the versions share: the parent tool's.
+    static const std::map<std::string, const char *> demos = {
+        {"wall", "wall"}, {"room", "room"}, {"door", "door"}, {"window", "window"}, {"stairs", "stairs"},
+        {"outdoor", "outdoor"}, {"annotate", "annotate"}, {"roofplane", "roof"}};
+    const char *demo = nullptr;
+    if (iconIt != icons.end())
+        if (auto d = demos.find(iconIt->second); d != demos.end())
+            demo = d->second;
     const Tool key = tool == Tool::InsideWall ? Tool::Wall : tool;
     if (auto it = m_options.find(key); it != m_options.end()) {
         for (QAction *a : it->second) {
-            if (a)
+            if (a) {
+                if (demo && !a->property("hoverDemo").isValid())
+                    a->setProperty("hoverDemo", QLatin1String(demo));
                 bar->addAction(a);
-            else
+            } else {
                 bar->addSeparator();
+            }
         }
     } else {
         switch (tool) {
@@ -2714,32 +2841,66 @@ void MainWindow::updateOptionsBar(Tool tool)
     auto *spacer = new QWidget(bar);
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     bar->addWidget(spacer);
-    bar->addAction(m_snapControls ? static_cast<QAction *>(m_snapControls) : m_snapAction);  // Snap and Ortho, with their arrows (mainwindow_snap.cpp)
-    bar->addAction(m_metric);
-    bar->addAction(m_darkAction);
+    if (m_viewControls) {
+        bar->addAction(m_viewControls);
+        bar->addSeparator();
+    }
+    // Plan settings, not tools: icons only, with their names on the hover card.
+    // Snap and Ortho, with their arrows (mainwindow_snap.cpp).
+    bar->addAction(m_snapControls ? static_cast<QAction *>(m_snapControls) : m_snapAction);
+    for (QAction *a : {m_metric, m_darkAction}) {
+        a->setProperty("iconOnly", true);
+        bar->addAction(a);
+    }
+    for (QAction *a : bar->actions()) {
+        if (!a->property("iconOnly").toBool())
+            continue;
+        if (auto *button = qobject_cast<QToolButton *>(bar->widgetForAction(a))) {
+            // Kept icon-only when the bar's style changes.
+            button->setToolButtonStyle(Qt::ToolButtonIconOnly);
+            disconnect(bar, &QToolBar::toolButtonStyleChanged, button, nullptr);
+            connect(bar, &QToolBar::toolButtonStyleChanged, button, [button] { button->setToolButtonStyle(Qt::ToolButtonIconOnly); });
+        }
+    }
+    fitToolbars();
 }
 
 void MainWindow::createFloorControls()
 {
-    QToolBar *bar = m_toolsBar;
-    auto *spacer = new QWidget(bar);
-    spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    bar->addWidget(spacer);
-    bar->addWidget(new QLabel(tr(" Floor: "), bar));
-    m_floors = new QComboBox(bar);
-    m_floors->setMinimumContentsLength(12);
+    // Floor and Show sit at the right end of the options bar, so the tools bar
+    // above keeps its room for the tools on a laptop screen.
+    auto *box = new QWidget(this);
+    auto *row = new QHBoxLayout(box);
+    row->setContentsMargins(6, 0, 6, 0);
+    row->setSpacing(6);
+    auto *floorLabel = new QLabel(tr("Floor"), box);
+    floorLabel->setStyleSheet(QStringLiteral("color: %1;").arg(theme().mutedText.name()));
+    floorLabel->setObjectName(QStringLiteral("optionsCaption"));
+    row->addWidget(floorLabel);
+    m_floors = new QComboBox(box);
+    m_floors->setMinimumContentsLength(9);
+    m_floors->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     m_floors->setToolTip(tr("The floor you are drawing on. The floor below shows as faint outlines."));
-    bar->addWidget(m_floors);
+    row->addWidget(m_floors);
     connect(m_floors, &QComboBox::activated, this, [this](int index) {
         m_doc->project().setActiveLevel(m_floors->itemData(index).toULongLong());
         m_doc->notifyChanged();  // switching floors is not an edit, so it is not in undo history
     });
-    bar->addWidget(new QLabel(tr("  Show: "), bar));
-    m_planMode = new QComboBox(bar);
+    auto *showLabel = new QLabel(tr("Show"), box);
+    showLabel->setStyleSheet(floorLabel->styleSheet());
+    showLabel->setObjectName(QStringLiteral("optionsCaption"));
+    row->addSpacing(6);
+    row->addWidget(showLabel);
+    m_planMode = new QComboBox(box);
     for (const hewn::PlanViewInfo &v : hewn::planViews())  // each view shows its own layer set (Layers panel)
         m_planMode->addItem(v.name, v.key);
     m_planMode->setToolTip(tr("Draw on the floor plan, or see the drawings worked out from it. Each view shows its own layers."));
-    bar->addWidget(m_planMode);
+    m_planMode->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_planMode->setMinimumContentsLength(11);
+    row->addWidget(m_planMode);
+    m_viewControls = new QWidgetAction(this);
+    m_viewControls->setDefaultWidget(box);
+    updateOptionsBar(m_view->tool());
     connect(m_planMode, &QComboBox::activated, this, [this](int index) { showView(m_planMode->itemData(index).toString()); });
 
     QMenu *menu = menuBar()->addMenu(tr("F&loors"));
@@ -3044,7 +3205,7 @@ void MainWindow::createToolbarMenus()
                 menu->addAction(f);
         foundation->setMenu(menu);
         if (auto *button = qobject_cast<QToolButton *>(m_toolsBar->widgetForAction(foundation)))
-            button->setPopupMode(QToolButton::MenuButtonPopup);
+            button->setPopupMode(QToolButton::InstantPopup);  // like the other drop-downs; Foundation… is its first entry
     }
 
     QAction *drawings = dropDown(tr("Drawings"), "drawings", tr("Elevations, sections, construction details, schedules and the story pole"),
@@ -3058,7 +3219,7 @@ void MainWindow::createToolbarMenus()
     insertAfter(show3d, drawings);
     insertAfter(drawings, planSet);
 
-    QAction *more = dropDown(tr("Sketch/Remodel"), "sketch", tr("Trace a hand sketch or photo, and mark what is existing, removed or new"),
+    QAction *more = dropDown(tr("Remodel"), "sketch", tr("Trace a hand sketch or photo, and mark what is existing, removed or new"),
                              {QStringLiteral("Trace a sketch"), QStringLiteral("Set scale"), QStringLiteral("Move sketch"), QStringLiteral("Show sketch"),
                               QStringLiteral("Remove sketch"), QStringLiteral("-"), QStringLiteral("Mark whole floor as existing"),
                               QStringLiteral("Mark selection as existing"), QStringLiteral("Mark selection to be removed"),

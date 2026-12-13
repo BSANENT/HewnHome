@@ -40,7 +40,9 @@ private:
 class HoverTips : public QObject {
     Q_OBJECT
 public:
-    // Shows cards for every button on `bar` (and buttons added to it later).
+    // Shows cards for every button on `bar` (and buttons added to it later). An
+    // action can name its card's animation with the "hoverDemo" property and a
+    // hotkey that isn't its own shortcut with "hotkey".
     static void install(QToolBar *bar);
     // Which animation suits an action, from its name ("wall", "room", ...); empty for none.
     static QString demoFor(const QString &actionText);
@@ -53,4 +55,5 @@ private:
     void hook();
     QPointer<QToolBar> m_bar;
     HoverTipCard *m_card = nullptr;
+    bool m_hookQueued = false;
 };

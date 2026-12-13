@@ -3,6 +3,7 @@
 // bar button, a live cost total, the 3D preview in the plan's corner, the
 // interactive tutorial, hover tips on the toolbar and repeat-last-command.
 #include "mainwindow.h"
+#include "icons.h"
 
 #include "checkerpanel.h"
 #include "costs.h"
@@ -73,12 +74,14 @@ void MainWindow::createDraftingTools()
     split->setShortcutContext(Qt::WindowShortcut);
     split->setToolTip(tr("Drop a wall across a room at a distance you type from one of its sides (Shift+S)"));
     connect(split, &QAction::triggered, this, [this] { m_view->setTool(Tool::SplitRoom); });
+    split->setIcon(toolIcon(QStringLiteral("room-split")));
     auto *connectRooms = new QAction(tr("Connect rooms"), this);
     connectRooms->setCheckable(true);
     connectRooms->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_D));
     connectRooms->setShortcutContext(Qt::WindowShortcut);
     connectRooms->setToolTip(tr("Click two rooms side by side for a door between them, sized for the rooms (Shift+D)"));
     connect(connectRooms, &QAction::triggered, this, [this] { m_view->setTool(Tool::ConnectRooms); });
+    connectRooms->setIcon(toolIcon(QStringLiteral("room-connect")));
     addAction(split);
     addAction(connectRooms);
     connect(m_view, &PlanView::toolChanged, this, [split, connectRooms](Tool t) {
@@ -250,6 +253,8 @@ void MainWindow::createDraftingTools()
     tutorial->setToolTip(tr("Draw a small house step by step; each step ticks off when you've done it"));
     if (m_toolsBar)
         HoverTips::install(m_toolsBar);
+    if (m_optionsBar)
+        HoverTips::install(m_optionsBar);
     // The first time HewnHome opens, offer the tutorial.
     if (!QSettings().value(QStringLiteral("tutorialOffered"), false).toBool()) {
         QSettings().setValue(QStringLiteral("tutorialOffered"), true);
