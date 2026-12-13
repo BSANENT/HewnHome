@@ -51,6 +51,9 @@ public:
     hewn::OutdoorKind outdoorKind() const { return m_outdoorKind; }
     bool outdoorAnyShape() const { return m_outdoorAnyShape; }
     void setOutdoor(hewn::OutdoorKind kind, bool anyShape);
+    // The Closet tool: the Room tool drawing a closet (walls, door and shelving, see builtins.h).
+    void startClosetTool();
+    bool closetTool() const { return m_closet; }
     void setRoofPlanePitch(double pitch);
 
     // Wall types for the one Wall tool, like a CAD wall-type picker.
@@ -253,6 +256,7 @@ private:
     double m_roofPlanePitch = 4;
     hewn::OutdoorKind m_outdoorKind = hewn::OutdoorKind::Deck;
     bool m_outdoorAnyShape = false;
+    bool m_closet = false;
     bool m_presetTurned = false;
     int m_fixtureTurns = 0;
     hewn::StairShape m_stairShape = hewn::StairShape::Straight;  // quarter turns clockwise for the next fixture (R)

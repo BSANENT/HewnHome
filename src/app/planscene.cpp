@@ -1,4 +1,6 @@
 #include "planscene.h"
+
+#include "builtins.h"
 #include "details.h"
 
 #include "cabinets.h"
@@ -1254,6 +1256,46 @@ QPainterPath PlanScene::fixtureSymbol(const Fixture &f)
     case FixtureKind::Nightstand:
         s.addEllipse(QPointF(w / 2, d / 2), 4 * in, 4 * in);  // lamp
         break;
+    case FixtureKind::ClosetShelfRod:
+    case FixtureKind::ClosetDoubleRod: {
+        // The shelf, solid, and each rod as a dashed line under it.
+        s = QPainterPath();
+        s.addRect(0, 0, w, closet::kShelfDepth);
+        const int rods = f.kind == FixtureKind::ClosetDoubleRod ? 2 : 1;
+        for (int r = 0; r < rods; ++r) {
+            const double y = closet::kRodFromWall - (rods == 2 ? (r == 0 ? 1.5 : -1.5) * in : 0) - 1.5 * in;
+            for (double x = 2 * in; x < w - 2 * in; x += 9 * in) {
+                s.moveTo(x, y);
+                s.lineTo(std::min(x + 6 * in, w - 2 * in), y);
+            }
+        }
+        break;
+    }
+    case FixtureKind::ClosetShelves:
+        for (double y = d / 3; y < d - 1; y += d / 3) {
+            s.moveTo(0, y);
+            s.lineTo(w, y);
+        }
+        break;
+    case FixtureKind::BuiltInBookcase:
+        s.moveTo(0, 0.75 * in);
+        s.lineTo(w, 0.75 * in);
+        s.moveTo(w / 2, 0.75 * in);
+        s.lineTo(w / 2, d);
+        break;
+    case FixtureKind::BuiltInBench:
+        s.addRect(2 * in, 2 * in, w - 4 * in, d - 5 * in);  // the cushion
+        break;
+    case FixtureKind::Fireplace:
+    case FixtureKind::FireplaceChase: {
+        // The firebox narrowing back from the opening (in the chase, behind the wall line).
+        const FireplaceParts fp = fireplaceShape(f);
+        const double x0 = (w - fp.openingWidth) / 2, x1 = x0 + fp.openingWidth, inset = fp.openingWidth * 0.2;
+        const double backY = f.kind == FixtureKind::Fireplace ? 4 * in : -18 * in;
+        QPolygonF box{QPointF(x0, d), QPointF(x0 + inset, backY), QPointF(x1 - inset, backY), QPointF(x1, d)};
+        s.addPolygon(box);
+        break;
+    }
     }
     const Vec2 fw = f.facing.normalized();
     const Vec2 side{fw.y, -fw.x};
@@ -1276,6 +1318,13 @@ QPainterPath PlanScene::fixtureText(const Fixture &f)
     case FixtureKind::Switch: text = QStringLiteral("S"); break;
     case FixtureKind::ThreeWaySwitch: text = QStringLiteral("S3"); break;
     case FixtureKind::SmokeAlarm: text = QStringLiteral("SD"); break;
+    case FixtureKind::ClosetShelfRod: text = QStringLiteral("S&R"); break;
+    case FixtureKind::ClosetDoubleRod: text = QStringLiteral("DBL S&R"); break;
+    case FixtureKind::ClosetShelves: text = QStringLiteral("SHELVES"); break;
+    case FixtureKind::Fireplace:
+    case FixtureKind::FireplaceChase: text = QStringLiteral("FP"); break;
+    case FixtureKind::BuiltInBookcase: text = QStringLiteral("BOOKCASE"); break;
+    case FixtureKind::BuiltInBench: text = QStringLiteral("BENCH"); break;
     default:
         text = cabinetCode(f);  // B24, W3030, ... as on the cabinet schedule
         if (text.isEmpty() || f.kind == FixtureKind::SinkBase || f.width < units::inches(8))
@@ -1304,6 +1353,9 @@ QPainterPath PlanScene::fixtureText(const Fixture &f)
         at = isWallHung(f.kind) ? f.position - fw * (f.depth / 2 - units::inches(3)) : f.position + fw * std::min(f.depth / 2 - units::inches(5), units::inches(7));
         if (f.kind == FixtureKind::LazySusanBase)
             at = cabinetToPlan(f, {f.mirrored ? f.width - units::inches(10) : units::inches(10), units::inches(10)});
+    } else if (isClosetFitting(f.kind) && f.kind != FixtureKind::ClosetShelves) {
+        at = f.position + f.facing.normalized() * (f.depth / 2 - units::inches(5));  // in the hanging space, clear of the rods
+        height = units::inches(3.5);
     } else if (f.kind == FixtureKind::GfciOutlet) {
         at = f.position + f.facing.normalized() * (f.depth / 2 + units::inches(3));  // in front of the outlet
         height = units::inches(3.5);
@@ -2595,7 +2647,22 @@ void PlanScene::addFixtures(const Project &p)
                                                           units::formatLength(f->width, p.unitSystem)) +
                         (removing ? QObject::tr(" (to be removed)") : f->phase == Phase::Existing ? QObject::tr(" (existing)") : QString()));
         track(hit, f->id);
-        auto *sym = new QGraphicsPathItem(fixtureSymbol(*f));
+        QPainterPath symbol = fixtureSymbol(*f);
+        if (isFireplace(f->kind)) {
+            // The hearth in front, and a chase fireplace's chase outside the wall, crossed like a framed box.
+            const FireplaceParts fp = fireplaceParts(p, *f, false);
+            for (const Polygon *poly : {&fp.hearth, &fp.chase})
+                if (poly->size() >= 3) {
+                    QPolygonF q = toScene(*poly);
+                    q << q.first();
+                    symbol.addPolygon(q);
+                }
+            if (fp.chase.size() == 4) {
+                symbol.moveTo(toScene(fp.chase[0]));
+                symbol.lineTo(toScene(fp.chase[2]));
+            }
+        }
+        auto *sym = new QGraphicsPathItem(symbol);
         sym->setPen(wall || removing ? dashed : pen);
         sym->setZValue(z + 0.1);
         sym->setAcceptedMouseButtons(Qt::NoButton);

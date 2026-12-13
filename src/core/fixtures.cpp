@@ -105,6 +105,17 @@ const std::vector<FixtureSpec> &fixtureCatalog()
         {FixtureKind::Nightstand, QStringLiteral("Nightstand"), QStringLiteral("Furniture"), in(22), in(18), in(26), 0, {}},
         {FixtureKind::TvConsole, QStringLiteral("TV console"), QStringLiteral("Furniture"), in(60), in(18), in(24), 0, ins({48, 60, 72})},
         {FixtureKind::Bookshelf, QStringLiteral("Bookshelf"), QStringLiteral("Furniture"), in(36), in(12), in(72), 0, {}},
+        // Closets: the footprint is the 24" hanging space in front of the wall; the shelf is 12" deep.
+        {FixtureKind::ClosetShelfRod, QStringLiteral("Shelf and rod"), QStringLiteral("Closets"), in(48), in(24), in(68), 0, {}},
+        {FixtureKind::ClosetDoubleRod, QStringLiteral("Double hanging rods"), QStringLiteral("Closets"), in(48), in(24), in(84), 0, {}},
+        {FixtureKind::ClosetShelves, QStringLiteral("Closet shelf tower"), QStringLiteral("Closets"), in(24), in(14), in(84), 0, ins({18, 24, 30, 36})},
+        // Fireplaces: the footprint is the surround; the hearth is in front of it.
+        {FixtureKind::Fireplace, QStringLiteral("Fireplace"), QStringLiteral("Fireplaces and built-ins"), in(60), in(24), in(54), 0, ins({48, 54, 60, 66, 72})},
+        {FixtureKind::FireplaceChase, QStringLiteral("Fireplace in a chase"), QStringLiteral("Fireplaces and built-ins"), in(60), in(4), in(54), 0,
+         ins({48, 54, 60, 66, 72})},
+        {FixtureKind::BuiltInBookcase, QStringLiteral("Built-in bookcase"), QStringLiteral("Fireplaces and built-ins"), in(36), in(14), in(84), 0,
+         ins({24, 30, 36, 42, 48}), true, ins({36, 48, 84, 96})},
+        {FixtureKind::BuiltInBench, QStringLiteral("Built-in bench"), QStringLiteral("Fireplaces and built-ins"), in(48), in(18), in(18), 0, {}},
     };
     return catalog;
 }

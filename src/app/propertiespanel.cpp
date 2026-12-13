@@ -1,4 +1,6 @@
 #include "propertiespanel.h"
+
+#include "builtins.h"
 #include "landscape.h"
 #include "planassist.h"
 #include "electrical.h"
@@ -1362,6 +1364,28 @@ void PropertiesPanel::showRoom(const Room &room)
     }
     if (const QString note = ceilingNote(m_doc->project(), room); !note.isEmpty())
         m_layout->addRow(QString(), new QLabel(note, m_form));
+
+    if (roomTypeOf(room) == RoomType::Closet) {
+        // Shelving and rods fitted to the closet's inside walls (see builtins.h).
+        auto *row = new QWidget(m_form);
+        auto *h = new QHBoxLayout(row);
+        h->setContentsMargins(0, 0, 0, 0);
+        auto *style = new QComboBox(row);
+        style->setObjectName(QStringLiteral("closetStyle"));
+        for (ClosetStyle st : {ClosetStyle::Auto, ClosetStyle::ReachIn, ClosetStyle::WalkIn})
+            style->addItem(closetStyleName(st), int(st));
+        auto *fit = new QPushButton(tr("Fit shelving"), row);
+        fit->setObjectName(QStringLiteral("fitClosetShelving"));
+        fit->setToolTip(tr("Puts a shelf and rod on the walls, sized to the closet: one run across the back of a reach-in, "
+                           "or every wall but the door's in a walk-in, with a double-hang side. Replaces the shelving there."));
+        h->addWidget(style, 1);
+        h->addWidget(fit);
+        m_layout->addRow(tr("Closet"), row);
+        connect(fit, &QPushButton::clicked, this, [this, id, style] {
+            const auto st = ClosetStyle(style->currentData().toInt());
+            edit(tr("Fit closet shelving"), [&](Project &p) { refitClosetShelving(p, id, st); });
+        });
+    }
 
     {
         // Wall height for this room alone: a tall great room with 9' elsewhere, the plates step.

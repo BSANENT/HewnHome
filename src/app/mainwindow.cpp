@@ -471,21 +471,25 @@ void MainWindow::createActions()
                                       m_presetList->setCurrentRow(1);
                                   m_view->setRoomPreset(m_presetList->currentItem()->data(Qt::UserRole).toInt());
                               });
+    QAction *closetRoom = option(roomKinds, tr("Closet"),
+                                 tr("Click two corners for a closet with walls, a door, and a shelf and rod sized to the space: a reach-in under 4' 6\" deep, a walk-in deeper"),
+                                 QKeySequence(), [this] { m_view->startClosetTool(); });
+    closetRoom->setObjectName(QStringLiteral("closetTool"));
     rectRoom->setChecked(true);
     QAction *buildWalls = new QAction(tr("Build walls around rooms"), this);
     buildWalls->setCheckable(true);
     buildWalls->setChecked(m_view->buildWallsForRooms());
     buildWalls->setToolTip(tr("When on, drawing a room also builds the walls around it"));
     connect(buildWalls, &QAction::toggled, m_view, &PlanView::setBuildWallsForRooms);
-    for (QAction *a : {rectRoom, anyRoom, presets})
+    for (QAction *a : {rectRoom, anyRoom, presets, closetRoom})
         roomMenu->addAction(a);
     roomMenu->addSeparator();
     roomMenu->addAction(buildWalls);
-    m_options[Tool::Room] = {rectRoom, anyRoom, presets, nullptr, buildWalls};
+    m_options[Tool::Room] = {rectRoom, anyRoom, presets, closetRoom, nullptr, buildWalls};
     m_options[Tool::CustomRoom] = m_options[Tool::Room];
     m_options[Tool::Preset] = m_options[Tool::Room];
-    connect(m_view, &PlanView::toolChanged, this, [rectRoom, anyRoom, presets](Tool now) {
-        if (now == Tool::Room) rectRoom->setChecked(true);
+    connect(m_view, &PlanView::toolChanged, this, [this, rectRoom, anyRoom, presets, closetRoom](Tool now) {
+        if (now == Tool::Room) (m_view->closetTool() ? closetRoom : rectRoom)->setChecked(true);
         if (now == Tool::CustomRoom) anyRoom->setChecked(true);
         if (now == Tool::Preset) presets->setChecked(true);
     });

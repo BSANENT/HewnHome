@@ -136,6 +136,11 @@ const Price kPriceBook[] = {
     {"4\" backsplash", 22.0}, {"Backsplash tile", 9.0}, {"Finished end panel, base", 85.0}, {"Finished end panel, wall", 60.0},
     {"Finished end panel, tall", 160.0}, {"Crown molding, 8'", 34.0}, {"Light rail molding, 8'", 24.0}, {"Scribe molding, 8'", 9.0},
     {"Toe kick skin, 8'", 15.0},
+    // Closets, built-ins and fireplaces (see builtins.cpp)
+    {"Closet shelf, ", 3.5}, {"Closet rod", 2.5}, {"1x4 closet cleat", 0.9}, {"Shelf and rod brackets", 6.0}, {"Rod sockets", 4.0},
+    {"Closet shelf tower", 220.0}, {"Built-in bookcase", 950.0}, {"Built-in bench", 480.0}, {"Bench cushion", 120.0},
+    {"Direct-vent gas fireplace", 2400.0}, {"Direct-vent pipe kit", 350.0}, {"Mantel shelf", 250.0}, {"Hearth, stone or tile", 22.0},
+    {"Fireplace surround", 18.0}, {"Chase studs", 5.0}, {"Chase sheathing", 16.0}, {"Chase siding", 4.0}, {"Chase cap", 280.0},
     // Demolition, priced installed (labour included)
     {"Remove exterior wall", 22.0}, {"Remove interior wall", 9.0}, {"Remove door", 75.0}, {"Remove window", 110.0},
     {"Remove electrical device", 25.0}, {"Remove ", 90.0}, {"Infill framing and patch", 250.0},
@@ -263,7 +268,7 @@ double laborFactor(const QString &category)
         {"Demolition", 0.0}, {"Foundation", 1.4}, {"Site work", 1.3}, {"Plumbing", 3.5}, {"Heating and cooling", 1.0}, {"Framing", 1.1}, {"Sheathing and insulation", 0.8}, {"Flooring", 0.9}, {"Trim", 2.0},
         {"Drywall and paint", 2.2}, {"Doors and windows", 0.35}, {"Cabinets and fixtures", 0.3},
         {"Decks and porches", 1.0}, {"Roof framing", 0.9}, {"Flatwork", 1.2}, {"Electrical", 3.0}, {"Stairs", 1.2}, {"Siding and trim", 1.1}, {"Roofing", 0.9},
-        {"Landscaping", 0.6},
+        {"Landscaping", 0.6}, {"Closets and built-ins", 0.7}, {"Fireplaces", 0.5},
     };
     for (const auto &[name, f] : factors)
         if (category == QLatin1String(name))

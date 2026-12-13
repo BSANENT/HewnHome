@@ -1,6 +1,8 @@
 // Closets, built-ins and fireplaces, wall openings, ceilings and copying a
 // floor up: each built, saved and loaded, meshed and counted.
+#include "builtins.h"
 #include "floorcopy.h"
+#include "interior.h"
 #include "materials.h"
 #include "mesh.h"
 #include "model.h"
@@ -113,6 +115,154 @@ private slots:
         Project back;
         QVERIFY(fromJson(toJson(p), back));
         QCOMPARE(back.walls().size(), p.walls().size());
+    }
+
+    void reachInClosetGetsOneShelfAndRod()
+    {
+        Project p;
+        // A bedroom 12' x 12' and a 2' x 6' closet drawn across its back wall, wall to wall... of its own.
+        const Polygon bed{{0, 0}, {ft(12), 0}, {ft(12), ft(12)}, {0, ft(12)}};
+        for (size_t i = 0; i < bed.size(); ++i)
+            p.addWall(p.makeWall(bed[i], bed[(i + 1) % bed.size()]));
+        p.addRoom(p.makeRoom(bed, QStringLiteral("Bedroom")));
+        const Polygon rect{{ft(3), ft(10)}, {ft(9), ft(10)}, {ft(9), ft(12)}, {ft(3), ft(12)}};
+        const Id id = addCloset(p, rect);
+        QVERIFY(id);
+        const Room *closetRoom = p.room(id);
+        QCOMPARE(closetRoom->name, QStringLiteral("Closet"));
+        QCOMPARE(closetRoom->type, RoomType::Closet);
+        // A bifold door in the front wall, facing the bedroom.
+        int bifolds = 0;
+        for (const Opening &o : p.openings())
+            bifolds += o.doorStyle == DoorStyle::Bifold ? 1 : 0;
+        QCOMPARE(bifolds, 1);
+        std::vector<const Fixture *> fits;
+        for (const Fixture &f : p.fixtures())
+            if (isClosetFitting(f.kind))
+                fits.push_back(&f);
+        QCOMPARE(int(fits.size()), 1);
+        QCOMPARE(fits.front()->kind, FixtureKind::ClosetShelfRod);
+        QVERIFY(fits.front()->width > ft(5) && fits.front()->width < ft(6));
+        QVERIFY(fits.front()->facing.y < -0.99);  // backed on the outside wall, facing the door
+        // The bedroom no longer counts the closet's floor.
+        double total = 0;
+        for (const Room &r : p.rooms())
+            total += r.area();
+        QVERIFY(std::abs(total - ft(12) * ft(12)) < ft(1) * ft(1));
+        VERIFY_VALID(p);
+    }
+
+    void walkInClosetKeepsAnAisle()
+    {
+        Project p;
+        const Polygon outline{{0, 0}, {ft(20), 0}, {ft(20), ft(20)}, {0, ft(20)}};
+        for (size_t i = 0; i < outline.size(); ++i)
+            p.addWall(p.makeWall(outline[i], outline[(i + 1) % outline.size()]));
+        p.addRoom(p.makeRoom(outline, QStringLiteral("Bedroom")));
+        // 6' wide, 8' deep in the corner: too narrow for both sides, so the back and one side.
+        const Id id = addCloset(p, {{ft(14), ft(12)}, {ft(20), ft(12)}, {ft(20), ft(20)}, {ft(14), ft(20)}});
+        QVERIFY(id);
+        QCOMPARE(p.room(id)->name, QStringLiteral("Walk-in closet"));
+        int runs = 0, doubles = 0;
+        for (const Fixture &f : p.fixtures())
+            if (isClosetFitting(f.kind)) {
+                ++runs;
+                doubles += f.kind == FixtureKind::ClosetDoubleRod ? 1 : 0;
+                QVERIFY(containsPoint(p.room(id)->boundary, f.position));
+            }
+        QCOMPARE(runs, 2);
+        QCOMPARE(doubles, 1);
+        int hinged = 0;
+        for (const Opening &o : p.openings())
+            hinged += o.doorStyle == DoorStyle::Hinged ? 1 : 0;
+        QCOMPARE(hinged, 1);
+        // An L-shaped bedroom is left around it.
+        const Room *bed = nullptr;
+        for (const Room &r : p.rooms())
+            if (r.name == QStringLiteral("Bedroom"))
+                bed = &r;
+        QVERIFY(bed);
+        QCOMPARE(int(bed->boundary.size()), 6);
+        QVERIFY(std::abs(bed->area() - (ft(20) * ft(20) - ft(6) * ft(8))) < ft(1));
+        // Wider, shelving goes on both sides and the back.
+        Project q;
+        const Polygon big{{0, 0}, {ft(8), 0}, {ft(8), ft(10)}, {0, ft(10)}};
+        const Id id2 = addCloset(q, big, ClosetStyle::WalkIn);
+        QVERIFY(id2);
+        QCOMPARE(int(fitClosetShelving(q, *q.room(id2), ClosetStyle::WalkIn).size()), 3);
+        QCOMPARE(refitClosetShelving(q, id2, ClosetStyle::ReachIn), 1);
+        VERIFY_VALID(p);
+        VERIFY_VALID(q);
+    }
+
+    void fireplacesAndBuiltInsShowEverywhere()
+    {
+        Project p = box();
+        const Wall &back = p.walls()[2];  // the back wall, y = 28'
+        Fixture fp = p.makeFixture(FixtureKind::FireplaceChase, {ft(10), ft(28) - back.thickness / 2 - in(2)}, {0, -1});
+        p.addFixture(fp);
+        Fixture inner = p.makeFixture(FixtureKind::Fireplace, {ft(4), ft(28) - back.thickness / 2 - in(12)}, {0, -1});
+        p.addFixture(inner);
+        p.addFixture(p.makeFixture(FixtureKind::BuiltInBookcase, {ft(15), ft(28) - back.thickness / 2 - in(7)}, {0, -1}));
+        p.addFixture(p.makeFixture(FixtureKind::BuiltInBench, {ft(10), back.thickness / 2 + in(9)}, {0, 1}));
+        p.roof.enabled = true;
+        p.roof.style = RoofStyle::Gable;
+
+        const FireplaceParts parts = fireplaceParts(p, fp);
+        QCOMPARE(int(parts.chase.size()), 4);
+        QCOMPARE(int(parts.hearth.size()), 4);
+        QVERIFY(parts.chase[0].y > ft(28));                     // outside the back wall
+        QVERIFY(parts.chaseTop > p.defaults.wallHeight + ft(2));  // up through the roof
+        QVERIFY(parts.hearth[2].y < fp.position.y - in(15));   // 16" out into the room
+        QVERIFY(fireplaceParts(p, inner).chase.empty());
+
+        const Mesh mesh = buildMesh(p);
+        QVERIFY(!mesh.empty());
+        for (const Triangle &t : mesh.triangles)
+            for (const Vec3 &v : t.p)
+                QVERIFY(std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z));
+        QVERIFY(mesh.max.z >= parts.chaseTop - 1);
+
+        QStringList items;
+        for (const MaterialLine &l : materialsList(p))
+            items << l.item;
+        const QString all = items.join(QLatin1Char('|'));
+        QVERIFY(all.contains(QStringLiteral("Direct-vent gas fireplace")));
+        QVERIFY(all.contains(QStringLiteral("Chase cap, metal")));
+        QVERIFY(all.contains(QStringLiteral("Hearth, stone or tile")));
+        QVERIFY(all.contains(QStringLiteral("Built-in bookcase, 36\" wide x 84\"")));
+        QVERIFY(all.contains(QStringLiteral("Built-in bench, 48\" wide")));
+        QVERIFY(!all.contains(QStringLiteral("Fireplace, 60")));  // not also counted as a cabinet
+
+        bool fireplaceDrawn = false;
+        for (const InteriorElevation &e : interiorElevations(p))
+            for (const ElevText &t : e.texts)
+                fireplaceDrawn |= t.text == QStringLiteral("FIREPLACE");
+        QVERIFY(fireplaceDrawn);
+
+        Project back2;
+        QVERIFY(fromJson(toJson(p), back2));
+        int kinds = 0;
+        for (const Fixture &f : back2.fixtures())
+            kinds += isFireplace(f.kind) || isBuiltIn(f.kind) ? 1 : 0;
+        QCOMPARE(kinds, 4);
+        VERIFY_VALID(p);
+    }
+
+    void closetMaterials()
+    {
+        Project p;
+        const Id id = addCloset(p, {{0, 0}, {ft(8), 0}, {ft(8), ft(10)}, {0, ft(10)}}, ClosetStyle::WalkIn);
+        QVERIFY(id);
+        double shelf = 0, rod = 0;
+        for (const MaterialLine &l : materialsList(p)) {
+            if (l.item.startsWith(QStringLiteral("Closet shelf, ")))
+                shelf = l.quantity;
+            if (l.item.startsWith(QStringLiteral("Closet rod")))
+                rod = l.quantity;
+        }
+        QVERIFY(shelf > 15 && shelf < 30);
+        QVERIFY(rod > shelf);  // the double-hang side has two rods under one shelf
     }
 };
 

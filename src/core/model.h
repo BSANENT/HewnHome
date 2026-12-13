@@ -220,8 +220,14 @@ enum class FixtureKind {
     // More of the bath.
     FreestandingTub, TubShower, WalkInShower, NeoAngleShower, PedestalSink, WallSink, WallHungToilet, Bidet,
     MedicineCabinet, TowelBar, GrabBar, PaperHolder,
+    // Closets (see builtins.h): a shelf with a hanging rod under it, two rods for
+    // shirts and pants with a shelf on top, and a tower of shelves.
+    ClosetShelfRod, ClosetDoubleRod, ClosetShelves,
+    // Fireplaces and built-ins. A chase fireplace sits in a framed box outside an
+    // exterior wall that runs up past the roof; its front is flush with the wall.
+    Fireplace, FireplaceChase, BuiltInBookcase, BuiltInBench,
 };
-constexpr FixtureKind kLastFixtureKind = FixtureKind::PaperHolder;
+constexpr FixtureKind kLastFixtureKind = FixtureKind::BuiltInBench;
 
 // What a plumbing fixture is plumbed as: a wall-hung toilet as a toilet, a
 // pedestal sink as a vanity, and so on. Other kinds are returned as they are.

@@ -1,5 +1,7 @@
 #include "interior.h"
 
+#include "builtins.h"
+
 #include "cabinets.h"
 #include "finishes.h"
 #include "fixtures.h"
@@ -511,6 +513,49 @@ std::vector<InteriorElevation> interiorElevations(const Project &p)
                     case K::WallLight:
                         dr.circle(c, E + in(4), in(4));
                         break;
+                    case K::ClosetShelfRod:
+                    case K::ClosetDoubleRod:
+                    case K::ClosetShelves: {
+                        const ClosetParts cp = closetParts(*f);
+                        for (double z : cp.shelves)
+                            dr.rect(ElevPart::Cabinet, x0, E + z - in(0.75), x1, E + z);
+                        for (double z : cp.rods)
+                            dr.line(x0 + in(1), E + z, x1 - in(1), E + z);
+                        if (f->kind == K::ClosetShelves) {
+                            dr.rect(ElevPart::Cabinet, x0, E, x0 + in(0.75), E + H);
+                            dr.rect(ElevPart::Cabinet, x1 - in(0.75), E, x1, E + H);
+                        } else {
+                            dr.text((x0 + x1) / 2, E + cp.rods.front() - in(6),
+                                    f->kind == K::ClosetDoubleRod ? QStringLiteral("DOUBLE HANG") : QStringLiteral("SHELF AND ROD"), in(2.5));
+                        }
+                        for (double z : cp.shelves)
+                            e.heights.push_back(E + z);
+                        break;
+                    }
+                    case K::BuiltInBookcase:
+                        dr.rect(ElevPart::Cabinet, x0, E, x1, E + H);
+                        dr.rect(ElevPart::Cabinet, x0 + in(1), E + in(4), (x0 + x1) / 2 - in(0.25), E + in(30));
+                        dr.rect(ElevPart::Cabinet, (x0 + x1) / 2 + in(0.25), E + in(4), x1 - in(1), E + in(30));
+                        for (double z = in(32); z < H - in(2); z += in(12))
+                            dr.line(x0 + in(0.75), E + z, x1 - in(0.75), E + z);
+                        break;
+                    case K::BuiltInBench:
+                        dr.rect(ElevPart::Cabinet, x0, E, x1, E + H);
+                        dr.line(x0, E + H - in(1.5), x1, E + H - in(1.5));
+                        dr.text((x0 + x1) / 2, E + H / 2, QStringLiteral("BENCH"), in(2.5));
+                        break;
+                    case K::Fireplace:
+                    case K::FireplaceChase: {
+                        const FireplaceParts fp = fireplaceShape(*f);
+                        const double ox0 = c - fp.openingWidth / 2, ox1 = c + fp.openingWidth / 2;
+                        dr.rect(ElevPart::Tile, x0, E, x1, E + fp.mantel - in(2));
+                        dr.rect(ElevPart::Appliance, ox0, E + fp.openingBottom, ox1, E + fp.openingTop);
+                        dr.rect(ElevPart::Glass, ox0 + in(1.5), E + fp.openingBottom + in(1.5), ox1 - in(1.5), E + fp.openingTop - in(1.5));
+                        dr.rect(ElevPart::Cabinet, x0 - in(1), E + fp.mantel - in(2), x1 + in(1), E + fp.mantel);
+                        dr.text(c, E + fp.mantel + in(6), QStringLiteral("FIREPLACE"), in(2.5));
+                        e.heights.push_back(E + fp.mantel);
+                        break;
+                    }
                     default: break;
                     }
                 }

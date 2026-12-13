@@ -1,4 +1,5 @@
 #include "materials.h"
+#include "builtins.h"
 #include "landscape.h"
 #include "trussorder.h"
 #include "bonusroom.h"
@@ -108,6 +109,7 @@ std::vector<MaterialLine> materialsList(const Project &p)
         addSiteMaterials(p, out);  // the driveway's length depends on the real lot
     addFlatworkMaterials(p, out);
     addPorchMaterials(p, out);
+    addBuiltInMaterials(p, out);
     addLandscapeMaterials(p, out);
 
     // ---- Walls
@@ -371,8 +373,8 @@ std::vector<MaterialLine> materialsList(const Project &p)
     // ---- Cabinets, appliances and fixtures, grouped by kind and width
     std::map<std::pair<int, QString>, int> fixtureCounts;
     for (const Fixture &f : p.fixtures()) {
-        if (isElectrical(f.kind) || isFurniture(f.kind) || !isNew(f.phase))
-            continue;
+        if (isElectrical(f.kind) || isFurniture(f.kind) || !isNew(f.phase) || isClosetFitting(f.kind) || isFireplace(f.kind) || isBuiltIn(f.kind))
+            continue;  // closets, fireplaces and built-ins: see addBuiltInMaterials
         const FixtureSpec &spec = fixtureSpec(f.kind);
         const QString name = f.kind == FixtureKind::Toilet || f.kind == FixtureKind::WallHungToilet || f.kind == FixtureKind::Bidet || f.kind == FixtureKind::PaperHolder ? spec.name
                                                              : QStringLiteral("%1, %2 wide").arg(spec.name, bareInches(f.width));

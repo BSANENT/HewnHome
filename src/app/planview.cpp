@@ -1,4 +1,6 @@
 #include "planview.h"
+
+#include "builtins.h"
 #include "landscape.h"
 #include "drafting.h"
 #include "plandims.h"
@@ -91,6 +93,7 @@ void PlanView::setTool(Tool tool)
     if (tool != Tool::Note)
         m_pendingDetail.clear();
     m_openingTemplate.reset();
+    m_closet = false;
     m_tool = tool;
     setDragMode(tool == Tool::Select ? QGraphicsView::RubberBandDrag : QGraphicsView::NoDrag);
     viewport()->setCursor(tool == Tool::Select ? Qt::ArrowCursor : Qt::CrossCursor);
@@ -113,6 +116,9 @@ QString PlanView::hintForTool() const
                (m_anchor ? tr("Click to end this wall, or type a length like 12' 6\" (and an angle: 12' 6\" < 45) and press Return. Esc or double-click to stop.")
                         : tr("Click where the wall starts."));
     case Tool::Room:
+        if (m_closet)
+            return m_anchor ? tr("Click the opposite corner, or type a size like 2 x 6 and press Return. Under 4' 6\" deep it is a reach-in, deeper a walk-in.")
+                            : tr("Closet: click one corner, on the walls' centre lines. It gets walls, a door and shelving with a rod, sized to the space.");
         return m_anchor ? tr("Click the opposite corner, or type a size like 12 x 14 and press Return.")
                         : tr("Click one corner of the room.");
     case Tool::Deck:
@@ -472,6 +478,14 @@ void PlanView::setOutdoor(OutdoorKind kind, bool anyShape)
     m_outdoorAnyShape = anyShape;
     setTool(anyShape ? Tool::OutdoorShape : Tool::Deck);
     emit hintChanged(hintForTool());
+}
+
+void PlanView::startClosetTool()
+{
+    setTool(Tool::Room);
+    m_closet = true;
+    emit hintChanged(hintForTool());
+    emit toolChanged(Tool::Room);
 }
 
 void PlanView::setRoofPlanePitch(double pitch)
@@ -1159,6 +1173,15 @@ void PlanView::commitPoint(Vec2 point)
                 if (m_tool == Tool::Deck) {
                     const Deck deck = proj.makeDeck(boundary, m_outdoorKind);
                     applyEdit(tr("Add %1").arg(deck.name.toLower()), [&](Project &p) { p.addDeck(deck); });
+                } else if (m_closet) {
+                    Project before = proj;
+                    if (addCloset(m_doc->project(), boundary)) {
+                        m_doc->notifyChanged();
+                        m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Add closet"), std::move(before), m_doc->project()));
+                    } else {
+                        m_doc->project() = std::move(before);
+                        emit cursorInfo(tr("A closet needs to be at least 2' each way."));
+                    }
                 } else {
                     // Built walls go inside the outline drawn: a typed 36 x 36 measures 36' to the outside.
                     m_doc->undoStack()->push(makeRoomWithWallsCommand(
