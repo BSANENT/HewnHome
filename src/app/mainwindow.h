@@ -47,6 +47,15 @@ private:
     // live cost, the 3D preview in the plan's corner and repeat-last-command.
     void createDraftingTools();
     void repeatLastCommand();
+    // Plan helpers (mainwindow_planassist.cpp).
+    void createPlanAssistTools();
+    void applyPlanOverlays();
+    void kitchenLayout();
+    void bathLayout();
+    void windowsOnASide();
+    bool checkBeforePrint(bool printing = true);  // false: stop and look
+    const hewn::Room *roomForLayout(hewn::RoomType want) const;
+    QAction *m_bearingAction = nullptr, *m_headersAction = nullptr, *m_clearanceAction = nullptr;
     void placeGhost3d();
     class CheckerPanel *m_checker = nullptr;
     class TutorialPanel *m_tutorial = nullptr;

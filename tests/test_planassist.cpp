@@ -310,6 +310,9 @@ private slots:
             for (size_t j = i + 1; j < floor.size(); ++j)
                 QVERIFY2(!overlaps(*floor[i], *floor[j]),
                          qPrintable(QStringLiteral("%1 overlaps %2").arg(fixtureSpec(floor[i]->kind).name, fixtureSpec(floor[j]->kind).name)));
+        // Its own aisles are clear.
+        for (const ClearanceZone &z : clearanceZones(p, p.activeLevel()))
+            QVERIFY2(!z.blocked, qPrintable(QStringLiteral("%1 blocked").arg(fixtureSpec(p.fixture(z.fixture)->kind).name)));
         // Running it again replaces the layout rather than stacking a second one.
         const size_t count = p.fixtures().size();
         generateKitchen(p, room, KitchenShape(shape), island);

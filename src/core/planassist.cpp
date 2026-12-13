@@ -11,6 +11,7 @@
 
 #include <QObject>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 #include <set>
@@ -50,6 +51,16 @@ bool onOutside(const Project &p, const Wall &w)
 
 double overlapArea(const Polygon &a, const Polygon &b)
 {
+    // Most pairs are far apart: skip the clipping when the bounding boxes miss.
+    auto bounds = [](const Polygon &p) {
+        double x0 = 1e300, y0 = 1e300, x1 = -1e300, y1 = -1e300;
+        for (Vec2 v : p)
+            x0 = std::min(x0, v.x), y0 = std::min(y0, v.y), x1 = std::max(x1, v.x), y1 = std::max(y1, v.y);
+        return std::array<double, 4>{x0, y0, x1, y1};
+    };
+    const auto A = bounds(a), B = bounds(b);
+    if (A[2] <= B[0] || B[2] <= A[0] || A[3] <= B[1] || B[3] <= A[1])
+        return 0;
     double rest = 0;
     for (const Polygon &piece : subtractConvex(a, b))
         rest += area(piece);
@@ -230,6 +241,20 @@ std::vector<Id> bearingOn(const Project &p, Id level, int depth)
             if (p.levels()[k].id == level)
                 for (Id id : bearingOn(p, p.levels()[k + 1].id, depth + 1))
                     above.push_back(p.wall(id));
+    // Interior walls square to the members, as distances across the span; the line
+    // nearest a target (a fraction of the span) is where the joists land.
+    std::vector<double> lines;
+    for (const Wall *w : wallsOn(p, level))
+        if (!onOutside(p, *w) && w->height >= in(60) && w->length() >= ft(3) &&
+            std::abs(dot((w->end - w->start).normalized(), f.direction)) < 0.26)
+            lines.push_back(dot((w->start + w->end) * 0.5, f.direction) - lo);
+    auto bestLine = [&](double target) {
+        double best = -1e18;
+        for (double x : lines)
+            if (std::abs(x - target * span) < std::abs(best - target * span))
+                best = x;
+        return std::abs(best - target * span) < span * 0.25 ? best : -1e18;
+    };
     for (const Wall *w : wallsOn(p, level)) {
         if (w->height < in(60) || w->length() < in(12))
             continue;
@@ -239,8 +264,10 @@ std::vector<Id> bearingOn(const Project &p, Id level, int depth)
             if (onOutside(p, *w))
                 bearing = true;
             else if (!trusses && span > ft(14)) {
+                // On a bearing line: the interior wall line nearest mid-span (or the thirds, past 32').
                 const double t = (dot((w->start + w->end) * 0.5, f.direction) - lo) / span;
-                bearing = t > 0.25 && t < 0.75;
+                for (double target : span > ft(32) ? std::vector<double>{1.0 / 3, 2.0 / 3} : std::vector<double>{0.5})
+                    bearing = bearing || std::abs(t * span - bestLine(target)) < in(12);
             }
         }
         for (const Wall *a : above)
@@ -365,10 +392,14 @@ std::vector<Id> thinPlumbingWalls(const Project &project, Id level)
     return {ids.begin(), ids.end()};
 }
 
-int thickenPlumbingWalls(Project &project, Id level)
+int thickenPlumbingWalls(Project &project, Id level) { return thickenWalls(project, level, thinPlumbingWalls(project, level)); }
+
+int thickenWalls(Project &project, Id level, const std::vector<Id> &walls)
 {
     int n = 0;
-    for (Id id : thinPlumbingWalls(project, level)) {
+    for (Id id : walls) {
+        if (!project.wall(id))
+            continue;
         Wall w = *project.wall(id);
         const double grow = (kPlumbingWallThickness - w.thickness) / 2;
         w.thickness = kPlumbingWallThickness;
@@ -584,8 +615,8 @@ std::vector<HeaderTag> headerTags(const Project &project, Id level)
         t.text = headerFor(project, o);
         t.bracing = needsPortal.count(o.id) > 0;
         if (t.bracing)
-            t.text += QObject::tr(" · portal frame");
-        t.at = openingCentre(*w, o) + wallOutside(project, *w) * (w->thickness / 2 + in(14));
+            t.text += QObject::tr(" PF");  // portal frame
+        t.at = openingCentre(*w, o) - wallOutside(project, *w) * (w->thickness / 2 + in(8));  // inside, clear of the window tags
         out.push_back(t);
     }
     return out;
@@ -1183,6 +1214,21 @@ LayoutResult generateBath(Project &project, Id roomId)
 
 // ------------------------------------------------------------ clearance zones
 
+namespace {
+// Counter-run cabinets and appliances (base height, against a wall).
+bool clearanceKind(FixtureKind k)
+{
+    switch (k) {
+    case FixtureKind::BaseCabinet: case FixtureKind::SinkBase: case FixtureKind::Range: case FixtureKind::Refrigerator:
+    case FixtureKind::Dishwasher: case FixtureKind::DrawerBase: case FixtureKind::BlindCornerBase: case FixtureKind::LazySusanBase:
+    case FixtureKind::TallCabinet: case FixtureKind::OvenCabinet: case FixtureKind::BaseFiller: case FixtureKind::TallFiller:
+        return true;
+    default:
+        return false;
+    }
+}
+} // namespace
+
 std::vector<ClearanceZone> clearanceZones(const Project &project, Id level)
 {
     std::vector<ClearanceZone> out;
@@ -1239,8 +1285,14 @@ std::vector<ClearanceZone> clearanceZones(const Project &project, Id level)
                     std::reverse(wo.begin(), wo.end());
                 z.blocked = z.blocked || overlapArea(zz, wo) > in(2) * in(2);
             }
+            const bool counterRun = front == in(42) && f->kind != FixtureKind::Island;
             for (const Fixture *g : fx) {
                 if (g == f || g->elevation >= in(30))
+                    continue;
+                // At an inside corner the other leg's counter always sits in the aisle's
+                // end: a run square to this one isn't in the way.
+                if (counterRun && g->kind != FixtureKind::Island && std::abs(dot(g->facing.normalized(), fd)) < 0.1 &&
+                    clearanceKind(g->kind))
                     continue;
                 Polygon go = g->outline();
                 if (signedArea(go) < 0)

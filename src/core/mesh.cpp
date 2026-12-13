@@ -155,6 +155,33 @@ void addOpeningUnit(Mesh &mesh, const Wall &w, const Opening &o)
             break;
         }
         }
+        if (o.grids) {
+            // Grilles: thin bars dividing each sash into lites about 12" wide.
+            const double rail = 2.25 * in, bar = 0.375 * in;
+            auto lites = [&](double p0, double p1, double q0, double q1, int rows) {
+                const int cols = std::clamp(int(std::lround((p1 - p0) / (12 * in))), 2, 4);
+                for (int c = 1; c < cols; ++c) {
+                    const double at = p0 + (p1 - p0) * c / cols;
+                    box(at - bar, at + bar, q0, q1, glassAt, 0.5 * in, Surface::Trim);
+                }
+                for (int r = 1; r < rows; ++r) {
+                    const double at = q0 + (q1 - q0) * r / rows;
+                    box(p0, p1, at - bar, at + bar, glassAt, 0.5 * in, Surface::Trim);
+                }
+            };
+            const double x0 = a0 + rail, x1 = a1 - rail, y0 = z0 + rail, y1 = zTop - rail;
+            if (o.windowStyle == WindowStyle::DoubleHung) {
+                const double mid = (z0 + zTop) / 2;
+                lites(x0, x1, mid + rail, y1, 2);
+                lites(x0, x1, y0, mid - rail, 2);
+            } else if (o.windowStyle == WindowStyle::Sliding) {
+                const double mid = (a0 + a1) / 2;
+                lites(x0, mid - rail, y0, y1, 2);
+                lites(mid + rail, x1, y0, y1, 2);
+            } else {
+                lites(x0, x1, y0, y1, std::clamp(int(std::lround((y1 - y0) / (14 * in))), 2, 5));
+            }
+        }
         box(a0, a1, z0, zTop, glassAt, 3.0, Surface::Glass);
         return;
     }
