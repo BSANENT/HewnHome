@@ -146,12 +146,13 @@ bool roomOnSlab(const Project &p, const Room &r)
 {
     if (r.floorKind == RoomFloor::House)
         return false;
-    if (r.level != foundationLevel(p))
-        return false;
-    if (r.floorKind == RoomFloor::Slab)
-        return true;
-    const RoomType t = roomTypeOf(r);
-    return t == RoomType::Garage || t == RoomType::Porch;
+    // The cheap tests first: working out the foundation's floor walks the walls.
+    if (r.floorKind != RoomFloor::Slab) {
+        const RoomType t = roomTypeOf(r);
+        if (t != RoomType::Garage && t != RoomType::Porch)
+            return false;
+    }
+    return r.level == foundationLevel(p);
 }
 
 double usualStepDown(const Project &p)

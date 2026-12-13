@@ -26,6 +26,7 @@
 #include "stairs.h"
 
 #include <QFont>
+#include <QHash>
 #include <QFontMetricsF>
 #include <QGraphicsPathItem>
 #include <QGraphicsPolygonItem>
@@ -1258,11 +1259,18 @@ QPainterPath PlanScene::fixtureText(const Fixture &f)
             return {};
         break;
     }
-    QFont font;
-    font.setPixelSize(100);
-    font.setBold(true);
-    QPainterPath path;
-    path.addText(0, 0, font, text);
+    static QHash<QString, QPainterPath> shaped;  // see modelText
+    if (!shaped.contains(text)) {
+        QFont font;
+        font.setPixelSize(100);
+        font.setBold(true);
+        QPainterPath shape;
+        shape.addText(0, 0, font, text);
+        if (shaped.size() > 2000)
+            shaped.clear();
+        shaped.insert(text, shape);
+    }
+    const QPainterPath path = shaped.value(text);
     const QRectF r = path.boundingRect();
     double height = units::inches(5);
     Vec2 at = f.position;
@@ -1288,14 +1296,25 @@ QPainterPath PlanScene::fixtureText(const Fixture &f)
 
 QPainterPath PlanScene::modelText(const QStringList &lines, QPointF topLeft, double lineHeight, bool bold)
 {
-    QFont font;
-    font.setPixelSize(100);
-    font.setBold(bold);
-    const QFontMetricsF fm(font);
-    QPainterPath path;
-    for (int i = 0; i < lines.size(); ++i)
-        path.addText(0, fm.ascent() + i * fm.lineSpacing(), font, lines[i]);
-    const double scale = lineHeight / fm.lineSpacing();
+    // Shaping text into outlines is slow, and plans repeat the same few words
+    // (door marks, sizes, room names), so the outlines are kept by text.
+    static QHash<QString, std::pair<QPainterPath, double>> cache;
+    const QString key = (bold ? QStringLiteral("b\x1f") : QStringLiteral("r\x1f")) + lines.join(QChar(0x1e));
+    auto it = cache.constFind(key);
+    if (it == cache.constEnd()) {
+        QFont font;
+        font.setPixelSize(100);
+        font.setBold(bold);
+        const QFontMetricsF fm(font);
+        QPainterPath path;
+        for (int i = 0; i < lines.size(); ++i)
+            path.addText(0, fm.ascent() + i * fm.lineSpacing(), font, lines[i]);
+        if (cache.size() > 4000)
+            cache.clear();
+        it = cache.insert(key, {path, fm.lineSpacing()});
+    }
+    const QPainterPath &path = it->first;
+    const double scale = lineHeight / it->second;
     QTransform t;
     t.translate(topLeft.x(), topLeft.y());
     t.scale(scale, scale);

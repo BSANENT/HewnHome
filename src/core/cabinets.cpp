@@ -740,10 +740,43 @@ std::vector<CountertopPiece> countertopTakeoff(const Project &p)
                 return true;
         return false;
     };
+    // Boxes, to only look at what is near each top.
+    struct Box { Vec2 lo, hi; };
+    auto boxOf = [](const std::vector<Polygon> &polys, double grow) {
+        Box b{{1e300, 1e300}, {-1e300, -1e300}};
+        for (const Polygon &poly : polys)
+            for (Vec2 v : poly)
+                b.lo = {std::min(b.lo.x, v.x), std::min(b.lo.y, v.y)}, b.hi = {std::max(b.hi.x, v.x), std::max(b.hi.y, v.y)};
+        b.lo = b.lo - Vec2{grow, grow}, b.hi = b.hi + Vec2{grow, grow};
+        return b;
+    };
+    auto overlaps = [](const Box &a, const Box &b) { return a.lo.x <= b.hi.x && b.lo.x <= a.hi.x && a.lo.y <= b.hi.y && b.lo.y <= a.hi.y; };
+    std::vector<Box> boxes;
+    for (const Top &t : tops)
+        boxes.push_back(boxOf(t.polys, in(2)));
     // Walk every edge of every top in 1" steps, a half inch outside it.
     std::vector<double> finished(n, 0.0);
     const double step = in(1);
     for (size_t i = 0; i < n; ++i) {
+        const Id level = tops[i].f->level;
+        std::vector<size_t> nearTops;
+        for (size_t j = 0; j < n; ++j)
+            if (j != i && tops[j].f->level == level && overlaps(boxes[i], boxes[j]))
+                nearTops.push_back(j);
+        std::vector<const Wall *> nearWalls;
+        for (const Wall &w : p.walls()) {
+            if (w.level != level)
+                continue;
+            const Box wb = boxOf({{w.start, w.end}}, w.thickness / 2 + in(2));
+            if (overlaps(boxes[i], wb))
+                nearWalls.push_back(&w);
+        }
+        std::vector<const Fixture *> nearTall;
+        for (const Fixture &g : p.fixtures())
+            if (g.level == level && g.id != tops[i].f->id &&
+                (g.kind == K::Refrigerator || g.kind == K::TallCabinet || g.kind == K::OvenCabinet || g.kind == K::LinenCabinet || g.kind == K::TallFiller) &&
+                overlaps(boxes[i], boxOf({g.outline()}, 0)))
+                nearTall.push_back(&g);
         for (const Polygon &poly : tops[i].polys) {
             for (size_t e = 0; e < poly.size(); ++e) {
                 const Vec2 a = poly[e], b = poly[(e + 1) % poly.size()];
@@ -761,25 +794,24 @@ std::vector<CountertopPiece> countertopTakeoff(const Project &p)
                     if (inside(i, q))
                         continue;  // inside its own other part (an L corner)
                     bool shared = false;
-                    for (size_t j = 0; j < n && !shared; ++j)
-                        if (j != i && tops[j].f->level == tops[i].f->level && inside(j, q)) {
+                    for (size_t j : nearTops)
+                        if (inside(j, q)) {
                             shared = true;
                             const int mi = tops[i].material, mj = tops[j].material;
                             if (mi < 0 || mj < 0 || (mi == mj && tops[i].vanity == tops[j].vanity))
                                 parent[root(i)] = root(j);
+                            break;
                         }
                     if (shared)
                         continue;
                     bool against = false;
-                    for (const Wall &w : p.walls())
-                        if (w.level == tops[i].f->level && segmentDistance(q, w.start, w.end) <= w.thickness / 2 + in(1)) {
+                    for (const Wall *w : nearWalls)
+                        if (segmentDistance(q, w->start, w->end) <= w->thickness / 2 + in(1)) {
                             against = true;
                             break;
                         }
-                    for (const Fixture &g : p.fixtures())
-                        if (!against && g.level == tops[i].f->level && g.id != tops[i].f->id &&
-                            (g.kind == K::Refrigerator || g.kind == K::TallCabinet || g.kind == K::OvenCabinet || g.kind == K::LinenCabinet || g.kind == K::TallFiller) &&
-                            containsPoint(g.outline(), q))
+                    for (const Fixture *g : nearTall)
+                        if (!against && containsPoint(g->outline(), q))
                             against = true;
                     if (!against)
                         finished[i] += len / samples;
