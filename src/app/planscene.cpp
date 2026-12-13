@@ -933,6 +933,17 @@ QPainterPath PlanScene::fixtureSymbol(const Fixture &f)
             }
         }
     }
+    if (takesSeatingOverhang(f.kind) && f.seatingOverhang > 0) {
+        // The top past the back for seating, and stools tucked under it.
+        // (The library cabinets' frame is mirrored: x from the right.)
+        const double o = f.seatingOverhang;
+        s.addRect(0, -o, w, o);
+        const int stools = seatingStools(f);
+        for (int i = 0; i < stools; ++i) {
+            const double x = w * (i + 0.5) / stools;
+            s.addEllipse(QPointF(x, -o + 2 * in), 7.5 * in, 7.5 * in);
+        }
+    }
     const bool cabinetLibrary = library && (isCabinet(f.kind) || f.kind == FixtureKind::RangeHood || f.kind == FixtureKind::Microwave);
     switch (cabinetLibrary ? FixtureKind::Refrigerator : f.kind) {  // (Refrigerator: nothing more to draw)
     case FixtureKind::BaseCabinet:

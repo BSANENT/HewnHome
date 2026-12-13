@@ -2532,6 +2532,42 @@ private slots:
         QVERIFY(std::abs(p.fixture(cab.id)->position.x - leftMid) < 1.0);
     }
 
+    void countertopTakeoffAndSeating()
+    {
+        const double in = units::inches(1);
+        Project k;
+        Fixture isl = k.makeFixture(FixtureKind::Island, {0, 0}, {0, -1});
+        isl.width = 72 * in;
+        isl.depth = 36 * in;
+        isl.seatingOverhang = 12 * in;
+        isl.counterEdge = CounterEdge::Ogee;
+        k.addFixture(isl);
+        QCOMPARE(seatingStools(isl), 3);
+        const auto pieces = countertopTakeoff(k);
+        QCOMPARE(int(pieces.size()), 1);
+        QVERIFY(std::abs(pieces[0].area / (in * in) - 72 * 48) < 30);
+        QVERIFY(std::abs(pieces[0].finishedEdge / in - 240) < 4);
+        QCOMPARE(pieces[0].seats, 3);
+        QCOMPARE(pieces[0].edge, CounterEdge::Ogee);
+        // A run of two base cabinets and a sink base: one top, one cutout, the shared seams not finished.
+        Fixture a = k.makeFixture(FixtureKind::BaseCabinet, {0, 3000}, {0, -1});
+        a.width = 30 * in;
+        Fixture b = k.makeFixture(FixtureKind::SinkBase, a.position + Vec2{30 * in, 0}, {0, -1});
+        b.width = 30 * in;
+        k.addFixture(a);
+        k.addFixture(b);
+        const auto two = countertopTakeoff(k);
+        QCOMPARE(int(two.size()), 2);
+        const CountertopPiece &run = two[0].cabinets.size() == 2 ? two[0] : two[1];
+        QCOMPARE(run.sinkCutouts, 1);
+        // Free-standing: the front, back and two ends are finished (60 + 60 + 2 x depth), not the seam.
+        QVERIFY(run.finishedEdge / in < 120 + 2 * a.depth / in + 4);
+        QVERIFY(scheduleHtml(k, QStringLiteral("countertops")).contains(QStringLiteral("Ogee")));
+        Project q;
+        QVERIFY(fromJson(toJson(k), q));
+        QVERIFY(std::abs(q.fixtures().front().seatingOverhang - 12 * in) < 0.01);
+    }
+
     void roomFinishSchedule()
     {
         const Project p = buildTemplate(starterTemplates().front().kind);

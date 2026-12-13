@@ -663,6 +663,22 @@ void PropertiesPanel::showFixture(const Fixture &fixture)
                 combo(tr("Backsplash"), splashes, int(fixture.backsplash), tr("A 4\" splash of the counter material, or tile up to the wall cabinets"),
                       [](Fixture &f, int i) { f.backsplash = Backsplash(i); });
             }
+            QStringList edges;
+            for (int i = 0; i <= int(kLastCounterEdge); ++i)
+                edges << counterEdgeName(CounterEdge(i));
+            combo(tr("Counter edge"), edges, int(fixture.counterEdge), tr("The profile on the finished edges, for the fabricator"),
+                  [](Fixture &f, int i) { f.counterEdge = CounterEdge(i); });
+            if (takesSeatingOverhang(fixture.kind)) {
+                const QStringList overhangs{tr("None"), tr("10\" (counter stools)"), tr("12\" (counter stools)"), tr("15\" (comfortable)")};
+                const double values[] = {0, units::inches(10), units::inches(12), units::inches(15)};
+                int current = 0;
+                for (int i = 0; i < 4; ++i)
+                    if (std::abs(fixture.seatingOverhang - values[i]) < 1)
+                        current = i;
+                combo(tr("Seating overhang"), overhangs, current,
+                      tr("The top runs past the back for stools. Over 10\" needs corbels or brackets for stone; 15\" gives knee room"),
+                      [values](Fixture &f, int i) { f.seatingOverhang = values[std::clamp(i, 0, 3)]; });
+            }
         }
         if (fixture.kind != FixtureKind::BaseFiller && fixture.kind != FixtureKind::WallFiller && fixture.kind != FixtureKind::TallFiller) {
             QStringList ends;
@@ -694,6 +710,7 @@ void PropertiesPanel::showFixture(const Fixture &fixture)
                     if (hasCountertop(model.kind)) {
                         f.counter = model.counter;
                         f.backsplash = model.backsplash;
+                        f.counterEdge = model.counterEdge;
                     }
                     if (takesCrown(model.kind) && takesCrown(f.kind))
                         f.crown = model.crown;

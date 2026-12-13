@@ -44,6 +44,8 @@ enum class CounterKind { Quartz, Granite, Laminate, ButcherBlock, SolidSurface }
 constexpr CounterKind kLastCounterKind = CounterKind::SolidSurface;
 enum class Backsplash { None, Short, FullHeight };  // Short: a 4" splash; FullHeight: tile up to the wall cabinets
 constexpr Backsplash kLastBacksplash = Backsplash::FullHeight;
+enum class CounterEdge { Eased, Bevel, HalfBullnose, FullBullnose, Ogee, Mitered };
+constexpr CounterEdge kLastCounterEdge = CounterEdge::Mitered;
 
 struct Defaults {
     double exteriorWallThickness = units::inches(6.5);  // 2x6 framing + sheathing + drywall
@@ -259,6 +261,8 @@ struct Fixture {
     bool lightRail = false;  // light rail molding under the front (wall cabinets)
     CounterKind counter = CounterKind::Quartz;
     Backsplash backsplash = Backsplash::Short;
+    CounterEdge counterEdge = CounterEdge::Eased;
+    double seatingOverhang = 0;  // islands and peninsulas: the counter past the back, for stools
 
     Polygon outline() const;  // back-left, back-right, front-right, front-left
 };

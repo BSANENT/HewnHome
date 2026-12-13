@@ -220,6 +220,10 @@ QJsonObject toJson(const Project &p)
             fo.insert("counter", int(f.counter));
         if (f.backsplash != Backsplash::Short)
             fo.insert("backsplash", int(f.backsplash));
+        if (f.counterEdge != CounterEdge::Eased)
+            fo.insert("counterEdge", int(f.counterEdge));
+        if (f.seatingOverhang > 0)
+            fo.insert("seatingOverhang", f.seatingOverhang);
         fixtures.append(fo);
     }
 
@@ -675,6 +679,8 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         f.lightRail = o["lightRail"].toBool(false);
         f.counter = CounterKind(std::clamp(o["counter"].toInt(0), 0, int(kLastCounterKind)));
         f.backsplash = Backsplash(std::clamp(o["backsplash"].toInt(1), 0, int(kLastBacksplash)));
+        f.counterEdge = CounterEdge(std::clamp(o["counterEdge"].toInt(0), 0, int(kLastCounterEdge)));
+        f.seatingOverhang = std::clamp(o["seatingOverhang"].toDouble(0), 0.0, units::inches(24));
         fixtures.push_back(f);
     }
 

@@ -295,7 +295,8 @@ std::vector<std::pair<QString, QString>> schedulePartNames()
     return {{QStringLiteral("doors"), QObject::tr("Door schedule")},
             {QStringLiteral("windows"), QObject::tr("Window schedule")},
             {QStringLiteral("rooms"), QObject::tr("Room finish schedule")},
-            {QStringLiteral("cabinets"), QObject::tr("Cabinet schedule")}};
+            {QStringLiteral("cabinets"), QObject::tr("Cabinet schedule")},
+            {QStringLiteral("countertops"), QObject::tr("Countertop schedule")}};
 }
 
 namespace {
@@ -342,6 +343,31 @@ QString cabinetTable(const Project &p)
     return html + QStringLiteral("</table><p>%1 cabinets and fillers in all. Codes follow the usual stock naming; check them against your cabinet line.</p>").arg(total);
 }
 
+QString countertopTable(const Project &p)
+{
+    const auto pieces = countertopTakeoff(p);
+    QString html = QStringLiteral("<h3>Countertops</h3>");
+    if (pieces.empty())
+        return html + QStringLiteral("<p>None drawn.</p>");
+    html += kTable + kHead + QStringLiteral("<th>Top</th><th>Room</th><th>Material</th><th>Edge</th><th>Area</th><th>Finished edge</th><th>4\" splash</th><th>Sink cutouts</th><th>Seats</th></tr>");
+    int n = 1;
+    double total = 0;
+    for (const CountertopPiece &c : pieces) {
+        const double sf = c.area / (304.8 * 304.8);
+        total += sf;
+        html += QStringLiteral("<tr><td><b>%1%2</b></td><td>%3</td><td>%4</td><td>%5</td><td align='right'>%6 sf</td><td align='right'>%7 lf</td><td align='right'>%8</td><td align='center'>%9</td><td align='center'>%10</td></tr>")
+                    .arg(c.vanity ? QStringLiteral("V") : QStringLiteral("CT"))
+                    .arg(n++)
+                    .arg(escape(c.room), escape(counterName(c.material)), escape(counterEdgeName(c.edge)))
+                    .arg(sf, 0, 'f', 1)
+                    .arg(c.finishedEdge / 304.8, 0, 'f', 1)
+                    .arg(c.splashLength > 0 ? QStringLiteral("%1 lf").arg(c.splashLength / 304.8, 0, 'f', 1) : QStringLiteral("-"))
+                    .arg(c.sinkCutouts)
+                    .arg(c.seats ? QString::number(c.seats) : QStringLiteral("-"));
+    }
+    return html + QStringLiteral("</table><p>%1 sq ft of tops in all. Fabricator to template on site after the cabinets are set.</p>").arg(total, 0, 'f', 1);
+}
+
 QString roomTable(const Project &p)
 {
     const auto rooms = roomFinishSchedule(p);
@@ -376,6 +402,8 @@ QString scheduleHtml(const Project &p, const QString &part)
         body = cabinetTable(p);
     else if (part == QLatin1String("rooms"))
         body = roomTable(p);
+    else if (part == QLatin1String("countertops"))
+        body = countertopTable(p);
     return QStringLiteral("<html><body style='font-family: sans-serif; font-size: 9pt'>") + body + QStringLiteral("</body></html>");
 }
 
@@ -386,8 +414,10 @@ QString schedulesHtml(const Project &p, const QString &title)
     html += openingTable(QStringLiteral("Doors"), doorSchedule(p));
     html += openingTable(QStringLiteral("Windows"), windowSchedule(p));
     html += roomTable(p);
-    if (!cabinetSchedule(p).empty())
+    if (!cabinetSchedule(p).empty()) {
         html += cabinetTable(p);
+        html += countertopTable(p);
+    }
     html += QStringLiteral("</body></html>");
     return html;
 }

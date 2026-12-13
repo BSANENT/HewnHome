@@ -67,6 +67,28 @@ QString counterName(CounterKind k);
 QString cabinetCode(const Fixture &f);
 QString endPanelsName(EndPanels e);
 QString backsplashName(Backsplash b);
+QString counterEdgeName(CounterEdge e);  // "Eased", "Half bullnose"
+// Can have a seating overhang: islands and base cabinets used as a peninsula.
+bool takesSeatingOverhang(FixtureKind k);
+// Stools that fit along a seating overhang (24" each), or 0.
+int seatingStools(const Fixture &f);
+
+// The countertops as a fabricator quotes them: touching tops of the same
+// material in one piece, with their area, the finished edge (not against a
+// wall or another top), backsplash and cutouts.
+struct CountertopPiece {
+    CounterKind material = CounterKind::Quartz;
+    CounterEdge edge = CounterEdge::Eased;
+    bool vanity = false;
+    double area = 0;          // mm²
+    double finishedEdge = 0;  // mm
+    double splashLength = 0;  // 4" splash of the top's material, mm
+    int sinkCutouts = 0, cooktopCutouts = 0;
+    int seats = 0;
+    QString room;
+    std::vector<Id> cabinets;
+};
+std::vector<CountertopPiece> countertopTakeoff(const Project &p);
 bool isWallHung(FixtureKind k);     // wall cabinets, fillers, hoods and microwaves
 bool takesCrown(FixtureKind k);     // wall and tall cabinets and their fillers
 unsigned counterColor(CounterKind k);  // a typical colour for the material
