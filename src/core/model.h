@@ -63,6 +63,8 @@ struct Defaults {
 };
 
 enum class WallKind { Exterior, Interior };
+enum class RoofRole { Auto, Gable, Hip, HighShed, LowShed };
+constexpr RoofRole kLastRoofRole = RoofRole::LowShed;
 
 // Remodel work: what is already there and stays, what comes out, and what is
 // built new. Everything is new unless the drawing says otherwise.
@@ -92,9 +94,10 @@ struct Wall {
     Phase phase = Phase::New;
     // Inside finishes: [0] the face to the left going from start to end, [1] the right.
     WallSide sides[2];
-    // Exterior walls: make this a gable end (the roof's ridge runs into it), on hip
-    // and gable roofs, like a full gable wall.
-    bool gableEnd = false;
+    // Exterior walls: what the roof does here. Gable: the ridge runs into it and the
+    // wall goes up to the roof. Hip: the roof slopes up from it. High or low shed:
+    // the roof is one slope, high over this wall or with its eave here.
+    RoofRole roofRole = RoofRole::Auto;
     bool kneeWall = false;  // a bonus room's knee wall, rebuilt with the room
 
     double length() const { return distance(start, end); }

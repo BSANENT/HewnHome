@@ -224,13 +224,13 @@ double snapTo(const std::vector<double> &grid, double x)
 // where every edge is along x or y.
 // `gables`: points on the eave line (local frame) of walls marked as gable ends.
 std::vector<Unit> rectUnits(const Polygon &eaves, RoofStyle style, double z0, double s, const std::vector<Vec2> &gables,
-                            bool turnRidge)
+                            bool turnRidge, const std::vector<Vec2> &hips = {})
 {
-    // Which sides of a rectangle have a gable-end wall: west, east, south, north.
-    auto gableSides = [&](double x0, double y0, double x1, double y1) {
+    // Which sides of a rectangle have a marked wall: west, east, south, north.
+    auto sidesOf = [&](const std::vector<Vec2> &marks, double x0, double y0, double x1, double y1) {
         constexpr double tol = 300.0;
         std::array<bool, 4> g{false, false, false, false};
-        for (Vec2 p : gables) {
+        for (Vec2 p : marks) {
             const bool alongY = p.y > y0 - tol && p.y < y1 + tol, alongX = p.x > x0 - tol && p.x < x1 + tol;
             g[0] = g[0] || (alongY && std::abs(p.x - x0) < tol);
             g[1] = g[1] || (alongY && std::abs(p.x - x1) < tol);
@@ -239,6 +239,7 @@ std::vector<Unit> rectUnits(const Polygon &eaves, RoofStyle style, double z0, do
         }
         return g;
     };
+    auto gableSides = [&](double x0, double y0, double x1, double y1) { return sidesOf(gables, x0, y0, x1, y1); };
     std::vector<double> xs, ys;
     for (Vec2 p : eaves) {
         xs.push_back(p.x);
@@ -341,10 +342,11 @@ std::vector<Unit> rectUnits(const Polygon &eaves, RoofStyle style, double z0, do
             ridgeX = std::max(west, east) >= std::max(south, north);  // ridge runs into what it joins
         else
             ridgeX = (w >= h) != turnRidge;
-        // Walls marked as gable ends decide it: the ridge runs toward them.
+        // Walls marked as gable or hip ends decide it: the ridge runs toward them.
+        const auto hipEnds = sidesOf(hips, xs[b0], ys[c0], xs[b1], ys[c1]);
         {
             const auto g = gableSides(xs[b0], ys[c0], xs[b1], ys[c1]);
-            const bool gx = g[0] || g[1], gy = g[2] || g[3];
+            const bool gx = g[0] || g[1] || hipEnds[0] || hipEnds[1], gy = g[2] || g[3] || hipEnds[2] || hipEnds[3];
             if (gx != gy)
                 ridgeX = gx;
         }
@@ -401,6 +403,18 @@ std::vector<Unit> rectUnits(const Polygon &eaves, RoofStyle style, double z0, do
         units.push_back(rectUnit(x0, y0, x1, y1, z0, s, ridgeX, !ridgeX));
         units.back().extended[0] = ext[0] > 0;
         units.back().extended[1] = ext[1] > 0;
+        // Ends on walls marked as hips slope up from the wall instead of a gable.
+        if (ridgeX) {
+            if (hipEnds[0] && ext[0] <= 0)
+                units.back().planes.push_back(slopeFrom({x0, y0}, {1, 0}, z0, s));
+            if (hipEnds[1] && ext[1] <= 0)
+                units.back().planes.push_back(slopeFrom({x1, y0}, {-1, 0}, z0, s));
+        } else {
+            if (hipEnds[2] && ext[0] <= 0)
+                units.back().planes.push_back(slopeFrom({x0, y0}, {0, 1}, z0, s));
+            if (hipEnds[3] && ext[1] <= 0)
+                units.back().planes.push_back(slopeFrom({x0, y1}, {0, -1}, z0, s));
+        }
     }
     return units;
 }
@@ -604,7 +618,16 @@ RoofModel buildRoof(const Project &p)
     const Level *lvl = p.level(m.level);
     const double floorZ = lvl ? lvl->elevation : 0.0;
     m.wallTop = floorZ + wallHeight;
-    const RoofStyle style = p.roof.style;
+    // A wall marked as the high or low side of a shed makes the whole roof one slope.
+    const Wall *shedWall = nullptr;
+    for (const Wall &w : p.walls())
+        if (w.level == m.level && w.kind == WallKind::Exterior && w.length() > 1 &&
+            (w.roofRole == RoofRole::HighShed || w.roofRole == RoofRole::LowShed)) {
+            shedWall = &w;
+            break;
+        }
+    const RoofStyle style = shedWall && p.roof.style != RoofStyle::Flat ? RoofStyle::Shed : p.roof.style;
+    m.style = style;
     const double s = style == RoofStyle::Flat ? 0.0 : std::clamp(p.roof.pitch, 0.5, 24.0) / 12.0;
     const double overhang = std::max(0.0, p.roof.overhang);
     m.overhang = overhang;
@@ -667,18 +690,19 @@ RoofModel buildRoof(const Project &p)
             ys = cluster(ys);
             for (Vec2 &v : local)
                 v = {snapTo(xs, v.x), snapTo(ys, v.y)};
-            std::vector<Vec2> gables;  // where gable-end walls meet the eave line, local frame
+            std::vector<Vec2> gables, hips;  // where marked walls meet the eave line, local frame
             for (const Wall &w : p.walls()) {
-                if (!w.gableEnd || w.level != m.level || w.kind != WallKind::Exterior || w.length() < 1)
+                const bool gable = w.roofRole == RoofRole::Gable, hip = w.roofRole == RoofRole::Hip;
+                if ((!gable && !hip) || w.level != m.level || w.kind != WallKind::Exterior || w.length() < 1)
                     continue;
                 const Vec2 mid = (w.start + w.end) * 0.5;
                 Vec2 n = (w.end - w.start).normalized().perpendicular();
                 if (m.wallOutline.size() >= 3 && containsPoint(m.wallOutline, mid + n * w.thickness))
                     n = n * -1.0;
                 const Vec2 q = mid + n * (thick / 2 + overhang);
-                gables.push_back(rotate(q, cs, -sn));
+                (gable ? gables : hips).push_back(rotate(q, cs, -sn));
             }
-            units = rectUnits(local, style, m.eaveHeight, std::max(s, 1e-6), gables, p.roof.turnRidge);
+            units = rectUnits(local, style, m.eaveHeight, std::max(s, 1e-6), gables, p.roof.turnRidge, hips);
         } else {
             m.simplified = true;
             Unit u;
@@ -712,11 +736,28 @@ RoofModel buildRoof(const Project &p)
             return std::array<double, 4>{x0, y0, x1, y1};
         };
         switch (style) {
-        case RoofStyle::Shed:
-            // One slope, rising from the front (the side along the longest wall).
+        case RoofStyle::Shed: {
+            // One slope, rising from the front (the side along the longest wall), or
+            // away from the wall marked as its low side, or toward the one marked high.
+            RoofPlane plane = shedFlip ? slopeFrom({0, maxY}, {0, -1}, m.eaveHeight, s) : slopeFrom({0, minY}, {0, 1}, m.eaveHeight, s);
+            if (shedWall) {
+                Vec2 n = (shedWall->end - shedWall->start).normalized().perpendicular();
+                const Vec2 mid = (shedWall->start + shedWall->end) * 0.5;
+                if (m.wallOutline.size() >= 3 && containsPoint(m.wallOutline, mid + n * shedWall->thickness))
+                    n = n * -1.0;  // n points out of the house
+                const Vec2 out = rotate(n, cs, -sn);
+                // The eave is the outermost eave point on the low side.
+                const Vec2 lowDir = shedWall->roofRole == RoofRole::LowShed ? out : out * -1.0;
+                Vec2 lowest = local.front();
+                for (Vec2 v : local)
+                    if (dot(v, lowDir) > dot(lowest, lowDir))
+                        lowest = v;
+                plane = slopeFrom(lowest, lowDir * -1.0, m.eaveHeight, s);
+            }
             for (Unit &u : units)
-                u.planes = {shedFlip ? slopeFrom({0, maxY}, {0, -1}, m.eaveHeight, s) : slopeFrom({0, minY}, {0, 1}, m.eaveHeight, s)};
+                u.planes = {plane};
             break;
+        }
         case RoofStyle::Flat:
             for (Unit &u : units)
                 u.planes = {RoofPlane{0, 0, m.eaveHeight}};

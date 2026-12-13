@@ -1991,10 +1991,10 @@ void MainWindow::editRoof()
     form->addRow(tr("Rake to eave"), eaveReturn);
     int marked = 0;
     for (const Wall &w : p.walls())
-        marked += w.gableEnd && w.kind == WallKind::Exterior;
+        marked += w.roofRole != RoofRole::Auto && w.kind == WallKind::Exterior;
     QCheckBox *clearGables = nullptr;
     if (marked) {
-        clearGables = new QCheckBox(tr("Clear the %n wall(s) marked as gable ends", nullptr, marked), &dialog);
+        clearGables = new QCheckBox(tr("Clear the roof settings on %n wall(s) (gable, hip or shed)", nullptr, marked), &dialog);
         form->addRow(clearGables);
     }
 
@@ -2070,8 +2070,8 @@ void MainWindow::editRoof()
     m_doc->project().roof = next;
     if (clearGables && clearGables->isChecked())
         for (Wall w : std::vector<Wall>(m_doc->project().walls().begin(), m_doc->project().walls().end()))
-            if (w.gableEnd) {
-                w.gableEnd = false;
+            if (w.roofRole != RoofRole::Auto) {
+                w.roofRole = RoofRole::Auto;
                 m_doc->project().replaceWall(w);
             }
     for (size_t i = 0; i < planeRows.size() && i < m_doc->project().roofPlanes.size(); ++i) {

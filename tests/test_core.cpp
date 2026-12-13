@@ -2323,18 +2323,18 @@ private slots:
         for (const Wall &w : p.walls())
             if (std::abs(w.start.x) < 1 && std::abs(w.end.x) < 1)
                 west = w;
-        west.gableEnd = true;
+        west.roofRole = RoofRole::Gable;
         p.replaceWall(west);
         const RoofModel hip = buildRoof(p);
         QCOMPARE(int(hip.gableWalls.size()), 1);
         QCOMPARE(hip.gableWalls.front().wall, west.id);
         // On a gable roof, marking a long wall turns the ridge toward it.
         p.roof.style = RoofStyle::Gable;
-        west.gableEnd = false;
+        west.roofRole = RoofRole::Auto;
         p.replaceWall(west);
         for (Wall w : std::vector<Wall>(p.walls().begin(), p.walls().end()))
             if (std::abs(w.start.y) < 1 && std::abs(w.end.y) < 1) {
-                w.gableEnd = true;
+                w.roofRole = RoofRole::Gable;
                 p.replaceWall(w);
             }
         QCOMPARE(gableWallsAlong(false), 2);
@@ -2342,7 +2342,7 @@ private slots:
         QVERIFY(fromJson(toJson(p), back));
         int marked = 0;
         for (const Wall &w : back.walls())
-            marked += w.gableEnd;
+            marked += w.roofRole == RoofRole::Gable;
         QCOMPARE(marked, 1);
 
         // Drawing a wall straight up into another: it stays plumb and stops on the wall's line.
@@ -2528,6 +2528,41 @@ private slots:
         QVERIFY(centreBetweenWalls(p, cab.id));
         const double leftMid = (p.wall(ids[3])->thickness / 2 + 12 * f - inner->thickness / 2) / 2;
         QVERIFY(std::abs(p.fixture(cab.id)->position.x - leftMid) < 1.0);
+    }
+
+    void wallRoofRoles()
+    {
+        const double f = units::feet(1);
+        auto house = [&](RoofStyle style, int wall, RoofRole role) {
+            Project p;
+            const Vec2 c[] = {{0, 0}, {32 * f, 0}, {32 * f, 22 * f}, {0, 22 * f}};
+            for (int i = 0; i < 4; ++i)
+                p.addWall(p.makeWall(c[i], c[(i + 1) % 4]));
+            p.roof.enabled = true;
+            p.roof.style = style;
+            p.roof.pitch = 6;
+            Wall w = p.walls()[size_t(wall)];
+            w.roofRole = role;
+            p.replaceWall(w);
+            return buildRoof(p);
+        };
+        auto z = [](const RoofModel &r, Vec2 at) {
+            double h = 0;
+            return roofHeightAt(r, at, h) ? h : -1.0;
+        };
+        // Gable roof with the east wall (wall 1) as a hip: low over the east wall, high over the west gable.
+        const RoofModel hipEast = house(RoofStyle::Gable, 1, RoofRole::Hip);
+        QVERIFY(hipEast.valid());
+        QVERIFY(z(hipEast, {32 * f, 11 * f}) < z(hipEast, {0, 11 * f}) - f);
+        // Hip roof with the east wall as a gable: high over the east wall.
+        const RoofModel gableEast = house(RoofStyle::Hip, 1, RoofRole::Gable);
+        QVERIFY(z(gableEast, {32 * f, 11 * f}) > z(gableEast, {0, 11 * f}) + f);
+        // Low shed on the south wall (wall 0): rises to the north. High shed on the south: rises to the south.
+        const RoofModel low = house(RoofStyle::Gable, 0, RoofRole::LowShed);
+        QCOMPARE(low.style, RoofStyle::Shed);
+        QVERIFY(z(low, {16 * f, 1 * f}) < z(low, {16 * f, 21 * f}) - f);
+        const RoofModel high = house(RoofStyle::Hip, 0, RoofRole::HighShed);
+        QVERIFY(z(high, {16 * f, 1 * f}) > z(high, {16 * f, 21 * f}) + f);
     }
 
     void detailLibrary()

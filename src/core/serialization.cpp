@@ -99,8 +99,12 @@ QJsonObject toJson(const Project &p)
                                  {"kind", w.kind == WallKind::Exterior ? "exterior" : "interior"},
                                  {"layer", idStr(w.layer)},
                                  {"level", idStr(w.level)}}, w.phase);
-        if (w.gableEnd)
-            wo.insert("gableEnd", true);
+        if (w.roofRole == RoofRole::Gable)
+            wo.insert("gableEnd", true);  // older files read this
+        if (w.roofRole != RoofRole::Auto) {
+            static const char *roles[] = {"auto", "gable", "hip", "high-shed", "low-shed"};
+            wo.insert("roofRole", roles[int(w.roofRole)]);
+        }
         if (w.kneeWall)
             wo.insert("kneeWall", true);
         if (!w.sides[0].isDefault() || !w.sides[1].isDefault()) {
@@ -501,7 +505,15 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         w.layer = idFrom(o["layer"]);
         w.level = idFrom(o["level"]);
         w.phase = phaseFrom(o["phase"]);
-        w.gableEnd = o["gableEnd"].toBool();
+        {
+            const QString role = o["roofRole"].toString();
+            w.roofRole = role == QLatin1String("gable")       ? RoofRole::Gable
+                         : role == QLatin1String("hip")       ? RoofRole::Hip
+                         : role == QLatin1String("high-shed") ? RoofRole::HighShed
+                         : role == QLatin1String("low-shed")  ? RoofRole::LowShed
+                         : o["gableEnd"].toBool()             ? RoofRole::Gable
+                                                              : RoofRole::Auto;
+        }
         w.kneeWall = o["kneeWall"].toBool();
         const QJsonArray sides = o["sides"].toArray();
         auto readColor = [](const QJsonValue &v) -> unsigned {

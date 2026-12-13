@@ -712,16 +712,30 @@ void PropertiesPanel::showWall(const Wall &wall)
     m_layout->addRow(tr("Openings"), new QLabel(openings.empty() ? tr("None") : QString::number(openings.size()), m_form));
 
     if (wall.kind == WallKind::Exterior) {
-        auto *gable = new QCheckBox(tr("Gable end"), m_form);
-        gable->setChecked(wall.gableEnd);
-        gable->setToolTip(tr("Make this wall a gable: the roof's ridge runs toward it and the wall goes up to the roof. "
-                             "Works on gable and hip roofs; untick for the roof's usual shape."));
-        m_layout->addRow(tr("Roof"), gable);
-        connect(gable, &QCheckBox::toggled, this, [this, id](bool on) {
-            edit(on ? tr("Make gable end") : tr("Remove gable end"), [&](Project &p) {
+        auto *role = new QComboBox(m_form);
+        role->addItem(tr("Automatic (the roof's style)"), int(RoofRole::Auto));
+        role->addItem(tr("Gable end"), int(RoofRole::Gable));
+        role->addItem(tr("Hip: roof slopes up from this wall"), int(RoofRole::Hip));
+        role->addItem(tr("High side of a shed roof"), int(RoofRole::HighShed));
+        role->addItem(tr("Low side (eave) of a shed roof"), int(RoofRole::LowShed));
+        role->setCurrentIndex(role->findData(int(wall.roofRole)));
+        role->setToolTip(tr("What the roof does at this wall. Gable: the ridge runs toward it and the wall goes up to the roof. "
+                            "Hip: the roof slopes up from it, even on a gable roof. High or low shed: the whole roof becomes "
+                            "one slope, high over this wall or with its eave here."));
+        m_layout->addRow(tr("Roof here"), role);
+        connect(role, &QComboBox::activated, this, [this, id, role](int index) {
+            const RoofRole next = RoofRole(role->itemData(index).toInt());
+            edit(tr("Roof at this wall: %1").arg(role->itemText(index).toLower()), [&](Project &p) {
                 Wall w = *p.wall(id);
-                w.gableEnd = on;
+                w.roofRole = next;
                 p.replaceWall(w);
+                // One shed direction at a time: a new shed wall replaces any other.
+                if (next == RoofRole::HighShed || next == RoofRole::LowShed)
+                    for (Wall o : std::vector<Wall>(p.walls().begin(), p.walls().end()))
+                        if (o.id != id && o.level == w.level && (o.roofRole == RoofRole::HighShed || o.roofRole == RoofRole::LowShed)) {
+                            o.roofRole = RoofRole::Auto;
+                            p.replaceWall(o);
+                        }
             });
         });
     }

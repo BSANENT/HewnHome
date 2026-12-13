@@ -319,7 +319,7 @@ Id offsetWall(Project &p, Id wallId, double clear, bool left)
     w.id = p.nextId();
     w.start = w.start + n * shift;
     w.end = w.end + n * shift;
-    w.gableEnd = false;
+    w.roofRole = RoofRole::Auto;
     p.addWall(w);
     return w.id;
 }
