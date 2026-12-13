@@ -1,5 +1,6 @@
 #include "curvedwalls.h"
 
+#include "editing.h"
 #include "units.h"
 
 #include <algorithm>
@@ -737,6 +738,35 @@ std::optional<Id> curvedBay(Project &project, Id wallId, double centre, double w
     if (last.length() < kSame)
         project.removeWall(last.id);
     return curve;
+}
+
+std::vector<Id> wallAndCurve(const Project &project, Id wallId)
+{
+    const Wall *w = project.wall(wallId);
+    if (!w)
+        return {};
+    if (!w->curve)
+        return {wallId};
+    return idsOf(curveFacets(project, w->curve));
+}
+
+double wallAngle(const Wall &wall)
+{
+    const Vec2 d = wall.end - wall.start;
+    double deg = std::atan2(d.y, d.x) * 180 / kPi;
+    if (deg < 0)
+        deg += 360;
+    return std::round(deg * 1e6) / 1e6 == 360 ? 0 : deg;
+}
+
+void setWallAngle(Project &project, Id wallId, double degrees)
+{
+    const Wall *w = project.wall(wallId);
+    if (!w || w->curve || w->length() < kSame)
+        return;
+    const double r = degrees * kPi / 180;
+    const Vec2 end = w->start + Vec2{std::cos(r), std::sin(r)} * w->length();
+    moveCorner(project, w->end, end);
 }
 
 void refitCurve(Project &project, Id curve)

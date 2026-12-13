@@ -452,6 +452,24 @@ void MainWindow::createActions()
         wallMenu->addAction(a);
     }
     m_options[Tool::Wall] = wallTypes->actions();
+    // Straight walls, or curves by three points or from a centre (planviewcurves.cpp).
+    {
+        auto *shapes = new QActionGroup(this);
+        wallMenu->addSeparator();
+        const std::tuple<PlanView::WallShape, QString, QString> kinds[] = {
+            {PlanView::WallShape::Straight, tr("Straight"), tr("Straight walls, click to click; type a length and angle like 12' < 45")},
+            {PlanView::WallShape::Arc, tr("Curve"), tr("A curved wall: click its two ends, then a point on the curve (or type a radius)")},
+            {PlanView::WallShape::ArcFromCentre, tr("Curve from centre"),
+             tr("A curved wall: click the centre, then where it starts (or type the radius), then where it ends (or type the turn, like 90)")},
+        };
+        m_options[Tool::Wall].push_back(nullptr);
+        for (const auto &[shape, label, tip] : kinds) {
+            QAction *a = option(shapes, label, tip, QKeySequence(), [this, shape = shape] { m_view->setWallShape(shape); });
+            a->setChecked(shape == PlanView::WallShape::Straight);
+            wallMenu->addAction(a);
+            m_options[Tool::Wall].push_back(a);
+        }
+    }
     mainTool(tr("Wall"), tr("Draw walls; pick the wall type on the bar below (W exterior, I interior)"),
              [this] { m_view->setWallType(m_view->wallType()); }, {Tool::Wall, Tool::InsideWall});
 

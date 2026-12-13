@@ -5,6 +5,7 @@
 #include "editing.h"
 #include "framing.h"
 #include "materials.h"
+#include "planassist.h"
 #include "mesh.h"
 #include "model.h"
 #include "roof.h"
@@ -262,6 +263,30 @@ private slots:
         const auto mirrored = curveArc(p, curve);
         QVERIFY(distance(mirrored->centre, {0, 0}) < 0.01);
         QVERIFY(mirrored->start().x < 0);
+    }
+
+    void offsetAndAngle()
+    {
+        Project p;
+        Id curve = 0;
+        const auto ids = addCurvedWall(p, *arcAround({0, 0}, {ft(10), 0}, 90), p.makeWall({}, {}), 0, &curve);
+        const Wall *f = p.wall(ids.front());
+        // Offset toward the centre: a curve of its own, a hall's width in.
+        const Vec2 n = (f->end - f->start).normalized().perpendicular();
+        const bool leftIsIn = dot(n, (f->start + f->end) * 0.5 * -1.0) > 0;
+        const Id copy = offsetWall(p, ids.front(), ft(3), leftIsIn);
+        QVERIFY(copy);
+        const Wall *c = p.wall(copy);
+        QVERIFY(c->curve && c->curve != curve);
+        QVERIFY(std::abs(curveArc(p, c->curve)->radius - (ft(10) - ft(3) - f->thickness)) < 1);
+        // An angled wall turned by its angle, keeping its length.
+        Wall w = p.makeWall({0, -ft(20)}, {ft(10), -ft(20)});
+        p.addWall(w);
+        setWallAngle(p, w.id, 45);
+        QVERIFY(std::abs(wallAngle(*p.wall(w.id)) - 45) < 1e-6);
+        QVERIFY(std::abs(p.wall(w.id)->length() - ft(10)) < 0.01);
+        // Bump-outs and wall splits leave curves alone.
+        QVERIFY(!bumpOut(p, ids.front(), 100, ft(2), ft(1)));
     }
 
     void roofFramingAnd3DSeeFacets()

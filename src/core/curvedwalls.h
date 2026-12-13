@@ -102,6 +102,17 @@ bool pushCurve(Project &project, Id facet, double distance);
 // the curve. Returns the curve's id.
 std::optional<Id> curvedBay(Project &project, Id wallId, double centre, double width, double depth, int segments = 0);
 
+// The wall and, for a curve, every other flat section of it: what a change to
+// a curved wall's type, thickness, height or finishes applies to.
+std::vector<Id> wallAndCurve(const Project &project, Id wallId);
+
+// Angled walls: a wall's direction in degrees, counter-clockwise from the
+// right (east), 0 to 360.
+double wallAngle(const Wall &wall);
+// Turns a straight wall about its start to `degrees`, keeping its length.
+// Walls joined at its end stretch to follow, as when its corner is dragged.
+void setWallAngle(Project &project, Id wallId, double degrees);
+
 // After a selection is moved, mirrored or copied: each facet's arc centre and
 // radius are worked out again from where its curve's facets are now.
 void refitCurve(Project &project, Id curve);

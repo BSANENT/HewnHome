@@ -395,7 +395,9 @@ void moveEnd(Project &p, Id wallId, bool atStart, Vec2 to)
 
 bool cleanupPass(Project &p, Id level, double gap, std::vector<JoinEvent> *log, JoinReport &rep)
 {
-    const std::vector<const Wall *> ws = wallsOn(p, level);
+    // Curved walls' flat sections are short on purpose and meet at angles: leave them be.
+    std::vector<const Wall *> ws = wallsOn(p, level);
+    std::erase_if(ws, [](const Wall *w) { return w->curve != 0; });
     // 1. Walls shorter than the gap: their ends become one corner and the wall goes.
     for (const Wall *w : ws) {
         if (w->length() < gap) {

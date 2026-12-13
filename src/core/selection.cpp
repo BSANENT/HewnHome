@@ -1,5 +1,7 @@
 #include "selection.h"
 
+#include "curvedwalls.h"
+
 #include <optional>
 
 #include <set>
@@ -329,6 +331,21 @@ Id offsetWall(Project &p, Id wallId, double clear, bool left)
     Wall w = *src;
     const Vec2 n = (w.end - w.start).normalized().perpendicular() * (left ? 1.0 : -1.0);
     const double shift = clear + w.thickness;  // face to face, same thickness
+    if (w.curve) {
+        // A curved wall: a curve of its own round the same centre, nearer or further out.
+        const auto arc = curveArc(p, w.curve);
+        if (!arc)
+            return 0;
+        const double out = dot(n, ((w.start + w.end) * 0.5 - arc->centre).normalized()) >= 0 ? 1.0 : -1.0;
+        Arc copy = *arc;
+        copy.radius += out * shift;
+        if (copy.radius < w.thickness)
+            return 0;
+        Wall like = w;
+        like.roofRole = RoofRole::Auto;
+        const auto ids = addCurvedWall(p, copy, like, w.curveSegments);
+        return ids.empty() ? 0 : ids.front();
+    }
     w.id = p.nextId();
     w.start = w.start + n * shift;
     w.end = w.end + n * shift;

@@ -1,4 +1,5 @@
 #pragma once
+#include "curvedwalls.h"
 #include "model.h"
 #include "editing.h"
 #include "selection.h"
@@ -63,6 +64,14 @@ public:
     static const std::vector<WallType> &wallTypes();
     int wallType() const { return m_wallType; }
     void setWallType(int index);
+    // How the Wall tool draws (planviewcurves.cpp): straight, a curve by its two
+    // ends and a point on it, or a curve by its centre, start and turn.
+    enum class WallShape { Straight, Arc, ArcFromCentre };
+    WallShape wallShape() const { return m_wallShape; }
+    void setWallShape(WallShape shape);
+    // Bump-out tool: a box bump (0) or a curved bay (a bow) with this many flat sections (-1: smooth).
+    int bumpCurve() const { return m_bumpCurve; }
+    void setBumpCurve(int sections);
 
     // Styles for the Door and Window tools.
     hewn::DoorStyle doorStyle() const { return m_doorStyle; }
@@ -227,6 +236,16 @@ private:
     void cancelBump();
     QString bumpEntryText(bool *ok) const;
     void placeFixtureChecked(const hewn::Fixture &f);
+    // Curved walls (planviewcurves.cpp).
+    QString arcHint() const;
+    bool commitArcPoint(hewn::Vec2 p);           // true when it took the click
+    bool drawArcPreview(hewn::Vec2 p);           // true when it drew the preview
+    std::optional<hewn::Arc> pendingArc(hewn::Vec2 p) const;
+    hewn::Wall newWallLike() const;              // a wall of the picked type, for curves
+    WallShape m_wallShape = WallShape::Straight;
+    std::optional<hewn::Vec2> m_arcSecond;       // the curve's end (by 3 points) or start (from its centre)
+    double m_arcSweep = 0, m_arcLastAngle = 0;   // from its centre: the turn so far, followed as the mouse goes round
+    int m_bumpCurve = 0;
     hewn::Id m_bumpWall = 0;
     double m_bumpCentre = 0, m_bumpWidth = 2438.4, m_bumpDepth = 0;  // 8' wide by default
     bool m_autoPlumbingWalls = true;

@@ -1,5 +1,7 @@
 #include "plandims.h"
 
+#include "curvedwalls.h"
+
 #include "foundation.h"
 #include "roof.h"
 #include "units.h"
@@ -21,7 +23,12 @@ std::vector<DimensionString> planDimensionStrings(const Project &p, Id level, bo
     const PlanDimensionSettings &set = p.planDims;
     if (!set.on && !always)
         return out;
-    const Polygon centre = exteriorOutline(p, level);
+    // A curve's joints aren't corners: drop them, so a curved bay on a straight
+    // side leaves the strings square (the curve has its own dimensions).
+    Polygon centre;
+    for (Vec2 v : exteriorOutline(p, level))
+        if (!isCurveJoint(p, level, v, 2.0))
+            centre.push_back(v);
     if (centre.size() < 4)
         return out;
     double thick = 0;
@@ -211,8 +218,8 @@ std::vector<ExteriorDimension> exteriorDimensions(const Project &p, Id level, bo
     if (count)
         middle = middle * (1.0 / count);
     for (const Wall &w : p.walls()) {
-        if (w.level != level || w.kind != WallKind::Exterior || w.length() < 1.0 || w.phase == Phase::Demolish)
-            continue;
+        if (w.level != level || w.kind != WallKind::Exterior || w.length() < 1.0 || w.phase == Phase::Demolish || w.curve)
+            continue;  // curved walls: dimensioned along the curve, in the plan
         const Vec2 mid = (w.start + w.end) * 0.5;
         const Vec2 n = (w.end - w.start).normalized().perpendicular();
         auto inRoom = [&](Vec2 pt) {
