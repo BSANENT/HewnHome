@@ -24,6 +24,8 @@
 #include "materials.h"
 #include "porch.h"
 #include "plandims.h"
+#include "planassist.h"
+#include "drafting.h"
 #include "details.h"
 #include "planset.h"
 #include "refpoints.h"
@@ -570,11 +572,29 @@ private slots:
                 QVERIFY2(w, qPrintable(t.name));
                 QVERIFY2(o.offset - o.width / 2 >= -1 && o.offset + o.width / 2 <= w->length() + 1, qPrintable(t.name));
             }
-            // Rooms tile the outline: their areas add up to the stated size.
-            double rooms = 0;
+            // Rooms tile the walls' centre lines, and the stated size is to the
+            // outside of the walls, on round numbers ("56' x 28'").
+            double rooms = 0, outlines = 0, outside = 0;
             for (const Room &r : p.rooms())
                 rooms += area(r.boundary);
-            QVERIFY2(t.description.contains(QStringLiteral("%L1 sq ft").arg(qRound(rooms / sqft))), qPrintable(t.name));
+            for (const Level &l : p.levels()) {
+                const Polygon centre = exteriorOutline(p, l.id);
+                outlines += area(centre);
+                Wall typical;
+                typical.kind = WallKind::Exterior;
+                typical.thickness = p.defaults.exteriorWallThickness;
+                const Polygon faces = insetPolygon(centre, -dimensionFaceOffset(p, typical));
+                outside += area(faces);
+                for (Vec2 v : faces)
+                    for (double c : {v.x, v.y})
+                        QVERIFY2(std::abs(c / 304.8 - std::round(c / 304.8)) < 0.01, qPrintable(t.name + QStringLiteral(": outside face off the foot")));
+            }
+            QVERIFY2(std::abs(rooms - outlines) < sqft, qPrintable(t.name));
+            QVERIFY2(t.description.contains(QStringLiteral("%L1 sq ft").arg(qRound(outside / sqft))), qPrintable(t.name));
+            // The plan checker finds nothing to fix in a fresh template (a garage door
+            // as wide as the wall is the one thing a portal frame answers).
+            for (const PlanIssue &i : checkPlan(p))
+                QVERIFY2(i.text.contains(QLatin1String("portal frame")), qPrintable(t.name + QStringLiteral(": ") + i.text));
             // Fixtures are against a wall, inside a room on their floor.
             for (const Fixture &f : p.fixtures()) {
                 bool inRoom = false;

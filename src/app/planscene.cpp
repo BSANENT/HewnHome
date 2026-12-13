@@ -2837,9 +2837,25 @@ void PlanScene::addRoof(const Project &p)
         maxX = std::max(maxX, v.x);
         minY = std::min(minY, v.y);
     }
-    const Vec2 low{minX + 0.25 * (maxX - minX), minY};
+    Vec2 at{minX + 0.25 * (maxX - minX), minY - units::inches(30)};
+    // With dimension strings round the house, the note would land among them
+    // (and push the printed plan down a scale below them): it goes out past the
+    // strings on the left, halfway up, where the sheet has room across.
+    double left = minX, maxY = minY;
+    for (Vec2 v : roof.eaves)
+        maxY = std::max(maxY, v.y);
+    bool strings = false;
+    for (const ExteriorDimension &d : exteriorDimensions(p, p.activeLevel())) {
+        const Vec2 dir = (d.end - d.start).normalized();
+        if (std::abs(dir.x) > 0.01)
+            continue;
+        strings = true;
+        left = std::min(left, d.start.x + dir.perpendicular().x * d.offset);
+    }
+    if (strings)
+        at = {left - units::feet(8), (minY + maxY) / 2};
     auto *label = new LabelItem({QObject::tr("%1 roof, %2 in 12").arg(roofStyleName(p.roof.style)).arg(p.roof.pitch)});
-    label->setPos(::toScene(low + Vec2{0, -units::inches(30)}));
+    label->setPos(::toScene(at));
     label->setZValue(25);
     makeHideable(label, QStringLiteral("roofnote"),
                  QObject::tr("Roof note: select and press Delete to hide roof notes (Roof notes layer)"));
