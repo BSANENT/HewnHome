@@ -3116,6 +3116,16 @@ private slots:
         g = gradingPlan(p, plan);
         QVERIFY(g.driveways[0].percent > 12);
         QVERIFY(!g.driveways[0].problem.isEmpty());
+        // Gutters on: each downspout's water is checked against the ground.
+        p.roof.enabled = true;
+        p.roof.gutters = true;
+        g = gradingPlan(p, sitePlan(p));
+        QVERIFY(!g.downspouts.empty());
+        for (const DownspoutFlow &f : g.downspouts)
+            QVERIFY(f.known);
+        // Downspouts at the back let out onto ground that rises: flagged.
+        QVERIFY(std::any_of(g.downspouts.begin(), g.downspouts.end(), [](const DownspoutFlow &f) { return !f.ok; }));
+        QVERIFY(g.problems.join(' ').contains(QStringLiteral("Downspouts")));
         // Saved and read back.
         p.site.swales = sw;
         p.site.showDrainage = true;

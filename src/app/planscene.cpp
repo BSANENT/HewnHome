@@ -1819,6 +1819,22 @@ void PlanScene::addSite(const Project &p)
                       d, text * 0.85, true, 9);
             }
         }
+        // Downspouts: a small circle where the water lands and an arrow the way it runs.
+        if (showDrainage)
+            for (const DownspoutFlow &ds : g.downspouts) {
+                const QColor c = ds.known && !ds.ok ? warn : QColor(0x2e, 0x7d, 0xb8);
+                QPen pen(c, 1.1);
+                pen.setCosmetic(true);
+                QPainterPath ring;
+                ring.addEllipse(::toScene(ds.at), units::inches(7), units::inches(7));
+                pathItem(ring, pen, Qt::NoBrush, 7);
+                QPainterPath shaft;
+                shaft.moveTo(::toScene(ds.at + ds.out * units::inches(9)));
+                shaft.lineTo(::toScene(ds.at + ds.out * units::feet(4)));
+                pathItem(shaft, pen, Qt::NoBrush, 7);
+                pathItem(arrowHead(ds.at + ds.out * units::feet(5), ds.out, units::feet(1)), Qt::NoPen, c, 7);
+                label({QObject::tr("DS")}, ds.at - ds.out * units::feet(1.3), {1, 0}, text * 0.55, true, 7);
+            }
         // Swales: a dash-dot centre line with flow arrows.
         for (const Polygon &sw : s.swales) {
             if (sw.size() < 2)

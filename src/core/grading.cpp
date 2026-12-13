@@ -1,6 +1,7 @@
 #include "grading.h"
 
 #include "foundation.h"
+#include "roof.h"
 #include "survey.h"
 #include "units.h"
 
@@ -243,6 +244,27 @@ GradingPlan gradingPlan(const Project &p, const SitePlan &plan)
         }
         g.driveways.push_back(ds);
     }
+    // Downspouts: the water should run on away from where it lands.
+    QStringList backward;
+    for (const DownspoutOutlet &o : downspoutOutlets(p)) {
+        DownspoutFlow f;
+        f.at = o.at;
+        f.out = o.out.length() > 0 ? o.out.normalized() : Vec2{0, -1};
+        f.side = sideName(f.out);
+        const auto z0 = siteGround(plan, f.at), z1 = siteGround(plan, f.at + f.out * units::feet(5));
+        if (z0 && z1) {
+            f.known = true;
+            f.ok = *z1 < *z0 - units::inches(1);
+            if (!f.ok && !backward.contains(f.side))
+                backward << f.side;
+        }
+        g.downspouts.push_back(f);
+    }
+    if (!g.downspouts.empty())
+        g.notes << QObject::tr("Downspouts onto splash blocks or into 4\" drain pipe carried at least 5' from the foundation, to daylight or a swale.");
+    if (!backward.isEmpty())
+        g.problems << QObject::tr("Downspouts on the %1 side let out where the ground doesn't fall away. Pipe them underground to a swale or to daylight.")
+                          .arg(backward.join(QObject::tr(" and ")));
     if (!plan.site.swales.empty())
         g.notes << QObject::tr("Swales: shallow grassed channels about 6\" deep with gentle sides, falling at least 1% "
                                "to daylight or a drain, at least 10' from the walls.");

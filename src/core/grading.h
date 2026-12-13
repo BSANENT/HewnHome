@@ -32,8 +32,18 @@ struct DrivewaySlope {
     QString problem;        // empty when it's fine
 };
 
+// Where a downspout lets its water out (with gutters on, see roof.h), and
+// whether the ground carries it away.
+struct DownspoutFlow {
+    Vec2 at, out;
+    QString side;
+    bool known = false;
+    bool ok = true;  // the ground falls along `out` for the next 5'
+};
+
 struct GradingPlan {
     std::vector<DrainageArrow> arrows;
+    std::vector<DownspoutFlow> downspouts;
     std::vector<DrivewaySlope> driveways;
     QStringList notes, problems;
     bool hasGround = false;
