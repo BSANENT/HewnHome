@@ -67,7 +67,10 @@ public:
     void zoomBy(double factor);
     void deleteSelection();
     // Puts a note on the plan at `at` (the Note tool asks for the words first).
-    void addNote(const hewn::Vec2 &at, const QString &text);
+    void addNote(const hewn::Vec2 &at, const QString &text, std::optional<hewn::Vec2> tip = std::nullopt);
+    // Note tool: click what the note points to first, for an arrow to it.
+    void setNoteLeader(bool on);
+    bool noteLeader() const { return m_noteLeader; }
 
     // Whole-selection edits (Edit menu).
     void copySelection();
@@ -158,7 +161,8 @@ private:
 
     // In-progress drawing state.
     std::optional<hewn::Vec2> m_dimEnd;  // a dimension's second point, while its offset is chosen
-    hewn::Id m_dimStartRef = 0, m_dimEndRef = 0;  // reference points the dimension's ends sit on
+    hewn::Id m_dimStartRef = 0, m_dimEndRef = 0;
+    bool m_noteLeader = false;  // reference points the dimension's ends sit on
     std::optional<hewn::Vec2> m_anchor;  // wall start, room first corner, or last custom-room corner
     hewn::Polygon m_points;              // custom-room corners placed so far
     QGraphicsPathItem *m_preview = nullptr;

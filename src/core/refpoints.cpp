@@ -53,6 +53,37 @@ void attachPoint(const Project &p, Annotation &pt)
     }
 }
 
+void attachLeader(const Project &p, Annotation &note)
+{
+    note.endPoint = 0;
+    for (const Annotation &a : p.annotations())
+        if (a.kind == AnnotationKind::Point && a.level == note.level && distance(a.start, note.end) < 1.0)
+            note.endPoint = a.id;
+    Annotation tip = note;
+    tip.start = note.end;
+    attachPoint(p, tip);
+    note.host = note.endPoint ? 0 : tip.host;
+    note.along = tip.along;
+    note.across = tip.across;
+}
+
+namespace {
+// Where something riding on a wall or fixture is now, or false if its host is gone.
+bool hostedAt(const Project &p, const Annotation &a, Vec2 &now)
+{
+    if (const Wall *w = p.wall(a.host); w && w->length() >= 1) {
+        const Vec2 d = (w->end - w->start).normalized();
+        now = w->start + d * std::min(a.along, w->length() + w->thickness / 2) + d.perpendicular() * a.across;
+        return true;
+    }
+    if (const Fixture *f = p.fixture(a.host)) {
+        now = f->position + fixtureRight(*f) * a.along + f->facing * a.across;
+        return true;
+    }
+    return false;
+}
+} // namespace
+
 bool resolveReferences(Project &p)
 {
     bool changed = false;
@@ -63,13 +94,7 @@ bool resolveReferences(Project &p)
             continue;
         if (a.host) {
             Vec2 now = a.start;
-            if (const Wall *w = p.wall(a.host); w && w->length() >= 1) {
-                // Keep its place along the wall, as a share when the wall changes length past it.
-                const Vec2 d = (w->end - w->start).normalized();
-                now = w->start + d * std::min(a.along, w->length() + w->thickness / 2) + d.perpendicular() * a.across;
-            } else if (const Fixture *f = p.fixture(a.host)) {
-                now = f->position + fixtureRight(*f) * a.along + f->facing * a.across;
-            } else {
+            if (!hostedAt(p, a, now)) {
                 a.host = 0;  // its wall or fixture is gone: it stays put
                 changed = true;
             }
@@ -79,6 +104,27 @@ bool resolveReferences(Project &p)
             }
         }
         where[a.id] = a.start;
+    }
+    // Note leaders: the tip follows its point, wall or fixture.
+    for (Annotation &a : notes) {
+        if (a.kind != AnnotationKind::Note || !a.leader)
+            continue;
+        Vec2 now = a.end;
+        if (a.endPoint) {
+            if (auto it = where.find(a.endPoint); it != where.end())
+                now = it->second;
+            else {
+                a.endPoint = 0;
+                changed = true;
+            }
+        } else if (a.host && !hostedAt(p, a, now)) {
+            a.host = 0;
+            changed = true;
+        }
+        if (distance(now, a.end) > 0.01) {
+            a.end = now;
+            changed = true;
+        }
     }
     for (Annotation &a : notes) {
         if (a.kind != AnnotationKind::Dimension)

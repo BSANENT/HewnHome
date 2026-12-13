@@ -2338,6 +2338,37 @@ private slots:
         QVERIFY(!back.storyPole.ridge && back.storyPole.show);
     }
 
+    void noteLeaders()
+    {
+        Project p;
+        const double f = units::feet(1);
+        Wall w = p.makeWall({0, 0}, {20 * f, 0});
+        p.addWall(w);
+        Annotation n = p.makeNote({10 * f, 6 * f}, QStringLiteral("New 200 A panel"));
+        n.leader = true;
+        n.end = {12 * f, 0};
+        attachLeader(p, n);
+        QCOMPARE(n.host, w.id);
+        p.addAnnotation(n);
+        // The wall moves 2' north: the arrow's tip goes with it, the words stay.
+        Wall moved = *p.wall(w.id);
+        moved.start.y += 2 * f;
+        moved.end.y += 2 * f;
+        p.replaceWall(moved);
+        QVERIFY(resolveReferences(p));
+        const Annotation *after = p.annotation(n.id);
+        QVERIFY(std::abs(after->end.y - 2 * f) < 1.0 && std::abs(after->end.x - 12 * f) < 1.0);
+        QVERIFY(std::abs(after->start.y - 6 * f) < 1.0);
+        // The line leaves the text toward the tip, and clicking it picks the note.
+        const auto [from, tip] = leaderLine(*after);
+        QVERIFY(from.y < after->start.y && distance(tip, after->end) < 1e-6);
+        QVERIFY(annotationHit(*after, (from + tip) * 0.5, 10.0));
+        Project back;
+        QVERIFY(fromJson(toJson(p), back));
+        QVERIFY(back.annotation(n.id)->leader);
+        QCOMPARE(back.annotation(n.id)->host, w.id);
+    }
+
     void referencePoints()
     {
         Project p;

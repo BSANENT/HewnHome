@@ -1,4 +1,5 @@
 #include "propertiespanel.h"
+#include "refpoints.h"
 #include "ceiling.h"
 #include "porch.h"
 #include "framing.h"
@@ -253,6 +254,35 @@ void PropertiesPanel::showAnnotation(const Annotation &a)
                 p.replaceAnnotation(n);
             });
         });
+        auto *arrow = new QCheckBox(tr("Arrow to what it's about"), m_form);
+        arrow->setChecked(a.leader);
+        arrow->setToolTip(tr("A leader line with an arrowhead. Drag its tip onto a wall, cabinet or reference point and it "
+                             "follows it when that moves"));
+        m_layout->addRow(tr("Leader"), arrow);
+        connect(arrow, &QCheckBox::toggled, this, [this, id](bool on) {
+            edit(on ? tr("Add note arrow") : tr("Remove note arrow"), [&](Project &p) {
+                Annotation n = *p.annotation(id);
+                n.leader = on;
+                if (on && distance(n.end, n.start) < 1.0)
+                    n.end = n.start + Vec2{-units::feet(4), -units::feet(3)};
+                if (on)
+                    attachLeader(p, n);
+                else
+                    n.end = n.start, n.host = 0, n.endPoint = 0;
+                p.replaceAnnotation(n);
+            });
+        });
+        if (a.leader) {
+            QString to = tr("Nothing: stays where it is");
+            const Project &proj = m_doc->project();
+            if (const Annotation *pt = proj.annotation(a.endPoint))
+                to = tr("Point %1").arg(pt->text);
+            else if (proj.wall(a.host))
+                to = tr("A wall");
+            else if (const Fixture *f = proj.fixture(a.host))
+                to = fixtureSpec(f->kind).name;
+            m_layout->addRow(tr("Points to"), new QLabel(to, m_form));
+        }
         return;
     }
     if (a.kind == AnnotationKind::Point) {

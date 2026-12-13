@@ -18,6 +18,23 @@ std::pair<Vec2, Vec2> noteBox(const Annotation &note)
     return {note.start - Vec2{w / 2, h / 2}, note.start + Vec2{w / 2, h / 2}};
 }
 
+std::pair<Vec2, Vec2> leaderLine(const Annotation &note)
+{
+    const auto [lo, hi] = noteBox(note);
+    const Vec2 tip = note.end;
+    const double gap = kNoteTextHeight * 0.3;
+    // Off the left or right end of the text, level with its middle line, unless
+    // the tip is straight above or below the text.
+    Vec2 from;
+    if (tip.x < lo.x)
+        from = {lo.x - gap, note.start.y};
+    else if (tip.x > hi.x)
+        from = {hi.x + gap, note.start.y};
+    else
+        from = {std::clamp(tip.x, lo.x, hi.x), tip.y > hi.y ? hi.y + gap : lo.y - gap};
+    return {from, tip};
+}
+
 std::pair<Vec2, Vec2> dimensionLine(const Annotation &dim)
 {
     const Vec2 d = dim.end - dim.start;
@@ -40,6 +57,11 @@ bool annotationHit(const Annotation &a, Vec2 p, double tolerance)
         return distance(p, a.start) <= tolerance + kNoteTextHeight * 0.5;
     if (a.kind == AnnotationKind::Note) {
         const auto [lo, hi] = noteBox(a);
+        if (a.leader) {
+            const auto [from, tip] = leaderLine(a);
+            if (distance(p, closestPointOnSegment(p, from, tip)) <= tolerance + kNoteTextHeight * 0.25)
+                return true;
+        }
         return p.x >= lo.x - tolerance && p.x <= hi.x + tolerance && p.y >= lo.y - tolerance && p.y <= hi.y + tolerance;
     }
     const auto [s, e] = dimensionLine(a);

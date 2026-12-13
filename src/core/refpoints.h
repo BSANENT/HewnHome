@@ -9,6 +9,10 @@ namespace hewn {
 // Ties a point to the wall or fixture under it (on its level), or to nothing.
 void attachPoint(const Project &project, Annotation &point);
 
+// Ties a note's leader tip (its `end`) to the reference point, wall or
+// fixture under it, so the arrow follows it.
+void attachLeader(const Project &project, Annotation &note);
+
 // Moves points with their walls and fixtures, and dimension ends with their
 // points. Points whose host is gone stay where they were. Returns whether anything moved.
 bool resolveReferences(Project &project);

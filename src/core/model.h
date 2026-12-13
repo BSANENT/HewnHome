@@ -260,7 +260,10 @@ struct Annotation {
     double along = 0.0, across = 0.0;
     double height = -1.0;
     // Dimensions: the reference points their ends are tied to (0 for none).
+    // Notes with a leader: `end` is the arrow's tip, tied to a point by
+    // `endPoint` or riding on a wall or fixture by `host`, `along`, `across`.
     Id startPoint = 0, endPoint = 0;
+    bool leader = false;
 };
 
 // What the outside of the house is covered with, and its colours (0xRRGGBB).

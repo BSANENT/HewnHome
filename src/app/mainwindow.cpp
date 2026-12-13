@@ -516,7 +516,16 @@ void MainWindow::createActions()
                                "Dimensions to it follow it when things move (Shift+M)"),
                             QKeySequence(Qt::SHIFT | Qt::Key_M), [this] { m_view->setTool(Tool::Point); });
     dimension->setChecked(true);
-    m_options[Tool::Dimension] = {dimension, point, note};
+    auto *leader = new QAction(tr("With arrow"), this);
+    leader->setCheckable(true);
+    leader->setToolTip(tr("Notes: click what the note points to first, then where its words go, for a leader line "
+                          "and arrow. The arrow follows a wall, cabinet or reference point it lands on"));
+    connect(leader, &QAction::toggled, this, [this, note](bool on) {
+        m_view->setNoteLeader(on);
+        if (on)
+            note->trigger();
+    });
+    m_options[Tool::Dimension] = {dimension, point, note, leader};
     m_options[Tool::Note] = m_options[Tool::Dimension];
     m_options[Tool::Point] = m_options[Tool::Dimension];
     connect(m_view, &PlanView::toolChanged, this, [dimension, note, point](Tool now) {

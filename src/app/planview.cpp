@@ -1,5 +1,6 @@
 #include "planview.h"
 #include "refpoints.h"
+#include "annotations.h"
 #include "theme.h"
 
 #include "commands.h"
@@ -121,6 +122,9 @@ QString PlanView::hintForTool() const
         return tr("Click to place a reference point to measure to. On a wall or cabinet it moves with it; "
                   "give it a height in Details to put it on the story pole.");
     case Tool::Note:
+        if (m_noteLeader)
+            return m_anchor ? tr("Click where the note's words go, then type it.")
+                            : tr("Click what the note points to (a wall, cabinet or reference point), then where its words go.");
         return tr("Click where the note goes, then type it. Drag a note to move it; change its words in Details.");
     case Tool::Dimension:
         if (m_dimEnd)
@@ -277,6 +281,10 @@ void PlanView::updatePreview(const Vec2 &p)
             m_scene->addItem(m_previewDim);
         }
         emit cursorInfo(tr("Length %1").arg(units::formatLength(distance(*m_anchor, p), proj.unitSystem)));
+    } else if (m_tool == Tool::Note) {
+        path.moveTo(toScene(*m_anchor));
+        path.lineTo(toScene(p));
+        emit cursorInfo(tr("Click where the note's words go"));
     } else if (m_tool == Tool::Dimension) {
         const Vec2 end = m_dimEnd ? *m_dimEnd : p;
         if (distance(*m_anchor, end) > 1.0) {
@@ -694,10 +702,17 @@ void PlanView::mousePressEvent(QMouseEvent *event)
     }
     if (m_tool == Tool::Note) {
         const Vec2 at = snap(event->position(), nullptr).point;
+        if (m_noteLeader && !m_anchor) {
+            m_anchor = at;  // the arrow's tip first
+            emit hintChanged(hintForTool());
+            return;
+        }
+        const std::optional<Vec2> tip = m_anchor;
+        cancelTool();
         bool ok = false;
         const QString text = QInputDialog::getMultiLineText(this, tr("Add a note"), tr("Note:"), {}, &ok);
         if (ok)
-            addNote(at, text);
+            addNote(at, text, tip);
         return;
     }
     if (m_tool == Tool::Preset) {
@@ -910,11 +925,21 @@ void PlanView::updateDrag(QMouseEvent *event)
             attachPoint(proj, a);
             emit cursorInfo(tr("Moved point %1").arg(a.text));
         } else if (a.kind == AnnotationKind::Note) {
-            if (m_snapOn)
-                delta = snapToGrid(delta, proj.defaults.gridSpacing / 2);
-            a.start = a.start + delta;
-            a.end = a.start;
-            emit cursorInfo(tr("Moved note"));
+            const Annotation *was = d.before.annotation(a.id);
+            if (a.leader && was && distance(d.pressModel, was->end) < kNoteTextHeight * 1.2) {
+                // Dragging the arrow's tip: it lands on whatever point, wall or fixture is there.
+                const Vec2 to = snap(event->position(), nullptr).point;
+                a.end = to;
+                attachLeader(proj, a);
+                emit cursorInfo(tr("Moved the note's arrow"));
+            } else {
+                if (m_snapOn)
+                    delta = snapToGrid(delta, proj.defaults.gridSpacing / 2);
+                a.start = was ? was->start + delta : a.start + delta;
+                if (!a.leader)
+                    a.end = a.start;
+                emit cursorInfo(tr("Moved note"));
+            }
         } else {
             // Dragging a dimension slides its line nearer or further from what it measures.
             const Vec2 left = (a.end - a.start).normalized().perpendicular();
@@ -1127,12 +1152,24 @@ double PlanView::dimensionOffset(const Vec2 &cursor) const
     return m_snapOn ? std::round(offset / units::inches(3)) * units::inches(3) : offset;
 }
 
-void PlanView::addNote(const Vec2 &at, const QString &text)
+void PlanView::setNoteLeader(bool on)
+{
+    m_noteLeader = on;
+    if (m_tool == Tool::Note)
+        cancelTool();
+}
+
+void PlanView::addNote(const Vec2 &at, const QString &text, std::optional<Vec2> tip)
 {
     const QString words = text.trimmed();
     if (words.isEmpty())
         return;
-    const Annotation note = m_doc->project().makeNote(at, words);
+    Annotation note = m_doc->project().makeNote(at, words);
+    if (tip && distance(*tip, at) > 1.0) {
+        note.leader = true;
+        note.end = *tip;
+        attachLeader(m_doc->project(), note);
+    }
     applyEdit(tr("Add note"), [&](Project &p) { p.addAnnotation(note); });
 }
 

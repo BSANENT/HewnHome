@@ -13,6 +13,9 @@ constexpr double kNoteTextHeight = 228.6;
 // The rectangle a note's text covers, centred on its anchor: min and max corners.
 std::pair<Vec2, Vec2> noteBox(const Annotation &note);
 
+// A note's leader: from the side of its text nearest the tip, to the tip.
+std::pair<Vec2, Vec2> leaderLine(const Annotation &note);
+
 // A dimension's line, moved off the measured points by its offset.
 std::pair<Vec2, Vec2> dimensionLine(const Annotation &dim);
 

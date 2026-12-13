@@ -240,6 +240,8 @@ QJsonObject toJson(const Project &p)
             ao.insert("startPoint", idStr(a.startPoint));
         if (a.endPoint)
             ao.insert("endPoint", idStr(a.endPoint));
+        if (a.leader)
+            ao.insert("leader", true);
         annotations.append(ao);
     }
 
@@ -581,6 +583,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         a.height = o.contains("height") ? std::clamp(o["height"].toDouble(), 0.0, units::feet(60)) : -1.0;
         a.startPoint = idFrom(o["startPoint"]);
         a.endPoint = idFrom(o["endPoint"]);
+        a.leader = o["leader"].toBool();
         a.start = pointFromJson(o["start"]);
         a.end = pointFromJson(o["end"]);
         a.offset = o["offset"].toDouble();

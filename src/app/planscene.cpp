@@ -1936,6 +1936,37 @@ void PlanScene::addAnnotations(const Project &p)
         } else if (a.kind == AnnotationKind::Note) {
             const auto [lo, hi] = noteBox(a);
             area = toScene(Polygon{lo, {hi.x, lo.y}, hi, {lo.x, hi.y}});
+            if (a.leader && distance(a.end, a.start) > 1.0) {
+                // The leader: a line to what the note is about, with an arrowhead.
+                const auto [from, tip] = leaderLine(a);
+                const Vec2 d = (tip - from).normalized(), n = d.perpendicular();
+                const double head = kNoteTextHeight * 0.7;
+                QPainterPath line;
+                line.moveTo(::toScene(from));
+                line.lineTo(::toScene(tip - d * head * 0.8));
+                auto *li = new QGraphicsPathItem(line);
+                li->setPen(QPen(theme().ink, 0));
+                li->setZValue(31);
+                li->setAcceptedMouseButtons(Qt::NoButton);
+                track(li);
+                QPainterPath arrow;
+                arrow.moveTo(::toScene(tip));
+                arrow.lineTo(::toScene(tip - d * head + n * head * 0.3));
+                arrow.lineTo(::toScene(tip - d * head - n * head * 0.3));
+                arrow.closeSubpath();
+                auto *ar = new QGraphicsPathItem(arrow);
+                ar->setPen(Qt::NoPen);
+                ar->setBrush(theme().ink);
+                ar->setZValue(31);
+                ar->setAcceptedMouseButtons(Qt::NoButton);
+                track(ar);
+                // Grab the tip or the line too.
+                const double r = kNoteTextHeight * 0.4;
+                auto *grab = new SelectablePolygon(toScene(Polygon{from - n * r, tip - n * r + d * r, tip + n * r + d * r, from + n * r}),
+                                                   QColor(0, 0, 0, 0), theme().selectionFill);
+                grab->setZValue(30);
+                track(grab, a.id);
+            }
             auto *text = new QGraphicsPathItem(noteText(a));
             text->setPen(Qt::NoPen);
             text->setBrush(theme().ink);
