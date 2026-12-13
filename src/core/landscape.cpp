@@ -2,6 +2,7 @@
 
 #include "fixtures.h"
 #include "materials.h"
+#include "mesh.h"
 #include "site.h"
 #include "units.h"
 
@@ -10,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <numbers>
 
 namespace hewn {
 
@@ -518,6 +520,94 @@ QStringList landscapeNotes(const Project &p)
         notes << QObject::tr("Landscape lights on a 12 V transformer with photocell and timer, wired to an exterior GFCI outlet. "
                              "Post light on its own 120 V circuit in conduit, 18\" deep (NEC 300.5).");
     return notes;
+}
+
+void addLandscapeMesh(const Project &p, Mesh &mesh)
+{
+    const double z0 = mesh.groundZ;
+    auto tri = [&](Vec3 a, Vec3 b, Vec3 c, Surface s, unsigned color) {
+        const Vec3 n = normalize(cross(b - a, c - a));
+        mesh.triangles.push_back({{a, b, c}, n, s, color});
+    };
+    // A ring of `sides` points at height z and radius r.
+    auto ring = [](Vec2 c, double r, double z, int sides, double turn = 0) {
+        std::vector<Vec3> out;
+        for (int k = 0; k < sides; ++k) {
+            const double a = turn + k * 2 * std::numbers::pi / sides;
+            out.push_back({c.x + r * std::cos(a), c.y + r * std::sin(a), z});
+        }
+        return out;
+    };
+    // Sides between two rings (counter-clockwise seen from above), facing out.
+    auto band = [&](const std::vector<Vec3> &lo, const std::vector<Vec3> &hi, Surface s, unsigned color) {
+        const size_t n = lo.size();
+        for (size_t k = 0; k < n; ++k) {
+            const size_t j = (k + 1) % n;
+            tri(lo[k], lo[j], hi[j], s, color);
+            tri(lo[k], hi[j], hi[k], s, color);
+        }
+    };
+    auto cap = [&](const std::vector<Vec3> &r, Vec3 tip, Surface s, unsigned color, bool up) {
+        const size_t n = r.size();
+        for (size_t k = 0; k < n; ++k) {
+            const size_t j = (k + 1) % n;
+            up ? tri(r[k], r[j], tip, s, color) : tri(r[j], r[k], tip, s, color);
+        }
+    };
+    // A rounded crown: rings of a squashed sphere.
+    auto crown = [&](Vec2 c, double r, double zMid, double halfHeight, unsigned color, int sides = 10) {
+        const int stacks = 5;
+        std::vector<std::vector<Vec3>> rings;
+        for (int i = 1; i < stacks; ++i) {
+            const double phi = -std::numbers::pi / 2 + i * std::numbers::pi / stacks;
+            rings.push_back(ring(c, r * std::cos(phi), zMid + halfHeight * std::sin(phi), sides, i * 0.3));
+        }
+        for (size_t i = 0; i + 1 < rings.size(); ++i)
+            band(rings[i], rings[i + 1], Surface::Furniture, color);
+        cap(rings.front(), {c.x, c.y, zMid - halfHeight}, Surface::Furniture, color, false);
+        cap(rings.back(), {c.x, c.y, zMid + halfHeight}, Surface::Furniture, color, true);
+    };
+    const unsigned bark = 0x5b4636, leaf = 0x4f7a3a, dark = 0x2f5a3a, light = 0x7aa35a, metal = 0x2b2b2b, lamp = 0xf2d27a;
+    for (const LandscapeItem &it : p.site.landscape) {
+        const double r = landscapeSpread(it) / 2;
+        const Vec2 c = it.at;
+        switch (it.kind) {
+        case LandscapeKind::ShadeTree:
+        case LandscapeKind::OrnamentalTree: {
+            const double height = it.kind == LandscapeKind::ShadeTree ? std::max(r * 1.6, 3000.0) : std::max(r * 1.4, 2500.0);
+            const double trunkTop = z0 + height * 0.38, trunkR = it.kind == LandscapeKind::ShadeTree ? 160.0 : 90.0;
+            band(ring(c, trunkR, z0, 6), ring(c, trunkR * 0.7, trunkTop + r * 0.3, 6), Surface::Lumber, bark);
+            crown(c, r * 0.95, trunkTop + (height - (trunkTop - z0)) * 0.5, (height - (trunkTop - z0)) * 0.55, it.kind == LandscapeKind::ShadeTree ? leaf : light);
+            break;
+        }
+        case LandscapeKind::Evergreen: {
+            const double height = std::max(r * 2.6, 2500.0);
+            band(ring(c, 110, z0, 6), ring(c, 90, z0 + height * 0.15, 6), Surface::Lumber, bark);
+            const auto base = ring(c, r, z0 + height * 0.12, 10);
+            cap(base, {c.x, c.y, z0 + height}, Surface::Furniture, dark, true);
+            cap(base, {c.x, c.y, z0 + height * 0.12}, Surface::Furniture, dark, false);
+            break;
+        }
+        case LandscapeKind::Shrub:
+            crown(c, r, z0 + r * 0.45, r * 0.6, leaf, 8);
+            break;
+        case LandscapeKind::Perennial:
+        case LandscapeKind::Groundcover:
+            crown(c, r, z0 + r * 0.15, r * (it.kind == LandscapeKind::Perennial ? 0.35 : 0.12), light, 8);
+            break;
+        case LandscapeKind::PathLight:
+        case LandscapeKind::PostLight: {
+            const double h = it.kind == LandscapeKind::PostLight ? 2100.0 : 460.0, w = it.kind == LandscapeKind::PostLight ? 50.0 : 20.0;
+            band(ring(c, w, z0, 4, 0.785), ring(c, w, z0 + h, 4, 0.785), Surface::Railing, metal);
+            const double lr = it.kind == LandscapeKind::PostLight ? 160.0 : 70.0;
+            band(ring(c, lr * 0.6, z0 + h, 6), ring(c, lr, z0 + h + lr * 1.2, 6), Surface::Glass, lamp);
+            cap(ring(c, lr, z0 + h + lr * 1.2, 6), {c.x, c.y, z0 + h + lr * 1.8}, Surface::Railing, metal, true);
+            break;
+        }
+        case LandscapeKind::Uplight:
+            break;  // in the ground
+        }
+    }
 }
 
 void addLandscapeMaterials(const Project &p, std::vector<MaterialLine> &lines)

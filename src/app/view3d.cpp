@@ -335,11 +335,21 @@ void View3D::rebuild()
     if (m_meshSource)
         m_mesh = m_meshSource(m_options);
     else
-        m_mesh = buildMesh(p, (m_walking || m_allLevels) && !p.levels().empty() ? p.levels().back().id : p.activeLevel(), m_options);
+    {
+        MeshOptions options = m_options;
+        options.landscape = true;  // trees and shrubs from the site plan
+        m_mesh = buildMesh(p, (m_walking || m_allLevels) && !p.levels().empty() ? p.levels().back().id : p.activeLevel(), options);
+    }
     if (m_fitPending && !m_mesh.empty()) {
         fitCamera();
         m_fitPending = false;
+        if (m_pendingZoom > 0) {
+            m_yaw = m_pendingYaw;
+            m_pitch = m_pendingPitch;
+            m_distance *= m_pendingZoom;
+        }
     }
+    m_pendingZoom = 0;
 }
 
 void View3D::resetCamera()
