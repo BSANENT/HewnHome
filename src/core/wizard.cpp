@@ -1,4 +1,5 @@
 #include "wizard.h"
+#include "electrical.h"
 
 #include "finishes.h"
 #include "fixtures.h"
@@ -38,7 +39,11 @@ struct Draw {
     }
     void room(const QString &name, double x0, double y0, double x1, double y1)
     {
-        Room r = p.makeRoom({pt(x0, y0), pt(x1, y0), pt(x1, y1), pt(x0, y1)}, name);
+        roomShape(name, {pt(x0, y0), pt(x1, y0), pt(x1, y1), pt(x0, y1)});
+    }
+    void roomShape(const QString &name, Polygon outline)
+    {
+        Room r = p.makeRoom(std::move(outline), name);
         if (signedArea(r.boundary) < 0)
             std::reverse(r.boundary.begin(), r.boundary.end());
         if (auto floor = usualFloorFor(name))
@@ -154,7 +159,11 @@ void wing(Draw &d, double x0, double x1, double D, double hy, std::vector<Item> 
         wingRow(d, x0, x1, D, hy, front, 0, houseRight);
     }
     d.wall(x0, hb, x1, hb);
-    d.room(QObject::tr("Hall"), x0, hy, x1, hb);
+    if (slotA > x0)  // the hall takes in the stairwell, closed by the slot's walls
+        d.roomShape(QObject::tr("Hall"), {d.pt(x0, hy), d.pt(slotA, hy), d.pt(slotA, 0), d.pt(slotB, 0), d.pt(slotB, hy),
+                                          d.pt(x1, hy), d.pt(x1, hb), d.pt(x0, hb)});
+    else
+        d.room(QObject::tr("Hall"), x0, hy, x1, hb);
     wingRow(d, x0, x1, D, hy, back, 1, houseRight);
 }
 
@@ -476,6 +485,7 @@ Project buildHouse(const HouseBrief &in, QStringList *notes)
     }
     p.roof = {true, b.roof, b.pitch, units::inches(12)};
     note(QObject::tr("A first draft: drag walls to adjust room sizes; rooms, doors and windows move with them."));
+    addSmokeAlarms(p);  // bedrooms, outside them and each floor (IRC R314)
     return p;
 }
 

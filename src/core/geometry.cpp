@@ -112,4 +112,40 @@ std::vector<Polygon> subtractConvex(const Polygon &subject, const Polygon &cutte
     return pieces;
 }
 
+Vec2 labelPoint(const Polygon &poly)
+{
+    if (poly.size() < 3)
+        return centroid(poly);
+    auto edgeDist = [&](Vec2 p) {
+        double best = 1e18;
+        for (size_t i = 0; i < poly.size(); ++i) {
+            const Vec2 a = poly[i], b = poly[(i + 1) % poly.size()];
+            best = std::min(best, distance(p, closestPointOnSegment(p, a, b)));
+        }
+        return best;
+    };
+    const Vec2 c = centroid(poly);
+    double minX = poly[0].x, maxX = minX, minY = poly[0].y, maxY = minY;
+    for (const Vec2 &v : poly) {
+        minX = std::min(minX, v.x); maxX = std::max(maxX, v.x);
+        minY = std::min(minY, v.y); maxY = std::max(maxY, v.y);
+    }
+    const double small = std::min(maxX - minX, maxY - minY);
+    if (containsPoint(poly, c) && edgeDist(c) >= 0.25 * small)
+        return c;
+    Vec2 best = c;
+    double bestD = containsPoint(poly, c) ? edgeDist(c) : -1.0;
+    const int n = 40;
+    for (int i = 0; i <= n; ++i) {
+        for (int j = 0; j <= n; ++j) {
+            const Vec2 p{minX + (maxX - minX) * i / n, minY + (maxY - minY) * j / n};
+            if (!containsPoint(poly, p))
+                continue;
+            const double d = edgeDist(p);
+            if (d > bestD + 1e-9) { bestD = d; best = p; }
+        }
+    }
+    return best;
+}
+
 } // namespace hewn

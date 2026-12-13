@@ -579,4 +579,18 @@ QStringList electricalNotes(const Project &)
             QObject::tr("Switches at 46\" to centre, receptacles at 16\" unless noted; counter receptacles at 42\".")};
 }
 
+void addSmokeAlarms(Project &p)
+{
+    ElectricalOptions o;
+    o.outlets = o.counters = o.lights = o.switches = false;
+    o.smoke = true;
+    const Id active = p.activeLevel();
+    std::vector<Id> levels;
+    for (const Level &l : p.levels())
+        levels.push_back(l.id);
+    for (Id level : levels)
+        applyElectrical(p, autoElectrical(p, level, o));
+    p.setActiveLevel(active);
+}
+
 } // namespace hewn

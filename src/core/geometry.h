@@ -32,6 +32,10 @@ double signedArea(const Polygon &poly);
 double area(const Polygon &poly);
 Vec2 centroid(const Polygon &poly);
 bool containsPoint(const Polygon &poly, Vec2 p);  // even-odd rule
+// A point well inside the polygon for a label: the centroid when it is
+// inside and clear of the edges, otherwise the sampled inside point farthest
+// from every edge (keeps labels inside L- and T-shaped rooms).
+Vec2 labelPoint(const Polygon &poly);
 
 // The parts of convex polygon `subject` outside convex polygon `cutter`, as
 // convex pieces (either winding). Returns {subject} when they do not overlap.

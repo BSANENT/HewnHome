@@ -637,7 +637,7 @@ void PlanScene::addRooms(const Project &p)
             continue;
         auto *label = new LabelItem(lines);
         label->setBold(true);
-        label->setPos(::toScene(centroid(r.boundary)));
+        label->setPos(::toScene(labelPoint(r.boundary)));
         label->setZValue(25);  // above walls so names stay readable
         track(label);
     }
@@ -2238,7 +2238,7 @@ void PlanScene::addMep(const Project &p, bool plumbing)
     for (const Room &r : p.rooms())
         if (r.level == level) {
             QPainterPath t = modelText({r.name}, QPointF(0, 0), units::inches(10));
-            t.translate(::toScene(centroid(r.boundary)) - t.boundingRect().center() + QPointF(0, -units::inches(24)));
+            t.translate(::toScene(labelPoint(r.boundary)) - t.boundingRect().center() + QPointF(0, -units::inches(24)));
             names.addPath(t);
         }
     pathItem(names, Qt::NoPen, theme().faintInk, 2);

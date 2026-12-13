@@ -32,6 +32,8 @@ struct ElectricalLayout {
 ElectricalLayout autoElectrical(const Project &p, Id level, const ElectricalOptions &options = {});
 // Applies a layout: removes, then adds (ids are already assigned).
 void applyElectrical(Project &p, const ElectricalLayout &layout);
+// Smoke alarms only, on every floor (for starter plans: the rest is left to the electrical plan).
+void addSmokeAlarms(Project &p);
 
 // What a switch turns on, for the dashed switch legs on the plan.
 struct SwitchLeg {

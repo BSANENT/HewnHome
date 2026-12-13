@@ -2926,7 +2926,7 @@ private slots:
                     QCOMPARE(int(p.stairs().size()), stories == 2 ? 1 : 0);
                     // Rooms don't overlap, and every walled room has a way in.
                     for (const Room &r : p.rooms()) {
-                        const Vec2 c = centroid(r.boundary);
+                        const Vec2 c = labelPoint(r.boundary);
                         for (const Room &o : p.rooms())
                             if (o.id != r.id && o.level == r.level)
                                 QVERIFY2(!containsPoint(o.boundary, c), qPrintable(r.name + " inside " + o.name));

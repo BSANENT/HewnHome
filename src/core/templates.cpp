@@ -1,4 +1,5 @@
 #include "templates.h"
+#include "electrical.h"
 
 #include "finishes.h"
 #include "fixtures.h"
@@ -177,8 +178,8 @@ void ranch(Builder &b)
     b.fixture(FixtureKind::Vanity, 18.5, 6);
     b.fixture(FixtureKind::Bathtub, 16, 1);
     b.fixture(FixtureKind::Toilet, 17, 26);
-    b.fixture(FixtureKind::DoubleVanity, 23.5, 24);
-    b.fixture(FixtureKind::Shower, 21, 27);
+    b.fixture(FixtureKind::DoubleVanity, 20, 20.5);
+    b.fixture(FixtureKind::Shower, 22.2, 27.5);
     b.fixture(FixtureKind::Washer, 25.5, 16);
     b.fixture(FixtureKind::Dryer, 28, 16);
     b.fixture(FixtureKind::WaterHeater, 30, 21);
@@ -256,24 +257,25 @@ void twoStory(Builder &b)
     b.door(14, 15.5, 30, DoorStyle::Pocket);
     b.door(14, 22, 30, DoorStyle::Pocket);
     b.door(30, 13);
-    b.window(7, 0, 48, WindowStyle::DoubleHung);
+    // A casement in each bedroom for egress (IRC R310); double hungs that size open too little.
+    b.window(7, 0, 36, WindowStyle::Casement);
     b.window(0, 5, 36, WindowStyle::DoubleHung);
-    b.window(0, 18, 48, WindowStyle::DoubleHung);
+    b.window(0, 18, 36, WindowStyle::Casement);
     b.window(7, 26, 48, WindowStyle::DoubleHung);
     b.window(19, 0, 24);
     b.window(18, 26, 24);
-    b.window(27, 26, 48, WindowStyle::DoubleHung);
+    b.window(27, 26, 36, WindowStyle::Casement);
     b.window(32, 19.5, 36, WindowStyle::DoubleHung);
     b.window(32, 9.5, 36, WindowStyle::DoubleHung);
-    b.fixture(FixtureKind::Bathtub, 16.5, 0.5);
+    b.fixture(FixtureKind::Bathtub, 17, 0.5);
     b.fixture(FixtureKind::Toilet, 20.5, 1);
     b.fixture(FixtureKind::Vanity, 23.5, 3.5);
     b.fixture(FixtureKind::Washer, 26, 1);
     b.fixture(FixtureKind::Dryer, 28.5, 1);
     b.fixture(FixtureKind::WaterHeater, 31, 1);
     b.fixture(FixtureKind::Shower, 16.5, 25.5);
-    b.fixture(FixtureKind::Toilet, 21.5, 20);
-    b.fixture(FixtureKind::DoubleVanity, 21.5, 23.5);
+    b.fixture(FixtureKind::Toilet, 21.5, 23);
+    b.fixture(FixtureKind::DoubleVanity, 18, 18.5);
     p.setActiveLevel(p.levels().front().id);
     p.roof = {true, RoofStyle::Gable, 8, units::inches(12)};
 }
@@ -316,7 +318,7 @@ void adu(Builder &b)
     b.fixture(FixtureKind::Range, 19.5, 13);
     b.fixture(FixtureKind::Washer, 13.5, 21.5);
     b.fixture(FixtureKind::Dryer, 16, 21.5);
-    b.fixture(FixtureKind::WaterHeater, 18.8, 21.5);
+    b.fixture(FixtureKind::WaterHeater, 18.6, 21.5);
     b.fixture(FixtureKind::Bathtub, 16, 29.5);
     b.fixture(FixtureKind::Toilet, 19.5, 24);
     b.fixture(FixtureKind::Vanity, 16, 22.5);
@@ -335,6 +337,8 @@ Project buildTemplate(StarterTemplate kind)
     case StarterTemplate::Garage: garage(b); break;
     case StarterTemplate::Adu: adu(b); break;
     }
+    if (kind != StarterTemplate::Garage)
+        addSmokeAlarms(p);  // bedrooms, outside them and each floor (IRC R314)
     return p;
 }
 
