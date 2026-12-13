@@ -398,7 +398,8 @@ std::vector<std::pair<QString, QString>> schedulePartNames()
             {QStringLiteral("rooms"), QObject::tr("Room finish schedule")},
             {QStringLiteral("cabinets"), QObject::tr("Cabinet schedule")},
             {QStringLiteral("countertops"), QObject::tr("Countertop schedule")},
-            {QStringLiteral("order"), QObject::tr("Window and door order")}};
+            {QStringLiteral("order"), QObject::tr("Window and door order")},
+            {QStringLiteral("revisions"), QObject::tr("Revision table")}};
 }
 
 namespace {
@@ -500,6 +501,17 @@ QString orderTable(const Project &p)
                                  "confirm with each manufacturer's installation guide.</p>");
 }
 
+QString revisionTable(const Project &p)
+{
+    QString html = QStringLiteral("<h3>Revisions</h3>");
+    if (p.info.revisions.empty())
+        return html + QStringLiteral("<p>None yet. Draw > Revisions > New revision adds one.</p>");
+    html += kTable + kHead + QStringLiteral("<th>Rev</th><th>Date</th><th>Description</th></tr>");
+    for (const Revision &r : p.info.revisions)
+        html += QStringLiteral("<tr><td align='center'><b>%1</b></td><td>%2</td><td>%3</td></tr>").arg(escape(r.number), escape(r.date), escape(r.description));
+    return html + QStringLiteral("</table>");
+}
+
 QString roomTable(const Project &p)
 {
     const auto rooms = roomFinishSchedule(p);
@@ -538,6 +550,8 @@ QString scheduleHtml(const Project &p, const QString &part)
         body = countertopTable(p);
     else if (part == QLatin1String("order"))
         body = orderTable(p);
+    else if (part == QLatin1String("revisions"))
+        body = revisionTable(p);
     return QStringLiteral("<html><body style='font-family: sans-serif; font-size: 9pt'>") + body + QStringLiteral("</body></html>");
 }
 

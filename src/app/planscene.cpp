@@ -18,6 +18,7 @@
 #include "foundation.h"
 #include "site.h"
 #include "survey.h"
+#include "grading.h"
 #include "electrical.h"
 #include "section.h"
 #include "dxf.h"
@@ -1767,6 +1768,82 @@ void PlanScene::addSite(const Project &p)
         label({sv.name.toUpper()}, sv.from + d * units::feet(6) + d.perpendicular() * units::feet(1), d, text * 0.85, true);
     }
 
+    // Grading: arrows falling away from the house, the driveway's slope, and swales.
+    {
+        const QColor warn = theme().darkPlan ? QColor(0xff, 0x8a, 0x70) : QColor(0xc0, 0x39, 0x2b);
+        auto arrowHead = [&](Vec2 tip, Vec2 dir, double size) {
+            const Vec2 side = dir.perpendicular();
+            QPainterPath head;
+            head.moveTo(::toScene(tip));
+            head.lineTo(::toScene(tip - dir * size + side * (size * 0.45)));
+            head.lineTo(::toScene(tip - dir * size - side * (size * 0.45)));
+            head.closeSubpath();
+            return head;
+        };
+        const bool showDrainage = s.showDrainage;
+        const GradingPlan g = (showDrainage || !s.swales.empty()) ? gradingPlan(p, plan) : GradingPlan{};
+        if (showDrainage) {
+            for (const DrainageArrow &ar : g.arrows) {
+                const QColor c = ar.known && !ar.ok ? warn : theme().ink;
+                QPen pen(c, 1.2);
+                pen.setCosmetic(true);
+                const Vec2 d = (ar.to - ar.from).normalized();
+                QPainterPath shaft;
+                shaft.moveTo(::toScene(ar.from));
+                shaft.lineTo(::toScene(ar.to - d * units::feet(1)));
+                pathItem(shaft, pen, Qt::NoBrush, 7);
+                pathItem(arrowHead(ar.to, d, units::feet(1.4)), Qt::NoPen, c, 7);
+                QString t = QObject::tr("5% MIN");
+                if (ar.known)
+                    t += QStringLiteral(" (EG %1%)").arg(ar.existingFall / units::feet(10) * 100.0, 0, 'f', 1);
+                label({t}, (ar.from + ar.to) * 0.5 + d.perpendicular() * units::feet(1.2), d, text * 0.7, false, 7);
+            }
+            for (const DrivewaySlope &ds : g.driveways) {
+                if (!ds.known)
+                    continue;
+                const QColor c = ds.problem.isEmpty() ? theme().ink : warn;
+                QPen pen(c, 1.2);
+                pen.setCosmetic(true);
+                // Arrow downhill along the drive's middle.
+                const bool down = ds.percent >= 0;
+                const Vec2 from = down ? ds.top : ds.bottom, to = down ? ds.bottom : ds.top;
+                const Vec2 d = (to - from).normalized();
+                const Vec2 a = from + d * units::feet(3), b = to - d * units::feet(3);
+                QPainterPath shaft;
+                shaft.moveTo(::toScene(a));
+                shaft.lineTo(::toScene(b - d * units::feet(1)));
+                pathItem(shaft, pen, Qt::NoBrush, 9);
+                pathItem(arrowHead(b, d, units::feet(1.6)), Qt::NoPen, c, 9);
+                label({QObject::tr("%1% SLOPE").arg(std::abs(ds.percent), 0, 'f', 1)}, (a + b) * 0.5 + d.perpendicular() * units::feet(2),
+                      d, text * 0.85, true, 9);
+            }
+        }
+        // Swales: a dash-dot centre line with flow arrows.
+        for (const Polygon &sw : s.swales) {
+            if (sw.size() < 2)
+                continue;
+            QPen pen(QColor(0x2e, 0x7d, 0xb8), 1.6);
+            pen.setCosmetic(true);
+            pen.setDashPattern({10, 3, 2, 3});
+            QPainterPath path;
+            path.moveTo(::toScene(sw[0]));
+            for (size_t i = 1; i < sw.size(); ++i)
+                path.lineTo(::toScene(sw[i]));
+            pathItem(path, pen, Qt::NoBrush, 6);
+            double longest = 0;
+            size_t li = 0;
+            for (size_t i = 0; i + 1 < sw.size(); ++i) {
+                const Vec2 a = sw[i], b = sw[i + 1];
+                const Vec2 d = (b - a).normalized();
+                pathItem(arrowHead((a + b) * 0.5 + d * units::feet(0.7), d, units::feet(1.3)), Qt::NoPen, QColor(0x2e, 0x7d, 0xb8), 6);
+                if (distance(a, b) > longest)
+                    longest = distance(a, b), li = i;
+            }
+            const Vec2 a = sw[li], b = sw[li + 1];
+            label({QObject::tr("SWALE")}, (a + b) * 0.5 + (b - a).normalized().perpendicular() * units::feet(1.5), b - a, text * 0.75, true, 7);
+        }
+    }
+
     // Every lot line: its bearing (for surveyed lots) and length, outside the lot.
     for (const SitePlan::Edge &e : plan.edges) {
         const Vec2 out = outward(e);
@@ -2335,6 +2412,55 @@ void PlanScene::addAnnotations(const Project &p)
                 text->setAcceptedMouseButtons(Qt::NoButton);
                 track(text);
             }
+        } else if (a.kind == AnnotationKind::Revision) {
+            // A cloud of scallops around the change, and a delta with its revision number.
+            double r = 0;
+            const auto scallops = revisionScallops(a, &r);
+            const Vec2 lo{std::min(a.start.x, a.end.x), std::min(a.start.y, a.end.y)};
+            const Vec2 hi{std::max(a.start.x, a.end.x), std::max(a.start.y, a.end.y)};
+            const Vec2 mid = (lo + hi) * 0.5;
+            QPainterPath cloud;
+            for (Vec2 c : scallops) {
+                // Each scallop: the half circle facing away from the middle of the cloud.
+                const bool horizontal = std::abs(c.y - lo.y) < 1 || std::abs(c.y - hi.y) < 1;
+                const QPointF sc = ::toScene(c);
+                const QRectF box(sc.x() - r, sc.y() - r, 2 * r, 2 * r);
+                double startDeg = 0;
+                if (horizontal)
+                    startDeg = c.y > mid.y ? 0 : 180;  // scene y is down: the top edge bulges up
+                else
+                    startDeg = c.x > mid.x ? 270 : 90;
+                cloud.arcMoveTo(box, startDeg);
+                cloud.arcTo(box, startDeg, 180);
+            }
+            auto *ci = new QGraphicsPathItem(cloud);
+            QPen pen(theme().ink, 1.3);
+            pen.setCosmetic(true);
+            ci->setPen(pen);
+            ci->setZValue(31);
+            ci->setAcceptedMouseButtons(Qt::NoButton);
+            track(ci);
+            const Vec2 d = revisionDelta(a);
+            const double side = kRevisionDelta;
+            QPolygonF tri = toScene(Polygon{d + Vec2{-side / 2, -side * 0.29}, d + Vec2{side / 2, -side * 0.29}, d + Vec2{0, side * 0.58}});
+            QPainterPath delta;
+            delta.addPolygon(tri);
+            delta.closeSubpath();
+            auto *di = new QGraphicsPathItem(delta);
+            di->setPen(pen);
+            di->setBrush(theme().paper);
+            di->setZValue(32);
+            di->setAcceptedMouseButtons(Qt::NoButton);
+            track(di);
+            Annotation label = a;
+            label.start = d - Vec2{0, side * 0.04};
+            auto *ti = new QGraphicsPathItem(noteText(label));
+            ti->setPen(Qt::NoPen);
+            ti->setBrush(theme().ink);
+            ti->setZValue(33);
+            ti->setAcceptedMouseButtons(Qt::NoButton);
+            track(ti);
+            area = tri;
         } else {
             if (distance(a.start, a.end) < 1.0)
                 continue;

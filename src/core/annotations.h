@@ -24,6 +24,17 @@ std::pair<Vec2, Vec2> dimensionLine(const Annotation &dim);
 // What a dimension's label says: its own text, or the measured length.
 QString dimensionText(const Annotation &dim, units::System system);
 
+// Revision clouds: the scallops' centres around the rectangle (each scallop a
+// half circle of radius `r` bulging out), and the delta's centre at the top
+// right corner.
+std::vector<Vec2> revisionScallops(const Annotation &cloud, double *r);
+Vec2 revisionDelta(const Annotation &cloud);
+constexpr double kRevisionDelta = kNoteTextHeight * 1.6;  // the triangle's side
+// The newest revision's number from Project information, or "1".
+QString currentRevision(const Project &p);
+// A cloud on the active floor around lo..hi, tagged with the current revision.
+Annotation makeRevisionCloud(Project &p, Vec2 lo, Vec2 hi);
+
 // Whether p is on the note's text or the dimension's line.
 bool annotationHit(const Annotation &a, Vec2 p, double tolerance);
 

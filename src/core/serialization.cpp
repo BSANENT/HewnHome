@@ -271,7 +271,7 @@ QJsonObject toJson(const Project &p)
     for (const Annotation &a : p.annotations()) {
         QJsonObject ao{{"id", idStr(a.id)},
                        {"level", idStr(a.level)},
-                       {"kind", a.kind == AnnotationKind::Dimension ? "dimension" : a.kind == AnnotationKind::Point ? "point" : "note"},
+                       {"kind", a.kind == AnnotationKind::Dimension ? "dimension" : a.kind == AnnotationKind::Point ? "point" : a.kind == AnnotationKind::Revision ? "revision" : "note"},
                        {"start", pointToJson(a.start)},
                        {"end", pointToJson(a.end)},
                        {"offset", a.offset},
@@ -419,7 +419,19 @@ QJsonObject toJson(const Project &p)
                              {"contourInterval", p.site.contourInterval},
                              {"floorElevation", p.site.floorElevation},
                              {"services", QJsonObject{{"water", p.site.showWater}, {"sewer", p.site.showSewer},
-                                                      {"gas", p.site.showGas}, {"electric", p.site.showElectric}}}}},
+                                                      {"gas", p.site.showGas}, {"electric", p.site.showElectric}}},
+                             {"showDrainage", p.site.showDrainage},
+                             {"maxDrivewaySlope", p.site.maxDrivewaySlope},
+                             {"swales", [&] {
+                                  QJsonArray a;
+                                  for (const Polygon &sw : p.site.swales) {
+                                      QJsonArray pts;
+                                      for (Vec2 v : sw)
+                                          pts.append(QJsonArray{v.x, v.y});
+                                      a.append(pts);
+                                  }
+                                  return a;
+                              }()}}},
         {"remodel", QJsonObject{{"keepFoundation", p.remodel.keepFoundation},
                                 {"keepRoof", p.remodel.keepRoof},
                                 {"keepSiding", p.remodel.keepSiding}}},
@@ -731,6 +743,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         const QString kind = o["kind"].toString();
         a.kind = kind == QLatin1String("dimension") ? AnnotationKind::Dimension
                  : kind == QLatin1String("point")   ? AnnotationKind::Point
+                 : kind == QLatin1String("revision") ? AnnotationKind::Revision
                                                     : AnnotationKind::Note;
         a.host = idFrom(o["host"]);
         a.along = o["along"].toDouble();
@@ -866,6 +879,16 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         st.showSewer = services.value("sewer").toBool();
         st.showGas = services.value("gas").toBool();
         st.showElectric = services.value("electric").toBool();
+        st.showDrainage = o.value("showDrainage").toBool();
+        st.maxDrivewaySlope = std::clamp(o.value("maxDrivewaySlope").toDouble(12.0), 1.0, 40.0);
+        for (const QJsonValue &v : o.value("swales").toArray()) {
+            Polygon sw;
+            for (const QJsonValue &q : v.toArray())
+                if (const QJsonArray a = q.toArray(); a.size() == 2)
+                    sw.push_back({a[0].toDouble(), a[1].toDouble()});
+            if (sw.size() >= 2)
+                st.swales.push_back(sw);
+        }
     }
     if (const QJsonObject o = json.value("remodel").toObject(); !o.isEmpty()) {
         project.remodel.keepFoundation = o.value("keepFoundation").toBool(true);

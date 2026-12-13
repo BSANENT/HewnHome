@@ -42,6 +42,12 @@ struct WallFraming {
     std::vector<double> kings;   // king studs beside openings
     std::vector<double> jacks;   // jack (trimmer) studs under headers
     std::vector<HeaderSpec> headers;
+    // Where the plates run, along the wall from its start: past the corner to
+    // the outside face of a wall it runs through, short of the face of a wall
+    // it butts into.
+    double from = 0.0, to = 0.0;
+    std::vector<double> cornerBackers;  // nailing for the inside corner where another wall butts in at the end
+    std::vector<double> tBackers;       // a pair either side of each wall that butts into this one mid-length
 };
 
 // Header for an opening of this rough width: sized from a simple span table for
@@ -50,6 +56,53 @@ struct WallFraming {
 QString headerSize(double roughWidth, bool exterior);
 
 WallFraming wallFraming(const Project &project, const Wall &wall);
+
+// Every piece of one wall's framing, laid out as the wall elevation and the
+// 3D framing view show it. Along the wall from its start, up from its bottom.
+struct FramePiece {
+    enum class Kind { BottomPlate, TopPlate, Stud, King, Jack, Header, Cripple, Sill, CornerBacker, TBacker, FireBlock };
+    Kind kind = Kind::Stud;
+    double from = 0, to = 0;  // along the wall
+    double z0 = 0, z1 = 0;    // up from the bottom of the bottom plate
+    bool vertical() const { return kind != Kind::BottomPlate && kind != Kind::TopPlate && kind != Kind::Header && kind != Kind::Sill && kind != Kind::FireBlock; }
+};
+QString framePieceName(FramePiece::Kind kind);
+// `openings` as the wall has them (sorted or not); `height` to the top of the top plates.
+std::vector<FramePiece> wallFramePieces(const Project &project, const Wall &wall, const std::vector<Opening> &openings, double height);
+std::vector<FramePiece> wallFramePieces(const Project &project, const Wall &wall);
+// Fire blocking rows: walls taller than 10' get a row of blocks so no stud bay is open more than 10' (IRC R602.8).
+std::vector<double> fireBlockHeights(double height);
+
+// One wall's framing as an elevation drawing: looking at the outside face of
+// an exterior wall, at the plus side of an interior one. x runs left to right
+// from the end of the bottom plate, z up from its bottom.
+struct WallFramingElevation {
+    Id wall = 0, level = 0;
+    QString mark;    // "W3", numbered through the house
+    QString title;   // "Main floor exterior wall, faces north"
+    QString stud;    // "2x6"
+    double length = 0, height = 0;
+    std::vector<FramePiece> pieces;  // from/to as x
+    struct Rough {
+        double x0, x1, z0, z1;  // the rough opening
+        bool door;
+    };
+    std::vector<Rough> openings;
+    struct Label {
+        double x0, x1, z;  // over a header: its size
+        QString text;
+    };
+    std::vector<Label> labels;
+    struct Cut {
+        QString part, stock;
+        double length = 0;
+        int count = 0;
+        bool total = false;  // length is the total of `count` pieces cut to fit (fire blocks)
+    };
+    std::vector<Cut> cutList;  // by part, stock and length
+};
+std::vector<WallFramingElevation> wallFramingElevations(const Project &project);
+WallFramingElevation wallFramingElevation(const Project &project, const Wall &wall);
 
 // What spans over a floor: floor joists under the storey above, or the roof's
 // trusses over the top floor. `direction` is the way the members run.

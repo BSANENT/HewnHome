@@ -395,6 +395,40 @@ void PropertiesPanel::showAnnotation(const Annotation &a)
 {
     const Id id = a.id;
     const auto system = m_doc->project().unitSystem;
+    if (a.kind == AnnotationKind::Revision) {
+        m_layout->addRow(new QLabel(QStringLiteral("<b>%1</b>").arg(tr("Revision cloud")), m_form));
+        auto *num = new QComboBox(m_form);
+        num->setEditable(true);
+        for (const Revision &r : m_doc->project().info.revisions)
+            if (!r.number.isEmpty())
+                num->addItem(r.number);
+        num->setCurrentText(a.text);
+        num->setToolTip(tr("The revision this change belongs to, shown in the delta"));
+        m_layout->addRow(tr("Revision"), num);
+        connect(num->lineEdit(), &QLineEdit::editingFinished, this, [this, id, num] {
+            const QString v = num->currentText().trimmed();
+            if (const Annotation *an = m_doc->project().annotation(id); an && an->text != v && !v.isEmpty())
+                edit(tr("Change revision"), [&](Project &p) {
+                    Annotation c = *p.annotation(id);
+                    c.text = v;
+                    p.replaceAnnotation(c);
+                });
+        });
+        const Vec2 size{std::abs(a.end.x - a.start.x), std::abs(a.end.y - a.start.y)};
+        lengthField(tr("Width"), size.x, tr("Resize cloud"), [id](Project &p, double v) {
+            Annotation c = *p.annotation(id);
+            const double lo = std::min(c.start.x, c.end.x);
+            c.start.x = lo, c.end.x = lo + std::max(v, units::feet(1));
+            p.replaceAnnotation(c);
+        }, units::feet(1));
+        lengthField(tr("Height"), size.y, tr("Resize cloud"), [id](Project &p, double v) {
+            Annotation c = *p.annotation(id);
+            const double lo = std::min(c.start.y, c.end.y);
+            c.start.y = lo, c.end.y = lo + std::max(v, units::feet(1));
+            p.replaceAnnotation(c);
+        }, units::feet(1));
+        return;
+    }
     if (a.kind == AnnotationKind::Note) {
         m_layout->addRow(new QLabel(QStringLiteral("<b>%1</b>").arg(tr("Note")), m_form));
         auto *text = new QPlainTextEdit(a.text, m_form);

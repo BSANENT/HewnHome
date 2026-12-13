@@ -1317,6 +1317,14 @@ void PlanView::updateDrag(QMouseEvent *event)
                     a.end = a.start;
                 emit cursorInfo(tr("Moved note"));
             }
+        } else if (a.kind == AnnotationKind::Revision) {
+            if (const Annotation *was = d.before.annotation(a.id)) {
+                if (m_snapOn)
+                    delta = snapToGrid(delta, proj.defaults.gridSpacing);
+                a.start = was->start + delta;
+                a.end = was->end + delta;
+            }
+            emit cursorInfo(tr("Moved revision cloud"));
         } else {
             // Dragging a dimension slides its line nearer or further from what it measures.
             const Vec2 left = (a.end - a.start).normalized().perpendicular();
@@ -1522,6 +1530,7 @@ void PlanView::endDrag()
         switch (m_doc->project().annotation(d.hit.id)->kind) {
         case AnnotationKind::Note: text = tr("Move note"); break;
         case AnnotationKind::Point: text = tr("Move point"); break;
+        case AnnotationKind::Revision: text = tr("Move revision cloud"); break;
         case AnnotationKind::Dimension: text = tr("Move dimension"); break;
         }
         break;

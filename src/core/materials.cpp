@@ -1,4 +1,5 @@
 #include "materials.h"
+#include "trussorder.h"
 #include "bonusroom.h"
 
 #include "cabinets.h"
@@ -766,12 +767,15 @@ std::vector<MaterialLine> materialsList(const Project &p)
                 }
                 int trusses = int(lines.size());
                 ties = 2 * trusses;
+                // The truss order, when it can be made, lists the trusses by mark.
+                const TrussOrder order = trussOrder(p);
                 // A bonus room: room-in-attic trusses over its length, ordered as their own set.
                 if (bonusRoomLevel(p)) {
                     const BonusRoomLayout b = bonusRoomLayout(p);
                     if (b.valid) {
                         const int attic = std::max(1, int(std::floor(b.length() / roofMemberSpacing(RoofFraming::Trusses))) + 1);
                         trusses = std::max(0, trusses - attic);
+                        if (!order.valid)
                         add(rf, QStringLiteral("Room-in-attic trusses, %1' span, %2 in 12, %3 room").arg(spanFt).arg(p.roof.pitch)
                                     .arg(units::formatLength(b.width, units::System::Imperial)),
                             attic, QStringLiteral("pcs"),
@@ -782,14 +786,27 @@ std::vector<MaterialLine> materialsList(const Project &p)
                             QStringLiteral("sheets"), QStringLiteral("Glued and screwed to the truss bottom chords"));
                     }
                 }
+                if (order.valid) {
+                    for (const TrussRow &r : order.rows) {
+                        QString pitch = QStringLiteral("%1 in 12").arg(r.pitchLeft);
+                        if (r.pitchRight > 0 && r.pitchRight != r.pitchLeft)
+                            pitch += QStringLiteral(" / %1 in 12").arg(r.pitchRight);
+                        add(rf, QStringLiteral("Truss %1: %2, %3 span, %4%5").arg(r.mark, trussTypeName(r.type).toLower(),
+                                                                               units::formatLength(r.span, units::System::Imperial), pitch,
+                                                                               r.plies > 1 ? QStringLiteral(", %1-ply").arg(r.plies) : QString()),
+                            r.quantity, QStringLiteral("pcs"), r.notes.isEmpty() ? QStringLiteral("By the truss maker; see the truss order") : r.notes);
+                    }
+                } else {
                 add(rf, QStringLiteral("Roof trusses, %1' span, %2 in 12").arg(spanFt).arg(p.roof.pitch), trusses, QStringLiteral("pcs"),
                     hipLf > 0 ? QStringLiteral("24\" o.c., including the hip set (girder, step-down and jack trusses); by the truss maker")
                               : QStringLiteral("24\" o.c.; by the truss maker"));
-                if (!roof.gableWalls.empty())
+                }
+                if (!order.valid && !roof.gableWalls.empty())
                     add(rf, QStringLiteral("Gable-end trusses, %1' span, %2 in 12").arg(spanFt).arg(p.roof.pitch),
                         double(roof.gableWalls.size()), QStringLiteral("pcs"),
                         QStringLiteral("Set flush with the outside of the wall below; studs at 16\" for sheathing and siding"));
-                if (valleyLf > 0)
+                const bool valleySets = std::any_of(order.rows.begin(), order.rows.end(), [](const TrussRow &r) { return r.type == TrussRow::Type::Valley; });
+                if (valleyLf > 0 && !valleySets)
                     add(rf, QStringLiteral("2x6 x 16' valley framing"), up(valleyLf * 2 * kWaste / 16), QStringLiteral("pcs"),
                         QStringLiteral("Overframing where wings meet, %1 lin ft of valley").arg(formatQuantity(std::round(valleyLf))));
                 add(rf, QStringLiteral("2x4 x 16' truss bracing"), up(ridgeLf * 3 * kWaste / 16) + 2, QStringLiteral("pcs"),

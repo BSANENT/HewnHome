@@ -10,6 +10,8 @@ add_library(hewn_ui STATIC
   tutorial.h tutorial.cpp
   mainwindow_drafting.cpp
   mainwindow_planassist.cpp
+  mainwindow_library.cpp
+  layouttab_presets.cpp
   planscene_overlays.cpp
   planviewassist.cpp
   pdfexport.h pdfexport.cpp
@@ -28,6 +30,8 @@ add_library(hewn_ui STATIC
   detailsdialog.h detailsdialog.cpp
   commandpalette.h commandpalette.cpp
   interiorview.h interiorview.cpp
+  wallframingview.h wallframingview.cpp
+  trussorderdialog.h trussorderdialog.cpp
   dxfexport.h dxfexport.cpp
   plansetdialog.h plansetdialog.cpp
   polebarndraw.h polebarndraw.cpp

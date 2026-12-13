@@ -208,6 +208,7 @@ LayoutTab::LayoutTab(Document *doc, std::function<std::vector<QImage>()> picture
     usual->setToolTip(tr("Cover, site, floor plans, elevations, sections, schedules, foundation, framing, details, plumbing and HVAC, each filling its sheet"));
     connect(usual, &QPushButton::clicked, this, [this] { startUsualSet(true); });
     col->addWidget(usual);
+    col->addWidget(presetSetButton(panel));  // layouttab_presets.cpp
 
     auto *sheetForm = new QFormLayout;
     sheetForm->setContentsMargins(0, 0, 0, 0);

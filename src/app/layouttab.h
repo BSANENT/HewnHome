@@ -40,6 +40,9 @@ public:
 
     // Fills the layout with the usual set of sheets (asks first if there are some).
     void startUsualSet(bool ask = true);
+    // A drop-down for the permit, framing and client sets (layouttab_presets.cpp).
+    QWidget *presetSetButton(QWidget *parent);
+    void startPresetSet(int preset);
     bool exportPdf(const QString &path, QString *error);
     void exportPdfInteractive();
     void editTemplate();

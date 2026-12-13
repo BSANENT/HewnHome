@@ -7,6 +7,9 @@
 #include "sitesurvey.h"
 #include "electricaldialog.h"
 #include "wizarddialog.h"
+#include "annotations.h"
+#include "grading.h"
+#include <QDate>
 #include "polebarnworkspace.h"
 
 #include "cabinets.h"
@@ -24,6 +27,8 @@
 #include "elevationsdialog.h"
 #include "sectionview.h"
 #include "interiorview.h"
+#include "wallframingview.h"
+#include "trussorderdialog.h"
 #include "dxfexport.h"
 #include "materialsdialog.h"
 #include "pdfexport.h"
@@ -238,6 +243,10 @@ void MainWindow::createActions()
         dialog.exec();
     });
     materials->setToolTip(tr("Materials list and cost estimate for this plan"));
+    file->addAction(tr("&Truss order…"), this, [this] {
+        TrussOrderDialog dialog(m_doc->project(), displayName(), this);
+        dialog.exec();
+    })->setToolTip(tr("Every truss on the roof by mark, with spans, pitches, heels and overhangs, to send the truss maker"));
     file->addAction(tr("Export p&lot plan…"), this, [this] {
         if (sitePlan(m_doc->project()).empty()) {
             QMessageBox::information(this, tr("Plot plan"), tr("Draw the first floor's exterior walls first."));
@@ -779,6 +788,13 @@ void MainWindow::createActions()
     m_snapAction->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_G));
     addAction(m_snapAction);
     connect(m_snapAction, &QAction::toggled, m_view, &PlanView::setSnappingEnabled);
+    {
+        QMenu *rev = toolMenu->addMenu(tr("Revisions"));
+        rev->addAction(tr("New revision…"), this, &MainWindow::newRevision)
+            ->setToolTip(tr("Adds the next revision with today's date to the revision table and title block"));
+        rev->addAction(tr("Cloud around the selection"), this, [this] { addRevisionCloud(std::nullopt); })
+            ->setToolTip(tr("Draws a revision cloud with the current revision's delta around what is selected"));
+    }
     toolMenu->addSeparator();
     toolMenu->addAction(m_snapAction);
     toolMenu->addAction(buildWalls);
@@ -864,6 +880,10 @@ void MainWindow::createActions()
         InteriorElevationsDialog dialog(m_doc->project(), displayName(), this);
         dialog.exec();
     })->setToolTip(tr("Each wall with cabinets, appliances or fixtures, seen from inside the room"));
+    view->addAction(tr("&Wall framing elevations…"), this, [this] {
+        WallFramingDialog dialog(m_doc->project(), displayName(), 0, this);
+        dialog.exec();
+    })->setToolTip(tr("Every wall's studs, plates, headers, cripples, backers and fire blocking, with a cut list"));
     view->addAction(tr("Door and window &schedules…"), this, [this] {
         QDialog dialog(this);
         dialog.setWindowTitle(tr("Door and window schedules"));
@@ -2318,8 +2338,17 @@ void MainWindow::showPlanMenu(QPoint globalPos, Vec2 at, bool selection)
         int walls = 0;
         for (Id id : m_scene->selectedIds())
             walls += p.wall(id) != nullptr;
-        if (walls == 1)
+        if (walls == 1) {
             add(tr("Offset wall…"));
+            Id wallId = 0;
+            for (Id id : m_scene->selectedIds())
+                if (p.wall(id))
+                    wallId = id;
+            menu.addAction(tr("Wall framing…"), this, [this, wallId] {
+                WallFramingDialog dialog(m_doc->project(), displayName(), wallId, this);
+                dialog.exec();
+            });
+        }
         add(tr("Rotate 90° clockwise"));
         add(tr("Mirror left to right"));
         menu.addSeparator();
@@ -2335,6 +2364,8 @@ void MainWindow::showPlanMenu(QPoint globalPos, Vec2 at, bool selection)
             m_view->addNote(at, text, std::nullopt);
     });
     add(tr("Detail callout"));
+    menu.addAction(m_scene->selectedIds().empty() ? tr("Revision cloud here") : tr("Revision cloud around the selection"), this,
+                   [this, at] { addRevisionCloud(at); });
     // Dormers stand on a sloped part of the automatic roof.
     if (p.roof.enabled && p.roof.style != RoofStyle::Flat && roofLevel(p) == p.activeLevel()) {
         double z = 0;
@@ -2664,6 +2695,36 @@ void MainWindow::createFloorControls()
     menu->addAction(tr("Grades and floor height…"), this, [this] { editSiteGrades(m_doc, this); })
         ->setToolTip(tr("Ground at the house corners, a benchmark, and a suggested finished floor elevation"));
     menu->addAction(tr("Clear survey"), this, [this] { clearSurvey(m_doc, this); });
+    auto siteEdit = [this](const QString &undoText, const std::function<void(Project &)> &change) {
+        Project before = m_doc->project();
+        change(m_doc->project());
+        m_doc->notifyChanged();
+        m_doc->undoStack()->push(new SnapshotCommand(m_doc, undoText, std::move(before), m_doc->project()));
+        setPlanMode(PlanMode::Site);
+    };
+    auto *drainage = menu->addAction(tr("Show drainage and driveway slope"));
+    drainage->setCheckable(true);
+    drainage->setToolTip(tr("Arrows falling 5% away from the house on the site plan, checked against the grades, and the driveway's slope"));
+    connect(menu, &QMenu::aboutToShow, drainage, [this, drainage] { drainage->setChecked(m_doc->project().site.showDrainage); });
+    connect(drainage, &QAction::triggered, this, [siteEdit](bool on) {
+        siteEdit(on ? tr("Show drainage") : tr("Hide drainage"), [on](Project &p) { p.site.showDrainage = on; });
+    });
+    menu->addAction(tr("Add swales on the uphill side"), this, [this, siteEdit] {
+        const SitePlan plan = sitePlan(m_doc->project());
+        const std::vector<Polygon> sw = suggestSwales(m_doc->project(), plan);
+        if (sw.empty()) {
+            QMessageBox::information(this, tr("Swales"),
+                                     siteGround(plan, plan.empty() ? Vec2{} : centroid(plan.footprint))
+                                         ? tr("The ground falls away from the house on every side, so no swale is needed.")
+                                         : tr("Swales follow the ground: enter lot corner grades under Site and lot…, or import a survey, first."));
+            return;
+        }
+        siteEdit(tr("Add swales"), [sw](Project &p) {
+            p.site.swales = sw;
+            p.site.showDrainage = true;
+        });
+    })->setToolTip(tr("Swales about 10' out from the walls where the ground runs toward the house, carrying water around it"));
+    menu->addAction(tr("Clear swales"), this, [siteEdit] { siteEdit(tr("Clear swales"), [](Project &p) { p.site.swales.clear(); }); });
     menu->addAction(tr("Foundation…"), this, &MainWindow::editFoundation)
         ->setToolTip(tr("Slab or crawlspace, footing sizes and frost depth"));
     menu->addAction(tr("Show foundation plan"), this, [this] { setPlanMode(PlanMode::Foundation); });
@@ -3771,4 +3832,58 @@ void MainWindow::autoElectricalPlan()
         if (m_wiringAction)
             m_wiringAction->setChecked(true);
     }
+}
+
+void MainWindow::newRevision()
+{
+    Project before = m_doc->project();
+    const QString last = currentRevision(before);
+    // The next number or letter after the last one.
+    QString next = QStringLiteral("1");
+    if (!before.info.revisions.empty()) {
+        bool numeric = false;
+        const int n = last.toInt(&numeric);
+        if (numeric)
+            next = QString::number(n + 1);
+        else if (last.size() == 1 && last[0].isLetter())
+            next = QString(QChar(last[0].unicode() + 1));
+        else
+            next = last + QStringLiteral("+");
+    }
+    bool ok = false;
+    const QString what = QInputDialog::getText(this, tr("New revision"), tr("Revision %1, %2. What changed?").arg(next, QDate::currentDate().toString(QStringLiteral("yyyy-MM-dd"))),
+                                               QLineEdit::Normal, QString(), &ok)
+                             .trimmed();
+    if (!ok)
+        return;
+    Project &p = m_doc->project();
+    p.info.revisions.push_back({next, QDate::currentDate().toString(QStringLiteral("yyyy-MM-dd")), what.isEmpty() ? tr("Revised") : what});
+    m_doc->notifyChanged();
+    m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("New revision"), std::move(before), p));
+    statusBar()->showMessage(tr("Revision %1 added. Right-click a change on the plan to cloud it.").arg(next), 8000);
+}
+
+void MainWindow::addRevisionCloud(std::optional<Vec2> at)
+{
+    QRectF box;
+    for (QGraphicsItem *item : m_scene->selectedItems())
+        box |= item->sceneBoundingRect();
+    Vec2 lo, hi;
+    const double pad = units::feet(1);
+    if (!box.isEmpty()) {
+        lo = {box.left() - pad, -box.bottom() - pad};
+        hi = {box.right() + pad, -box.top() + pad};
+    } else if (at) {
+        lo = *at - Vec2{units::feet(4), units::feet(3)};
+        hi = *at + Vec2{units::feet(4), units::feet(3)};
+    } else {
+        statusBar()->showMessage(tr("Select what changed first, or right-click where the cloud goes."), 6000);
+        return;
+    }
+    Project before = m_doc->project();
+    Project &p = m_doc->project();
+    Annotation a = makeRevisionCloud(p, lo, hi);
+    p.addAnnotation(a);
+    m_doc->notifyChanged();
+    m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Revision cloud"), std::move(before), p));
 }

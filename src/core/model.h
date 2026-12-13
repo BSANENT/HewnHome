@@ -314,7 +314,7 @@ struct Deck {
 // the user drew themselves between two points.
 // Point: a reference point to measure to (a mark on a wall, a fixture's centre line,
 // any spot), which moves with the wall or fixture it sits on.
-enum class AnnotationKind { Note, Dimension, Point };
+enum class AnnotationKind { Note, Dimension, Point, Revision };  // Revision: a cloud from start to end (corners), text its number
 
 struct Annotation {
     Id id = 0;
@@ -538,13 +538,18 @@ struct SiteSettings {
     double benchmarkElevation = 0;
     bool benchmarkSet = false;
     bool showWater = false, showSewer = false, showGas = false, showElectric = false;  // service lines from the street
+    // Grading: drainage arrows away from the house and the driveway's slope on the site plan,
+    // and swales (drawn paths, highest end first) that carry water around the house.
+    bool showDrainage = false;
+    std::vector<Polygon> swales;
+    double maxDrivewaySlope = 12.0;  // percent
     bool operator==(const SiteSettings &) const = default;
 };
 
 // The plan set: paper, title block and which sheets go in it, in order.
 enum class PaperSize { Tabloid, ArchC, ArchD, Letter, A3, A1 };
-enum class SheetKind { Cover, Site, Floor, Elevations, Sections, Interiors, Schedules, Foundation, Framing, Plumbing, Hvac, Picture3D, Materials, Details };
-constexpr SheetKind kLastSheetKind = SheetKind::Details;
+enum class SheetKind { Cover, Site, Floor, Elevations, Sections, Interiors, Schedules, Foundation, Framing, Plumbing, Hvac, Picture3D, Materials, Details, WallFraming };
+constexpr SheetKind kLastSheetKind = SheetKind::WallFraming;
 struct PlanSheet {
     SheetKind kind = SheetKind::Floor;
     Id level = 0;       // floor, framing, plumbing and heating sheets: which floor
