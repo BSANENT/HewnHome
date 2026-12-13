@@ -1,4 +1,5 @@
 #include "planscene.h"
+#include "wallsections.h"
 
 #include "curvedwalls.h"
 #include "details.h"
@@ -281,6 +282,7 @@ void PlanScene::rebuild(const Project &project)
     addAnnotations(project);
     layer("A-ANNO-SYMB");
     addSectionMark(project);
+    addWallSectionMarks(project);
     m_cadLayer.clear();
 
     const std::unordered_set<Id> keep(previous.begin(), previous.end());
@@ -368,6 +370,61 @@ void PlanScene::addSectionMark(const Project &p)
                  QObject::tr("Section A cut: drag to move it across the house, Delete to hide section marks (Section marks layer)"));
     group->setFlag(QGraphicsItem::ItemIsMovable);
     track(group);
+}
+
+void PlanScene::addWallSectionMarks(const Project &p)
+{
+    // Where each wall section (Sections sheets, B, C, ...) is cut: a short heavy line across
+    // one wall of that assembly, and a bubble outside with its letter over its sheet.
+    if (!p.isLayerVisible(p.sectionMarkLayer()))
+        return;
+    const std::vector<WallSectionType> types = wallSectionTypes(p);
+    if (types.empty() || std::none_of(types.begin(), types.end(), [&](const WallSectionType &t) { return t.markLevel == p.activeLevel(); }))
+        return;
+    const std::map<QString, QString> sheets = wallSectionSheets(p);
+    const double r = units::inches(12);
+    QPen heavy(theme().ink, 2.0);
+    heavy.setCosmetic(true);
+    QPen thin(theme().ink, 1.0);
+    thin.setCosmetic(true);
+    for (size_t i = 0; i < types.size(); ++i) {
+        const WallSectionType &t = types[i];
+        if (t.markLevel != p.activeLevel() || t.look.length() < 0.5)
+            continue;
+        const Vec2 look = t.look.normalized(), along = look.perpendicular();
+        const double half = t.markWallThickness / 2;
+        const Vec2 outEnd = t.markAt - look * (half + units::inches(14)), inEnd = t.markAt + look * (half + units::inches(6));
+        QPainterPath line, bubble, fill;
+        line.moveTo(::toScene(outEnd));
+        line.lineTo(::toScene(inEnd));
+        const Vec2 c = outEnd - look * r;
+        bubble.addEllipse(::toScene(c), r, r);
+        bubble.moveTo(::toScene(c - along * r));
+        bubble.lineTo(::toScene(c + along * r));
+        // The arrow on the bubble points the way the section looks: into the house.
+        QPolygonF tri;
+        tri << ::toScene(c + look * (r * 1.9)) << ::toScene(c + along * (r * 0.75)) << ::toScene(c - along * (r * 0.75));
+        fill.addPolygon(tri);
+        fill.closeSubpath();
+        const QString letter = wallSectionLetter(int(i));
+        const auto sheet = sheets.find(t.key);
+        fill.addPath(modelText({letter}, ::toScene(c) - QPointF(r * 0.22 * letter.size(), r * 0.95), r * 0.8, true));
+        if (sheet != sheets.end())
+            fill.addPath(modelText({sheet->second}, ::toScene(c) - QPointF(r * 0.17 * sheet->second.size(), -r * 0.12), r * 0.6));
+        auto *group = new QGraphicsItemGroup;
+        for (auto [path, pen, brush] : {std::tuple{line, heavy, QBrush(Qt::NoBrush)}, std::tuple{bubble, thin, QBrush(theme().paper)},
+                                        std::tuple{fill, QPen(Qt::NoPen), QBrush(theme().ink)}}) {
+            auto *item = new QGraphicsPathItem(path);
+            item->setPen(pen);
+            item->setBrush(brush);
+            item->setData(kKindRole, QStringLiteral("sectionmark"));
+            group->addToGroup(item);
+        }
+        group->setZValue(40);
+        group->setData(kKindRole, QStringLiteral("sectionmark"));
+        group->setToolTip(QObject::tr("Wall section %1: %2").arg(letter, t.title));
+        track(group);
+    }
 }
 
 void PlanScene::addFloorBelow(const Project &p)

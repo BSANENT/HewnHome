@@ -1,5 +1,6 @@
 #include "sectionview.h"
 #include "details.h"
+#include "wallsections.h"
 #include "elevation.h"
 
 #include "pdfexport.h"
@@ -350,61 +351,6 @@ std::vector<DrawingScale> detailScales(units::System system)
     return out;
 }
 
-// Paints `d` centred in `cell` at the largest scale that fits, with a caption. Returns false if it is empty.
-bool paintFitted(QPainter &painter, const QRectF &cell, const SectionDrawing &d, const std::vector<DrawingScale> &scales,
-                 const QString &caption)
-{
-    if (d.empty())
-        return false;
-    const double captionH = 30, fontPt = 6.5;
-    const DrawingScale *chosen = &scales.back();
-    for (const DrawingScale &s : scales) {
-        const QSizeF size = layoutSection(d, s.ptPerMm, fontPt).size();
-        if (size.width() <= cell.width() && size.height() + captionH + 24 <= cell.height()) {
-            chosen = &s;
-            break;
-        }
-    }
-    const SectionLayout l = layoutSection(d, chosen->ptPerMm, fontPt);
-    const QSizeF size = l.size();
-    const double top = cell.top() + std::max(12.0, (cell.height() - captionH - size.height()) / 2);
-    paintSection(painter, QPointF(cell.left() + std::max(0.0, (cell.width() - size.width()) / 2), top), d, l);
-    painter.save();
-    painter.setPen(Qt::black);
-    painter.setFont(sectionFont(11, true));
-    const double capY = top + size.height() + 12;
-    painter.drawText(QRectF(cell.left(), capY, cell.width(), 16), Qt::AlignHCenter | Qt::AlignTop, caption);
-    painter.setFont(sectionFont(8));
-    painter.drawText(QRectF(cell.left(), capY + 15, cell.width(), 12), Qt::AlignHCenter | Qt::AlignTop, chosen->label);
-    painter.restore();
-    return true;
-}
-
-} // namespace
-
-bool paintSectionsSheet(QPainter &painter, const QRectF &printable, const Project &project, const QString &title, const QString &sheet)
-{
-    const SectionDrawing building = buildingSection(project, defaultSectionCut(project));
-    if (building.empty())
-        return false;
-    const SectionDrawing detail = wallSectionDetail(project);
-    const QRectF area = printable.adjusted(0, 0, 0, -kTitleBlockHeight - 12);
-    const QRectF left(area.left(), area.top(), area.width() * 0.58, area.height());
-    const QRectF right(left.right() + 12, area.top(), area.right() - left.right() - 12, area.height());
-    paintFitted(painter, left, building, drawingScales(project.unitSystem), QObject::tr("A   BUILDING SECTION"));
-    paintFitted(painter, right, detail, detailScales(project.unitSystem), QObject::tr("B   TYPICAL WALL SECTION"));
-    painter.save();
-    painter.setPen(QPen(Qt::black, 0.5));
-    painter.drawLine(QPointF(left.right() + 6, area.top() + 10), QPointF(left.right() + 6, area.bottom() - 10));
-    painter.restore();
-    paintTitleBlock(painter, printable, {QObject::tr("Project"), QObject::tr("Sheet"), QObject::tr("Scale"), QObject::tr("Date")},
-                    {title, QStringLiteral("%1  %2").arg(sheet, QObject::tr("Sections")), QObject::tr("As noted"),
-                     QDate::currentDate().toString(Qt::ISODate)});
-    return true;
-}
-
-namespace {
-
 // Height the callouts need when stacked, at this font size.
 double calloutStack(const SectionDrawing &d, const SectionLayout &l)
 {
@@ -419,6 +365,118 @@ double calloutStack(const SectionDrawing &d, const SectionLayout &l)
     }
     return std::max(left, right);
 }
+
+// How far below the drawing's top the stacked callouts reach, as paintSection sets them.
+double calloutBottom(const SectionDrawing &d, const SectionLayout &l)
+{
+    QFont f(QStringLiteral("Helvetica"));
+    f.setPointSizeF(l.fontPt);
+    const QFontMetricsF fm(f);
+    double most = l.drawing.height();
+    for (bool left : {true, false}) {
+        const double w = left ? l.leftCol : l.rightCol;
+        std::vector<std::pair<double, double>> items;  // target y, height
+        for (const SectionCallout &c : d.callouts)
+            if (c.left == left)
+                items.push_back({(d.yMax - c.target.y) * l.k, fm.boundingRect(QRectF(0, 0, w, 10000), Qt::TextWordWrap, c.text).height()});
+        std::sort(items.begin(), items.end());
+        double bottom = -1e18;
+        for (const auto &[y, h] : items)
+            bottom = std::max(y - fm.height() / 2, bottom + 3) + h;
+        most = std::max(most, bottom);
+    }
+    return most;
+}
+
+// Paints `d` centred in `cell` at the largest scale that fits, with a caption. Returns false if it is empty.
+bool paintFitted(QPainter &painter, const QRectF &cell, const SectionDrawing &d, const std::vector<DrawingScale> &scales,
+                 const QString &caption)
+{
+    if (d.empty())
+        return false;
+    const double captionH = 30, fontPt = 6.5;
+    const DrawingScale *chosen = &scales.back();
+    for (const DrawingScale &s : scales) {
+        const SectionLayout l = layoutSection(d, s.ptPerMm, fontPt);
+        const QSizeF size = l.size();
+        if (size.width() <= cell.width() && calloutBottom(d, l) + captionH + 24 <= cell.height()) {
+            chosen = &s;
+            break;
+        }
+    }
+    const SectionLayout l = layoutSection(d, chosen->ptPerMm, fontPt);
+    const QSizeF size(l.size().width(), calloutBottom(d, l));
+    const double top = cell.top() + std::max(12.0, (cell.height() - captionH - size.height()) / 2);
+    paintSection(painter, QPointF(cell.left() + std::max(0.0, (cell.width() - size.width()) / 2), top), d, l);
+    painter.save();
+    painter.setPen(Qt::black);
+    painter.setFont(sectionFont(11, true));
+    const double capY = top + size.height() + 12;
+    // Long titles wrap onto a second line.
+    const QRectF capBox = QFontMetricsF(painter.font()).boundingRect(QRectF(cell.left(), capY, cell.width(), 40),
+                                                                     Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap, caption);
+    painter.drawText(QRectF(cell.left(), capY, cell.width(), capBox.height() + 1), Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap, caption);
+    painter.setFont(sectionFont(8));
+    painter.drawText(QRectF(cell.left(), capY + std::max(15.0, capBox.height() + 1), cell.width(), 12), Qt::AlignHCenter | Qt::AlignTop,
+                     chosen->label);
+    painter.restore();
+    return true;
+}
+
+} // namespace
+
+bool paintSectionsSheet(QPainter &painter, const QRectF &printable, const Project &project, const QString &title, const QString &sheet,
+                        int page)
+{
+    const std::vector<WallSectionType> types = wallSectionTypes(project);
+    const auto refs = detailRefs(project);
+    auto drawingOf = [&](size_t i) {
+        SectionDrawing d = wallSectionDrawing(project, types[i]);
+        addDetailReferences(d, refs);
+        return d;
+    };
+    auto captionOf = [&](size_t i) { return QStringLiteral("%1   %2").arg(wallSectionLetter(int(i)), types[i].title.toUpper()); };
+    const QRectF area = printable.adjusted(0, 0, 0, -kTitleBlockHeight - 12);
+    painter.save();
+    painter.setPen(QPen(Qt::black, 0.5));
+    if (page <= 0) {
+        const SectionDrawing building = buildingSection(project, defaultSectionCut(project));
+        if (building.empty()) {
+            painter.restore();
+            return false;
+        }
+        const QRectF left(area.left(), area.top(), area.width() * 0.58, area.height());
+        const QRectF right(left.right() + 12, area.top(), area.right() - left.right() - 12, area.height());
+        paintFitted(painter, left, building, drawingScales(project.unitSystem), QObject::tr("A   BUILDING SECTION"));
+        if (types.empty())
+            paintFitted(painter, right, wallSectionDetail(project), detailScales(project.unitSystem), QObject::tr("B   TYPICAL WALL SECTION"));
+        else
+            paintFitted(painter, right, drawingOf(0), detailScales(project.unitSystem), captionOf(0));
+        painter.drawLine(QPointF(left.right() + 6, area.top() + 10), QPointF(left.right() + 6, area.bottom() - 10));
+    } else {
+        // Further wall sections, three side by side.
+        const size_t first = size_t(kWallSectionsOnFirstSheet + (page - 1) * kWallSectionsPerSheet);
+        if (first >= types.size()) {
+            painter.restore();
+            return false;
+        }
+        const int count = int(std::min<size_t>(kWallSectionsPerSheet, types.size() - first));
+        const double cw = area.width() / std::max(2, count);
+        for (int j = 0; j < count; ++j) {
+            const QRectF cell(area.left() + j * cw + 6, area.top(), cw - 12, area.height());
+            paintFitted(painter, cell, drawingOf(first + size_t(j)), detailScales(project.unitSystem), captionOf(first + size_t(j)));
+            if (j > 0)
+                painter.drawLine(QPointF(area.left() + j * cw, area.top() + 10), QPointF(area.left() + j * cw, area.bottom() - 10));
+        }
+    }
+    painter.restore();
+    paintTitleBlock(painter, printable, {QObject::tr("Project"), QObject::tr("Sheet"), QObject::tr("Scale"), QObject::tr("Date")},
+                    {title, QStringLiteral("%1  %2").arg(sheet, page <= 0 ? QObject::tr("Sections") : QObject::tr("Wall sections")),
+                     QObject::tr("As noted"), QDate::currentDate().toString(Qt::ISODate)});
+    return true;
+}
+
+namespace {
 
 // One detail in its cell: the largest standard scale where the drawing and its
 // callouts fit, then a numbered bubble and the title under it.
@@ -532,6 +590,11 @@ bool exportSectionsPdf(const Project &project, const QString &title, const QStri
     }
     const QRectF page = pdf.pageLayout().paintRect(QPageLayout::Point);
     const bool ok = paintSectionsSheet(painter, QRectF(0, 0, page.width(), page.height()), project, title, QStringLiteral("A-3"));
+    const int pages = sectionsPages(project);
+    for (int i = 1; ok && i < pages; ++i) {
+        pdf.newPage();
+        paintSectionsSheet(painter, QRectF(0, 0, page.width(), page.height()), project, title, QStringLiteral("A-%1").arg(3 + i), i);
+    }
     painter.end();
     if (!ok)
         *error = QObject::tr("There is nothing to cut through yet. Draw the first floor's exterior walls first.");
@@ -548,9 +611,20 @@ SectionsDialog::SectionsDialog(const Project &project, const QString &planName, 
     auto *tabs = new QTabWidget(this);
     layout->addWidget(tabs, 1);
     const QSize view(1040, 600);
-    const SectionDrawing drawings[] = {buildingSection(project, defaultSectionCut(project)), wallSectionDetail(project)};
-    const QString names[] = {tr("Building section"), tr("Typical wall section")};
-    for (int i = 0; i < 2; ++i) {
+    std::vector<SectionDrawing> drawings{buildingSection(project, defaultSectionCut(project))};
+    QStringList names{tr("Building section")};
+    const std::vector<WallSectionType> types = wallSectionTypes(project);
+    const auto refs = detailRefs(project);
+    for (size_t i = 0; i < types.size(); ++i) {
+        drawings.push_back(wallSectionDrawing(project, types[i]));
+        addDetailReferences(drawings.back(), refs);
+        names << QStringLiteral("%1  %2").arg(wallSectionLetter(int(i)), types[i].title);
+    }
+    if (types.empty()) {
+        drawings.push_back(wallSectionDetail(project));
+        names << tr("Typical wall section");
+    }
+    for (size_t i = 0; i < drawings.size(); ++i) {
         auto *label = new QLabel(tabs);
         label->setAlignment(Qt::AlignCenter);
         label->setStyleSheet(QStringLiteral("background: white; color: black;"));
@@ -572,7 +646,7 @@ SectionsDialog::SectionsDialog(const Project &project, const QString &planName, 
             p.end();
             label->setPixmap(pm);
         }
-        tabs->addTab(label, names[i]);
+        tabs->addTab(label, names[int(i)]);
     }
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
     QPushButton *pdf = buttons->addButton(tr("Save as PDF…"), QDialogButtonBox::ActionRole);

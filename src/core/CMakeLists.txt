@@ -18,6 +18,7 @@ add_library(hewn_core STATIC
   gutters.cpp
   bonusroom.h bonusroom.cpp
   details.h details.cpp detailcatalog.inc
+  wallsections.h wallsections.cpp
   materials.h materials.cpp
   fixtures.h fixtures.cpp
   cabinets.h cabinets.cpp

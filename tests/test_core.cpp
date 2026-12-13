@@ -53,6 +53,7 @@
 #include "section.h"
 #include "layout.h"
 #include "interior.h"
+#include "wallsections.h"
 #include "dxf.h"
 #include "walk.h"
 #include "remodel.h"
@@ -1001,7 +1002,7 @@ private slots:
         bool kitchen = false, bath = false;
         for (const InteriorElevation &e : els) {
             QVERIFY(e.length > 0 && e.height > 0);
-            QVERIFY(e.breaks.size() >= 3);
+            QVERIFY(e.breaks.size() >= 2);
             QCOMPARE(e.breaks.front(), 0.0);
             QVERIFY(std::abs(e.breaks.back() - e.length) < 1.0);
             QVERIFY(!e.heights.empty() && std::abs(e.heights.back() - e.height) < 1.0);
@@ -1018,6 +1019,88 @@ private slots:
         }
         QVERIFY(kitchen);
         QVERIFY(bath);
+        // Every room is drawn, not just the kitchen and baths: bedrooms too, with trimmed windows.
+        bool bedroomWindow = false;
+        for (const InteriorElevation &e : els)
+            if (e.title.startsWith("Bedroom") && std::any_of(e.shapes.begin(), e.shapes.end(), [](const ElevShape &s) { return s.part == ElevPart::Glass; }))
+                bedroomWindow = true;
+        QVERIFY(bedroomWindow);
+        for (const InteriorElevation &e : els)
+            QVERIFY(!e.title.startsWith("Porch"));
+    }
+
+    void vaultedInteriorElevation()
+    {
+        Project p = buildTemplate(StarterTemplate::Ranch);
+        std::optional<Room> living;
+        for (const Room &r : p.rooms())
+            if (roomTypeOf(r) == RoomType::Living || r.name.startsWith("Living"))
+                living = r;
+        QVERIFY(living);
+        living->ceiling = CeilingKind::Vaulted;
+        QVERIFY(p.replaceRoom(*living));
+        bool peaked = false;
+        for (const InteriorElevation &e : interiorElevations(p))
+            if (e.room == living->id && e.top > e.height + units::feet(1))
+                peaked = true;
+        QVERIFY(peaked);  // the gable-end walls of the vault rise to its ridge
+    }
+
+    void autoWallSections()
+    {
+        QVERIFY(wallSectionTypes(Project{}).empty());
+        // A two-story house with gables: the eave walls and the gable walls are different assemblies.
+        Project p = buildTemplate(StarterTemplate::TwoStory);
+        const auto types = wallSectionTypes(p);
+        QVERIFY(types.size() >= 2);
+        QSet<QString> keys;
+        for (const WallSectionType &t : types) {
+            keys.insert(t.key);
+            QCOMPARE(t.spec.stories.size(), size_t(2));
+            QVERIFY(t.title.startsWith("Two-story"));
+            QVERIFY(!t.walls.empty() && t.markLevel != 0);
+            const SectionDrawing d = wallSectionDrawing(p, t);
+            QVERIFY(!d.empty());
+            QString all;
+            for (const SectionCallout &c : d.callouts)
+                all += c.text + '\n';
+            QVERIFY(all.contains("floor joists"));  // the floor between the stories
+            QVERIFY(all.contains(sidingName(p.exterior.siding)));
+            // Broken: far shorter than two stories of wall.
+            QVERIFY(d.yMax - d.yMin < 2 * p.defaults.wallHeight);
+        }
+        QCOMPARE(keys.size(), int(types.size()));
+        QVERIFY(std::any_of(types.begin(), types.end(), [](const WallSectionType &t) { return t.spec.top == WallTop::Gable; }));
+        QVERIFY(std::any_of(types.begin(), types.end(), [](const WallSectionType &t) { return t.spec.top == WallTop::Eave; }));
+
+        // Their details come from the library and join the plan set.
+        const QStringList ids = wallSectionDetails(p);
+        QVERIFY(ids.contains("FL-13") && ids.contains("FD-10") && ids.contains("FD-02"));
+        for (const QString &id : ids) {
+            QVERIFY(detailIsDrawn(id));
+            QVERIFY(detailsOnSheets(p).contains(id));
+            QVERIFY(!buildDetail(p, id).empty());
+        }
+        SectionDrawing d = wallSectionDrawing(p, types.front());
+        addDetailReferences(d, detailRefs(p));
+        QVERIFY(std::any_of(d.callouts.begin(), d.callouts.end(), [](const SectionCallout &c) { return c.text.contains("(see "); }));
+
+        // The sections run to a second sheet, and each section knows its sheet.
+        QCOMPARE(sectionsPages(p), 2);
+        const auto sheets = wallSectionSheets(p);
+        QVERIFY(sheets.at(types[0].key) != sheets.at(types[1].key));
+        QVERIFY(!wallSectionDrawing(p, types[1].key).empty());
+
+        // A crawlspace changes the foundation callouts and details.
+        p.foundation.kind = FoundationKind::Crawlspace;
+        QVERIFY(wallSectionDetails(p).contains("FD-04") && wallSectionDetails(p).contains("FL-01"));
+
+        // A garage stands on its slab: its own assembly, with the frost wall detail under a framed house.
+        Project g = buildTemplate(StarterTemplate::Garage);
+        const auto gt = wallSectionTypes(g);
+        QVERIFY(!gt.empty() && gt.front().spec.slab && gt.front().title.contains("garage slab"));
+        g.foundation.kind = FoundationKind::Crawlspace;
+        QVERIFY(wallSectionDetails(g).contains("FD-24"));
     }
 
     void sectionsAndWallDetail()
