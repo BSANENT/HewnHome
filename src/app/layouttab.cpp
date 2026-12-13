@@ -1,4 +1,5 @@
 #include "layouttab.h"
+#include "schedule.h"
 
 #include "commands.h"
 #include "details.h"
@@ -374,7 +375,13 @@ QMenu *LayoutTab::buildAddMenu(QWidget *parent)
         }
         menu->addSeparator();
         menu->addAction(tr("3D view"), this, [add] { add(LayoutViewKind::Picture3D); });
-        menu->addAction(tr("Door and window schedules"), this, [add] { add(LayoutViewKind::Schedules); });
+        QMenu *schedules = menu->addMenu(tr("Schedules"));
+        for (const auto &[key, name] : schedulePartNames()) {
+            const QString k = key;
+            schedules->addAction(name, this, [add, k] { add(LayoutViewKind::Schedules, k); });
+        }
+        schedules->addSeparator();
+        schedules->addAction(tr("All schedules together"), this, [add] { add(LayoutViewKind::Schedules); });
         menu->addAction(tr("General notes"), this, [add] { add(LayoutViewKind::Notes); });
         menu->addAction(tr("Sheet index"), this, [add] { add(LayoutViewKind::SheetList); });
         menu->addSeparator();

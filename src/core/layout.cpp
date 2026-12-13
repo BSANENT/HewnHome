@@ -1,4 +1,5 @@
 #include "layout.h"
+#include "schedule.h"
 
 #include "details.h"
 #include "units.h"
@@ -52,7 +53,7 @@ const KindInfo kKinds[] = {
     {LayoutViewKind::Plumbing, "plumbing", "Plumbing plan"}, {LayoutViewKind::Hvac, "hvac", "Heating and cooling plan"},
     {LayoutViewKind::Elevation, "elevation", "Elevation"},  {LayoutViewKind::Section, "section", "Building section"},
     {LayoutViewKind::WallSection, "wallSection", "Typical wall section"}, {LayoutViewKind::Detail, "detail", "Construction detail"},
-    {LayoutViewKind::Picture3D, "picture3d", "3D view"},    {LayoutViewKind::Schedules, "schedules", "Door and window schedules"},
+    {LayoutViewKind::Picture3D, "picture3d", "3D view"},    {LayoutViewKind::Schedules, "schedules", "Schedules"},
     {LayoutViewKind::Notes, "notes", "General notes"},      {LayoutViewKind::SheetList, "sheetList", "Sheet index"},
     {LayoutViewKind::Text, "text", "Text"},                 {LayoutViewKind::Image, "image", "Picture or drawing"},
     {LayoutViewKind::ProjectInfo, "projectInfo", "Project information"},
@@ -107,6 +108,11 @@ QString layoutViewTitle(const Project &p, const LayoutView &v)
                 return QStringLiteral("%1  %2").arg(d.id, d.title);
         return v.arg;
     }
+    case LayoutViewKind::Schedules:
+        for (const auto &[key, name] : schedulePartNames())
+            if (key == v.arg)
+                return name;
+        return QObject::tr("Schedules");
     case LayoutViewKind::Text:
     case LayoutViewKind::Image: return {};
     default: return layoutViewKindName(v.kind);
@@ -203,7 +209,13 @@ std::vector<LayoutSheet> defaultLayoutSheets(const Project &p, const LayoutSetti
         LayoutSheet &sh = out.back();
         sh.views[0].w = a.w * 2 / 3 - 0.3;
     }
-    sheet(QStringLiteral("A"), QObject::tr("Door and window schedules"), {full(LayoutViewKind::Schedules)});
+    // Doors and windows side by side over the room finishes.
+    sheet(QStringLiteral("A"), QObject::tr("Schedules"),
+          {cell(LayoutViewKind::Schedules, 0, 0, 2, 2, QStringLiteral("doors")), cell(LayoutViewKind::Schedules, 1, 0, 2, 2, QStringLiteral("windows")),
+           [&] {
+               LayoutView v = cell(LayoutViewKind::Schedules, 0, 1, 1, 2, QStringLiteral("rooms"));
+               return v;
+           }()});
     sheet(QStringLiteral("S"), QObject::tr("Foundation plan"), {full(LayoutViewKind::Foundation)});
     for (const Level &l : p.levels())
         sheet(QStringLiteral("S"), p.levels().size() > 1 ? QObject::tr("%1 framing plan").arg(l.name) : QObject::tr("Framing plan"),

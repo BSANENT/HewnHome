@@ -2532,6 +2532,18 @@ private slots:
         QVERIFY(std::abs(p.fixture(cab.id)->position.x - leftMid) < 1.0);
     }
 
+    void roomFinishSchedule()
+    {
+        const Project p = buildTemplate(starterTemplates().front().kind);
+        const auto rooms = hewn::roomFinishSchedule(p);
+        QVERIFY(!rooms.empty());
+        QCOMPARE(rooms.front().number, QStringLiteral("101"));
+        QVERIFY(!rooms.front().floor.isEmpty());
+        QVERIFY(rooms.front().ceilingHeight > 0);
+        QVERIFY(scheduleHtml(p, QStringLiteral("rooms")).contains(QStringLiteral("Room finishes")));
+        QVERIFY(scheduleHtml(p, QStringLiteral("doors")).contains(QStringLiteral("D1")));
+    }
+
     void surveyPointsAndGrades()
     {
         // A CSV in PNEZD order with a header, in feet: a plane rising 1' per 10' east.

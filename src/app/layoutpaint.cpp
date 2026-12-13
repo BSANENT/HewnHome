@@ -221,7 +221,7 @@ QString paintView(QPainter &painter, const QRectF &frame, const LayoutView &v, c
         return {};
     }
     case LayoutViewKind::Schedules:
-        paintHtml(painter, frame, schedulesHtml(p, ctx.title), fontPt);
+        paintHtml(painter, frame, v.arg.isEmpty() ? schedulesHtml(p, ctx.title) : scheduleHtml(p, v.arg), fontPt);
         return {};
     case LayoutViewKind::Notes: {
         QString html = QStringLiteral("<b><u>%1</u></b><ol>").arg(QObject::tr("General Notes"));
