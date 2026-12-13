@@ -16,7 +16,7 @@ class QGraphicsPathItem;
 class QGraphicsEllipseItem;
 class QLabel;
 
-enum class Tool { Select, Wall, InsideWall, Room, CustomRoom, Door, Window, Stairs, Fixture, Note, Dimension, Deck, Preset, TraceScale, TraceMove, RoofPlane, OutdoorShape, Point, MovePoints };
+enum class Tool { Select, Wall, InsideWall, Room, CustomRoom, Door, Window, Stairs, Fixture, Note, Dimension, Deck, Preset, TraceScale, TraceMove, RoofPlane, OutdoorShape, Point, MovePoints, ElevationCamera };
 
 // The 2D plan canvas: grid, zoom and pan, and the drawing tools.
 class PlanView : public QGraphicsView {
@@ -87,6 +87,8 @@ public:
     void rotateSelection(bool clockwise);
     // Slides the selected doors, windows and wall cabinets to the middle of their stretch of wall.
     void centreSelectionBetweenWalls();
+    // "north", "southeast" and so on, for a direction on the plan.
+    static QString compassWord(hewn::Vec2 d);
     void nudgeSelection(hewn::Vec2 delta);
 
     // One undoable change to the project, without moving the view.
@@ -96,6 +98,8 @@ signals:
     void hintChanged(const QString &text);
     void toolChanged(Tool tool);
     void cursorInfo(const QString &text);
+    // The elevation camera was placed: standing at `at`, looking along `look`.
+    void elevationRequested(hewn::Vec2 at, hewn::Vec2 look);
 
 protected:
     bool event(QEvent *event) override;

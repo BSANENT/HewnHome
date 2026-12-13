@@ -573,6 +573,32 @@ void MainWindow::createActions()
     toolMenu->addAction(dimension);
     toolMenu->addAction(note);
 
+    QAction *cameraTool = mainTool(tr("Elevation"),
+                                   tr("Elevation camera: click where to stand, then the way to look. From inside the house, "
+                                      "everything behind you is cut away (E)"),
+                                   [this] { m_view->setTool(Tool::ElevationCamera); }, {Tool::ElevationCamera});
+    cameraTool->setShortcut(QKeySequence(Qt::Key_E));
+    toolMenu->addAction(cameraTool);
+    connect(m_view, &PlanView::elevationRequested, this, [this](Vec2 at, Vec2 look) {
+        ElevationCamera camera;
+        camera.look = look;
+        // Standing outside every wall, the whole house is seen; inside, it is cut at the viewer.
+        const Polygon outline = exteriorOutline(m_doc->project(), m_doc->project().activeLevel());
+        if (outline.size() >= 3 && containsPoint(outline, at))
+            camera.at = at;
+        else {
+            for (const Wall &w : m_doc->project().walls())
+                if (dot(w.start - at, look) < 0 || dot(w.end - at, look) < 0) {
+                    camera.at = at;  // walls behind the viewer: cut them away
+                    break;
+                }
+        }
+        CameraElevationDialog dialog(m_doc->project(), camera,
+                                     tr("Elevation looking %1").arg(PlanView::compassWord(look)), this);
+        dialog.exec();
+        m_view->setTool(Tool::Select);
+    });
+
     bar->addSeparator();
     QAction *show3d = bar->addAction(tr("3D"));
     show3d->setCheckable(true);
@@ -612,7 +638,7 @@ void MainWindow::createActions()
         {selectTool, "select"}, {wallTool, "wall"},         {roomTool, "room"},         {doorTool, "door"},
         {windowTool, "window"}, {stairs, "stairs"},         {fixtures, "cabinets"},     {roofAction, "roof"},
         {roofPlane, "roofplane"}, {foundationAction, "foundation"}, {deck, "outdoor"}, {annotateTool, "annotate"},
-        {finishAction, "finishes"}, {materials, "costs"},  {show3d, "view3d"}};
+        {finishAction, "finishes"}, {materials, "costs"},  {show3d, "view3d"}, {cameraTool, "camera"}};
     for (const auto &[a, name] : icons)
         a->setIcon(toolIcon(QLatin1String(name)));
     // Tooltips name the hotkey, so the icon alone is enough to learn the tool.
@@ -630,7 +656,7 @@ void MainWindow::createActions()
         {foundationAction, deck},                 // foundation and site
         {annotateTool},                           // dimensions and notes
         {finishAction, materials},                // finishes and costs
-        {show3d}};
+        {cameraTool, show3d}};                    // views
     for (size_t g = 0; g < groups.size(); ++g) {
         if (g > 0)
             bar->addSeparator();

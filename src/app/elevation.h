@@ -6,6 +6,7 @@
 
 #include <QImage>
 #include <functional>
+#include <optional>
 #include <utility>
 #include <vector>
 #include <QString>
@@ -29,6 +30,15 @@ struct Elevation {
 
 // `pxPerMm` sets the image resolution.
 Elevation renderElevation(const hewn::Project &project, Facing facing, double pxPerMm);
+
+// An elevation looking any way across the plan. Standing at `at`, everything
+// behind the viewer is cut away and cut walls and floors are filled in; with no
+// `at`, the whole house is seen from outside.
+struct ElevationCamera {
+    hewn::Vec2 look{0, 1};             // the way the viewer looks, on the plan
+    std::optional<hewn::Vec2> at;      // where the viewer stands
+};
+Elevation renderElevation(const hewn::Project &project, const ElevationCamera &camera, double pxPerMm);
 
 // Draws the elevation with its top-left at `origin`, `unitsPerMm` drawing
 // units per model millimetre, plus a ground line and floor-height markers

@@ -105,6 +105,15 @@ void draw(QPainter &p, const QString &n, const QColor &c)
         f.setBold(true);
         p.setFont(f);
         p.drawText(QRectF(4, 3, 16, 19), Qt::AlignCenter, QStringLiteral("$"));
+    } else if (n == QLatin1String("camera")) {
+        // An elevation camera: an eye looking at a house front.
+        p.drawEllipse(QRectF(2, 9, 7, 7));
+        p.drawLine(QPointF(9, 12.5), QPointF(13, 12.5));
+        p.drawLine(QPointF(11, 10.5), QPointF(13, 12.5));
+        p.drawLine(QPointF(11, 14.5), QPointF(13, 12.5));
+        QPainterPath h;
+        h.moveTo(15, 21); h.lineTo(15, 10); h.lineTo(18.5, 6); h.lineTo(22, 10); h.lineTo(22, 21);
+        p.drawPath(h);
     } else if (n == QLatin1String("view3d")) {
         QPainterPath c;
         c.moveTo(12, 2.5); c.lineTo(20.5, 7); c.lineTo(20.5, 17); c.lineTo(12, 21.5); c.lineTo(3.5, 17); c.lineTo(3.5, 7); c.closeSubpath();

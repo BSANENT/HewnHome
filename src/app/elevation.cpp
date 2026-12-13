@@ -37,28 +37,6 @@ struct Projected {
     double h, z, depth;  // across, up, away from the viewer
 };
 
-Projected project(Facing f, const Vec3 &v)
-{
-    switch (f) {
-    case Facing::South: return {v.x, v.z, v.y};   // standing south, looking north
-    case Facing::North: return {-v.x, v.z, -v.y};
-    case Facing::East: return {v.y, v.z, -v.x};   // standing east, looking west
-    case Facing::West: return {-v.y, v.z, v.x};
-    }
-    return {};
-}
-
-Vec3 towardViewer(Facing f)
-{
-    switch (f) {
-    case Facing::South: return {0, -1, 0};
-    case Facing::North: return {0, 1, 0};
-    case Facing::East: return {1, 0, 0};
-    case Facing::West: return {-1, 0, 0};
-    }
-    return {};
-}
-
 QColor fromRgb(unsigned rgb) { return QColor((rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff); }
 
 // A chosen finish colour, softened toward white so the drawing's lines stay readable.
@@ -96,24 +74,54 @@ QColor fillFor(Surface s, double light, const ExteriorFinish &ext)
     return QColor(int(base.red() * k), int(base.green() * k), int(base.blue() * k));
 }
 
+Vec2 lookFor(Facing f)
+{
+    switch (f) {
+    case Facing::South: return {0, 1};   // standing south, looking north
+    case Facing::North: return {0, -1};
+    case Facing::East: return {-1, 0};   // standing east, looking west
+    case Facing::West: return {1, 0};
+    }
+    return {0, 1};
+}
+
 } // namespace
 
 Elevation renderElevation(const Project &project, Facing facing, double pxPerMm)
 {
-    Elevation e;
+    ElevationCamera camera;
+    camera.look = lookFor(facing);
+    Elevation e = renderElevation(project, camera, pxPerMm);
     e.facing = facing;
+    return e;
+}
+
+Elevation renderElevation(const Project &project, const ElevationCamera &camera, double pxPerMm)
+{
+    Elevation e;
+    const Vec2 look = camera.look.normalized();
+    const Vec2 right{look.y, -look.x};
+    auto toView = [&](const Vec3 &v) { return Projected{v.x * right.x + v.y * right.y, v.z, v.x * look.x + v.y * look.y}; };
+    // Standing at a point inside or beside the house: what is behind the viewer is cut away.
+    const bool cutting = camera.at.has_value();
+    const double cut = cutting ? dot(*camera.at, look) : 0.0;
     const Mesh mesh = buildMesh(project);
     if (mesh.empty())
         return e;
 
-    // Extents of the whole building, so every view shares the same heights.
+    // Extents of what is seen; the whole building, so every view shares the same heights.
     double hMin = 1e18, hMax = -1e18;
-    for (const Triangle &t : mesh.triangles)
+    for (const Triangle &t : mesh.triangles) {
+        if (cutting && std::max({toView(t.p[0]).depth, toView(t.p[1]).depth, toView(t.p[2]).depth}) < cut)
+            continue;
         for (const Vec3 &v : t.p) {
-            const Projected q = ::project(facing, v);
+            const Projected q = toView(v);
             hMin = std::min(hMin, q.h);
             hMax = std::max(hMax, q.h);
         }
+    }
+    if (hMin > hMax)
+        return e;
     e.hMin = hMin;
     e.hMax = hMax;
     e.zMin = std::max(mesh.min.z, mesh.groundZ);  // below grade is hidden by the ground
@@ -129,13 +137,19 @@ Elevation renderElevation(const Project &project, Facing facing, double pxPerMm)
     // Surfaces in the same plane with the same finish share a group, so the
     // triangles inside one wall face draw no lines between them.
     std::map<std::tuple<int, long, long, long, long>, int> groups;
-    const Vec3 eye = towardViewer(facing);
+    const Vec3 eye{-look.x, -look.y, 0};
+    const QRgb poche = qRgb(150, 150, 146);  // cut walls and floors, filled as on a section
+    const int cutGroup = 1 << 30;
     for (const Triangle &t : mesh.triangles) {
         const Vec3 n = normalize(t.normal);
         const double facingAmount = n.x * eye.x + n.y * eye.y + n.z * eye.z;
         Projected q[3];
         for (int i = 0; i < 3; ++i)
-            q[i] = ::project(facing, t.p[i]);
+            q[i] = toView(t.p[i]);
+        if (cutting && std::max({q[0].depth, q[1].depth, q[2].depth}) < cut)
+            continue;
+        // Seen from inside a solid that the cut opened up: the back of its far face.
+        const bool inside = cutting && facingAmount < -0.01;
         const double area2 = (q[1].h - q[0].h) * (q[2].z - q[0].z) - (q[2].h - q[0].h) * (q[1].z - q[0].z);
         if (std::abs(area2) < 1e-6)
             continue;  // seen edge-on
@@ -169,12 +183,16 @@ Elevation renderElevation(const Project &project, Facing facing, double pxPerMm)
                 if (a < -1e-9 || b < -1e-9 || c < -1e-9)
                     continue;
                 const float dz = float(a * q[0].depth + b * q[1].depth + c * q[2].depth);
+                if (cutting && dz < cut)
+                    continue;
                 const size_t i = size_t(y) * w + x;
                 if (dz < depth[i] - 0.5f) {
+                    // Inside a solid just past the cut: a wall, floor or cabinet cut through.
+                    const bool cutThrough = inside && dz - cut < 600.0;
                     depth[i] = dz;
-                    group[i] = id;
-                    colour[i] = rgb;
-                    surface[i] = static_cast<signed char>(t.surface);
+                    group[i] = cutThrough ? cutGroup : id;
+                    colour[i] = cutThrough ? poche : rgb;
+                    surface[i] = cutThrough ? -1 : static_cast<signed char>(t.surface);
                 }
             }
     }

@@ -158,6 +158,9 @@ QString PlanView::hintForTool() const
         return tr("%1 door: point at a wall to see where it goes, then click. Pick another style above.").arg(doorStyleName(m_doorStyle));
     case Tool::Window:
         return tr("%1 window: point at a wall to see where it goes, then click. Pick another style above.").arg(windowStyleName(m_windowStyle));
+    case Tool::ElevationCamera:
+        return m_anchor ? tr("Point the way to look and click. Everything behind you is cut away.")
+                        : tr("Click where to stand for an elevation: outside the house, or inside it for a cut-away view.");
     }
     return {};
 }
@@ -165,7 +168,7 @@ QString PlanView::hintForTool() const
 bool PlanView::isDrawingTool() const
 {
     return isWallTool() || isRectTool() || isPolygonTool() || m_tool == Tool::Stairs ||
-           m_tool == Tool::Dimension;
+           m_tool == Tool::Dimension || m_tool == Tool::ElevationCamera;
 }
 
 bool PlanView::drawsLines() const
@@ -333,6 +336,21 @@ void PlanView::updatePreview(const Vec2 &p)
             path.closeSubpath();
         }
         emit cursorInfo(tr("%1 %2").arg(m_moveCopy ? tr("Copy") : tr("Move"), units::formatLength(dv.length(), proj.unitSystem)));
+    } else if (m_tool == Tool::ElevationCamera) {
+        if (distance(*m_anchor, p) > 1.0) {
+            // An eye, an arrow the way it looks, and the cut line across it.
+            const Vec2 look = (p - *m_anchor).normalized(), across = look.perpendicular();
+            const double cutHalf = units::feet(6), head = units::inches(12);
+            path.moveTo(toScene(*m_anchor));
+            path.lineTo(toScene(p));
+            path.moveTo(toScene(p - look * head + across * head * 0.6));
+            path.lineTo(toScene(p));
+            path.lineTo(toScene(p - look * head - across * head * 0.6));
+            path.moveTo(toScene(*m_anchor - across * cutHalf));
+            path.lineTo(toScene(*m_anchor + across * cutHalf));
+            path.addEllipse(toScene(*m_anchor), units::inches(8), units::inches(8));
+        }
+        emit cursorInfo(tr("Looking %1").arg(compassWord(p - *m_anchor)));
     } else if (m_tool == Tool::Note) {
         path.moveTo(toScene(*m_anchor));
         path.lineTo(toScene(p));
@@ -709,6 +727,16 @@ void PlanView::placeOpening(const Vec2 &p)
     m_doc->undoStack()->push(new AddOpeningCommand(m_doc, *o));
 }
 
+// "north", "northeast" and so on, for a direction on the plan (north is up).
+QString PlanView::compassWord(Vec2 d)
+{
+    static const char *names[] = {QT_TR_NOOP("east"), QT_TR_NOOP("northeast"), QT_TR_NOOP("north"), QT_TR_NOOP("northwest"),
+                                  QT_TR_NOOP("west"), QT_TR_NOOP("southwest"), QT_TR_NOOP("south"), QT_TR_NOOP("southeast")};
+    const double deg = std::atan2(d.y, d.x) * 180.0 / M_PI;
+    const int k = (int(std::lround(deg / 45.0)) % 8 + 8) % 8;
+    return tr(names[k]);
+}
+
 // ----------------------------------------------------------------- input
 
 void PlanView::mousePressEvent(QMouseEvent *event)
@@ -947,6 +975,17 @@ void PlanView::commitPoint(Vec2 point)
             return;
         }
         setTyped({});
+        break;
+    case Tool::ElevationCamera:
+        if (!m_anchor) {
+            m_anchor = point;
+            emit hintChanged(hintForTool());
+        } else if (distance(*m_anchor, point) > 1.0) {
+            const Vec2 at = *m_anchor, look = (point - at).normalized();
+            cancelTool();
+            emit elevationRequested(at, look);
+            return;
+        }
         break;
     case Tool::Stairs:
         if (!m_anchor) {
