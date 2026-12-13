@@ -157,11 +157,11 @@ void continuousFooting(const Project &, const Inputs &in, Pen &d)
     d.note({-W / 2 + I(2), bottom + T / 2},
            QStringLiteral("Concrete footing %1 wide x %2 thick, on undisturbed soil or compacted fill; 2,500 psi min.")
                .arg(in.len(W), in.len(T)), true);
-    d.note({-W / 2 + I(3), bottom + I(3)}, QStringLiteral("(2) #4 bars continuous, 3\" clear of the soil"), true);
+    d.note({-W / 2 + I(3), bottom + I(3)}, QStringLiteral("(2) #4 bars continuous, 3\" clear of the soil, where required (SDC D0-D2, R403.1.3) or by design"), true);
     d.note({-W / 2 - I(10), -I(4)}, QStringLiteral("Bottom of footing %1 below grade min. (frost depth), and 12\" min. below undisturbed soil")
                                         .arg(in.len(in.frost)), true);
     d.note({t / 2, top - I(10)}, QStringLiteral("%1 concrete stem wall").arg(in.len(t)));
-    d.note({I(0.25), bottom + T + I(10)}, QStringLiteral("#4 dowel at 48\" o.c. where required, hooked into footing"));
+    d.note({I(0.25), bottom + T + I(10)}, QStringLiteral("#4 dowel at 48\" o.c., hooked into footing, where required (SDC D0-D2) or by design"));
     d.note({I(0), top + I(1)}, QStringLiteral("1/2\" anchor bolt, 7\" min. embedment, at 6' o.c. max. and 12\" from plate ends"));
     d.note({-t / 2 + in.stud / 2, top + I(0.75)}, QStringLiteral("Preservative-treated sill plate on sill gasket"));
     d.note({-t / 2 + I(1), I(1)}, QStringLiteral("Finish grade sloped away 6\" in the first 10'"), true);
@@ -226,7 +226,7 @@ void stemWallSlab(const Project &, const Inputs &in, Pen &d)
     d.dim({t / 2 - W / 2, bottom}, {t / 2 + W / 2, bottom}, -I(4));
     d.dim({-I(16), 0}, {-I(16), bottom}, -I(3), in.len(in.frost) + QStringLiteral(" min."));
     d.dim({0, bottom + T}, {t, bottom + T}, -I(2));
-    d.note({t / 2 - W / 2 + I(2), bottom + T / 2}, QStringLiteral("Footing %1 x %2 with (2) #4 continuous").arg(in.len(W), in.len(T)), true);
+    d.note({t / 2 - W / 2 + I(2), bottom + T / 2}, QStringLiteral("Footing %1 x %2; (2) #4 continuous where required (SDC D0-D2) or by design").arg(in.len(W), in.len(T)), true);
     d.note({I(1), top - slab - I(10)}, QStringLiteral("%1 concrete stem wall, #4 vertical at 48\" o.c.").arg(in.len(t)), true);
     d.note({xi + I(0.5), top - slab - I(12)}, QStringLiteral("Slab edge insulation, rigid foam, R-value per climate zone, 24\" down or across"));
     d.note({run - I(10), top - slab / 2}, QStringLiteral("%1 slab, second pour, on 6 mil vapor retarder").arg(in.len(slab)));
@@ -263,12 +263,13 @@ void crawlVented(const Project &, const Inputs &in, Pen &d)
     y += I(0.75);
     d.wallStub(in, I(0.5), y, I(14));
     d.breakY(top - I(2), y, inside);
-    d.dim({t + I(20), 0}, {t + I(20), top + I(1.5)}, -I(2), QStringLiteral("18\" min. to joists"));
+    d.dim({t + I(20), 0}, {t + I(20), top + I(1.5)}, -I(2));
     d.dim({-I(16), 0}, {-I(16), bottom}, -I(3), in.len(in.frost) + QStringLiteral(" min."));
-    d.note({t / 2 - W / 2 + I(2), bottom + T / 2}, QStringLiteral("Footing %1 x %2 with (2) #4 continuous").arg(in.len(W), in.len(T)), true);
-    d.note({I(0), top - I(5)}, QStringLiteral("Foundation vent beyond: 1 sq ft net per 150 sq ft of crawlspace (1 per 1,500 with a ground vapor retarder), one within 3' of each corner, screened"), true);
+    d.note({t / 2 - W / 2 + I(2), bottom + T / 2}, QStringLiteral("Footing %1 x %2; (2) #4 continuous where required (SDC D0-D2) or by design").arg(in.len(W), in.len(T)), true);
+    d.note({I(0), top - I(5)}, QStringLiteral("Foundation vent beyond: 1 sq ft net per 150 sq ft of crawlspace (1 per 1,500 with a Class I ground vapor retarder), one within 3' of each corner, screened. "
+                                                "Crawl access 18\" x 24\" through the floor or 16\" x 24\" through the wall (R408.4)"), true);
     d.note({I(1), I(6)}, QStringLiteral("%1 concrete foundation wall, %2 above grade").arg(in.len(t), in.len(top)), true);
-    d.note({inside - I(16), I(0.1)}, QStringLiteral("6 mil polyethylene ground vapor retarder, laps 6\""));
+    d.note({inside - I(16), I(0.1)}, QStringLiteral("6 mil polyethylene (Class I) ground vapor retarder, laps 6\". Joists within 18\" or girders within 12\" of exposed ground: treated or naturally durable wood (R317.1)"));
     d.note({I(1.25), top + I(1.5) + in.joistD / 2}, QStringLiteral("%1 rim").arg(in.joistName), true);
     d.note({inside - I(10), top + I(1.5) + in.joistD / 2}, QStringLiteral("%1 floor joists at %2 o.c.").arg(in.joistName, in.len(in.joistSpacing)));
     d.note({I(6), top + I(1.5) + in.joistD / 2}, QStringLiteral("Rim insulation and air seal"));
@@ -287,13 +288,13 @@ void anchorSill(const Project &, const Inputs &in, Pen &d)
     d.rect(SectionPart::Framing, 0, top + I(1.75), I(5.5), top + I(6));
     d.breakX(0, I(5.5), top + I(6));
     d.dim({t + I(1), top}, {t + I(1), top - I(7)}, I(-2), QStringLiteral("7\" min."));
-    d.note({I(2.75), top + I(2.2)}, QStringLiteral("3\" x 3\" x 0.229\" square plate washer and nut (round washer where allowed)"));
+    d.note({I(2.75), top + I(2.2)}, QStringLiteral("3\" x 3\" x 0.229\" square plate washer and nut in SDC D0-D2; standard washer elsewhere"));
     d.note({I(4.5), top + I(1)}, QStringLiteral("2x6 preservative-treated or decay-resistant sill plate"));
     d.note({I(1), top + I(0.1)}, QStringLiteral("Foam sill gasket"), true);
     d.note({I(2.75), top - I(5)}, QStringLiteral("1/2\" anchor bolt, 7\" min. into concrete"), true);
     d.note({t / 2, top - I(10)}, QStringLiteral("Foundation wall or thickened slab edge"), true);
-    d.note({I(4), top + I(5)}, QStringLiteral("Bolts at 6' o.c. max., within 12\" of each plate end and splice, 2 per plate piece min. "
-                                             "Bolt centred in the plate, 1 3/4\" from its edges min."));
+    d.note({I(4), top + I(5)}, QStringLiteral("Bolts at 6' o.c. max., within 12\" of each plate end and splice, 2 per plate piece min., "
+                                             "but no closer than 7 bolt diameters (3 1/2\") to a plate end. Bolts in the middle third of the plate width"));
 }
 
 void padFooting(const Project &, const Inputs &in, Pen &d)
@@ -316,7 +317,7 @@ void padFooting(const Project &, const Inputs &in, Pen &d)
     d.dim({-W / 2 - I(10), 0}, {-W / 2 - I(10), bottom}, -I(3), in.len(-bottom) + QStringLiteral(" min."));
     d.note({-W / 2 + I(2), bottom + T / 2}, QStringLiteral("Pad footing %1 x %1 x %2 thick min. (size for the post load and soil bearing)")
                                                 .arg(in.len(W), in.len(T)), true);
-    d.note({-W / 2 + I(3), bottom + I(3)}, QStringLiteral("#4 bars at 8\" o.c. each way"), true);
+    d.note({-W / 2 + I(3), bottom + I(3)}, QStringLiteral("Reinforcing by design"), true);
     d.note({I(4), I(1)}, QStringLiteral("Concrete pier, 1\" min. above floor or grade"));
     d.note({I(2.9), I(5)}, QStringLiteral("Post base connector rated for the post's load and uplift; separates the wood from the concrete"));
     d.note({0, I(20)}, QStringLiteral("6x6 or 4x4 post, treated where within 8\" of the ground"), true);
@@ -441,12 +442,12 @@ void portalFrame(const Project &, const Inputs &in, Pen &d)
     d.dim({x3, 0}, {x3, H}, -I(4), QStringLiteral("%1 (10' max.)").arg(in.len(H)));
     d.note({x0 + panel / 2, head + hd / 2}, QStringLiteral("Header 3\" x 11 1/4\" net min. (built-up or engineered), continuous over the panels; "
                                                           "sheathing nailed to it at 3\" o.c. in a grid"), true);
-    d.note({x0 + I(3.2), plate + I(10)}, QStringLiteral("Hold-down each end, 3,500 lb min. (one story or top story; 4,200 lb on the first of two stories under the 2021 IRC; verify edition), to a 5/8\" anchor in the footing"), true);
+    d.note({x0 + I(3.2), plate + I(10)}, QStringLiteral("Hold-down each end, 3,500 lb strap-type, to the footing"), true);
     d.note({x1 - I(2.8), head - I(6)}, QStringLiteral("Strap, header to jack and king, 1,000 lb min., on the side opposite the sheathing"));
-    d.note({x0 + panel / 2, head / 2}, QStringLiteral("7/16\" wood structural panel, one piece full height, 8d common at 3\" o.c. edges, 12\" field"), true);
-    d.note({x0 + I(1.5), H - plate}, QStringLiteral("Top plate to header: (2) rows 16d sinkers at 3\" o.c."), true);
+    d.note({x0 + panel / 2, head / 2}, QStringLiteral("3/8\" min. wood structural panel (7/16\" shown), one piece full height, 8d common at 3\" o.c. edges, 12\" field; 8d at 3\" o.c. in 2 rows into the header"), true);
+    d.note({x0 + I(1.5), H - plate}, QStringLiteral("Top plate to header: nailing per figure (to verify)"), true);
     d.note({x2 + I(0.75), head / 2}, QStringLiteral("Jack and king studs, double 2x min."));
-    d.note({(x0 + x3) / 2, -I(5)}, QStringLiteral("Footing and anchorage continuous under the panels per foundation plan"));
+    d.note({(x0 + x3) / 2, -I(5)}, QStringLiteral("(2) bottom plates; one 5/8\" anchor bolt centred in each panel's sill with a 3\" x 3\" x 1/4\" plate washer; footing with one #4 bar top and bottom"));
 }
 
 // ------------------------------------------------------------- roof
@@ -520,7 +521,7 @@ void deckLedger(const Project &, const Inputs &in, Pen &d)
     d.dim({-I(2), ledgerTop - ledgerD + I(2)}, {-I(2), ledgerTop - ledgerD}, -I(2), QStringLiteral("3/4\"-2\""));
     d.note({-I(1.25), ledgerTop - ledgerD / 2}, QStringLiteral("2x8 min. treated ledger, not narrower than the deck joists"), true);
     d.note({-I(0.25), ledgerTop - I(2)}, QStringLiteral("1/2\" through-bolts with washers, or 1/2\" lag screws, spacing per Table R507.9.1.3(1); "
-                                                         "staggered in 2 rows, 2\" from the top and ends"), true);
+                                                         "staggered in 2 rows 1 5/8\" apart, 3/4\" from the band joist top and 2\" from its bottom, 2\" from the ends"), true);
     d.note({-I(1.5), ledgerTop + I(0.1)}, QStringLiteral("Corrosion-resistant flashing over the ledger, tucked under the WRB above, with a drip"), true);
     d.note({I(0.75), rim0 + rimD / 2}, QStringLiteral("House rim or band joist, %1 min. 2x. Do not fasten to brick veneer, cantilevers or I-joist rims without blocking").arg(in.joistName));
     d.note({-I(20), ledgerTop - I(4)}, QStringLiteral("Deck joist in a hanger rated for the joist, hot-dip galvanized or stainless"), true);
@@ -545,7 +546,7 @@ void deckFooting(const Project &, const Inputs &in, Pen &d)
     d.breakX(-I(2.75), I(2.75), I(30));
     d.dim({-W / 2, bottom}, {W / 2, bottom}, -I(4));
     d.dim({-W / 2 - I(10), 0}, {-W / 2 - I(10), bottom}, -I(3), in.len(-bottom) + QStringLiteral(" min."));
-    d.note({-W / 2 + I(2), bottom + T / 2}, QStringLiteral("Footing size per Table R507.3.1 for the tributary area and soil bearing (%1 shown)").arg(in.len(W)), true);
+    d.note({-W / 2 + I(2), bottom + T / 2}, QStringLiteral("Footing size per Table R507.3.1 for the tributary area and soil bearing, 8\" dia. min. (%1 shown)").arg(in.len(W)), true);
     d.note({-I(4), -I(4)}, QStringLiteral("Bottom of footing below frost depth and 12\" min. below grade"), true);
     d.note({I(3), I(5)}, QStringLiteral("Post base with uplift resistance, hot-dip galvanized or stainless, cast in or anchored"));
     d.note({0, I(20)}, QStringLiteral("6x6 treated post (Table R507.4 for height); 4x4 only where the table allows"), true);
@@ -612,7 +613,7 @@ void garageWall(const Project &, const Inputs &in, Pen &d)
     d.note({s / 2, I(1.75)}, QStringLiteral("2x studs at 16\" o.c."));
     d.note({s / 2, I(10)}, QStringLiteral("Insulation where the wall separates the garage from conditioned space"));
     d.note({s + I(0.25), I(24)}, QStringLiteral("House side: 1/2\" gypsum board"));
-    d.note({-I(0.25), I(26)}, QStringLiteral("Door to the house: solid wood or solid-core 1 3/8\" min., or 20-minute rated; self-closing where required. "
+    d.note({-I(0.25), I(26)}, QStringLiteral("Door to the house: solid wood or solid-core 1 3/8\" min., or 20-minute rated; self-latching, with a self-closing or automatic-closing device (R302.5.1). "
                                              "No openings into a sleeping room. Ducts through the wall 26 gage steel, no openings into the garage"), true);
     (void)in;
 }
@@ -651,11 +652,11 @@ void basementWall(const Project &, const Inputs &in, Pen &d)
     d.dim({t + I(14), footTop + I(4)}, {t + I(14), above}, -I(2));
     d.dim({-I(30), 0}, {-I(30), footTop}, I(3), QStringLiteral("Unbalanced backfill"));
     d.dim({t / 2 - W / 2, bottom}, {t / 2 + W / 2, bottom}, -I(4));
-    d.note({t / 2 - W / 2 + I(2), bottom + T / 2}, QStringLiteral("Footing %1 x %2, (2) #4 continuous; below frost depth").arg(in.len(W), in.len(T)), true);
+    d.note({t / 2 - W / 2 + I(2), bottom + T / 2}, QStringLiteral("Footing %1 x %2 below frost depth; (2) #4 continuous where required (SDC D0-D2) or by design").arg(in.len(W), in.len(T)), true);
     d.note({t * 0.65, footTop + I(30)}, QStringLiteral("%1 cast concrete wall; vertical bars by Table R404.1.2 for the backfill height and soil").arg(in.len(t)));
     d.note({-I(0.1), footTop + I(40)}, QStringLiteral("Dampproofing from the top of the footing to finished grade (waterproofing where the water table is high)"), true);
     d.note({-I(6), bottom + I(5)}, QStringLiteral("4\" perforated drain, holes down, in 6\" of gravel wrapped in filter fabric; to daylight or a sump"), true);
-    d.note({-I(4), bottom + I(20)}, QStringLiteral("Drain stone 12\" up the wall min."), true);
+    d.note({-I(4), bottom + I(20)}, QStringLiteral("Drain stone 6\" above the top of the footing min."), true);
     d.note({t + I(1), footTop + I(40)}, QStringLiteral("Continuous insulation, R-value per climate zone; foam covered by a thermal barrier"));
     d.note({inside - I(10), footTop + I(2)}, QStringLiteral("4\" slab on 6 mil vapor retarder on 4\" gravel"));
     d.note({I(2.75), above + I(1)}, QStringLiteral("Treated sill, 1/2\" anchor bolts at 6' o.c."));
@@ -675,7 +676,7 @@ void foundationDrain(const Project &, const Inputs &in, Pen &d)
     d.breakX(-I(26), t + I(10), I(30));
     d.dim({-I(16), -I(2)}, {-I(16), I(16)}, -I(3));
     d.note({-I(7), I(3)}, QStringLiteral("4\" perforated pipe, holes down, top no higher than the top of the footing, sloped to drain"), true);
-    d.note({-I(12), I(12)}, QStringLiteral("Washed gravel 2\" under, 6\" over and 12\" beside the pipe"), true);
+    d.note({-I(12), I(12)}, QStringLiteral("Pipe on 2\" of washed gravel, covered by 6\"; gravel 12\" beyond the footing edge and 6\" above its top"), true);
     d.note({-I(14), I(16)}, QStringLiteral("Filter fabric wrapped over the gravel"), true);
     d.note({-I(0.1), I(24)}, QStringLiteral("Dampproofing to grade"));
     d.note({t / 2, T / 2}, QStringLiteral("Footing, see foundation details"));
@@ -741,7 +742,7 @@ void standardEave(const Project &, const Inputs &in, Pen &d)
     d.note({I(30), I(1.75)}, QStringLiteral("Ceiling joist nailed to the rafter heel per Table R802.5.2 (rafter tie)"));
     d.note({I(8), I(6)}, QStringLiteral("Baffle keeps a 1\" air space from the soffit vent; insulation may be reduced over the wall where allowed"));
     d.note({in.stud + I(0.6), -I(2)}, QStringLiteral("Uplift connector rated per Table R802.11 (___ lb)"));
-    d.note({-std::max(in.overhang, I(12)) / 2, I(5.5) - std::max(in.overhang, I(12)) * in.pitch / 24}, QStringLiteral("Vented soffit: net free area 1/150 of the attic floor (1/300 balanced with high vents)"), true);
+    d.note({-std::max(in.overhang, I(12)) / 2, I(5.5) - std::max(in.overhang, I(12)) * in.pitch / 24}, QStringLiteral("Vented soffit: net free area 1/150 of the attic floor (1/300 with 40-50% of it within 3' of the ridge, or a Class I/II ceiling vapor retarder in zones 6-8)"), true);
 }
 
 void eaveDripIce(const Project &, const Inputs &in, Pen &d)
@@ -760,7 +761,7 @@ void eaveDripIce(const Project &, const Inputs &in, Pen &d)
     d.shape(SectionPart::Roofing, {{-I(1.9), y(0) + I(0.65)}, {len, y(len) + I(0.6)}, {len, y(len) + I(1)}, {-I(1.9), y(0) + I(1.05)}});
     d.breakY(y(len) - I(1), y(len) + I(2), len);
     d.dash({I(18), y(I(18)) - I(6)}, {I(18), y(I(18)) + I(3)});
-    d.note({-I(2.5), y(0) - I(1)}, QStringLiteral("Drip edge at the eave under the underlayment (over it at the rake), lapped 2\", nailed 12\" o.c."), true);
+    d.note({-I(2.5), y(0) - I(1)}, QStringLiteral("Drip edge at the eave under the underlayment (over it at the rake): 1/4\" below the sheathing, 2\" onto the deck, lapped 2\", nailed 12\" o.c."), true);
     d.note({len * 0.6, y(len * 0.6) + I(0.55)}, QStringLiteral("Ice barrier from the eave to 24\" inside the exterior wall line where ice dams are a risk (R905.1.2)"));
     d.note({len * 0.9, y(len * 0.9) + I(0.8)}, QStringLiteral("%1 over underlayment").arg(in.roofing));
     d.note({I(18), y(I(18)) - I(5)}, QStringLiteral("Line of the exterior wall"));
