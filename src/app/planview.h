@@ -22,6 +22,9 @@ enum class Tool { Select, Wall, InsideWall, Room, CustomRoom, Door, Window, Stai
 class PlanView : public QGraphicsView {
     Q_OBJECT
 public:
+    // Foundation plan: place posts (1) or girders (2) with clicks; 0 stops.
+    void startFoundationTool(int kind);
+    int foundationTool() const { return m_foundationTool; }
     PlanView(Document *doc, PlanScene *scene, QWidget *parent = nullptr);
 
     Tool tool() const { return m_tool; }
@@ -232,6 +235,11 @@ private:
         bool active = false;
     };
     std::optional<Drag> m_drag;
+    int m_foundationTool = 0;
+    std::optional<hewn::Vec2> m_beamStart;
+    QGraphicsLineItem *m_beamPreview = nullptr;
+    bool foundationPress(QMouseEvent *event);
+    void stopFoundationTool();
 
     hewn::Selection m_clipboard;
     std::optional<hewn::Opening> m_openingClip;      // a door or window copied on its own

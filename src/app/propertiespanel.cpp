@@ -87,6 +87,135 @@ void PropertiesPanel::refresh()
         showAnnotation(*a);
     else if (const Deck *d = p.deck(ids.front()))
         showDeck(*d);
+    else if (const FoundationBeam *b = foundationBeam(p, ids.front()))
+        showFoundationBeam(*b);
+    else if (const FoundationPost *q = foundationPost(p, ids.front()))
+        showFoundationPost(*q);
+}
+
+void PropertiesPanel::showFoundationBeam(const FoundationBeam &beam)
+{
+    const Id id = beam.id;
+    const Project &proj = m_doc->project();
+    const auto system = proj.unitSystem;
+    m_layout->addRow(new QLabel(QStringLiteral("<b>%1</b>").arg(beam.flush ? tr("Flush beam") : tr("Girder")), m_form));
+
+    auto *size = new QComboBox(m_form);
+    for (const BeamSize &b : beamSizes())
+        size->addItem(b.name, b.key);
+    size->setCurrentIndex(std::max(0, size->findData(beamSize(beam.size).key)));
+    size->setToolTip(tr("Built-up lumber, LVL, glulam or a steel W-shape. Have the size checked for the load it carries."));
+    m_layout->addRow(tr("Size"), size);
+    connect(size, &QComboBox::activated, this, [this, id, size] {
+        const QString key = size->currentData().toString();
+        edit(tr("Change girder size"), [&](Project &p) {
+            if (FoundationBeam *b = foundationBeam(p, id))
+                b->size = key;
+        });
+    });
+    auto *sits = new QComboBox(m_form);
+    sits->addItem(tr("Under the joists (dropped)"), false);
+    sits->addItem(tr("Flush, joists in hangers"), true);
+    sits->setCurrentIndex(beam.flush ? 1 : 0);
+    m_layout->addRow(tr("Sits"), sits);
+    connect(sits, &QComboBox::activated, this, [this, id, sits] {
+        const bool flush = sits->currentData().toBool();
+        edit(tr("Change girder"), [&](Project &p) {
+            if (FoundationBeam *b = foundationBeam(p, id))
+                b->flush = flush;
+        });
+    });
+    const double len = distance(beam.a, beam.b);
+    lengthField(tr("Length"), len, tr("Change girder length"), [id](Project &p, double v) {
+        if (FoundationBeam *b = foundationBeam(p, id); b && distance(b->a, b->b) > 1)
+            b->b = b->a + (b->b - b->a).normalized() * v;
+    }, units::inches(12));
+    const Vec2 u = (beam.b - beam.a).normalized();
+    m_layout->addRow(tr("Runs"), new QLabel(std::abs(u.x) < 0.02 ? tr("Up and down the plan")
+                                            : std::abs(u.y) < 0.02 ? tr("Across the plan")
+                                                                   : tr("At an angle"), m_form));
+    // What carries it.
+    const FoundationPlan plan = foundationPlan(proj);
+    const BeamBearing bearing = beamBearing(plan, beam);
+    QStringList lines;
+    for (int i = 0; i < bearing.supports.size(); ++i)
+        lines << QStringLiteral("%1: %2").arg(units::formatLength(bearing.at[size_t(i)], system), bearing.supports[i]);
+    if (!bearing.startSupported)
+        lines.prepend(tr("<span style='color:#c0392b'>Start end has no support</span>"));
+    if (!bearing.endSupported)
+        lines << tr("<span style='color:#c0392b'>Far end has no support</span>");
+    auto *bearings = new QLabel(lines.join(QStringLiteral("<br>")), m_form);
+    bearings->setWordWrap(true);
+    m_layout->addRow(tr("Bears on"), bearings);
+    m_layout->addRow(tr("Longest span"), new QLabel(units::formatLength(bearing.longestSpan, system), m_form));
+
+    auto *toWalls = new QPushButton(tr("Run it to the walls"), m_form);
+    toWalls->setToolTip(tr("Stretch both ends to the foundation walls, where it bears in pockets"));
+    connect(toWalls, &QPushButton::clicked, this, [this, id] { edit(tr("Run girder to walls"), [&](Project &p) { extendBeamToWalls(p, id); }); });
+    auto *posts = new QPushButton(tr("Posts under it"), m_form);
+    posts->setToolTip(tr("Add posts so no span is longer than 8'"));
+    connect(posts, &QPushButton::clicked, this, [this, id] { edit(tr("Add posts under girder"), [&](Project &p) { addPostsUnderBeam(p, id); }); });
+    auto *row = new QHBoxLayout;
+    row->addWidget(toWalls);
+    row->addWidget(posts);
+    m_layout->addRow(row);
+    auto *all = new QPushButton(tr("Make every girder this size"), m_form);
+    connect(all, &QPushButton::clicked, this, [this, id] {
+        edit(tr("Change girder sizes"), [&](Project &p) {
+            const FoundationBeam *b = foundationBeam(p, id);
+            if (!b)
+                return;
+            const QString key = b->size;
+            for (FoundationBeam &other : p.foundation.beams)
+                other.size = key;
+            p.foundation.autoBeamSize = key;
+        });
+    });
+    m_layout->addRow(all);
+    auto *remove = new QPushButton(tr("Delete girder"), m_form);
+    connect(remove, &QPushButton::clicked, this, [this, id] { edit(tr("Delete girder"), [&](Project &p) { removeFoundationSupport(p, id); }); });
+    m_layout->addRow(remove);
+}
+
+void PropertiesPanel::showFoundationPost(const FoundationPost &post)
+{
+    const Id id = post.id;
+    m_layout->addRow(new QLabel(QStringLiteral("<b>%1</b>").arg(tr("Post or pier")), m_form));
+    auto *kind = new QComboBox(m_form);
+    for (int k = 0; k <= int(kLastSupportKind); ++k)
+        kind->addItem(supportKindName(SupportKind(k)), k);
+    kind->setCurrentIndex(int(post.kind));
+    m_layout->addRow(tr("Kind"), kind);
+    connect(kind, &QComboBox::activated, this, [this, id, kind] {
+        const auto k = SupportKind(kind->currentData().toInt());
+        edit(tr("Change post"), [&](Project &p) {
+            if (FoundationPost *q = foundationPost(p, id))
+                q->kind = k;
+        });
+    });
+    lengthField(tr("Footing pad"), post.padSize, tr("Change pad size"), [id](Project &p, double v) {
+        if (FoundationPost *q = foundationPost(p, id))
+            q->padSize = std::clamp(v, units::inches(12), units::inches(72));
+    }, units::inches(12));
+    lengthField(tr("Pad thickness"), post.padDepth, tr("Change pad thickness"), [id](Project &p, double v) {
+        if (FoundationPost *q = foundationPost(p, id))
+            q->padDepth = std::clamp(v, units::inches(6), units::inches(36));
+    }, units::inches(6));
+    auto *all = new QPushButton(tr("Make every post like this"), m_form);
+    connect(all, &QPushButton::clicked, this, [this, id] {
+        edit(tr("Change posts"), [&](Project &p) {
+            const FoundationPost *q = foundationPost(p, id);
+            if (!q)
+                return;
+            const FoundationPost like = *q;
+            for (FoundationPost &other : p.foundation.posts)
+                other.kind = like.kind, other.padSize = like.padSize, other.padDepth = like.padDepth;
+        });
+    });
+    m_layout->addRow(all);
+    auto *remove = new QPushButton(tr("Delete post"), m_form);
+    connect(remove, &QPushButton::clicked, this, [this, id] { edit(tr("Delete post"), [&](Project &p) { removeFoundationSupport(p, id); }); });
+    m_layout->addRow(remove);
 }
 
 void PropertiesPanel::showDeck(const Deck &deck)

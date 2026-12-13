@@ -396,6 +396,29 @@ enum class FloorJoist { TwoBy8, TwoBy10, TwoBy12, IJoist9_5, IJoist11_875, IJois
 constexpr FloorJoist kLastFloorJoist = FloorJoist::IJoist14;
 constexpr FoundationKind kLastFoundationKind = FoundationKind::Basement;
 
+// Under a framed floor: a post or pier on its footing pad, and a girder (beam)
+// that carries the joists. Placed by hand once the supports are edited (see
+// FoundationSettings::customSupports); until then they are worked out.
+enum class SupportKind { CmuPier, ConcretePier, WoodPost, SteelColumn };
+constexpr SupportKind kLastSupportKind = SupportKind::SteelColumn;
+struct FoundationPost {
+    Id id = 0;
+    Vec2 at;
+    SupportKind kind = SupportKind::CmuPier;
+    double padSize = units::inches(24);   // square footing pad
+    double padDepth = units::inches(10);
+    bool operator==(const FoundationPost &) const = default;
+};
+struct FoundationBeam {
+    Id id = 0;
+    Vec2 a, b;
+    QString size = QStringLiteral("3-2x10");  // see beamSizes() in foundation.h
+    bool flush = false;  // top level with the joists' (joists hang in hangers); else the joists sit on it
+    bool operator==(const FoundationBeam &) const = default;
+};
+// Which way the floor joists run.
+enum class JoistRun { Auto, NorthSouth, EastWest };
+
 // What the house sits on. The foundation plan is drawn from the lowest
 // floor's exterior walls (see foundation.h).
 struct FoundationSettings {
@@ -412,6 +435,11 @@ struct FoundationSettings {
     FloorJoist joist = FloorJoist::TwoBy10;
     double joistSpacing = units::inches(16);
     double subfloorThickness = units::inches(0.75);
+    JoistRun joistRun = JoistRun::Auto;
+    bool customSupports = false;             // the posts and beams below are placed by hand
+    std::vector<FoundationPost> posts;
+    std::vector<FoundationBeam> beams;
+    QString autoBeamSize = QStringLiteral("3-2x10");  // the girders worked out automatically
     bool operator==(const FoundationSettings &) const = default;
 };
 

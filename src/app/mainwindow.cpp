@@ -1459,6 +1459,8 @@ void MainWindow::setPlanMode(PlanMode mode)
 {
     if (mode != PlanMode::Floor && m_view->tool() != Tool::Select)
         m_view->setTool(Tool::Select);
+    if (mode != PlanMode::Foundation && m_view->foundationTool())
+        m_view->startFoundationTool(0);
     m_scene->setMode(mode);
     m_scene->rebuild(m_doc->project());
     if (m_planMode)
@@ -1472,7 +1474,10 @@ void MainWindow::setPlanMode(PlanMode mode)
                                      : tr("The lot shown is a placeholder. Floors > Site and lot… sets its real size and setbacks."),
                                  10000);
     if (mode == PlanMode::Foundation)
-        statusBar()->showMessage(tr("The foundation follows the first floor's exterior walls. Foundation… on the top bar (or right-click the concrete in 3D) changes its type and sizes."), 10000);
+        statusBar()->showMessage(hasFramedFloor(m_doc->project().foundation.kind)
+                                     ? tr("Click a post, pier or girder to move it or change it in Details; drag a girder's end to stretch it. Add more from the Foundation menu.")
+                                     : tr("The foundation follows the first floor's exterior walls. Foundation… on the top bar (or right-click the concrete in 3D) changes its type and sizes."),
+                                 10000);
 }
 
 void MainWindow::editFoundation()
@@ -2468,6 +2473,48 @@ void MainWindow::createFloorControls()
     menu->addAction(tr("Foundation…"), this, &MainWindow::editFoundation)
         ->setToolTip(tr("Slab or crawlspace, footing sizes and frost depth"));
     menu->addAction(tr("Show foundation plan"), this, [this] { setPlanMode(PlanMode::Foundation); });
+    // Posts, piers and girders under a framed floor.
+    auto framedOnly = [this] {
+        if (hasFramedFloor(m_doc->project().foundation.kind))
+            return true;
+        QMessageBox::information(this, tr("Posts and girders"),
+                                 tr("Posts and girders carry a framed floor: choose a crawlspace or basement under Foundation… first."));
+        return false;
+    };
+    menu->addAction(tr("Add post or pier"), this, [this, framedOnly] {
+        if (!framedOnly())
+            return;
+        setPlanMode(PlanMode::Foundation);
+        m_view->startFoundationTool(1);
+    })->setToolTip(tr("Click on the foundation plan to place a post or pier; near a girder it lands on its line"));
+    menu->addAction(tr("Add girder"), this, [this, framedOnly] {
+        if (!framedOnly())
+            return;
+        setPlanMode(PlanMode::Foundation);
+        m_view->startFoundationTool(2);
+    })->setToolTip(tr("Click where a girder starts and ends; ends on a foundation wall bear in a pocket"));
+    QMenu *joists = menu->addMenu(tr("Floor joists run"));
+    for (const auto &[run, name] : {std::pair{JoistRun::Auto, tr("The short way (automatic)")}, std::pair{JoistRun::NorthSouth, tr("Up and down the plan")},
+                                    std::pair{JoistRun::EastWest, tr("Across the plan")}}) {
+        QAction *a = joists->addAction(name, this, [this, run] {
+            if (m_doc->project().foundation.joistRun == run)
+                return;
+            Project before = m_doc->project();
+            m_doc->project().foundation.joistRun = run;
+            m_doc->notifyChanged();
+            m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Change joist direction"), std::move(before), m_doc->project()));
+        });
+        a->setCheckable(true);
+        connect(joists, &QMenu::aboutToShow, a, [this, a, run] { a->setChecked(m_doc->project().foundation.joistRun == run); });
+    }
+    menu->addAction(tr("Posts and girders back to automatic"), this, [this] {
+        if (!m_doc->project().foundation.customSupports)
+            return;
+        Project before = m_doc->project();
+        resetSupports(m_doc->project());
+        m_doc->notifyChanged();
+        m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Automatic posts and girders"), std::move(before), m_doc->project()));
+    })->setToolTip(tr("Forget the posts and girders placed by hand and work them out from the walls again"));
     menu->addSeparator();
     menu->addAction(tr("Rename this floor…"), this, [this] {
         const Level *l = m_doc->project().level(m_doc->project().activeLevel());
@@ -2574,8 +2621,9 @@ void MainWindow::createToolbarMenus()
         auto *menu = new QMenu(this);
         if (QAction *f = find(QStringLiteral("Foundation")))
             menu->addAction(f);
-        if (QAction *f = find(QStringLiteral("Show foundation plan")))
-            menu->addAction(f);
+        for (const char *name : {"Show foundation plan", "Add post or pier", "Add girder", "Floor joists run", "Posts and girders back to automatic"})
+            if (QAction *f = find(QString::fromLatin1(name)))
+                menu->addAction(f);
         foundation->setMenu(menu);
         if (auto *button = qobject_cast<QToolButton *>(m_toolsBar->widgetForAction(foundation)))
             button->setPopupMode(QToolButton::MenuButtonPopup);

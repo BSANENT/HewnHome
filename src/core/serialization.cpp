@@ -347,7 +347,22 @@ QJsonObject toJson(const Project &p)
                                    {"slabThickness", p.foundation.slabThickness},
                                    {"joist", int(p.foundation.joist)},
                                    {"joistSpacing", p.foundation.joistSpacing},
-                                   {"subfloorThickness", p.foundation.subfloorThickness}}},
+                                   {"subfloorThickness", p.foundation.subfloorThickness},
+                                   {"joistRun", int(p.foundation.joistRun)},
+                                   {"autoBeamSize", p.foundation.autoBeamSize},
+                                   {"customSupports", p.foundation.customSupports},
+                                   {"beams", [&] {
+                                        QJsonArray a;
+                                        for (const FoundationBeam &b : p.foundation.beams)
+                                            a.append(QJsonObject{{"a", pointToJson(b.a)}, {"b", pointToJson(b.b)}, {"size", b.size}, {"flush", b.flush}});
+                                        return a;
+                                    }()},
+                                   {"posts", [&] {
+                                        QJsonArray a;
+                                        for (const FoundationPost &q : p.foundation.posts)
+                                            a.append(QJsonObject{{"at", pointToJson(q.at)}, {"kind", int(q.kind)}, {"pad", q.padSize}, {"padDepth", q.padDepth}});
+                                        return a;
+                                    }()}}},
         {"site", QJsonObject{{"placed", p.site.placed},
                              {"lotWidth", p.site.lotWidth},
                              {"lotDepth", p.site.lotDepth},
@@ -728,6 +743,26 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         fs.joist = FloorJoist(std::clamp(f.value("joist").toInt(int(fs.joist)), 0, int(kLastFloorJoist)));
         fs.joistSpacing = len("joistSpacing", fs.joistSpacing, units::inches(12), units::inches(24));
         fs.subfloorThickness = len("subfloorThickness", fs.subfloorThickness, units::inches(0.625), units::inches(1.125));
+        fs.joistRun = JoistRun(std::clamp(f.value("joistRun").toInt(0), 0, 2));
+        fs.autoBeamSize = f.value("autoBeamSize").toString(fs.autoBeamSize);
+        fs.customSupports = f.value("customSupports").toBool(false);
+        for (const QJsonValue &v : f.value("beams").toArray()) {
+            const QJsonObject o = v.toObject();
+            FoundationBeam b;
+            b.a = pointFromJson(o["a"]), b.b = pointFromJson(o["b"]);
+            b.size = o["size"].toString(b.size);
+            b.flush = o["flush"].toBool(false);
+            fs.beams.push_back(b);
+        }
+        for (const QJsonValue &v : f.value("posts").toArray()) {
+            const QJsonObject o = v.toObject();
+            FoundationPost q;
+            q.at = pointFromJson(o["at"]);
+            q.kind = SupportKind(std::clamp(o["kind"].toInt(0), 0, int(kLastSupportKind)));
+            q.padSize = std::clamp(o["pad"].toDouble(q.padSize), units::inches(12), units::inches(72));
+            q.padDepth = std::clamp(o["padDepth"].toDouble(q.padDepth), units::inches(6), units::inches(36));
+            fs.posts.push_back(q);
+        }
     }
 
     project.site = SiteSettings{};
@@ -845,6 +880,11 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         if (!project.layer(d.layer))
             d.layer = project.deckLayer();
     project.setDecks(std::move(decks));
+    // Fresh ids for the foundation's posts and girders: nothing refers to them across saves.
+    for (FoundationBeam &b : project.foundation.beams)
+        b.id = project.nextId();
+    for (FoundationPost &q : project.foundation.posts)
+        q.id = project.nextId();
     project.traces.clear();
     for (const QJsonValue &v : json.value("traces").toArray()) {
         const QJsonObject o = v.toObject();

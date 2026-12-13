@@ -5,6 +5,7 @@
 #include "mesh.h"
 #include "roof.h"
 
+#include <QObject>
 #include <QStringList>
 #include <algorithm>
 #include <cmath>
@@ -289,7 +290,6 @@ FoundationPlan foundationPlan(const Project &p)
     }
 
     if (hasFramedFloor(f.kind)) {
-        // Girders along the long side, close enough that no joist spans farther than it can.
         double minX = 1e18, maxX = -1e18, minY = 1e18, maxY = -1e18;
         for (Vec2 v : plan.wallInner) {
             minX = std::min(minX, v.x);
@@ -297,24 +297,357 @@ FoundationPlan foundationPlan(const Project &p)
             minY = std::min(minY, v.y);
             maxY = std::max(maxY, v.y);
         }
-        const bool alongX = (maxX - minX) >= (maxY - minY);
+        // Joists across the short way unless chosen; girders square to them.
+        const bool alongX = f.joistRun == JoistRun::Auto ? (maxX - minX) >= (maxY - minY) : f.joistRun == JoistRun::NorthSouth;
         const double lo = alongX ? minY : minX, hi = alongX ? maxY : maxX;
         const double span = hi - lo;
-        const int rows = std::max(0, int(std::ceil(span / maxJoistSpan(f) - 1e-9)) - 1);
-        plan.joistSpan = span / (rows + 1);
         plan.joistDirection = alongX ? Vec2{0, 1} : Vec2{1, 0};
-        for (int r = 1; r <= rows; ++r) {
-            const double c = lo + span * r / (rows + 1);
-            for (const Segment &g : chordsAt(plan.wallInner, c, alongX)) {
-                plan.girders.push_back(g);
-                const double len = distance(g.a, g.b);
-                const int bays = std::max(1, int(std::ceil(len / kPierSpacing - 1e-9)));
-                for (int k = 1; k < bays; ++k)
-                    plan.piers.push_back(g.a + (g.b - g.a) * (double(k) / bays));
+        const bool basement = f.kind == FoundationKind::Basement;
+        if (!f.customSupports) {
+            // Girders close enough that no joist spans farther than it can, piers 8' apart.
+            const int rows = std::max(0, int(std::ceil(span / maxJoistSpan(f) - 1e-9)) - 1);
+            for (int r = 1; r <= rows; ++r) {
+                const double c = lo + span * r / (rows + 1);
+                for (const Segment &g : chordsAt(plan.wallInner, c, alongX)) {
+                    FoundationBeam beam;
+                    beam.a = g.a, beam.b = g.b, beam.size = f.autoBeamSize;
+                    plan.beams.push_back(beam);
+                    const double len = distance(g.a, g.b);
+                    const int bays = std::max(1, int(std::ceil(len / kPierSpacing - 1e-9)));
+                    for (int k = 1; k < bays; ++k) {
+                        FoundationPost post;
+                        post.at = g.a + (g.b - g.a) * (double(k) / bays);
+                        post.kind = basement ? SupportKind::SteelColumn : SupportKind::CmuPier;
+                        if (basement)
+                            post.padSize = units::inches(30), post.padDepth = units::inches(12);
+                        plan.posts.push_back(post);
+                    }
+                }
             }
+        } else {
+            plan.beams = f.beams;
+            plan.posts = f.posts;
         }
+        for (const FoundationBeam &b : plan.beams)
+            plan.girders.push_back({b.a, b.b});
+        for (const FoundationPost &q : plan.posts)
+            plan.piers.push_back(q.at);
+        // The longest joist span: between the walls and the girders square to the joists.
+        std::vector<double> lines{lo, hi};
+        const Vec2 jd = plan.joistDirection;
+        for (const FoundationBeam &b : plan.beams)
+            if (distance(b.a, b.b) > 1 && std::abs(dot((b.b - b.a).normalized(), jd)) < 0.2)
+                lines.push_back(dot((b.a + b.b) * 0.5, jd));
+        std::sort(lines.begin(), lines.end());
+        plan.joistSpan = 0;
+        for (size_t i = 1; i < lines.size(); ++i)
+            plan.joistSpan = std::max(plan.joistSpan, lines[i] - lines[i - 1]);
+        // Pockets where a girder ends at the inside face of a wall.
+        const size_t n = plan.wallInner.size();
+        for (const FoundationBeam &b : plan.beams)
+            for (Vec2 end : {b.a, b.b})
+                for (size_t i = 0; i < n; ++i) {
+                    const Vec2 a = plan.wallInner[i], c = plan.wallInner[(i + 1) % n];
+                    if (distance(end, closestPointOnSegment(end, a, c)) < units::inches(4)) {
+                        plan.pockets.push_back({closestPointOnSegment(end, a, c), (c - a).normalized().perpendicular() * -1.0,
+                                                beamSize(b.size).width});
+                        break;
+                    }
+                }
     }
     return plan;
+}
+
+const std::vector<BeamSize> &beamSizes()
+{
+    const double ply = units::inches(1.5), lvl = units::inches(1.75);
+    static const std::vector<BeamSize> sizes = [&] {
+        std::vector<BeamSize> v;
+        for (const auto &[d, depth] : {std::pair{8, 7.25}, std::pair{10, 9.25}, std::pair{12, 11.25}})
+            for (int plies : {2, 3, 4})
+                v.push_back({QStringLiteral("%1-2x%2").arg(plies).arg(d),
+                             QObject::tr("%1 2x%2s, built up").arg(plies == 2 ? QObject::tr("Two") : plies == 3 ? QObject::tr("Three") : QObject::tr("Four")).arg(d),
+                             plies * ply, units::inches(depth), plies, BeamMaterial::Lumber});
+        for (const auto &[depth, label] : {std::pair{9.25, "9 1/4"}, std::pair{11.875, "11 7/8"}, std::pair{14.0, "14"}, std::pair{16.0, "16"}})
+            for (int plies : {2, 3})
+                v.push_back({QStringLiteral("%1-lvl%2").arg(plies).arg(depth),
+                             QObject::tr("%1-ply 1 3/4\" x %2\" LVL").arg(plies).arg(QString::fromLatin1(label)), plies * lvl,
+                             units::inches(depth), plies, BeamMaterial::Lvl});
+        for (const auto &[w, d, label] : {std::tuple{3.125, 12.0, "3 1/8\" x 12\""}, std::tuple{5.125, 12.0, "5 1/8\" x 12\""},
+                                          std::tuple{5.125, 15.0, "5 1/8\" x 15\""}})
+            v.push_back({QStringLiteral("glulam%1x%2").arg(w).arg(d), QObject::tr("%1 glulam").arg(QString::fromLatin1(label)),
+                         units::inches(w), units::inches(d), 1, BeamMaterial::Glulam});
+        for (const auto &[name, w, d] : {std::tuple{"W8x18", 5.25, 8.14}, std::tuple{"W8x24", 6.5, 7.93}, std::tuple{"W10x26", 5.77, 10.33},
+                                         std::tuple{"W12x26", 6.49, 12.22}})
+            v.push_back({QString::fromLatin1(name), QObject::tr("%1 steel beam").arg(QString::fromLatin1(name)), units::inches(w),
+                         units::inches(d), 1, BeamMaterial::Steel});
+        return v;
+    }();
+    return sizes;
+}
+
+const BeamSize &beamSize(const QString &key)
+{
+    for (const BeamSize &b : beamSizes())
+        if (b.key == key)
+            return b;
+    return beamSizes()[4];  // 3-2x10
+}
+
+QString supportKindName(SupportKind kind)
+{
+    switch (kind) {
+    case SupportKind::CmuPier: return QObject::tr("16\" CMU pier");
+    case SupportKind::ConcretePier: return QObject::tr("12\" round concrete pier");
+    case SupportKind::WoodPost: return QObject::tr("6x6 treated post on a post base");
+    case SupportKind::SteelColumn: return QObject::tr("3\" adjustable steel column");
+    }
+    return {};
+}
+
+double supportWidth(SupportKind kind)
+{
+    switch (kind) {
+    case SupportKind::CmuPier: return units::inches(16);
+    case SupportKind::ConcretePier: return units::inches(12);
+    case SupportKind::WoodPost: return units::inches(5.5);
+    case SupportKind::SteelColumn: return units::inches(3);
+    }
+    return units::inches(16);
+}
+
+void makeSupportsEditable(Project &p)
+{
+    FoundationSettings &f = p.foundation;
+    if (f.customSupports)
+        return;
+    const FoundationPlan plan = foundationPlan(p);
+    f.beams = plan.beams;
+    f.posts = plan.posts;
+    for (FoundationBeam &b : f.beams)
+        b.id = p.nextId();
+    for (FoundationPost &q : f.posts)
+        q.id = p.nextId();
+    f.customSupports = true;
+}
+
+void resetSupports(Project &p)
+{
+    p.foundation.customSupports = false;
+    p.foundation.beams.clear();
+    p.foundation.posts.clear();
+}
+
+FoundationBeam *foundationBeam(Project &p, Id id)
+{
+    for (FoundationBeam &b : p.foundation.beams)
+        if (b.id == id)
+            return &b;
+    return nullptr;
+}
+FoundationPost *foundationPost(Project &p, Id id)
+{
+    for (FoundationPost &q : p.foundation.posts)
+        if (q.id == id)
+            return &q;
+    return nullptr;
+}
+const FoundationBeam *foundationBeam(const Project &p, Id id) { return foundationBeam(const_cast<Project &>(p), id); }
+const FoundationPost *foundationPost(const Project &p, Id id) { return foundationPost(const_cast<Project &>(p), id); }
+
+bool removeFoundationSupport(Project &p, Id id)
+{
+    auto &beams = p.foundation.beams;
+    auto &posts = p.foundation.posts;
+    const size_t before = beams.size() + posts.size();
+    beams.erase(std::remove_if(beams.begin(), beams.end(), [id](const FoundationBeam &b) { return b.id == id; }), beams.end());
+    posts.erase(std::remove_if(posts.begin(), posts.end(), [id](const FoundationPost &q) { return q.id == id; }), posts.end());
+    return beams.size() + posts.size() != before;
+}
+
+Id addFoundationBeam(Project &p, Vec2 a, Vec2 b)
+{
+    makeSupportsEditable(p);
+    FoundationBeam beam;
+    beam.id = p.nextId();
+    beam.a = a, beam.b = b;
+    beam.size = p.foundation.autoBeamSize;
+    p.foundation.beams.push_back(beam);
+    return beam.id;
+}
+
+Id addFoundationPost(Project &p, Vec2 at)
+{
+    makeSupportsEditable(p);
+    FoundationPost post;
+    post.id = p.nextId();
+    post.at = at;
+    // Like the others already there, or the usual for the foundation.
+    if (!p.foundation.posts.empty()) {
+        const FoundationPost &like = p.foundation.posts.back();
+        post.kind = like.kind, post.padSize = like.padSize, post.padDepth = like.padDepth;
+    } else if (p.foundation.kind == FoundationKind::Basement) {
+        post.kind = SupportKind::SteelColumn, post.padSize = units::inches(30), post.padDepth = units::inches(12);
+    }
+    p.foundation.posts.push_back(post);
+    return post.id;
+}
+
+void extendBeamToWalls(Project &p, Id id)
+{
+    const FoundationPlan plan = foundationPlan(p);
+    FoundationBeam *b = foundationBeam(p, id);
+    if (!b || plan.wallInner.size() < 3 || distance(b->a, b->b) < 1)
+        return;
+    const Vec2 u = (b->b - b->a).normalized(), mid = (b->a + b->b) * 0.5;
+    // The nearest crossings of the wall's inside face either side of the middle.
+    double back = -1e18, ahead = 1e18;
+    const size_t n = plan.wallInner.size();
+    for (size_t i = 0; i < n; ++i) {
+        const Vec2 a = plan.wallInner[i], c = plan.wallInner[(i + 1) % n], e = c - a;
+        const double den = u.x * e.y - u.y * e.x;
+        if (std::abs(den) < 1e-9)
+            continue;
+        const Vec2 w = a - mid;
+        const double t = (w.x * e.y - w.y * e.x) / den, s = (w.x * u.y - w.y * u.x) / den;
+        if (s < -1e-9 || s > 1 + 1e-9)
+            continue;
+        if (t < 0)
+            back = std::max(back, t);
+        else
+            ahead = std::min(ahead, t);
+    }
+    if (back > -1e17)
+        b->a = mid + u * back;
+    if (ahead < 1e17)
+        b->b = mid + u * ahead;
+}
+
+int addPostsUnderBeam(Project &p, Id id, double spacing)
+{
+    const FoundationPlan plan = foundationPlan(p);
+    const FoundationBeam *b = foundationBeam(p, id);
+    if (!b)
+        return 0;
+    const FoundationBeam beam = *b;
+    const BeamBearing bearing = beamBearing(plan, beam);
+    const double len = distance(beam.a, beam.b);
+    const Vec2 u = (beam.b - beam.a) * (1.0 / std::max(len, 1.0));
+    // Fill each gap between supports (an unsupported end counts as one too).
+    std::vector<double> at = bearing.at;
+    if (!bearing.startSupported)
+        at.insert(at.begin(), 0.0);
+    if (!bearing.endSupported)
+        at.push_back(len);
+    int added = 0;
+    auto place = [&](double d) {
+        const Id nid = addFoundationPost(p, beam.a + u * d);
+        (void)nid;
+        ++added;
+    };
+    if (!bearing.startSupported)
+        place(0);
+    if (!bearing.endSupported)
+        place(len);
+    for (size_t i = 1; i < at.size(); ++i) {
+        const double gap = at[i] - at[i - 1];
+        const int bays = int(std::ceil(gap / spacing - 1e-9));
+        for (int k = 1; k < bays; ++k)
+            place(at[i - 1] + gap * k / bays);
+    }
+    return added;
+}
+
+Vec2 snapToBeam(const FoundationPlan &plan, Vec2 p, double tolerance)
+{
+    Vec2 best = p;
+    double bestD = tolerance;
+    for (const FoundationBeam &b : plan.beams) {
+        const Vec2 c = closestPointOnSegment(p, b.a, b.b);
+        if (distance(p, c) < bestD)
+            bestD = distance(p, c), best = c;
+    }
+    return best;
+}
+
+Vec2 snapBeamEnd(const FoundationPlan &plan, Vec2 p, double tolerance)
+{
+    for (const FoundationPost &q : plan.posts)
+        if (distance(p, q.at) < tolerance)
+            return q.at;
+    Vec2 best = p;
+    double bestD = tolerance;
+    const size_t n = plan.wallInner.size();
+    for (size_t i = 0; i < n; ++i) {
+        const Vec2 c = closestPointOnSegment(p, plan.wallInner[i], plan.wallInner[(i + 1) % n]);
+        if (distance(p, c) < bestD)
+            bestD = distance(p, c), best = c;
+    }
+    return best;
+}
+
+BeamBearing beamBearing(const FoundationPlan &plan, const FoundationBeam &beam)
+{
+    BeamBearing out;
+    const double len = distance(beam.a, beam.b);
+    if (len < 1)
+        return out;
+    const Vec2 u = (beam.b - beam.a) * (1.0 / len);
+    std::vector<std::pair<double, QString>> found;
+    auto inPocket = [&](Vec2 end) {
+        return std::any_of(plan.pockets.begin(), plan.pockets.end(), [&](const BeamPocket &k) { return distance(k.at, end) < units::inches(4.5); });
+    };
+    for (const FoundationPost &q : plan.posts) {
+        const double t = dot(q.at - beam.a, u);
+        const double off = std::abs(dot(q.at - beam.a, u.perpendicular()));
+        if (off <= supportWidth(q.kind) / 2 + units::inches(1) && t >= -units::inches(6) && t <= len + units::inches(6))
+            found.push_back({std::clamp(t, 0.0, len), supportKindName(q.kind)});
+    }
+    if (inPocket(beam.a))
+        found.push_back({0.0, QObject::tr("pocket in the foundation wall")});
+    if (inPocket(beam.b))
+        found.push_back({len, QObject::tr("pocket in the foundation wall")});
+    std::sort(found.begin(), found.end(), [](const auto &x, const auto &y) { return x.first < y.first; });
+    const double nearEnd = units::inches(9);
+    for (const auto &[t, what] : found) {
+        out.at.push_back(t);
+        out.supports << what;
+        if (t <= nearEnd)
+            out.startSupported = true;
+        if (t >= len - nearEnd)
+            out.endSupported = true;
+    }
+    // Clear spans, with any overhang at an unsupported end counted as one.
+    double last = 0;
+    for (double t : out.at) {
+        out.longestSpan = std::max(out.longestSpan, t - last);
+        last = t;
+    }
+    out.longestSpan = std::max(out.longestSpan, len - last);
+    return out;
+}
+
+FoundationHit hitFoundation(const FoundationPlan &plan, Vec2 p, double tolerance)
+{
+    FoundationHit hit;
+    for (int i = int(plan.posts.size()) - 1; i >= 0; --i) {
+        const FoundationPost &q = plan.posts[size_t(i)];
+        const double r = std::max(supportWidth(q.kind), units::inches(10)) / 2 + tolerance;
+        if (std::abs(p.x - q.at.x) <= r && std::abs(p.y - q.at.y) <= r)
+            return {FoundationHit::Post, i, true};
+    }
+    for (int i = int(plan.beams.size()) - 1; i >= 0; --i) {
+        const FoundationBeam &b = plan.beams[size_t(i)];
+        for (const auto &[end, atStart] : {std::pair{b.a, true}, std::pair{b.b, false}})
+            if (distance(p, end) <= tolerance * 1.5)
+                return {FoundationHit::BeamEnd, i, atStart};
+    }
+    for (int i = int(plan.beams.size()) - 1; i >= 0; --i) {
+        const FoundationBeam &b = plan.beams[size_t(i)];
+        if (distance(p, closestPointOnSegment(p, b.a, b.b)) <= beamSize(b.size).width / 2 + tolerance)
+            return {FoundationHit::Beam, i, true};
+    }
+    return hit;
 }
 
 QStringList foundationNotes(const Project &p, const FoundationPlan &plan)
@@ -354,10 +687,21 @@ QStringList foundationNotes(const Project &p, const FoundationPlan &plan)
         break;
     }
     if (hasFramedFloor(f.kind)) {
-        notes << QStringLiteral("Girders: three 2x10 %1 %2 on centre max")
-                     .arg(f.kind == FoundationKind::Basement ? QStringLiteral("on adjustable steel columns")
-                                                             : QStringLiteral("treated, on 16\" CMU piers over 24\" x 24\" x 10\" footings,"),
-                          len(kPierSpacing))
+        // Each girder size and what holds it up.
+        std::map<QString, int> sizes;
+        for (const FoundationBeam &b : plan.beams)
+            ++sizes[beamSize(b.size).name + (b.flush ? QStringLiteral(" flush beam") : QStringLiteral(" girder"))];
+        std::map<QString, int> supports;
+        for (const FoundationPost &q : plan.posts)
+            ++supports[QStringLiteral("%1 on %2 x %2 x %3 footing").arg(supportKindName(q.kind), len(q.padSize), len(q.padDepth))];
+        QStringList what;
+        for (const auto &[name, count] : sizes)
+            what << QStringLiteral("%1 (%2)").arg(name).arg(count);
+        if (!what.isEmpty())
+            notes << QStringLiteral("Girders: %1; 3\" min. bearing in wall pockets, 1/2\" air space at the sides").arg(what.join(QStringLiteral(", ")));
+        for (const auto &[name, count] : supports)
+            notes << QStringLiteral("%1 x %2").arg(count).arg(name);
+        notes
               << QStringLiteral("%1 floor joists at %2 on centre, longest span %3")
                      .arg(floorJoistName(f.joist), len(f.joistSpacing), len(plan.joistSpan))
               << QStringLiteral("%1 subfloor, glued and screwed; finished floor %2 above grade")
@@ -414,10 +758,8 @@ void addFoundationMaterials(const Project &p, std::vector<MaterialLine> &lines)
         walls = plan.perimeter * f.wallThickness * wallHeight;
         if (fs.slab)
             slab = inside * f.slabThickness;
-        if (f.kind == FoundationKind::Crawlspace)
-            piers = double(plan.piers.size()) * units::inches(24) * units::inches(24) * units::inches(10);
-        else if (f.kind == FoundationKind::Basement)
-            piers = double(plan.piers.size()) * units::inches(30) * units::inches(30) * units::inches(12);
+        for (const FoundationPost &q : plan.posts)
+            piers += q.padSize * q.padSize * q.padDepth;
         // Two or three bars in the footing, verticals at 48" (16" each way in a basement wall).
         const double wallFt = wallHeight / ft;
         rebarFt = 3 * perimFt + (f.kind == FoundationKind::Basement ? (perimFt / (16.0 / 12)) * (wallFt + 1) + (wallFt / (16.0 / 12)) * perimFt
@@ -473,21 +815,59 @@ void addFoundationMaterials(const Project &p, std::vector<MaterialLine> &lines)
         add(QStringLiteral("6 mil vapor barrier"), up(inside / sqft * 1.15), QStringLiteral("sq ft"), QStringLiteral("Over the crawlspace ground"));
         add(QStringLiteral("Foundation vents, 8\" x 16\""), up(inside / sqft / 150 / 0.45), QStringLiteral("pcs"),
             QStringLiteral("1 sq ft of vent per 150 sq ft of crawlspace"));
-        if (!plan.piers.empty()) {
-            const double pierHeight = std::max(units::inches(8), (fs.joistBottom - units::inches(9.25 + 1.5)) - (fs.grade - units::inches(2)));
-            add(QStringLiteral("8x8x16 concrete blocks"), double(plan.piers.size()) * 2 * up(pierHeight / units::inches(8)),
-                QStringLiteral("pcs"), QStringLiteral("%1 piers, two blocks a course").arg(plan.piers.size()));
-        }
     }
-    if (f.kind == FoundationKind::Basement && !plan.piers.empty())
-        add(QStringLiteral("Adjustable steel columns, 3\" x 8'"), double(plan.piers.size()), QStringLiteral("pcs"),
-            QStringLiteral("Under the girders, on 30\" x 30\" x 12\" pads"));
     if (hasFramedFloor(f.kind)) {
-        double girderFt = 0.0;
-        for (const Segment &g : plan.girders)
-            girderFt += distance(g.a, g.b) / ft;
-        add(QStringLiteral("2x10 x 16' girder stock, treated"), up(girderFt * 3 * 1.1 / 16), QStringLiteral("pcs"),
-            QStringLiteral("Three plies, joints over supports"));
+        // Girders by size, and the posts and piers under them with their pads.
+        std::map<QString, double> girderFt;
+        for (const FoundationBeam &b : plan.beams)
+            girderFt[b.size] += distance(b.a, b.b) / ft + (2 * units::inches(3)) / ft;  // into the pockets
+        for (const auto &[key, feet] : girderFt) {
+            const BeamSize &size = beamSize(key);
+            const QString depth = units::formatInches(size.depth);
+            switch (size.material) {
+            case BeamMaterial::Lumber: {
+                const QString board = key.section(QLatin1Char('-'), 1);
+                add(QStringLiteral("%1 x 16' girder stock, treated").arg(board), up(feet * size.plies * 1.1 / 16), QStringLiteral("pcs"),
+                    QStringLiteral("%1, joints over supports").arg(size.name));
+                break;
+            }
+            case BeamMaterial::Lvl:
+                add(QStringLiteral("1 3/4\" x %1 LVL").arg(depth), up(feet * size.plies * 1.05), QStringLiteral("lin ft"),
+                    QStringLiteral("%1-ply girder, nailed or bolted per the maker").arg(size.plies));
+                break;
+            case BeamMaterial::Glulam:
+                add(size.name, up(feet * 1.05), QStringLiteral("lin ft"), QStringLiteral("Girder, one piece where it can be"));
+                break;
+            case BeamMaterial::Steel:
+                add(size.name, up(feet), QStringLiteral("lin ft"), QStringLiteral("Girder, with wood nailer on top"));
+                break;
+            }
+        }
+        std::map<SupportKind, int> postCount;
+        for (const FoundationPost &q : plan.posts)
+            ++postCount[q.kind];
+        const double postHeight = std::max(units::inches(8), (fs.joistBottom - units::inches(9.25)) -
+                                                                (f.kind == FoundationKind::Basement ? fs.slabTop : fs.grade - units::inches(2)));
+        for (const auto &[kind, count] : postCount) {
+            switch (kind) {
+            case SupportKind::CmuPier:
+                add(QStringLiteral("8x8x16 concrete blocks"), double(count) * 2 * up(postHeight / units::inches(8)), QStringLiteral("pcs"),
+                    QStringLiteral("%1 piers, two blocks a course, cores grouted").arg(count));
+                break;
+            case SupportKind::ConcretePier:
+                add(QStringLiteral("12\" concrete form tubes"), double(count), QStringLiteral("pcs"), QStringLiteral("One per pier, cut to height"));
+                break;
+            case SupportKind::WoodPost:
+                add(QStringLiteral("6x6 x 8' treated posts"), double(count), QStringLiteral("pcs"), QStringLiteral("Cut to fit under the girder"));
+                add(QStringLiteral("Post bases and post caps, 6x6"), double(count), QStringLiteral("sets"),
+                    QStringLiteral("Base cast in or anchored to the pad; cap to the girder"));
+                break;
+            case SupportKind::SteelColumn:
+                add(QStringLiteral("Adjustable steel columns, 3\" x 8'"), double(count), QStringLiteral("pcs"), QStringLiteral("Under the girders"));
+                break;
+            }
+        }
+
         double minA = 1e18, maxA = -1e18;
         const Vec2 along = plan.joistDirection.perpendicular();
         for (Vec2 v : plan.wallInner) {
@@ -755,23 +1135,65 @@ void addFoundationToMesh(const Project &p, Mesh &mesh, bool subfloor)
                         Surface::Sheathing);
             }
 
-    // Girders under the joists, on piers (crawlspace) or steel columns (basement).
-    const double girderDepth = units::inches(9.25);
-    for (const Segment &g : plan.girders)
-        for (const Segment &piece : outsideSlabRooms(g))
-            addBeam(mesh, piece.a, piece.b, units::inches(2.25), fs.joistBottom - girderDepth, fs.joistBottom, L);
-    const double underGirder = fs.joistBottom - girderDepth;
-    for (Vec2 c : plan.piers) {
+    // Girders under the joists (or flush with them), into their wall pockets,
+    // on piers, posts or steel columns.
+    double deepest = 0;
+    for (const FoundationBeam &b : plan.beams) {
+        const BeamSize &size = beamSize(b.size);
+        const double top = b.flush ? fs.joistTop : fs.joistBottom, bottom = top - size.depth;
+        deepest = std::max(deepest, size.depth);
+        Vec2 a = b.a, z = b.b;
+        const double len = distance(a, z);
+        if (len < 1)
+            continue;
+        const Vec2 u = (z - a) * (1.0 / len);
+        for (const BeamPocket &k : plan.pockets) {
+            if (distance(k.at, a) < units::inches(4.5))
+                a = a - u * units::inches(3);  // 3" of bearing in the pocket
+            if (distance(k.at, z) < units::inches(4.5))
+                z = z + u * units::inches(3);
+        }
+        const Surface s = size.material == BeamMaterial::Steel ? Surface::Appliance : L;
+        for (const Segment &piece : outsideSlabRooms({a, z})) {
+            if (size.material == BeamMaterial::Steel) {
+                // A W-shape: flanges top and bottom, a web between.
+                const double flange = units::inches(0.5);
+                addBeam(mesh, piece.a, piece.b, size.width / 2, top - flange, top, s);
+                addBeam(mesh, piece.a, piece.b, size.width / 2, bottom, bottom + flange, s);
+                addBeam(mesh, piece.a, piece.b, units::inches(0.2), bottom + flange, top - flange, s);
+            } else {
+                addBeam(mesh, piece.a, piece.b, size.width / 2, bottom, top, s);
+            }
+        }
+    }
+    for (const FoundationPost &q : plan.posts) {
+        const Vec2 c = q.at;
         if (insideAny(slabRooms, c))
             continue;
+        // The underside of whatever girder it carries.
+        double underGirder = fs.joistBottom - (deepest > 0 ? deepest : units::inches(9.25));
+        for (const FoundationBeam &b : plan.beams)
+            if (distance(c, closestPointOnSegment(c, b.a, b.b)) < units::inches(6))
+                underGirder = (b.flush ? fs.joistTop : fs.joistBottom) - beamSize(b.size).depth;
         const Vec2 u{1, 0};
-        if (f.kind == FoundationKind::Crawlspace) {
-            const double padTop = fs.grade - units::inches(2);
-            addBeam(mesh, c - u * units::inches(12), c + u * units::inches(12), units::inches(12), padTop - units::inches(10), padTop, C);
-            addBeam(mesh, c - u * units::inches(8), c + u * units::inches(8), units::inches(8), padTop, underGirder, C);
-        } else {
-            addBeam(mesh, c - u * units::inches(15), c + u * units::inches(15), units::inches(15), fs.slabBottom - units::inches(12), fs.slabBottom, C);
-            addBeam(mesh, c - u * units::inches(1.5), c + u * units::inches(1.5), units::inches(1.5), fs.slabTop, underGirder, Surface::Appliance);
+        const double half = q.padSize / 2;
+        const bool basement = f.kind == FoundationKind::Basement;
+        const double padTop = basement ? fs.slabBottom : fs.grade - units::inches(2);
+        addBeam(mesh, c - u * half, c + u * half, half, padTop - q.padDepth, padTop, C);
+        const double base = basement ? fs.slabTop : padTop;
+        switch (q.kind) {
+        case SupportKind::CmuPier:
+            addBeam(mesh, c - u * units::inches(8), c + u * units::inches(8), units::inches(8), base, underGirder, C);
+            break;
+        case SupportKind::ConcretePier:
+            addBeam(mesh, c - u * units::inches(6), c + u * units::inches(6), units::inches(6), base, underGirder, C);
+            break;
+        case SupportKind::WoodPost:
+            addBeam(mesh, c - u * units::inches(2.75), c + u * units::inches(2.75), units::inches(2.75), base + units::inches(1), underGirder, L);
+            break;
+        case SupportKind::SteelColumn:
+            addBeam(mesh, c - u * units::inches(1.5), c + u * units::inches(1.5), units::inches(1.5), base, underGirder, Surface::Appliance);
+            break;
         }
     }
 }

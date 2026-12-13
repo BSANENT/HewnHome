@@ -2531,6 +2531,64 @@ private slots:
         QVERIFY(std::abs(p.fixture(cab.id)->position.x - leftMid) < 1.0);
     }
 
+    void editableFoundationSupports()
+    {
+        Project p = buildTemplate(starterTemplates().front().kind);
+        p.foundation.kind = FoundationKind::Crawlspace;
+        const FoundationPlan autoPlan = foundationPlan(p);
+        QVERIFY(!autoPlan.beams.empty());
+        QVERIFY(!autoPlan.posts.empty());
+        QCOMPARE(autoPlan.pockets.size(), autoPlan.beams.size() * 2);  // each girder in a pocket at both ends
+        // Editable: the same supports, now with ids.
+        makeSupportsEditable(p);
+        QVERIFY(p.foundation.customSupports);
+        QCOMPARE(p.foundation.beams.size(), autoPlan.beams.size());
+        QCOMPARE(p.foundation.posts.size(), autoPlan.posts.size());
+        QVERIFY(p.foundation.beams.front().id != 0);
+        // A new girder run to the walls bears in two pockets; posts fill its spans.
+        const FoundationPlan before = foundationPlan(p);
+        Vec2 lo{1e18, 1e18}, hi{-1e18, -1e18};
+        for (Vec2 v : before.wallInner)
+            lo = {std::min(lo.x, v.x), std::min(lo.y, v.y)}, hi = {std::max(hi.x, v.x), std::max(hi.y, v.y)};
+        const double x = lo.x + (hi.x - lo.x) * 0.3;
+        const Id beam = addFoundationBeam(p, {x, lo.y + units::feet(4)}, {x, lo.y + units::feet(8)});
+        extendBeamToWalls(p, beam);
+        const FoundationBeam *b = foundationBeam(p, beam);
+        QVERIFY(std::abs(b->a.y - lo.y) < 1 || std::abs(b->b.y - lo.y) < 1);
+        QVERIFY(std::abs(distance(b->a, b->b) - (hi.y - lo.y)) < 1);
+        QCOMPARE(addPostsUnderBeam(p, beam, units::feet(8)) > 0, true);
+        const FoundationPlan after = foundationPlan(p);
+        const BeamBearing bearing = beamBearing(after, *foundationBeam(p, beam));
+        QVERIFY(bearing.startSupported && bearing.endSupported);
+        QVERIFY(bearing.longestSpan <= units::feet(8) + 1);
+        // Sizes and kinds; steel and posts reach the materials list.
+        foundationBeam(p, beam)->size = QStringLiteral("W8x18");
+        foundationPost(p, p.foundation.posts.back().id)->kind = SupportKind::WoodPost;
+        std::vector<MaterialLine> lines;
+        addFoundationMaterials(p, lines);
+        bool steel = false, posts = false;
+        for (const MaterialLine &l : lines) {
+            steel |= l.item.contains(QStringLiteral("W8x18"));
+            posts |= l.item.contains(QStringLiteral("6x6"));
+        }
+        QVERIFY(steel && posts);
+        // Saved and loaded.
+        Project q;
+        QVERIFY(fromJson(toJson(p), q));
+        QCOMPARE(q.foundation.beams.size(), p.foundation.beams.size());
+        QCOMPARE(q.foundation.beams.back().size, QStringLiteral("W8x18"));
+        QCOMPARE(q.foundation.posts.back().kind, SupportKind::WoodPost);
+        QVERIFY(q.foundation.beams.front().id != 0);
+        // Joists turned: the automatic girders turn with them.
+        resetSupports(p);
+        p.foundation.joistRun = JoistRun::EastWest;
+        const FoundationPlan turned = foundationPlan(p);
+        QCOMPARE(turned.joistDirection.x, 1.0);
+        for (const FoundationBeam &g : turned.beams)
+            QVERIFY(std::abs(g.a.x - g.b.x) < 1);  // girders run up and down
+        QVERIFY(removeFoundationSupport(q, q.foundation.posts.front().id));
+    }
+
     void layoutSheetsAndTemplates()
     {
         // Paper: ARCH D is 24 x 36, landscape swaps; unknown keys fall back to ARCH D.

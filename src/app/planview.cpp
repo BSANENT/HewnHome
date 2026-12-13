@@ -806,6 +806,8 @@ void PlanView::mousePressEvent(QMouseEvent *event)
         cancelTool();
         return;
     }
+    if (m_scene->mode() == PlanMode::Foundation && event->button() == Qt::LeftButton && foundationPress(event))
+        return;  // posts and girders under a framed floor
     if (m_scene->mode() != PlanMode::Floor)
         return;  // the foundation and framing plans are worked out from the floor plan, not drawn
     if (m_tool == Tool::Select && event->button() == Qt::LeftButton && editSpanAt(event->pos()))
@@ -1274,11 +1276,146 @@ void PlanView::updateDrag(QMouseEvent *event)
                             .arg(units::formatLength(o.offset - o.width / 2, system)));
         break;
     }
+    case HitKind::FoundationPost: {
+        FoundationPost *q = foundationPost(proj, d.hit.id);
+        if (!q)
+            break;
+        Vec2 delta = raw - d.pressModel;
+        if (m_snapOn)
+            delta = snapToGrid(delta, units::inches(1));
+        const Vec2 was = q->at;
+        // Onto a girder's line when near one.
+        q->at = snapToBeam(foundationPlan(d.before), was + delta, kSnapPixels / transform().m11());
+        emit cursorInfo(tr("Moved %1").arg(units::formatLength(distance(was, q->at), system)));
+        break;
+    }
+    case HitKind::FoundationBeam: {
+        FoundationBeam *b = foundationBeam(proj, d.hit.id);
+        if (!b)
+            break;
+        Vec2 delta = raw - d.pressModel;
+        if (m_snapOn)
+            delta = snapToGrid(delta, units::inches(1));
+        b->a = b->a + delta, b->b = b->b + delta;
+        emit cursorInfo(tr("Moved %1").arg(units::formatLength(delta.length(), system)));
+        break;
+    }
+    case HitKind::FoundationBeamEnd: {
+        FoundationBeam *b = foundationBeam(proj, d.hit.id);
+        if (!b)
+            break;
+        const bool atStart = d.hit.edge == 0;
+        const Vec2 other = atStart ? b->b : b->a;
+        Vec2 at = m_snapOn ? snapToGrid(raw, units::inches(1)) : raw;
+        // Square with the house when nearly so, then onto a wall face or post.
+        if (std::abs(at.x - other.x) < std::abs(at.y - other.y) * 0.08)
+            at.x = other.x;
+        else if (std::abs(at.y - other.y) < std::abs(at.x - other.x) * 0.08)
+            at.y = other.y;
+        at = snapBeamEnd(foundationPlan(d.before), at, kSnapPixels / transform().m11());
+        (atStart ? b->a : b->b) = at;
+        emit cursorInfo(tr("Girder %1 long").arg(units::formatLength(distance(b->a, b->b), system)));
+        break;
+    }
     case HitKind::None:
         break;
     }
     clampOpenings(proj);
     m_doc->notifyChanged();
+}
+
+// ----------------------------------------------------------------- foundation supports
+
+void PlanView::startFoundationTool(int kind)
+{
+    stopFoundationTool();
+    if (kind == 0)
+        return;
+    m_foundationTool = kind;
+    viewport()->setCursor(Qt::CrossCursor);
+    emit hintChanged(kind == 1 ? tr("Click to place a post or pier. Near a girder it lands on the girder's line. Esc when done.")
+                               : tr("Click where the girder starts, then where it ends: on a wall face it bears in a pocket. Esc when done."));
+}
+
+void PlanView::stopFoundationTool()
+{
+    m_foundationTool = 0;
+    m_beamStart.reset();
+    if (m_beamPreview) {
+        m_scene->removeItem(m_beamPreview);
+        delete m_beamPreview;
+        m_beamPreview = nullptr;
+    }
+    viewport()->setCursor(Qt::ArrowCursor);
+}
+
+bool PlanView::foundationPress(QMouseEvent *event)
+{
+    const Project &proj = m_doc->project();
+    if (!hasFramedFloor(proj.foundation.kind))
+        return false;
+    const double tol = kSnapPixels / transform().m11();
+    const Vec2 raw = toModel(mapToScene(event->pos()));
+    const Vec2 grid = m_snapOn ? snapToGrid(raw, units::inches(1)) : raw;
+    const FoundationPlan plan = foundationPlan(proj);
+    if (m_foundationTool == 1) {
+        const Vec2 at = snapToBeam(plan, grid, tol * 2);
+        Id id = 0;
+        applyEdit(tr("Add post"), [&](Project &p) { id = addFoundationPost(p, at); });
+        selectIds({id});
+        return true;
+    }
+    if (m_foundationTool == 2) {
+        Vec2 at = snapBeamEnd(plan, grid, tol * 2);
+        if (!m_beamStart) {
+            m_beamStart = at;
+            if (!m_beamPreview) {
+                QPen pen(theme().selection, 2, Qt::DashLine);
+                pen.setCosmetic(true);
+                m_beamPreview = m_scene->addLine(QLineF(toScene(at), toScene(at)), pen);
+                m_beamPreview->setZValue(60);
+                m_beamPreview->setData(kKindRole, QStringLiteral("preview"));
+            }
+            return true;
+        }
+        const Vec2 a = *m_beamStart;
+        if (std::abs(at.x - a.x) < std::abs(at.y - a.y) * 0.08)
+            at.x = a.x;
+        else if (std::abs(at.y - a.y) < std::abs(at.x - a.x) * 0.08)
+            at.y = a.y;
+        m_beamStart.reset();
+        if (m_beamPreview) {
+            m_scene->removeItem(m_beamPreview);
+            delete m_beamPreview;
+            m_beamPreview = nullptr;
+        }
+        if (distance(a, at) < units::inches(12))
+            return true;
+        Id id = 0;
+        applyEdit(tr("Add girder"), [&](Project &p) { id = addFoundationBeam(p, a, at); });
+        selectIds({id});
+        return true;
+    }
+    // Nothing else is drawn on the foundation plan, so any tool picks here.
+    const FoundationHit h = hitFoundation(plan, raw, tol);
+    if (h.kind == FoundationHit::None) {
+        m_scene->clearSelection();
+        return true;
+    }
+    if (!proj.foundation.customSupports)
+        applyEdit(tr("Edit foundation supports"), [](Project &p) { makeSupportsEditable(p); });
+    const FoundationSettings &f = m_doc->project().foundation;
+    const bool post = h.kind == FoundationHit::Post;
+    if (h.index < 0 || h.index >= int(post ? f.posts.size() : f.beams.size()))
+        return true;
+    Hit hit;
+    hit.kind = post ? HitKind::FoundationPost : h.kind == FoundationHit::Beam ? HitKind::FoundationBeam : HitKind::FoundationBeamEnd;
+    hit.id = post ? f.posts[size_t(h.index)].id : f.beams[size_t(h.index)].id;
+    hit.edge = h.atStart ? 0 : 1;
+    hit.point = raw;
+    selectOnly(hit.id);
+    m_drag = Drag{hit, raw, event->pos(), m_doc->project(), false};
+    return true;
 }
 
 void PlanView::endDrag()
@@ -1305,6 +1442,9 @@ void PlanView::endDrag()
         break;
     case HitKind::Fixture: text = tr("Move %1").arg(fixtureSpec(m_doc->project().fixture(d.hit.id)->kind).name.toLower()); break;
     case HitKind::Opening: text = tr("Slide %1").arg(m_doc->project().opening(d.hit.id)->kind == OpeningKind::Door ? tr("door") : tr("window")); break;
+    case HitKind::FoundationPost: text = tr("Move post"); break;
+    case HitKind::FoundationBeam: text = tr("Move girder"); break;
+    case HitKind::FoundationBeamEnd: text = tr("Stretch girder"); break;
     case HitKind::None: return;
     }
     m_doc->undoStack()->push(new SnapshotCommand(m_doc, text, std::move(d.before), m_doc->project()));
@@ -1466,6 +1606,14 @@ void PlanView::nudgeSelection(Vec2 delta)
 
 void PlanView::updateHoverCursor(QPointF viewPos)
 {
+    if (m_scene->mode() == PlanMode::Foundation) {
+        const FoundationHit h = hitFoundation(foundationPlan(m_doc->project()), toModel(mapToScene(viewPos.toPoint())),
+                                              kSnapPixels / transform().m11());
+        viewport()->setCursor(h.kind == FoundationHit::BeamEnd ? Qt::SizeAllCursor
+                              : h.kind != FoundationHit::None  ? Qt::OpenHandCursor
+                                                               : Qt::ArrowCursor);
+        return;
+    }
     const Hit hit = hitTest(m_doc->project(), toModel(mapToScene(viewPos.toPoint())), kSnapPixels / transform().m11());
     switch (hit.kind) {
     case HitKind::DeckEdge: {
@@ -1481,6 +1629,9 @@ void PlanView::updateHoverCursor(QPointF viewPos)
     case HitKind::Fixture:
     case HitKind::Annotation:
     case HitKind::Opening: viewport()->setCursor(Qt::OpenHandCursor); break;
+    case HitKind::FoundationPost:
+    case HitKind::FoundationBeam:
+    case HitKind::FoundationBeamEnd:
     case HitKind::None: viewport()->setCursor(Qt::ArrowCursor); break;
     }
 }
@@ -1668,6 +1819,10 @@ void PlanView::mouseMoveEvent(QMouseEvent *event)
 
     if (m_drag) {
         updateDrag(event);
+        return;
+    }
+    if (m_foundationTool == 2 && m_beamStart && m_beamPreview) {
+        m_beamPreview->setLine(QLineF(toScene(*m_beamStart), mapToScene(event->pos())));
         return;
     }
     if (m_tool == Tool::Select && !(event->buttons() & Qt::LeftButton))
@@ -1929,7 +2084,20 @@ void PlanView::deleteSelection()
         });
         emit cursorInfo(tr("Deleted %n dimension(s)", nullptr, int(autoDims.size())));
     }
-    const auto ids = m_scene->selectedIds();
+    auto ids = m_scene->selectedIds();
+    // Posts and girders under the floor.
+    std::vector<Id> supports;
+    for (Id id : ids)
+        if (foundationBeam(m_doc->project(), id) || foundationPost(m_doc->project(), id))
+            supports.push_back(id);
+    if (!supports.empty()) {
+        applyEdit(tr("Delete foundation support"), [&](Project &p) {
+            for (Id id : supports)
+                removeFoundationSupport(p, id);
+        });
+        ids.erase(std::remove_if(ids.begin(), ids.end(), [&](Id id) { return std::find(supports.begin(), supports.end(), id) != supports.end(); }),
+                  ids.end());
+    }
     if (ids.empty())
         return;
     auto *cmd = new DeleteCommand(m_doc, ids);
@@ -1993,6 +2161,11 @@ void PlanView::keyPressEvent(QKeyEvent *event)
             updatePreview(effectivePoint());
             return;
         }
+    }
+    if (m_foundationTool && event->key() == Qt::Key_Escape) {
+        stopFoundationTool();
+        emit hintChanged(hintForTool());
+        return;
     }
     switch (event->key()) {
     case Qt::Key_Escape:

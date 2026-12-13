@@ -54,6 +54,27 @@ double usualStepDown(const Project &project);
 // Offsets a simple polygon by `d` (positive grows a counter-clockwise polygon), mitring the corners.
 Polygon offsetPolygon(const Polygon &poly, double d);
 
+// Girder and beam sizes for the foundation: built-up lumber, LVL, glulam and
+// steel W-shapes. Width and depth in mm.
+enum class BeamMaterial { Lumber, Lvl, Glulam, Steel };
+struct BeamSize {
+    QString key, name;   // "3-2x10", "Three 2x10s"
+    double width, depth;
+    int plies;           // lumber and LVL: how many boards side by side
+    BeamMaterial material;
+};
+const std::vector<BeamSize> &beamSizes();
+const BeamSize &beamSize(const QString &key);  // falls back to three 2x10s
+QString supportKindName(SupportKind kind);       // "CMU pier", "6x6 post on a post base", ...
+double supportWidth(SupportKind kind);           // across the post or pier
+
+// Where a girder bears in a pocket in the foundation wall.
+struct BeamPocket {
+    Vec2 at;        // on the wall's inside face
+    Vec2 into;      // unit vector into the wall
+    double width;   // the beam's width
+};
+
 struct FoundationPlan {
     Id level = 0;              // the floor it carries
     Polygon outline;           // outside face of the walls (counter-clockwise)
@@ -61,6 +82,11 @@ struct FoundationPlan {
     Polygon footingOuter, footingInner;  // footing under it
     std::vector<Segment> girders;        // crawlspace: beams on piers
     std::vector<Vec2> piers;             // crawlspace: pier centres
+    // The same girders and piers with their sizes and kinds (ids 0 until the
+    // supports are edited by hand), and the wall pockets the girders bear in.
+    std::vector<FoundationBeam> beams;
+    std::vector<FoundationPost> posts;
+    std::vector<BeamPocket> pockets;
     std::vector<Vec2> anchorBolts;
     double joistSpan = 0.0;              // crawlspace: longest joist span between supports
     Vec2 joistDirection{0, 1};           // crawlspace: the way the joists run
@@ -87,6 +113,48 @@ QStringList foundationNotes(const Project &project, const FoundationPlan &plan);
 // Adds the "Foundation" section of the materials list.
 struct MaterialLine;
 void addFoundationMaterials(const Project &project, std::vector<MaterialLine> &lines);
+
+// ---- Editing the posts and girders under a framed floor.
+
+// Copies the worked-out girders and piers into the settings with ids, so they
+// can be moved, resized and deleted. Does nothing if they already are.
+void makeSupportsEditable(Project &project);
+// Back to working them out from the walls.
+void resetSupports(Project &project);
+FoundationBeam *foundationBeam(Project &project, Id id);
+FoundationPost *foundationPost(Project &project, Id id);
+const FoundationBeam *foundationBeam(const Project &project, Id id);
+const FoundationPost *foundationPost(const Project &project, Id id);
+bool removeFoundationSupport(Project &project, Id id);
+// New ones (the supports become editable first). Return the new id.
+Id addFoundationBeam(Project &project, Vec2 a, Vec2 b);
+Id addFoundationPost(Project &project, Vec2 at);
+// Runs the girder out both ways along its line to the inside face of the foundation walls.
+void extendBeamToWalls(Project &project, Id beam);
+// Places posts under a girder so no span is longer than `spacing`, keeping any already there.
+int addPostsUnderBeam(Project &project, Id beam, double spacing = 2438.4);
+// A point snapped onto the nearest girder's line within `tolerance` (or unchanged).
+Vec2 snapToBeam(const FoundationPlan &plan, Vec2 p, double tolerance);
+// A girder end snapped to the inside face of the foundation wall or a post within `tolerance`.
+Vec2 snapBeamEnd(const FoundationPlan &plan, Vec2 p, double tolerance);
+
+// What carries a girder: its ends (a wall pocket, a post, or nothing) and the
+// posts along it, and the longest clear span between them.
+struct BeamBearing {
+    std::vector<double> at;     // supports, as distances from end a
+    QStringList supports;       // in words, in the same order
+    bool startSupported = false, endSupported = false;
+    double longestSpan = 0;
+};
+BeamBearing beamBearing(const FoundationPlan &plan, const FoundationBeam &beam);
+
+// What is under `p` on the foundation plan.
+struct FoundationHit {
+    enum Kind { None, Post, Beam, BeamEnd } kind = None;
+    int index = -1;     // into plan.posts or plan.beams
+    bool atStart = true;  // BeamEnd: end a
+};
+FoundationHit hitFoundation(const FoundationPlan &plan, Vec2 p, double tolerance);
 
 constexpr double kPierSpacing = 2438.4;     // 8' between piers along a girder
 constexpr double kMaxJoistSpan = 4267.2;    // 14': 2x10 joists at 16" on centre (see maxJoistSpan)
