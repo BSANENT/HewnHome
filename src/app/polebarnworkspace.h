@@ -24,6 +24,7 @@ class QStackedWidget;
 class QTabBar;
 class QTableWidget;
 class QToolBar;
+class QVBoxLayout;
 class View3D;
 class PoleBarnWorkspace;
 
@@ -128,6 +129,7 @@ private:
     QWidget *buildSettings();
     void refresh();
     void refreshOpenings();
+    void refreshAddOns();
     void refreshDetails();
     void refreshMaterials();
     bool save();
@@ -153,6 +155,10 @@ private:
     QStackedWidget *m_stack = nullptr;
     QTableWidget *m_materials = nullptr;
     QTableWidget *m_openings = nullptr;
+    QVBoxLayout *m_addOnsLayout = nullptr;
+    QWidget *m_addOnsList = nullptr;
+    QString m_addOnsShape;  // kinds of the add-ons the list was built for
+    std::vector<std::function<void()>> m_addOnRefreshers;
     QGroupBox *m_details = nullptr;
     QLabel *m_warnings = nullptr;
     QLabel *m_summary = nullptr;

@@ -134,6 +134,91 @@ private slots:
         QCOMPARE(back.openings[0].width, b.openings[0].width);
         QVERIFY(!fromJson("{\"format\":\"hewn\"}", &back, &error));
     }
+    void leanToGeometryAndMaterials()
+    {
+        PoleBarn b;
+        b.openings.clear();
+        AddOn a;
+        a.wall = Wall::Back;
+        a.depth = feet(12);
+        a.pitch = 3;
+        b.addOns.push_back(a);
+        const auto gs = addOnGeometry(b);
+        QCOMPARE(int(gs.size()), 1);
+        const AddOnGeometry &g = gs[0];
+        QCOMPARE(g.length, feet(40));
+        QCOMPARE(g.high, feet(12) - inches(6));
+        QCOMPARE(g.low, g.high - feet(3));
+        QCOMPARE(int(g.posts.size()), 6);   // 40' at 8' bays
+        QCOMPARE(g.rafterSize, QStringLiteral("2x10"));
+        QVERIFY(g.posts[0].y > b.width);
+        QCOMPARE(addOnReach(b, Wall::Back), feet(13));
+        QCOMPARE(addOnReach(b, Wall::Front), 0.0);
+        bool section = false;
+        for (const MaterialLine &m : materials(b))
+            section |= m.section.contains(QStringLiteral("Lean-to"));
+        QVERIFY(section);
+        // The 3D model reaches out over the lean-to.
+        MeshOptions o;
+        const Mesh m = barnMesh(b, o);
+        QVERIFY(m.max.y > b.width + feet(12));
+    }
+    void gablePorchStretchesTheRoof()
+    {
+        PoleBarn b;
+        b.openings.clear();
+        int panels = 0;
+        for (const MaterialLine &m : materials(b))
+            if (m.item.contains(QStringLiteral("Roof panel")))
+                panels += int(m.quantity);
+        AddOn a;
+        a.kind = AddOnKind::GablePorch;
+        a.wall = Wall::Right;
+        a.depth = feet(10);
+        b.addOns.push_back(a);
+        QCOMPARE(roofRunRight(b), feet(10) + b.gableOverhang);
+        QCOMPARE(roofRunLeft(b), b.gableOverhang);
+        const auto gs = addOnGeometry(b);
+        QCOMPARE(int(gs[0].posts.size()), 4);  // two on each eave line
+        int more = 0;
+        for (const MaterialLine &m : materials(b))
+            if (m.item.contains(QStringLiteral("Roof panel")))
+                more += int(m.quantity);
+        QVERIFY(more > panels);
+        hewn::barn::AddOn bad = a;
+        bad.wall = Wall::Front;
+        b.addOns = {bad};
+        QVERIFY(!layout(b).warnings.isEmpty());
+    }
+    void addOnsAndInsulationSave()
+    {
+        PoleBarn b = defaultBarn();
+        AddOn a;
+        a.wall = Wall::Left;
+        a.from = feet(4);
+        a.to = feet(20);
+        a.enclosed = true;
+        b.addOns.push_back(a);
+        b.wallInsulation = WallInsulation::Batts;
+        b.ceilingInsulation = CeilingInsulation::BlownOnLiner;
+        b.wallLiner = true;
+        b.linerHeight = feet(8);
+        PoleBarn back;
+        QString error;
+        QVERIFY(fromJson(toJson(b), &back, &error));
+        QCOMPARE(int(back.addOns.size()), 1);
+        QCOMPARE(int(back.addOns[0].wall), int(Wall::Left));
+        QCOMPARE(back.addOns[0].to, feet(20));
+        QVERIFY(back.addOns[0].enclosed);
+        QCOMPARE(int(back.wallInsulation), int(WallInsulation::Batts));
+        QCOMPARE(int(back.ceilingInsulation), int(CeilingInsulation::BlownOnLiner));
+        QVERIFY(back.wallLiner);
+        QCOMPARE(back.linerHeight, feet(8));
+        bool insulation = false;
+        for (const MaterialLine &m : materials(b))
+            insulation |= m.section.contains(QStringLiteral("Insulation"));
+        QVERIFY(insulation);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestPoleBarn)
