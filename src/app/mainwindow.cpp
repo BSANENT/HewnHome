@@ -1,4 +1,7 @@
 #include "mainwindow.h"
+#include <QStackedWidget>
+#include <QTabBar>
+#include "drawingtab.h"
 #include "polebarnworkspace.h"
 
 #include "cabinets.h"
@@ -160,8 +163,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     m_split->addWidget(m_view3dPane);
     m_split->setStretchFactor(0, 1);
     m_split->setStretchFactor(1, 1);
-    m_view3dPane->hide();
-    setCentralWidget(m_split);
+    createViewTabs();
 
     m_hint = new QLabel(this);
     m_cursorInfo = new QLabel(this);
@@ -679,17 +681,19 @@ void MainWindow::createActions()
     });
 
     bar->addSeparator();
-    QAction *show3d = bar->addAction(tr("3D"));
+    QAction *show3d = m_show3d = bar->addAction(tr("3D"));
     show3d->setCheckable(true);
     show3d->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_3));
     show3d->setToolTip(tr("Show the house in 3D beside the plan"));
     connect(show3d, &QAction::toggled, this, [this](bool on) {
-        m_view3dPane->setVisible(on);
-        if (on) {
-            m_split->setSizes({m_split->width() / 2, m_split->width() / 2});
-            m_view3d->resetCamera();
-        }
-        QTimer::singleShot(0, m_view, &PlanView::zoomToFit);  // the plan just changed width
+        if (m_switchingTabs)
+            return;
+        // The 3D button moves between the Plan + 3D and Plan tabs.
+        const QString now = m_viewTabs->tabData(m_viewTabs->currentIndex()).toString();
+        if (on && now != QLatin1String("3d"))
+            openViewTab(QStringLiteral("plan3d"));
+        else if (!on && now != QLatin1String("plan"))
+            openViewTab(QStringLiteral("plan"));
     });
 
     QAction *roofAction = bar->addAction(tr("Roof…"));
@@ -3311,4 +3315,173 @@ void MainWindow::setPoleBarnMode(bool on)
         m_houseWidgets.clear();
         refresh();
     }
+}
+
+// ---- View tabs
+QString MainWindow::viewTabTitle(const QString &kind) const
+{
+    if (kind == QLatin1String("plan3d"))
+        return tr("Plan + 3D");
+    if (kind == QLatin1String("plan"))
+        return tr("Plan");
+    if (kind == QLatin1String("3d"))
+        return tr("3D");
+    if (kind == QLatin1String("section"))
+        return tr("Section A");
+    if (kind.startsWith(QLatin1String("elev:"))) {
+        static const std::map<QString, QString> names = {{QStringLiteral("S"), tr("Front elevation")}, {QStringLiteral("N"), tr("Back elevation")},
+                                                         {QStringLiteral("E"), tr("Right elevation")}, {QStringLiteral("W"), tr("Left elevation")}};
+        const auto it = names.find(kind.mid(5));
+        return it != names.end() ? it->second : kind;
+    }
+    return kind;
+}
+
+void MainWindow::createViewTabs()
+{
+    auto *central = new QWidget(this);
+    auto *column = new QVBoxLayout(central);
+    column->setContentsMargins(0, 0, 0, 0);
+    column->setSpacing(0);
+    auto *tabRow = new QHBoxLayout;
+    tabRow->setContentsMargins(4, 2, 4, 0);
+    m_viewTabs = new QTabBar(central);
+    m_viewTabs->setDocumentMode(true);
+    m_viewTabs->setMovable(true);
+    m_viewTabs->setTabsClosable(true);
+    m_viewTabs->setExpanding(false);
+    m_viewTabs->setElideMode(Qt::ElideNone);
+    tabRow->addWidget(m_viewTabs);
+    // "+" opens any view as a tab (again).
+    auto *add = new QToolButton(central);
+    add->setText(QStringLiteral("+"));
+    add->setToolTip(tr("Open a view in a new tab: plan, 3D, an elevation or the section"));
+    add->setPopupMode(QToolButton::InstantPopup);
+    auto *menu = new QMenu(add);
+    for (const char *k : {"plan3d", "plan", "3d", "elev:S", "elev:N", "elev:W", "elev:E", "section"}) {
+        const QString kind = QString::fromLatin1(k);
+        menu->addAction(viewTabTitle(kind), this, [this, kind] { openViewTab(kind); });
+    }
+    add->setMenu(menu);
+    tabRow->addWidget(add);
+    tabRow->addStretch(1);
+    column->addLayout(tabRow);
+    m_viewStack = new QStackedWidget(central);
+    m_viewStack->addWidget(m_split);
+    column->addWidget(m_viewStack, 1);
+    setCentralWidget(central);
+
+    connect(m_viewTabs, &QTabBar::currentChanged, this, &MainWindow::showViewTab);
+    connect(m_viewTabs, &QTabBar::tabCloseRequested, this, [this](int index) {
+        if (m_viewTabs->count() <= 1)
+            return;  // keep one view open
+        const QString kind = m_viewTabs->tabData(index).toString();
+        m_viewTabs->removeTab(index);
+        if (auto it = m_drawingPages.find(kind); it != m_drawingPages.end()) {
+            m_viewStack->removeWidget(it->second);
+            it->second->deleteLater();
+            m_drawingPages.erase(it);
+        }
+    });
+    // Plan + 3D side by side to start; the others a click away.
+    for (const char *k : {"plan3d", "plan", "3d", "elev:S", "elev:W", "section"}) {
+        const QString kind = QString::fromLatin1(k);
+        const int i = m_viewTabs->addTab(viewTabTitle(kind));
+        m_viewTabs->setTabData(i, kind);
+    }
+    m_viewTabs->setCurrentIndex(0);
+    showViewTab(0);
+}
+
+void MainWindow::openViewTab(const QString &kind)
+{
+    for (int i = 0; i < m_viewTabs->count(); ++i)
+        if (m_viewTabs->tabData(i).toString() == kind) {
+            m_viewTabs->setCurrentIndex(i);
+            return;
+        }
+    const int i = m_viewTabs->addTab(viewTabTitle(kind));
+    m_viewTabs->setTabData(i, kind);
+    m_viewTabs->setCurrentIndex(i);
+}
+
+void MainWindow::showViewTab(int index)
+{
+    if (index < 0)
+        return;
+    const QString kind = m_viewTabs->tabData(index).toString();
+    const bool split = kind == QLatin1String("plan3d") || kind == QLatin1String("plan") || kind == QLatin1String("3d");
+    if (split) {
+        const bool plan = kind != QLatin1String("3d"), three = kind != QLatin1String("plan");
+        const bool was3d = m_view3dPane->isVisible();
+        m_view->setVisible(plan);
+        m_view3dPane->setVisible(three);
+        if (plan && three)
+            QTimer::singleShot(0, this, [this] {
+                m_split->setSizes({1000, 1000});  // half and half, once laid out
+                QTimer::singleShot(0, m_view, &PlanView::zoomToFit);
+            });
+        m_viewStack->setCurrentWidget(m_split);
+        if (three && !was3d)
+            m_view3d->resetCamera();
+        if (plan)
+            QTimer::singleShot(0, m_view, &PlanView::zoomToFit);  // the plan just changed width
+        if (m_show3d) {
+            m_switchingTabs = true;
+            m_show3d->setChecked(three);
+            m_switchingTabs = false;
+        }
+        return;
+    }
+    QWidget *page = nullptr;
+    if (auto it = m_drawingPages.find(kind); it != m_drawingPages.end()) {
+        page = it->second;
+    } else {
+        DrawingTab::Renderer render;
+        if (kind == QLatin1String("section")) {
+            render = [this](QSize size, qreal dpr) {
+                const Project &p = m_doc->project();
+                const SectionCut cut = defaultSectionCut(p);
+                if (!cut.valid()) {
+                    QPixmap pm(size * dpr);
+                    pm.setDevicePixelRatio(dpr);
+                    pm.fill(Qt::white);
+                    QPainter painter(&pm);
+                    painter.drawText(QRect(QPoint(), size), Qt::AlignCenter, tr("Draw the outside walls first, and the section appears here."));
+                    return pm;
+                }
+                return sectionPreview(buildingSection(p, cut), size, dpr);
+            };
+        } else {
+            const QString f = kind.mid(5);
+            const Facing facing = f == QLatin1String("N") ? Facing::North : f == QLatin1String("E") ? Facing::East
+                                  : f == QLatin1String("W") ? Facing::West : Facing::South;
+            render = [this, facing](QSize size, qreal dpr) {
+                const Project &p = m_doc->project();
+                QPixmap pm(size * dpr);
+                pm.setDevicePixelRatio(dpr);
+                pm.fill(Qt::white);
+                QPainter painter(&pm);
+                painter.setRenderHint(QPainter::Antialiasing);
+                const Elevation probe = renderElevation(p, facing, 0.002);
+                if (probe.width() <= 0) {
+                    painter.drawText(QRect(QPoint(), size), Qt::AlignCenter, tr("Draw some walls first, and the elevation appears here."));
+                    return pm;
+                }
+                const double ground = units::feet(3);
+                const double k = std::min((size.width() - 200) / (probe.width() + 2 * ground), (size.height() - 60) / probe.height());
+                if (k <= 0)
+                    return pm;
+                const Elevation e = renderElevation(p, facing, k * dpr);
+                const double drawW = (e.width() + 2 * ground) * k + 170;
+                const QPointF origin((size.width() - drawW) / 2 + ground * k, size.height() - 40 - e.height() * k);
+                paintElevation(painter, origin, k, e, p, 9);
+                return pm;
+            };
+        }
+        page = new DrawingTab(m_doc, render, m_viewStack);
+        m_viewStack->addWidget(page);
+        m_drawingPages[kind] = page;
+    }
+    m_viewStack->setCurrentWidget(page);
 }

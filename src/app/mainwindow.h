@@ -81,6 +81,17 @@ private:
     PlanView *m_view;
     View3D *m_view3d;
     QSplitter *m_split;
+    // View tabs: Plan + 3D, Plan, 3D, each elevation, the section. The first
+    // three share the plan/3D split; the drawings have pages of their own.
+    class QTabBar *m_viewTabs = nullptr;
+    class QStackedWidget *m_viewStack = nullptr;
+    std::map<QString, QWidget *> m_drawingPages;
+    QAction *m_show3d = nullptr;
+    bool m_switchingTabs = false;
+    void createViewTabs();
+    void openViewTab(const QString &kind);
+    void showViewTab(int index);
+    QString viewTabTitle(const QString &kind) const;
     QWidget *m_view3dPane = nullptr;
     QToolBar *m_view3dBar = nullptr;
     QAction *m_darkAction = nullptr;

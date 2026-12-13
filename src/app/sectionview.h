@@ -39,6 +39,8 @@ void paintDetailsSheet(QPainter &painter, const QRectF &printable, const hewn::P
 // A detail drawn to fit `size` (logical pixels), on white, for previews.
 class QPixmap;
 QPixmap detailPreview(const hewn::Project &project, const QString &id, QSize size, qreal dpr);
+// Any section drawing fitted to `size` the same way.
+QPixmap sectionPreview(const hewn::SectionDrawing &d, QSize size, qreal dpr);
 
 // Shows both drawings in tabs, with PDF export.
 class SectionsDialog : public QDialog {

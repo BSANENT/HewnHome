@@ -496,10 +496,14 @@ void paintDetailsSheet(QPainter &painter, const QRectF &printable, const Project
 
 QPixmap detailPreview(const Project &project, const QString &id, QSize size, qreal dpr)
 {
+    return sectionPreview(buildDetail(project, id), size, dpr);
+}
+
+QPixmap sectionPreview(const SectionDrawing &d, QSize size, qreal dpr)
+{
     QPixmap pm(size * dpr);
     pm.setDevicePixelRatio(dpr);
     pm.fill(Qt::white);
-    const SectionDrawing d = buildDetail(project, id);
     if (d.empty())
         return pm;
     const double fontPt = 7.5;
