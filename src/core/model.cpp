@@ -640,6 +640,7 @@ void Project::clear()
     roof = RoofSettings{};
     exterior = ExteriorFinish{};
     costs = CostSettings{};
+    contract = ContractData{};
     foundation = FoundationSettings{};
     site = SiteSettings{};
     traces.clear();

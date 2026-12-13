@@ -1,6 +1,7 @@
 #pragma once
 // The HewnHome document model. Plain data, no UI. Every object has a stable id
 // so commands (undo/redo), files and views can refer to it.
+#include "contractdata.h"
 #include "geometry.h"
 #include "units.h"
 
@@ -749,6 +750,7 @@ public:
     std::vector<Chimney> chimneys;             // through the automatic roof
     PlanSetSettings planSet;
     ProjectInfo info;
+    ContractData contract;  // energy, bid, contract plan and job folder (contractdata.h)
     LayoutSettings layout;
     StoryPoleSettings storyPole;
     PlanDimensionSettings planDims;

@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "contractordialogs.h"
 #include <QStackedWidget>
 #include <QTabBar>
 #include "drawingtab.h"
@@ -208,6 +209,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     createStepBar();
     createFloorControls();  // on the step bar's row, where there is room
     createToolbarMenus();
+    addJobMenu(this, m_doc);  // energy, bid, change orders, job folder
     createDraftingTools();
     createPlanAssistTools();
     setMetric(QSettings().value(QStringLiteral("metric"), false).toBool(), false);
