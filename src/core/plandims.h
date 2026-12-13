@@ -8,6 +8,31 @@
 
 namespace hewn {
 
+// How far the face that dimensions measure to sits from a wall's centre line:
+// half the stud depth (framing), or half the wall (finish), per PlanDimensionSettings::face.
+double dimensionFaceOffset(const Project &project, const Wall &wall);
+
+// A wall's length measured along one of its faces, between the faces of the
+// walls at its ends: `side` +1 is the face to the left going start to end, -1
+// the right. At a corner that face runs to the other wall's matching face
+// (outside to outside, inside to inside); where the wall butts into another
+// along its length, to that wall's near face. A free end is the wall's end.
+struct FaceSpan {
+    Vec2 a, b;          // on the face, a at the start end
+    double length = 0;
+};
+FaceSpan wallFaceSpan(const Project &project, const Wall &wall, double side);
+
+// The faces that bound a door or window along its wall, as offsets from the
+// wall's start: the nearest wall face before its rough opening and after it
+// (the wall's end when nothing meets it there). From an exterior wall's end
+// corner, the corner wall's outside face; otherwise the face toward the opening.
+struct OpeningBounds {
+    double before = 0, after = 0;      // faces, along the wall
+    double roStart = 0, roEnd = 0;     // the rough opening, along the wall
+};
+OpeningBounds openingBounds(const Project &project, const Opening &opening);
+
 struct DimensionString {
     std::vector<Vec2> points;  // on the house's outside face, in order along `dir`
     Vec2 dir;                  // along the string; its left (dir.perpendicular()) points away from the house
