@@ -1740,6 +1740,7 @@ RoofModel buildRoof(const Project &p)
     }
     for (RoofModel::DormerModel &d : m.dormers)
         buildDormerWalls(d);
+    buildGutters(p, m);
     return m;
 }
 
@@ -2108,6 +2109,7 @@ void addRoofToMesh(const RoofModel &roof, Mesh &mesh)
         for (const Triangle &t : d.parts)
             mesh.triangles.push_back(t);
     }
+    addGuttersToMesh(roof, mesh);
 }
 
 double roofMemberSpacing(RoofFraming framing)

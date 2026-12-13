@@ -2079,6 +2079,29 @@ void MainWindow::editRoof()
                               "and is closed square at the gable wall. Bird box: a boxed return under the rake. "
                               "Hip return: the eave turns the corner under a small hipped roof."));
     form->addRow(tr("Rake to eave"), eaveReturn);
+    auto *gutters = new QCheckBox(tr("Gutters and downspouts"), &dialog);
+    gutters->setChecked(p.roof.gutters);
+    gutters->setToolTip(tr("Seamless K-style gutters on every level eave, sized for the roof they drain, "
+                           "with downspouts at the corners and one for every 40' of gutter"));
+    auto *rainfall = new QDoubleSpinBox(&dialog);
+    rainfall->setRange(1, 15);
+    rainfall->setDecimals(1);
+    rainfall->setSingleStep(0.5);
+    rainfall->setSuffix(tr(" in/hr"));
+    rainfall->setValue(p.roof.rainfall);
+    rainfall->setToolTip(tr("Design rainfall: the 5-minute, 10-year storm for your area (NOAA Atlas 14). 6 in/hr suits most of the US."));
+    rainfall->setEnabled(p.roof.gutters);
+    connect(gutters, &QCheckBox::toggled, rainfall, &QWidget::setEnabled);
+    {
+        auto *row = new QWidget(&dialog);
+        auto *h = new QHBoxLayout(row);
+        h->setContentsMargins(0, 0, 0, 0);
+        h->addWidget(gutters);
+        h->addWidget(new QLabel(tr("sized for"), row));
+        h->addWidget(rainfall);
+        h->addStretch(1);
+        form->addRow(tr("Gutters"), row);
+    }
     int marked = 0;
     for (const Wall &w : p.walls())
         marked += w.roofRole != RoofRole::Auto && w.kind == WallKind::Exterior;
@@ -2208,7 +2231,7 @@ void MainWindow::editRoof()
     if (dialog.exec() != QDialog::Accepted)
         return;
 
-    RoofSettings next;
+    RoofSettings next = p.roof;  // keeps what this dialog does not show (the bonus room)
     next.enabled = on->isChecked();
     next.style = RoofStyle(style->currentData().toInt());
     next.framing = RoofFraming(framing->currentData().toInt());
@@ -2216,6 +2239,8 @@ void MainWindow::editRoof()
     next.overhang = std::clamp(*units::parseLength(overhang->text(), p.unitSystem), 0.0, units::feet(4));
     next.turnRidge = turn->isChecked();
     next.eaveReturn = EaveReturn(eaveReturn->currentData().toInt());
+    next.gutters = gutters->isChecked();
+    next.rainfall = rainfall->value();
 
     Project before = m_doc->project();
     m_doc->project().roof = next;

@@ -2670,6 +2670,21 @@ void PlanScene::addRoof(const Project &p)
         dormerWalls.lineTo(P(0, half));
         dormerWalls.lineTo(P(d.cheek, half));
     }
+    // Gutters: a second line outside the eave; downspouts as small boxes.
+    for (const RoofModel::GutterRun &g : roof.gutters) {
+        outline.moveTo(::toScene(g.a + g.out * g.width));
+        outline.lineTo(::toScene(g.b + g.out * g.width));
+    }
+    for (const RoofModel::Downspout &d : roof.downspouts) {
+        const Vec2 side = d.out.perpendicular() * (d.width / 2), o = d.out * (d.depth / 2);
+        dormerWalls.moveTo(::toScene(d.at - side - o));
+        dormerWalls.lineTo(::toScene(d.at + side - o));
+        dormerWalls.lineTo(::toScene(d.at + side + o));
+        dormerWalls.lineTo(::toScene(d.at - side + o));
+        dormerWalls.closeSubpath();
+        dormerWalls.moveTo(::toScene(d.outlet));
+        dormerWalls.lineTo(::toScene(d.at));
+    }
     // Chimneys: their plan outline, solid with an X through the flue box.
     for (const RoofModel::ChimneyModel &c : roof.chimneys) {
         if (c.outline.size() < 4)

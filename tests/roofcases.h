@@ -74,6 +74,9 @@ inline std::vector<RoofCase> roofCases()
     const std::vector<Vec2> L{{0, 0}, {40, 0}, {40, 24}, {24, 24}, {24, 44}, {0, 44}};
     add(QStringLiteral("L-gable"), RoofStyle::Gable, L);
     add(QStringLiteral("L-hip"), RoofStyle::Hip, L);
+    // Gutters and downspouts on an L hip and a long gable (downspouts at 40' at most).
+    add(QStringLiteral("gutters-L-hip"), RoofStyle::Hip, L)->roof.gutters = true;
+    add(QStringLiteral("gutters-long-gable"), RoofStyle::Gable, {{0, 0}, {64, 0}, {64, 30}, {0, 30}}, {}, 8)->roof.gutters = true;
     const std::vector<Vec2> T{{0, 20}, {16, 20}, {16, 0}, {32, 0}, {32, 20}, {48, 20}, {48, 44}, {0, 44}};
     add(QStringLiteral("T-gable"), RoofStyle::Gable, T);
     add(QStringLiteral("T-hip"), RoofStyle::Hip, T);

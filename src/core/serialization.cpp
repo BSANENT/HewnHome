@@ -467,6 +467,8 @@ QJsonObject toJson(const Project &p)
                              {"overhang", p.roof.overhang},
                              {"framing", p.roof.framing == RoofFraming::Rafters ? "rafters" : "trusses"},
                              {"turnRidge", p.roof.turnRidge},
+                             {"gutters", p.roof.gutters},
+                             {"rainfall", p.roof.rainfall},
                              {"eaveReturn", p.roof.eaveReturn == EaveReturn::BirdBox ? "birdBox"
                                             : p.roof.eaveReturn == EaveReturn::Hip ? "hip" : "flush"},
                              {"bonus", QJsonObject{{"enabled", p.roof.bonus.enabled},
@@ -981,6 +983,8 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
     project.roof.framing = roof.value("framing").toString() == QLatin1String("rafters") ? RoofFraming::Rafters : RoofFraming::Trusses;
     project.roof.pitch = std::clamp(roof.value("pitch").toDouble(6.0), 1.0, 24.0);
     project.roof.turnRidge = roof.value("turnRidge").toBool();
+    project.roof.gutters = roof.value("gutters").toBool();
+    project.roof.rainfall = std::clamp(roof.value("rainfall").toDouble(6.0), 1.0, 15.0);
     {
         const QString r = roof.value("eaveReturn").toString();
         project.roof.eaveReturn = r == QLatin1String("birdBox") ? EaveReturn::BirdBox

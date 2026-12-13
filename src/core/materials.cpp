@@ -681,13 +681,40 @@ std::vector<MaterialLine> materialsList(const Project &p)
         if (t.eaveLength > 0) {
             add(cat, QStringLiteral("1x6 fascia board, 16'"), up(ft(t.eaveLength) * kWaste / 16), QStringLiteral("pcs"));
             add(cat, QStringLiteral("Vented soffit panels"), up(sqft(t.soffitArea) * kWaste), QStringLiteral("sq ft"));
-            add(cat, QStringLiteral("Gutters, lin ft"), up(ft(t.eaveLength)), QStringLiteral("lin ft"),
-                QStringLiteral("Plus a downspout every 35 feet: %1").arg(std::max(2, int(std::ceil(ft(t.eaveLength) / 35)))));
+            if (!p.roof.gutters || !p.roof.enabled)  // sized with the roof below when it has them
+                add(cat, QStringLiteral("Gutters, lin ft"), up(ft(t.eaveLength)), QStringLiteral("lin ft"),
+                    QStringLiteral("Plus a downspout every 35 feet: %1").arg(std::max(2, int(std::ceil(ft(t.eaveLength) / 35)))));
         }
     }
 
     // ---- Roof
     const RoofModel roof = remodel && p.remodel.keepRoof ? RoofModel{} : buildRoof(p);
+    if (roof.valid() && !roof.gutters.empty()) {
+        // Gutters as sized: by size, with their downspouts and fittings.
+        const QString cat = QStringLiteral("Gutters and downspouts");
+        std::map<QString, double> bySize;
+        for (const RoofModel::GutterRun &g : roof.gutters)
+            bySize[g.size] += ft(g.length());
+        for (const auto &[size, lf] : bySize)
+            add(cat, QStringLiteral("Gutters, %1 seamless aluminum").arg(size), up(lf * 1.05), QStringLiteral("lin ft"),
+                QStringLiteral("Hidden hangers every 24\"; pitch 1/16\" per foot to the downspouts"));
+        std::map<QString, std::pair<int, int>> spouts;  // size -> (downspouts, 10' lengths)
+        for (const RoofModel::Downspout &d : roof.downspouts) {
+            auto &[n, lengths] = spouts[d.size];
+            ++n;
+            lengths += int(std::ceil((d.zTop - d.zBottom) / units::feet(10)));
+        }
+        for (const auto &[size, nl] : spouts) {
+            add(cat, QStringLiteral("Downspouts, %1, 10' lengths").arg(size), nl.second, QStringLiteral("pcs"),
+                QStringLiteral("%1 downspouts").arg(nl.first));
+            add(cat, QStringLiteral("Gutter elbows, %1").arg(size), 3 * nl.first, QStringLiteral("pcs"),
+                QStringLiteral("Two at the offset to the wall, one kick-out at the foot"));
+        }
+        add(cat, QStringLiteral("Gutter outlets"), double(roof.downspouts.size()), QStringLiteral("pcs"));
+        add(cat, QStringLiteral("Gutter end caps"), 2.0 * roof.gutters.size(), QStringLiteral("pcs"));
+        add(cat, QStringLiteral("Splash blocks"), double(roof.downspouts.size()), QStringLiteral("pcs"),
+            QStringLiteral("Or tie into a drain line away from the foundation"));
+    }
     if (roof.valid()) {
         const QString cat = QStringLiteral("Roofing");
         const double roofArea = sqft(roof.surfaceArea());
