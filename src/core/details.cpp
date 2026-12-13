@@ -745,6 +745,131 @@ void standardEave(const Project &, const Inputs &in, Pen &d)
     d.note({-std::max(in.overhang, I(12)) / 2, I(5.5) - std::max(in.overhang, I(12)) * in.pitch / 24}, QStringLiteral("Vented soffit: net free area 1/150 of the attic floor (1/300 with 40-50% of it within 3' of the ridge, or a Class I/II ceiling vapor retarder in zones 6-8)"), true);
 }
 
+// RF-23: a section along the ridge through the rake overhang. The gable-end
+// truss is dropped by the lookout's thickness; flat 2x4 lookouts lie on it in
+// the roof plane, tops flush with the common trusses' top chords, from the
+// first common truss out to the barge rafter. Outside face of the gable wall
+// framing at x = 0, underside of the roof sheathing at y = 0, outside to the left.
+void gableLookouts(const Project &, const Inputs &in, Pen &d)
+{
+    const double o = std::max(in.overhang, I(12)), spacing = I(24), chord = I(3.5), flat = I(1.5);
+    const double right = spacing * 2 + I(8);
+    // Gable-end truss, top chord dropped, with its verticals below; sheathing and siding outside.
+    d.rect(SectionPart::LumberEnd, 0, -flat - chord, I(1.5), -flat);
+    d.rect(SectionPart::Framing, 0, -I(30), I(1.5), -flat - chord);
+    d.rect(SectionPart::Board, -I(0.5), -I(30), 0, -flat - I(0.5));
+    d.rect(SectionPart::Siding, -I(1.25), -I(30), -I(0.5), -flat - I(4));
+    d.breakX(-I(1.5), I(1.5), -I(30));
+    // Common trusses at 24" o.c. from the gable truss, top chords cut.
+    for (int k = 1; k <= 2; ++k) {
+        const double x = k * spacing;
+        d.rect(SectionPart::LumberEnd, x - I(0.75), -chord, x + I(0.75), 0);
+        d.rect(SectionPart::Lumber, x - I(0.75), -I(30), x + I(0.75), -chord);
+        d.breakX(x - I(1), x + I(1), -I(30));
+    }
+    // Barge rafter, the lookout over the dropped chord, and the fascia.
+    d.rect(SectionPart::LumberEnd, -o, -I(5.5), -o + I(1.5), 0);
+    d.rect(SectionPart::Lumber, -o + I(1.5), -flat, spacing - I(0.75), 0);
+    d.rect(SectionPart::Board, -o - I(0.75), -I(6.5), -o, I(0.8));
+    d.rect(SectionPart::Board, -o + I(1.5), -I(6), -I(1.25), -I(5.5));  // rake soffit
+    // Roof deck and roofing, continuous over the lookouts.
+    d.rect(SectionPart::Board, -o, 0, right, I(0.5));
+    d.rect(SectionPart::Roofing, -o, I(0.5), right, I(0.8));
+    d.breakY(-I(30), I(1), right);
+    d.dim({-o, I(0.8)}, {0, I(0.8)}, I(4), QStringLiteral("Overhang %1").arg(in.len(o)));
+    d.dim({I(0.75), I(0.8)}, {spacing, I(0.8)}, I(4), QStringLiteral("24\" o.c."));
+    d.dim({I(1.5), -chord}, {I(1.5), -flat - chord}, -I(3), QStringLiteral("1 1/2\" drop"));
+    d.note({spacing / 2, -flat / 2}, QStringLiteral("2x4 lookouts laid flat at 24\" o.c., in the roof plane, tops flush with the truss top chords"));
+    d.note({spacing - I(0.75), -I(1)}, QStringLiteral("Lookout to the first common truss: (2) 10d toenails or a rated clip"));
+    d.note({I(0.75), -flat - chord / 2}, QStringLiteral("Gable-end truss, top chord dropped 1 1/2\" by the truss maker; lookouts nailed to it"));
+    d.note({-o + I(0.75), -I(3)}, QStringLiteral("2x6 barge rafter (sub-fascia) along the rake; nail through it into each lookout, (2) 16d"), true);
+    d.note({-o - I(0.4), -I(6.3)}, QStringLiteral("Rake fascia and trim"), true);
+    d.note({-o / 2, -I(5.75)}, QStringLiteral("Rake soffit"), true);
+    d.note({right - I(10), I(0.25)}, QStringLiteral("Roof sheathing continuous over the lookouts, nailed to each; trusses per R802.10 design drawings"));
+}
+
+// RF-21 and RF-22: elevations of the gable end at the eave corner. x along the
+// gable wall from the eave wall's outside face (the overhang to the left), y up
+// from the top of the eave wall's plates.
+namespace {
+struct ReturnBox {
+    double o, len, slope, zE, zb;
+};
+ReturnBox returnBox(const Inputs &in)
+{
+    ReturnBox b;
+    b.o = std::max(in.overhang, I(12));
+    b.len = std::max(2 * b.o, I(18));
+    b.slope = in.pitch / 12.0;
+    b.zE = I(5.5) - b.o * b.slope;  // eave fascia top at the corner, roughly
+    b.zb = b.zE - I(7.5);
+    return b;
+}
+void gableEndAbove(const Inputs &in, Pen &d, const ReturnBox &b)
+{
+    // The gable wall and its siding, and the rake rising over it.
+    const double right = b.len + I(30);
+    d.rect(SectionPart::Siding, 0, -I(24), right, b.zb - I(0.5));
+    d.breakY(-I(24), b.zb, right);
+    d.breakX(0, right, -I(24));
+    auto rakeY = [&](double x) { return b.zE + (x + b.o) * b.slope; };
+    // Barge rafter and rake fascia along the slope.
+    d.shape(SectionPart::Lumber, {{-b.o, rakeY(-b.o) - I(5.5)}, {right, rakeY(right) - I(5.5)}, {right, rakeY(right)}, {-b.o, rakeY(-b.o)}});
+    d.shape(SectionPart::Roofing, {{-b.o, rakeY(-b.o)}, {right, rakeY(right)}, {right, rakeY(right) + I(1)}, {-b.o, rakeY(-b.o) + I(1)}});
+    (void)in;
+}
+} // namespace
+
+void birdBox(const Project &, const Inputs &in, Pen &d)
+{
+    const ReturnBox b = returnBox(in);
+    gableEndAbove(in, d, b);
+    // Eave sub-fascia carried out to the rake (end view), level soffit nailers, blocking at 16".
+    d.rect(SectionPart::LumberEnd, -b.o, b.zE - I(5.5), -b.o + I(1.5), b.zE);
+    d.rect(SectionPart::Lumber, -b.o + I(1.5), b.zb + I(0.5), b.len, b.zb + I(2));
+    for (double x = -b.o + I(16); x < b.len - I(2); x += I(16))
+        d.rect(SectionPart::Framing, x - I(0.75), b.zb + I(2), x + I(0.75), b.zE + (x + b.o) * b.slope - I(5.5));
+    d.rect(SectionPart::Framing, b.len - I(1.5), b.zb + I(2), b.len, b.zE + (b.len + b.o) * b.slope - I(5.5));
+    // Box faces: soffit underneath, trim on the end, flashing over the top where the siding stops.
+    d.rect(SectionPart::Board, -b.o, b.zb, b.len, b.zb + I(0.5));
+    d.rect(SectionPart::Board, b.len, b.zb, b.len + I(0.75), b.zE + (b.len + b.o) * b.slope - I(5.5));
+    d.rect(SectionPart::Membrane, b.len + I(0.75), b.zb - I(0.6), b.len + I(4), b.zb - I(0.3));
+    d.dim({-b.o, b.zb}, {b.len, b.zb}, -I(4), QStringLiteral("Box %1").arg(in.len(b.len + b.o)));
+    d.note({-b.o + I(0.75), b.zE - I(3)}, QStringLiteral("Eave sub-fascia (2x6) carried out to the rake edge"), true);
+    d.note({b.len / 2, b.zb + I(1.25)}, QStringLiteral("2x4 soffit nailers, level, along the rake edge and against the gable wall"));
+    d.note({-b.o + I(16), b.zb + I(4)}, QStringLiteral("2x4 blocking at 16\" o.c. between the nailers, up to the barge rafter"));
+    d.note({b.len + I(0.4), b.zb + I(3)}, QStringLiteral("Closing block and trim at the top end of the box"));
+    d.note({b.len + I(2.4), b.zb - I(0.45)}, QStringLiteral("Flashing over the box top, under the siding above, kicked out at the end (R703.4)"));
+    d.note({b.len / 2, b.zb + I(0.25)}, QStringLiteral("Soffit, level, returned to the gable wall"), true);
+    d.note({b.len + I(14), b.zE + (b.len + I(14) + b.o) * b.slope - I(2.75)}, QStringLiteral("Barge rafter and rake fascia over the box"));
+}
+
+void hipReturn(const Project &, const Inputs &in, Pen &d)
+{
+    const ReturnBox b = returnBox(in);
+    gableEndAbove(in, d, b);
+    const double x0 = -b.o - I(6);  // out past the rake
+    const double half = (b.len - x0) / 2, ridge = b.zE + std::min(half, b.o + I(6)) * b.slope;
+    // The little hip roof seen from the gable end: two hips up to a short ridge.
+    d.shape(SectionPart::Roofing, {{x0, b.zE}, {b.len, b.zE}, {b.len - std::min(half, b.o + I(6)), ridge}, {x0 + std::min(half, b.o + I(6)), ridge}});
+    d.line({x0, b.zE}, {x0 + std::min(half, b.o + I(6)), ridge});
+    d.line({b.len, b.zE}, {b.len - std::min(half, b.o + I(6)), ridge});
+    // Sub-fascia round the box, and the ledger on the gable wall behind.
+    d.rect(SectionPart::Lumber, x0, b.zE - I(5.5), b.len, b.zE);
+    {   // The ledger, hidden behind the return's roof: dashed.
+        const double l0 = x0 + I(6), l1 = b.len - I(6), y0 = ridge - I(5), y1 = ridge - I(1.5);
+        d.dash({l0, y0}, {l1, y0}), d.dash({l1, y0}, {l1, y1}), d.dash({l1, y1}, {l0, y1}), d.dash({l0, y1}, {l0, y0});
+    }
+    d.rect(SectionPart::Board, x0, b.zE - I(6.5), b.len, b.zE - I(5.5));
+    d.rect(SectionPart::Membrane, x0 + I(4), ridge, b.len - I(4), ridge + I(0.4));
+    d.dim({x0, b.zE - I(6.5)}, {b.len, b.zE - I(6.5)}, -I(4), QStringLiteral("Return %1").arg(in.len(b.len - x0)));
+    d.note({x0 + half / 2, (b.zE + ridge) / 2}, QStringLiteral("2x hip rafters from the outside corners to a short ridge; 2x jacks at 16\" o.c."), true);
+    d.note({b.len / 2, ridge - I(3.25)}, QStringLiteral("2x ledger on the gable wall, through the sheathing into the studs or truss verticals"));
+    d.note({b.len / 2, ridge + I(0.2)}, QStringLiteral("Step or apron flashing where the return meets the gable wall, under the WRB and siding (R903.2)"));
+    d.note({(x0 + b.len) / 2, b.zE - I(3)}, QStringLiteral("Sub-fascia and fascia carried round the return"), true);
+    d.note({b.len / 2, b.zE + I(1)}, QStringLiteral("Sheathing and roofing to match the main roof; drip edge at the eaves (R905.2.8.5)"));
+}
+
 void eaveDripIce(const Project &, const Inputs &in, Pen &d)
 {
     const double slope = in.pitch / 12.0;
@@ -866,6 +991,7 @@ const std::vector<Drawer> &drawers()
         {"WF-01", wallSection},       {"EG-01", buildingSectionDetail}, {"FD-06", basementWall}, {"FD-17", foundationDrain},
         {"RF-03", raisedHeel},        {"RF-04", standardEave}, {"EN-12", eaveDripIce},  {"FS-02", garageCeiling},
         {"ST-04", handrailProfile},   {"DK-10", joistHanger},  {"EN-01", windowFlashing},
+        {"RF-21", birdBox},           {"RF-22", hipReturn},    {"RF-23", gableLookouts},
     };
     return list;
 }
@@ -947,6 +1073,16 @@ QStringList suggestedDetails(const Project &p)
         add("RF-04");
     if (p.roof.enabled)
         add("EN-12");
+    // Gable rakes with an overhang: lookouts; and the eave return chosen.
+    const bool gables = p.roof.enabled && p.roof.overhang > 50 &&
+                        (p.roof.style == RoofStyle::Gable || std::any_of(p.walls().begin(), p.walls().end(),
+                                                                         [](const Wall &w) { return w.roofRole == RoofRole::Gable; }));
+    if (gables && p.roof.framing == RoofFraming::Trusses)
+        add("RF-23");
+    if (gables && p.roof.eaveReturn == EaveReturn::BirdBox)
+        add("RF-21");
+    if (gables && p.roof.eaveReturn == EaveReturn::Hip)
+        add("RF-22");
     const bool garage = std::any_of(p.rooms().begin(), p.rooms().end(), [](const Room &r) { return roomTypeOf(r) == RoomType::Garage; });
     const bool garageDoor = std::any_of(p.openings().begin(), p.openings().end(),
                                         [](const Opening &o) { return o.kind == OpeningKind::Door && o.doorStyle == DoorStyle::Garage; });

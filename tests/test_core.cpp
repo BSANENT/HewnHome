@@ -2628,7 +2628,7 @@ private slots:
 
     void detailLibrary()
     {
-        QCOMPARE(int(detailCatalog().size()), 182);
+        QCOMPARE(int(detailCatalog().size()), 241);
         Project p;
         const double f = units::feet(1);
         const Vec2 c[] = {{0, 0}, {30 * f, 0}, {30 * f, 20 * f}, {0, 20 * f}};
