@@ -351,6 +351,33 @@ private slots:
         VERIFY_VALID(doc->project());
     }
 
+    // Match properties: click a window to copy, click another to match it; one undo step each.
+    void matchPropertiesEyedropper()
+    {
+        Project p;
+        const Wall wl = p.makeWall({0, 0}, {ft(30), 0});
+        p.addWall(wl);
+        Opening a = p.makeOpening(wl.id, OpeningKind::Window, ft(5));
+        a.windowStyle = WindowStyle::Casement;
+        a.width = units::inches(30);
+        p.addOpening(a);
+        const Opening b = p.makeOpening(wl.id, OpeningKind::Window, ft(20));
+        p.addOpening(b);
+        doc->newProject(p);
+        QApplication::processEvents();
+        frame({0, ft(-5)}, {ft(30), ft(5)});
+        action(QStringLiteral("Match properties"))->trigger();
+        QCOMPARE(view->tool(), Tool::MatchProperties);
+        click({ft(5), 0});
+        click({ft(20), 0});
+        QApplication::processEvents();
+        QCOMPARE(doc->project().opening(b.id)->windowStyle, WindowStyle::Casement);
+        QCOMPARE(doc->project().opening(b.id)->width, units::inches(30));
+        QCOMPARE(doc->undoStack()->count(), 1);
+        key(Qt::Key_Escape);
+        VERIFY_VALID(doc->project());
+    }
+
     // Stairs drawn with two clicks on a two-storey plan: on the plan of their
     // floor after switching floors back and forth, and cut into the floor above.
     void stairsStayOnThePlan()

@@ -1,4 +1,5 @@
 #include "selection.h"
+#include "editing.h"
 
 #include <optional>
 
@@ -324,6 +325,48 @@ Id offsetWall(Project &p, Id wallId, double clear, bool left)
     w.roofRole = RoofRole::Auto;
     p.addWall(w);
     return w.id;
+}
+
+
+bool canMatchFrom(const Project &project, Id id) { return project.wall(id) || project.opening(id); }
+
+bool matchProperties(Project &project, Id source, Id target)
+{
+    if (source == target)
+        return false;
+    if (const Wall *from = project.wall(source)) {
+        const Wall *to = project.wall(target);
+        if (!to)
+            return false;
+        const Wall s = *from;
+        Wall w = *to;
+        w.kind = s.kind;
+        w.height = s.height;
+        w.hold = s.hold;
+        project.replaceWall(w);
+        setWallThickness(project, target, s.thickness);
+        return true;
+    }
+    if (const Opening *from = project.opening(source)) {
+        const Opening *to = project.opening(target);
+        if (!to || to->kind != from->kind)
+            return false;
+        const Opening s = *from;
+        Opening o = *to;
+        o.width = s.width;
+        o.height = s.height;
+        o.sill = s.sill;
+        o.doorStyle = s.doorStyle;
+        o.windowStyle = s.windowStyle;
+        o.header = s.header;
+        o.grids = s.grids;
+        o.supplier = s.supplier;
+        o.model = s.model;
+        project.replaceOpening(o);
+        clampOpenings(project);
+        return true;
+    }
+    return false;
 }
 
 } // namespace hewn

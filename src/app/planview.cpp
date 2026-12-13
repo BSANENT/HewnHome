@@ -91,10 +91,17 @@ void PlanView::setTool(Tool tool)
     if (tool != Tool::Note)
         m_pendingDetail.clear();
     m_openingTemplate.reset();
+    m_matchSource = 0;
+    if (tool == Tool::MatchProperties) {
+        // A wall, door or window already selected is what gets copied.
+        const auto ids = m_scene->selectedIds();
+        if (ids.size() == 1 && canMatchFrom(m_doc->project(), ids.front()))
+            m_matchSource = ids.front();
+    }
     m_tool = tool;
     setDragMode(tool == Tool::Select ? QGraphicsView::RubberBandDrag : QGraphicsView::NoDrag);
     viewport()->setCursor(tool == Tool::Select ? Qt::ArrowCursor : Qt::CrossCursor);
-    if (tool != Tool::Select)
+    if (tool != Tool::Select && !m_matchSource)
         m_scene->clearSelection();
     emit hintChanged(hintForTool());
     emit toolChanged(tool);
@@ -179,6 +186,19 @@ QString PlanView::hintForTool() const
         return draftingHint();
     case Tool::BumpOut:
         return bumpHint();
+    case Tool::MatchProperties: {
+        const Project &p = m_doc->project();
+        if (const Wall *w = p.wall(m_matchSource))
+            return tr("Copying a %1 %2 wall, %3 high: click other walls to match it. Alt-click picks something else to copy; Esc stops.")
+                .arg(units::formatLength(w->thickness, p.unitSystem), w->kind == WallKind::Exterior ? tr("exterior") : tr("interior"),
+                     units::formatLength(w->height, p.unitSystem));
+        if (const Opening *o = p.opening(m_matchSource))
+            return tr("Copying a %1 %2 %3: click other %4 to match it. Alt-click picks something else to copy; Esc stops.")
+                .arg(units::formatLength(o->width, p.unitSystem) + QStringLiteral(" x ") + units::formatLength(o->height, p.unitSystem),
+                     (o->kind == OpeningKind::Door ? doorStyleName(o->doorStyle) : windowStyleName(o->windowStyle)).toLower(),
+                     o->kind == OpeningKind::Door ? tr("door") : tr("window"), o->kind == OpeningKind::Door ? tr("doors") : tr("windows"));
+        return tr("Match properties: click the wall, door or window to copy from.");
+    }
     case Tool::ElevationCamera:
         return m_anchor ? tr("Point the way to look and click. Everything behind you is cut away.")
                         : tr("Click where to stand for an elevation: outside the house, or inside it for a cut-away view.");
@@ -903,6 +923,10 @@ void PlanView::mousePressEvent(QMouseEvent *event)
         commitSplit(std::nullopt);
         return;
     }
+    if (m_tool == Tool::MatchProperties) {
+        matchClick(event);
+        return;
+    }
     if (m_tool == Tool::ConnectRooms) {
         connectRoomsClick(toModel(mapToScene(event->pos())));
         return;
@@ -1186,6 +1210,31 @@ void PlanView::selectOnly(Id id)
     for (QGraphicsItem *item : m_scene->items())
         if (item->data(kIdRole).toULongLong() == id)
             item->setSelected(true);
+}
+
+void PlanView::matchClick(QMouseEvent *event)
+{
+    const Project &p = m_doc->project();
+    const Hit hit = hitTest(p, toModel(mapToScene(event->pos())), kSnapPixels / transform().m11());
+    const Id id = hit.kind == HitKind::Wall || hit.kind == HitKind::Corner || hit.kind == HitKind::Opening ? hit.id : 0;
+    if (!id || !canMatchFrom(p, id)) {
+        emit hintChanged(m_matchSource ? hintForTool() : tr("Click a wall, door or window to copy from."));
+        return;
+    }
+    // The first click, an Alt-click, or a click on a different kind of thing picks what to copy.
+    const bool sameKind = m_matchSource && ((p.wall(m_matchSource) && p.wall(id)) ||
+                                            (p.opening(m_matchSource) && p.opening(id) && p.opening(m_matchSource)->kind == p.opening(id)->kind));
+    if (!m_matchSource || (event->modifiers() & Qt::AltModifier) || !sameKind || id == m_matchSource) {
+        m_matchSource = id;
+        selectOnly(id);
+        emit hintChanged(hintForTool());
+        return;
+    }
+    const Id source = m_matchSource;
+    bool done = false;
+    applyEdit(tr("Match properties"), [&](Project &q) { done = matchProperties(q, source, id); });
+    selectOnly(source);
+    emit cursorInfo(done ? tr("Matched") : QString());
 }
 
 bool PlanView::shiftClickSelect(QMouseEvent *event)

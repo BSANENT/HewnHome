@@ -361,6 +361,45 @@ private slots:
         QCOMPARE(q.wall(c.id)->end, (Vec2{11 * f, f}));
     }
 
+    void matchPropertiesCopiesTypeAndStyle()
+    {
+        Project p;
+        Wall ext = p.makeWall({0, 0}, {units::feet(20), 0});
+        ext.height = units::feet(9);
+        p.addWall(ext);
+        Wall in = p.makeWall({0, units::feet(10)}, {units::feet(20), units::feet(10)}, WallKind::Interior);
+        in.hold = WallFace::Left;
+        p.addWall(in);
+        const double leftFace = units::feet(10) + in.thickness / 2;
+        // The interior wall takes the exterior wall's type, thickness and height; its held face stays.
+        Wall src = *p.wall(ext.id);
+        src.hold = WallFace::Left;
+        p.replaceWall(src);
+        QVERIFY(matchProperties(p, ext.id, in.id));
+        const Wall &m = *p.wall(in.id);
+        QCOMPARE(m.kind, WallKind::Exterior);
+        QCOMPARE(m.height, units::feet(9));
+        QVERIFY(std::abs(m.thickness - ext.thickness) < 0.01);
+        QVERIFY(std::abs(m.start.y + m.thickness / 2 - leftFace) < 0.01);
+
+        Opening a = p.makeOpening(ext.id, OpeningKind::Window, units::feet(5));
+        a.windowStyle = WindowStyle::Casement;
+        a.width = units::inches(24);
+        a.grids = true;
+        p.addOpening(a);
+        Opening b = p.makeOpening(ext.id, OpeningKind::Window, units::feet(14));
+        p.addOpening(b);
+        Opening d = p.makeOpening(in.id, OpeningKind::Door, units::feet(5));
+        p.addOpening(d);
+        QVERIFY(matchProperties(p, a.id, b.id));
+        QCOMPARE(p.opening(b.id)->windowStyle, WindowStyle::Casement);
+        QCOMPARE(p.opening(b.id)->width, units::inches(24));
+        QVERIFY(p.opening(b.id)->grids);
+        QCOMPARE(p.opening(b.id)->offset, units::feet(14));  // stays where it was
+        QVERIFY(!matchProperties(p, a.id, d.id));  // a window onto a door: no
+        QVERIFY(!matchProperties(p, ext.id, d.id));
+    }
+
     void settingWallLengthKeepsRectangles()
     {
         Project p;

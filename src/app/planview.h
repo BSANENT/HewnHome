@@ -19,7 +19,8 @@ class QLabel;
 
 enum class Tool { Select, Wall, InsideWall, Room, CustomRoom, Door, Window, Stairs, Fixture, Note, Dimension, Deck, Preset, TraceScale, TraceMove, RoofPlane, OutdoorShape, Point, MovePoints, ElevationCamera,
                   SplitRoom, ConnectRooms,  // see planviewdrafting.cpp
-                  BumpOut };                // see planviewassist.cpp
+                  BumpOut,                  // see planviewassist.cpp
+                  MatchProperties };        // click what to copy from, then what to copy onto
 
 // The 2D plan canvas: grid, zoom and pan, and the drawing tools.
 class PlanView : public QGraphicsView {
@@ -231,6 +232,8 @@ private:
     QString bumpEntryText(bool *ok) const;
     void placeFixtureChecked(const hewn::Fixture &f);
     hewn::Id m_bumpWall = 0;
+    hewn::Id m_matchSource = 0;  // Match properties: what is being copied
+    void matchClick(QMouseEvent *event);
     double m_bumpCentre = 0, m_bumpWidth = 2438.4, m_bumpDepth = 0;  // 8' wide by default
     bool m_autoPlumbingWalls = true;
 

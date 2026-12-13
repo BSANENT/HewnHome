@@ -366,6 +366,10 @@ void MainWindow::createActions()
                                          [this] { m_view->lineUpWallFaces(); });
         faces->setToolTip(tr("Two walls that run the same way: move the thinner one so a face is flush with the other's, "
                              "such as a 2x4 flush with the inside of a 2x6"));
+        QAction *match = edit->addAction(tr("Match properties"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Y), this,
+                                         [this] { m_view->setTool(Tool::MatchProperties); });
+        match->setToolTip(tr("Eyedropper: click a wall, door or window, then click others to give them its type, thickness, "
+                             "height and held face, or its style and size. Alt-click picks something else to copy; Esc stops."));
     }
     {
         QMenu *align = edit->addMenu(tr("Align and space"));
@@ -2373,6 +2377,7 @@ void MainWindow::showPlanMenu(QPoint globalPos, Vec2 at, bool selection)
         menu.addSeparator();
         add(tr("Move point to point"));
         add(tr("Center between walls"));
+        add(tr("Match properties"));
         if (QAction *align = find(tr("Align and space")))
             menu.addMenu(align->menu());
         int walls = 0;
@@ -2929,7 +2934,7 @@ void MainWindow::createToolbarMenus()
     };
 
     QAction *modify = dropDown(tr("Modify"), "modify", tr("Align, space, offset, mirror, rotate and move point to point"),
-                               {QStringLiteral("Align and space"), QStringLiteral("Offset wall"), QStringLiteral("Line up wall faces"), QStringLiteral("Center between walls"), QStringLiteral("-"),
+                               {QStringLiteral("Align and space"), QStringLiteral("Offset wall"), QStringLiteral("Line up wall faces"), QStringLiteral("Center between walls"), QStringLiteral("Match properties"), QStringLiteral("-"),
                                 QStringLiteral("Move point to point"), QStringLiteral("Copy point to point"), QStringLiteral("Duplicate"), QStringLiteral("-"),
                                 QStringLiteral("Mirror left to right"), QStringLiteral("Mirror top to bottom"),
                                 QStringLiteral("Rotate 90° clockwise"), QStringLiteral("Rotate 90° counterclockwise")});
