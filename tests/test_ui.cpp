@@ -4,7 +4,10 @@
 // opened, everything undone and redone, and the plan set and Layout sheets
 // exported to PDF. Needs a display (on Linux CI, xvfb-run); the 3D view is
 // checked only where OpenGL is available.
+#include "contractordialogs.h"
 #include "document.h"
+#include "energy.h"
+#include "jobfolder.h"
 #include "drafting.h"
 #include "layouttab.h"
 #include "mainwindow.h"
@@ -23,6 +26,8 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QDialog>
+#include <QDoubleSpinBox>
+#include <QTreeWidget>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QJsonDocument>
@@ -725,6 +730,96 @@ private slots:
             jsonDiff(QJsonDocument::fromJson(end).object(), QJsonDocument::fromJson(noActive(doc->project())).object(), QString(), diff);
             QFAIL(qPrintable(QStringLiteral("redoing everything did not get back the finished plan:\n  ") + diff.join(QStringLiteral("\n  "))));
         }
+    }
+
+    // The Job menu: each dialog edits the plan in one undo step and exports a PDF.
+    void jobMenuDialogs()
+    {
+        loadTemplate(StarterTemplate::Ranch);
+        QTemporaryDir dir;
+        const QString plan = dir.filePath(QStringLiteral("Job test.hewn"));
+        QString error;
+        QVERIFY(doc->save(plan, &error));
+        for (const char *name : {"Energy code check", "Bid package", "Save as contract plan", "Change order", "Job folder"})
+            QVERIFY2(action(QString::fromUtf8(name)), name);
+
+        // Energy: a setting typed in is an undoable edit, and the report follows it.
+        {
+            EnergyDialog d(doc);
+            const double before = energyReport(doc->project()).ua;
+            const int steps = doc->undoStack()->index();
+            auto spins = d.findChildren<QDoubleSpinBox *>();
+            QVERIFY(spins.size() >= 12);
+            spins[1]->setValue(10);  // continuous insulation on the walls
+            QCOMPARE(doc->project().contract.energy.wallContinuousR, 10.0);
+            QCOMPARE(doc->undoStack()->index(), steps + 1);
+            QVERIFY(energyReport(doc->project()).ua < before);
+            QVERIFY(d.reportHtml().contains(QStringLiteral("Total")));
+            QVERIFY2(d.exportPdf(dir.filePath(QStringLiteral("energy.pdf")), &error), qPrintable(error));
+            QVERIFY(QFileInfo(dir.filePath(QStringLiteral("energy.pdf"))).size() > 2000);
+            doc->undoStack()->undo();
+            QCOMPARE(doc->project().contract.energy.wallContinuousR, 0.0);
+            QCOMPARE(spins[1]->value(), 0.0);  // the dialog follows undo
+        }
+        // Bid: proposal PDF and priced CSV.
+        {
+            doc->project().info.owner = QStringLiteral("Test Client");
+            BidDialog d(doc);
+            QVERIFY(d.proposal().contains(QStringLiteral("Test Client")));
+            QVERIFY2(d.exportPdf(dir.filePath(QStringLiteral("proposal.pdf")), &error), qPrintable(error));
+            QVERIFY(QFileInfo(dir.filePath(QStringLiteral("proposal.pdf"))).size() > 2000);
+            QVERIFY2(d.exportCsv(dir.filePath(QStringLiteral("bid.csv")), &error), qPrintable(error));
+            QVERIFY(QFileInfo(dir.filePath(QStringLiteral("bid.csv"))).size() > 1000);
+        }
+        // Change order against the contract plan.
+        {
+            setContractBaseline(doc->project(), QStringLiteral("Contract"), QDate::currentDate(), 300000);
+            frame({0, 0}, {ft(60), ft(40)});
+            const Wall *w = nullptr;
+            for (const Wall &x : doc->project().walls())
+                if (x.kind == WallKind::Exterior && x.length() > ft(14))
+                    w = &x;
+            QVERIFY(w);
+            view->setTool(Tool::Window);
+            const Vec2 at = w->start + (w->end - w->start).normalized() * ft(3);
+            click(at);
+            QApplication::processEvents();
+            ChangeOrderDialog d(doc);
+            QVERIFY2(d.order().total > 0, qPrintable(d.order().changes.join(QStringLiteral("; "))));
+            QCOMPARE(d.number(), 1);
+            d.record();
+            QCOMPARE(int(doc->project().contract.baseline.changeOrders.size()), 1);
+            QCOMPARE(d.number(), 2);
+            QVERIFY2(d.exportPdf(dir.filePath(QStringLiteral("co.pdf")), &error), qPrintable(error));
+            // Against another saved version: the same window again.
+            QVERIFY(d.compareWithFile(plan, &error));
+            QVERIFY(d.order().total > 0);
+        }
+        // Job folder: a photo copied in, a permit, removal and undo.
+        {
+            JobFolderDialog d(doc);
+            const QString photo = dir.filePath(QStringLiteral("slab.png"));
+            QImage img(20, 20, QImage::Format_RGB32);
+            img.fill(Qt::gray);
+            QVERIFY(img.save(photo));
+            QVERIFY2(d.addEntry(makeJobEntry(JobEntryKind::Photo, QStringLiteral("Slab poured")), photo, &error), qPrintable(error));
+            JobEntry permit = makeJobEntry(JobEntryKind::Permit, QStringLiteral("Building permit"));
+            permit.number = QStringLiteral("BP-7");
+            QVERIFY(d.addEntry(permit, {}, &error));
+            QCOMPARE(d.list()->topLevelItemCount(), 2);
+            QVERIFY(QFile::exists(jobFilesDir(plan) + QStringLiteral("/slab.png")));
+            QVERIFY(d.removeEntry(permit.id));
+            QCOMPARE(d.list()->topLevelItemCount(), 1);
+            doc->undoStack()->undo();
+            QCOMPARE(d.list()->topLevelItemCount(), 2);
+            QVERIFY2(d.exportPdf(dir.filePath(QStringLiteral("job.pdf")), &error), qPrintable(error));
+        }
+        VERIFY_VALID(doc->project());
+        // All of it saves with the plan.
+        QVERIFY(doc->save(plan, &error));
+        const ContractData saved = doc->project().contract;
+        QVERIFY(w->openFile(plan));
+        QVERIFY(doc->project().contract == saved);
     }
 
     // Big two-storey plan: redraws, hovering, drawing and dragging stay quick.
