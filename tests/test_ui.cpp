@@ -701,7 +701,8 @@ private slots:
             stepTime.start();
             QApplication::processEvents();
             log << did;
-            if (stepTime.elapsed() > 4000)
+            static const int slowMs = qEnvironmentVariableIsSet("HEWN_SLOW_STEP_MS") ? qEnvironmentVariableIntValue("HEWN_SLOW_STEP_MS") : 4000;
+            if (stepTime.elapsed() > slowMs)
                 qWarning("slow step (%lld ms) after %s with %zu walls, %zu rooms, %zu fixtures", stepTime.elapsed(), qPrintable(did),
                          doc->project().walls().size(), doc->project().rooms().size(), doc->project().fixtures().size());
             const QStringList problems = validateProject(doc->project());
