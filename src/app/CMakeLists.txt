@@ -33,6 +33,7 @@ add_library(hewn_ui STATIC
   commandpalette.h commandpalette.cpp
   interiorview.h interiorview.cpp
   wallframingview.h wallframingview.cpp
+  plumbingdiagramview.h plumbingdiagramview.cpp
   trussorderdialog.h trussorderdialog.cpp
   dxfexport.h dxfexport.cpp
   plansetdialog.h plansetdialog.cpp

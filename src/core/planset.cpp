@@ -1,4 +1,5 @@
 #include "planset.h"
+#include "plumbingdiagram.h"
 #include "details.h"
 
 #include "foundation.h"
@@ -26,6 +27,7 @@ const std::map<SheetKind, const char *> kKinds = {
     {SheetKind::Schedules, "schedules"},   {SheetKind::Foundation, "foundation"}, {SheetKind::Framing, "framing"},
     {SheetKind::Plumbing, "plumbing"},     {SheetKind::Hvac, "hvac"},           {SheetKind::Picture3D, "3d"},
     {SheetKind::Materials, "materials"},   {SheetKind::Details, "details"},     {SheetKind::WallFraming, "wall-framing"},
+    {SheetKind::PlumbingRiser, "plumbing-risers"},
 };
 constexpr int kInteriorsPerSheet = 6;
 constexpr int kWallFramingSheet = 6;
@@ -80,6 +82,7 @@ std::vector<PlanSheet> defaultPlanSheets(const Project &p)
     add(SheetKind::WallFraming);
     for (const Level &l : p.levels())
         add(SheetKind::Plumbing, l.id);
+    add(SheetKind::PlumbingRiser);
     for (const Level &l : p.levels())
         add(SheetKind::Hvac, l.id);
     add(SheetKind::Details);
@@ -134,6 +137,18 @@ std::vector<PlanSheet> planSheets(const Project &p)
         s.kind = SheetKind::Details;
         out.insert(at, s);
     }
+    // Lists saved before the riser diagrams existed get them after the last plumbing plan.
+    if (std::none_of(out.begin(), out.end(), [](const PlanSheet &s) { return s.kind == SheetKind::PlumbingRiser; })) {
+        auto at = out.end();
+        for (auto it = out.begin(); it != out.end(); ++it)
+            if (it->kind == SheetKind::Plumbing)
+                at = it + 1;
+        if (at != out.end() || (!out.empty() && out.back().kind == SheetKind::Plumbing)) {
+            PlanSheet s;
+            s.kind = SheetKind::PlumbingRiser;
+            out.insert(at, s);
+        }
+    }
     return out;
 }
 
@@ -159,6 +174,7 @@ QString sheetName(const Project &p, const PlanSheet &s)
     case SheetKind::Materials: return QStringLiteral("Materials list");
     case SheetKind::Details: return QStringLiteral("Construction details");
     case SheetKind::WallFraming: return QStringLiteral("Wall framing elevations");
+    case SheetKind::PlumbingRiser: return QStringLiteral("Plumbing riser diagrams");
     }
     return {};
 }
@@ -180,6 +196,7 @@ bool sheetHasContent(const Project &p, const PlanSheet &s)
     case SheetKind::Foundation: return !foundationPlan(p).empty();
     case SheetKind::WallFraming: return !p.walls().empty();
     case SheetKind::Plumbing: return p.level(s.level) && !plumbingPlan(p, s.level).empty();
+    case SheetKind::PlumbingRiser: return !dwvDiagram(p).empty() || !waterDiagram(p).empty();
     case SheetKind::Hvac: return p.level(s.level) && !hvacPlan(p, s.level).empty();
     }
     return false;
@@ -198,7 +215,8 @@ std::vector<NumberedSheet> numberedSheets(const Project &p)
         case SheetKind::Foundation:
         case SheetKind::Framing:
         case SheetKind::WallFraming: prefix = QLatin1Char('S'); break;
-        case SheetKind::Plumbing: prefix = QLatin1Char('P'); break;
+        case SheetKind::Plumbing:
+        case SheetKind::PlumbingRiser: prefix = QLatin1Char('P'); break;
         case SheetKind::Hvac: prefix = QLatin1Char('M'); break;
         default: break;
         }

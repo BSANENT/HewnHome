@@ -1,4 +1,5 @@
 #include "pdfexport.h"
+#include "plumbingdiagramview.h"
 #include "details.h"
 #include "sectionview.h"
 #include "site.h"
@@ -527,6 +528,7 @@ bool exportPlanSet(PlanScene *scene, hewn::Project &project, const QString &titl
         case hewn::SheetKind::Foundation: plan(PlanMode::Foundation, 0, n); break;
         case hewn::SheetKind::Framing: plan(PlanMode::Framing, n.sheet.level, n); break;
         case hewn::SheetKind::Plumbing: plan(PlanMode::Plumbing, n.sheet.level, n); break;
+        case hewn::SheetKind::PlumbingRiser: paintPlumbingDiagramSheet(painter, printable, project, title, n.number); break;
         case hewn::SheetKind::Hvac: plan(PlanMode::Hvac, n.sheet.level, n); break;
         case hewn::SheetKind::Elevations: paintElevationsSheet(painter, printable, project, title, n.number); break;
         case hewn::SheetKind::Sections: paintSectionsSheet(painter, printable, project, title, n.number); break;

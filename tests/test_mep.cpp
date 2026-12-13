@@ -2,6 +2,8 @@
 #include "contractdata.h"
 #include "manualj.h"
 #include "mep.h"
+#include "planset.h"
+#include "plumbingdiagram.h"
 #include "model.h"
 #include "templates.h"
 #include "units.h"
@@ -83,6 +85,55 @@ private slots:
         QCOMPARE(back.energy.heatingDesignF, -7.0);
         QCOMPARE(back.energy.coolingDesignF, 97.0);
         QCOMPARE(contractDataFromJson(contractDataToJson(ContractData{})).energy.heatingDesignF, EnergySettings::kNoDesignTemp);
+    }
+    // ---- Plumbing riser diagrams.
+    void dwvDiagramFromTheFixtures()
+    {
+        const Project p = buildTemplate(StarterTemplate::TwoStory);
+        const IsoDiagram d = dwvDiagram(p);
+        QVERIFY(!d.empty());
+        int tagged = 0, dfu = 0, vtr = 0, vents = 0, stacks = 0;
+        for (const IsoText &t : d.texts) {
+            tagged += t.fixture;
+            vtr += t.text == QStringLiteral("VTR");
+            stacks += t.text.contains(QStringLiteral("stack"));
+        }
+        for (const IsoSegment &s : d.segments)
+            vents += s.kind == RunKind::Vent;
+        for (const Fixture &f : p.fixtures())
+            dfu += drainageUnits(f.kind) > 0;
+        QCOMPARE(tagged, dfu);  // every drained fixture tagged
+        QVERIFY(vtr >= 2 && vents > vtr);
+        QVERIFY(stacks >= 1);   // the second floor drops to the first
+        QVERIFY(!d.cleanouts.empty());
+        QVERIFY(d.notes.front().contains(QStringLiteral("drainage fixture units")));
+        // The second floor's fixtures sit above the first's.
+        double top = -1e18;
+        for (const IsoSegment &s : d.segments)
+            top = std::max({top, s.a.z, s.b.z});
+        QVERIFY(top > p.levels().back().elevation);
+    }
+    void waterDiagramFromTheFixtures()
+    {
+        const Project p = buildTemplate(StarterTemplate::TwoStory);
+        const IsoDiagram d = waterDiagram(p);
+        QVERIFY(!d.empty());
+        bool hot = false, cold = false, risers = false, service = false;
+        for (const IsoSegment &s : d.segments)
+            hot |= s.kind == RunKind::Hot, cold |= s.kind == RunKind::Cold;
+        for (const IsoText &t : d.texts) {
+            risers |= t.text.contains(QStringLiteral("risers"));
+            service |= t.text.contains(QStringLiteral("water service"));
+        }
+        QVERIFY(hot && cold && risers && service);
+        QCOMPARE(waterSupplyUnits(FixtureKind::Toilet), 2.2);
+        QCOMPARE(fixtureTag(FixtureKind::Bathtub), QStringLiteral("TUB"));
+        // A sheet in the plan set, numbered with the plumbing plans.
+        bool sheet = false;
+        for (const NumberedSheet &n : numberedSheets(p))
+            sheet |= n.sheet.kind == SheetKind::PlumbingRiser && n.number.startsWith(QStringLiteral("P-"));
+        QVERIFY(sheet);
+        QVERIFY(dwvDiagram(Project{}).empty() && waterDiagram(Project{}).empty());
     }
 };
 
