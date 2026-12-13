@@ -378,6 +378,7 @@ QJsonObject toJson(const Project &p)
                                    {"footingDepth", p.foundation.footingDepth},
                                    {"frostDepth", p.foundation.frostDepth},
                                    {"stemHeight", p.foundation.stemHeight},
+                                   {"wallHeight", p.foundation.wallHeight},
                                    {"slabThickness", p.foundation.slabThickness},
                                    {"joist", int(p.foundation.joist)},
                                    {"joistSpacing", p.foundation.joistSpacing},
@@ -535,7 +536,8 @@ QJsonObject toJson(const Project &p)
              return sets;
          }()},
         {"planDims", QJsonObject{{"on", p.planDims.on}, {"openings", p.planDims.openings}, {"walls", p.planDims.walls},
-                                 {"overall", p.planDims.overall}}},
+                                 {"overall", p.planDims.overall},
+                                 {"face", p.planDims.face == DimensionFace::Finish ? "finish" : "framing"}}},
         {"storyPole", [&] {
              const StoryPoleSettings &sp = p.storyPole;
              return QJsonObject{{"points", sp.points}, {"show", sp.show}, {"footing", sp.footing}, {"grade", sp.grade}, {"foundation", sp.foundation}, {"subfloor", sp.subfloor}, {"floors", sp.floors}, {"heads", sp.heads}, {"plates", sp.plates}, {"ceilings", sp.ceilings}, {"ridge", sp.ridge}};
@@ -834,6 +836,11 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         fs.wallThickness = len("wallThickness", fs.wallThickness, units::inches(6), units::inches(16));
         fs.basementWallHeight = len("basementWallHeight", fs.basementWallHeight, units::inches(48), units::inches(144));
         fs.slabAboveGrade = len("slabAboveGrade", fs.slabAboveGrade, units::inches(0), units::inches(36));
+        // Plans from before the wall height was its own setting: the wall ran from the
+        // footing at frost depth up to its height above grade. Keep it where it was.
+        const double aboveGrade = fs.kind == FoundationKind::StemWallSlab ? fs.slabAboveGrade : fs.stemHeight;
+        fs.wallHeight = len("wallHeight", f.contains(QLatin1String("wallHeight")) ? fs.wallHeight : aboveGrade + fs.frostDepth - fs.footingDepth,
+                            units::inches(12), units::inches(144));
         fs.joist = FloorJoist(std::clamp(f.value("joist").toInt(int(fs.joist)), 0, int(kLastFloorJoist)));
         fs.joistSpacing = len("joistSpacing", fs.joistSpacing, units::inches(12), units::inches(24));
         fs.subfloorThickness = len("subfloorThickness", fs.subfloorThickness, units::inches(0.625), units::inches(1.125));
@@ -1117,6 +1124,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         project.planDims.openings = o["openings"].toBool(true);
         project.planDims.walls = o["walls"].toBool(true);
         project.planDims.overall = o["overall"].toBool(true);
+        project.planDims.face = o["face"].toString() == QLatin1String("finish") ? DimensionFace::Finish : DimensionFace::Framing;
     }
     project.storyPole = StoryPoleSettings{};
     if (const QJsonObject o = json.value("storyPole").toObject(); !o.isEmpty()) {

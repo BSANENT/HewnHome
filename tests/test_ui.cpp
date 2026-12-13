@@ -14,6 +14,7 @@
 #include "layouttab.h"
 #include "mainwindow.h"
 #include "pdfexport.h"
+#include "plandims.h"
 #include "planscene.h"
 #include "planview.h"
 #include "polebarn.h"
@@ -36,6 +37,7 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QLineEdit>
 #include <QMenu>
 #include <QRandomGenerator>
 #include <QMessageBox>
@@ -246,9 +248,9 @@ private slots:
         const Project &p = doc->project();
         QCOMPARE(int(p.rooms().size()), 1);
         QCOMPARE(int(p.walls().size()), 4);
-        // The corners clicked are the outside faces of the walls; the room
-        // runs along the walls' centre lines.
-        const double t = p.walls().front().thickness;
+        // The corners clicked are the outside of the walls' studs (framing
+        // dimensions); the room runs along the walls' centre lines.
+        const double t = units::inches(5.5);
         const double expect = (ft(20) - t) * (ft(14) - t);
         QVERIFY2(std::abs(p.rooms().front().area() - expect) < ft(1) * ft(1),
                  qPrintable(QStringLiteral("room is %1 sq ft, expected %2").arg(p.rooms().front().area() / ft(1) / ft(1)).arg(expect / ft(1) / ft(1))));
@@ -309,6 +311,61 @@ private slots:
         doc->undoStack()->undo();
         QCOMPARE(int(doc->project().walls().size()), 4);
         QCOMPARE(int(doc->project().openings().size()), 3);
+        VERIFY_VALID(doc->project());
+    }
+
+    // A selected door shows its distances to the wall faces and a bar of quick
+    // tools beside it: type a distance to move the door, flip it with one click.
+    void doorMovesByTypedDimensionAndQuickTools()
+    {
+        frame({0, 0}, {ft(30), ft(20)});
+        view->setTool(Tool::Wall);
+        for (Vec2 p : {Vec2{0, 0}, Vec2{ft(30), 0}, Vec2{ft(30), ft(20)}, Vec2{0, ft(20)}, Vec2{0, 0}})
+            click(p);
+        key(Qt::Key_Escape);
+        view->setTool(Tool::Door);
+        click({ft(10), 0});
+        QApplication::processEvents();
+        QCOMPARE(int(doc->project().openings().size()), 1);
+        const Opening door = doc->project().openings().front();
+        view->setTool(Tool::Select);
+        const Wall *wall = doc->project().wall(door.wallId);
+        const Vec2 at = wall->start + (wall->end - wall->start).normalized() * door.offset;
+        click(at);
+        QApplication::processEvents();
+        QApplication::processEvents();
+        QCOMPARE(scene->selectedIds(), std::vector<Id>{door.id});
+
+        // Quick tools: flip the swing in or out.
+        auto *swing = view->findChild<QToolButton *>(QStringLiteral("quickSwing"));
+        QVERIFY(swing && swing->isVisible());
+        const bool flipped = door.swingFlipped;
+        swing->click();
+        QApplication::processEvents();
+        QApplication::processEvents();
+        QCOMPARE(doc->project().opening(door.id)->swingFlipped, !flipped);
+        QCOMPARE(scene->selectedIds(), std::vector<Id>{door.id});
+
+        // The temporary dimensions run to stud faces: click one, type, Return.
+        QGraphicsItem *tag = nullptr;
+        for (QGraphicsItem *item : scene->items())
+            if (item->toolTip().contains(QStringLiteral("rough opening")) && !item->toolTip().contains(QStringLiteral("Automatic")))
+                tag = item;
+        QVERIFY(tag);
+        const OpeningBounds before = openingBounds(doc->project(), *doc->project().opening(door.id));
+        const bool isBefore = tag->toolTip().startsWith(QStringLiteral("Stud face to"));
+        const double was = isBefore ? before.roStart - before.before : before.after - before.roEnd;
+        const QPoint tagAt = view->mapFromScene(tag->scenePos());
+        QTest::mouseClick(view->viewport(), Qt::LeftButton, {}, tagAt);
+        QApplication::processEvents();
+        auto *edit = view->findChild<QLineEdit *>(QStringLiteral("spanEdit"));
+        QVERIFY(edit && edit->isVisible());
+        edit->setText(units::formatLength(was + ft(1), doc->project().unitSystem));
+        QTest::keyClick(edit, Qt::Key_Return);
+        QApplication::processEvents();
+        const OpeningBounds after = openingBounds(doc->project(), *doc->project().opening(door.id));
+        const double now = isBefore ? after.roStart - after.before : after.after - after.roEnd;
+        QVERIFY2(std::abs(now - (was + ft(1))) < 1.0, qPrintable(QStringLiteral("%1 mm, expected %2").arg(now).arg(was + ft(1))));
         VERIFY_VALID(doc->project());
     }
 
