@@ -18,6 +18,7 @@
 #include <QSet>
 #include <QTimer>
 #include <QVector3D>
+#include <functional>
 #include <memory>
 
 class Document;
@@ -53,6 +54,19 @@ public:
     const hewn::MeshOptions &meshOptions() const { return m_options; }
     bool showGround() const { return m_showGround; }
     double sunHour() const { return m_sunHour; }
+
+    // Shows another model instead of the document's (the Pole Barn section uses this).
+    void setMeshSource(std::function<hewn::Mesh(const hewn::MeshOptions &)> source)
+    {
+        m_meshSource = std::move(source);
+        markDirty();
+    }
+    // The model changed: rebuild on the next frame.
+    void markDirty()
+    {
+        m_dirty = true;
+        update();
+    }
 
     void setWalking(bool on);
     bool isWalking() const { return m_walking; }
@@ -117,6 +131,7 @@ private:
     Document *m_doc;
     hewn::Mesh m_mesh;
     bool m_dirty = true;
+    std::function<hewn::Mesh(const hewn::MeshOptions &)> m_meshSource;
     bool m_fitPending = true;
     bool m_allLevels = false;
     int m_vertexCount = 0;

@@ -1,5 +1,5 @@
 #include "mainwindow.h"
-#include "polebarnwindow.h"
+#include "polebarnworkspace.h"
 
 #include "cabinets.h"
 #include "storypole.h"
@@ -208,19 +208,13 @@ void MainWindow::createActions()
     file->addAction(tr("New from &template…"), this, &MainWindow::newFromTemplate)
         ->setToolTip(tr("Start from a finished ranch, two-story, garage or backyard cottage"));
     // Pole barns (post-frame) are their own section, in their own window.
-    file->addAction(tr("New &pole barn…"), this, [] { (new PoleBarnWindow)->show(); })
-        ->setToolTip(tr("Post-frame building: posts, girts, trusses, purlins and steel, with its own plans and materials"));
+    file->addAction(tr("New &pole barn"), this, [this] {
+        setPoleBarnMode(true);
+        m_barn->newBarn();
+    })->setToolTip(tr("Post-frame building: posts, girts, trusses, purlins and steel, with its own plans, 3D and materials"));
     file->addAction(tr("Open pole &barn…"), this, [this] {
-        const QString path = QFileDialog::getOpenFileName(this, tr("Open pole barn"),
-                                                          QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation),
-                                                          tr("HewnHome pole barn (*.hewnbarn)"));
-        if (path.isEmpty())
-            return;
-        auto *w = new PoleBarnWindow;
-        if (w->openFile(path))
-            w->show();
-        else
-            w->deleteLater();
+        setPoleBarnMode(true);
+        m_barn->openDialog();
     });
     file->addAction(tr("&Open…"), QKeySequence::Open, this, &MainWindow::open);
     file->addAction(tr("&Save"), QKeySequence::Save, this, &MainWindow::save);
@@ -720,7 +714,8 @@ void MainWindow::createActions()
     fixtures->setIconText(tr("Cabinets"));
     QAction *poleBarn = new QAction(tr("Pole Barn"), this);
     poleBarn->setToolTip(tr("Open the Pole Barn section: post-frame buildings with their own plans and materials"));
-    connect(poleBarn, &QAction::triggered, this, [] { (new PoleBarnWindow)->show(); });
+    poleBarn->setToolTip(tr("Switch to Pole Barn mode: post-frame buildings with their own plans, 3D and materials"));
+    connect(poleBarn, &QAction::triggered, this, [this] { setPoleBarnMode(true); });
     roofPlane->setIconText(tr("Roof Plane"));
     const std::vector<std::pair<QAction *, const char *>> icons = {
         {selectTool, "select"}, {wallTool, "wall"},         {roomTool, "room"},         {doorTool, "door"},
@@ -3134,6 +3129,10 @@ void MainWindow::offerRecovery()
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
+    if (m_barn && !m_barn->maybeSave()) {
+        event->ignore();
+        return;
+    }
     if (confirmDiscard())
         event->accept();
     else
@@ -3211,4 +3210,106 @@ void MainWindow::editStoryPole()
     m_doc->project().storyPole = next;
     m_doc->notifyChanged();
     m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Change story pole"), std::move(before), m_doc->project()));
+}
+
+// ---- Pole Barn mode: the same window shows the Pole Barn workspace instead of
+// the house. The house's central widget, toolbars, docks and menus are put
+// away (its shortcuts too, so Cmd+S saves the barn) and come back unchanged.
+namespace {
+bool insideOf(QObject *o, QObject *ancestor)
+{
+    for (; o; o = o->parent())
+        if (o == ancestor)
+            return true;
+    return false;
+}
+} // namespace
+
+void MainWindow::setPoleBarnMode(bool on)
+{
+    if (on == m_barnMode)
+        return;
+    if (!m_barn) {
+        m_barn = new PoleBarnWorkspace(this);
+        m_barn->hide();
+        connect(m_barn, &PoleBarnWorkspace::houseRequested, this, [this] { setPoleBarnMode(false); });
+        connect(m_barn, &PoleBarnWorkspace::titleChanged, this, [this] {
+            if (m_barnMode) {
+                setWindowTitle(tr("%1[*] — Pole Barn — HewnHome").arg(m_barn->displayName()));
+                setWindowModified(m_barn->isModified());
+            }
+        });
+        for (QMenu *menu : m_barn->menus()) {
+            menuBar()->addMenu(menu);
+            menu->menuAction()->setVisible(false);
+        }
+        m_barn->setShortcutsActive(false);
+    }
+    m_barnMode = on;
+    if (on) {
+        m_houseHidden.clear();
+        m_houseShortcuts.clear();
+        for (QAction *a : findChildren<QAction *>())
+            if (!insideOf(a, m_barn) && !a->shortcuts().isEmpty()) {
+                m_houseShortcuts.push_back({a, a->shortcuts()});
+                a->setShortcuts({});
+            }
+        for (QAction *a : menuBar()->actions())
+            if (!m_barn->menus().contains(a->menu()) && a->isVisible()) {
+                a->setVisible(false);
+                m_houseHidden.push_back(a);
+            }
+        for (QWidget *w : findChildren<QToolBar *>(QString(), Qt::FindDirectChildrenOnly))
+            if (w->isVisible()) {
+                m_houseWidgets.push_back(w);
+                w->hide();
+            }
+        for (QWidget *w : findChildren<QDockWidget *>(QString(), Qt::FindDirectChildrenOnly))
+            if (w->isVisible()) {
+                m_houseWidgets.push_back(w);
+                w->hide();
+            }
+        if (statusBar()->isVisible()) {
+            m_houseWidgets.push_back(statusBar());
+            statusBar()->hide();
+        }
+        for (QMenu *menu : m_barn->menus())
+            menu->menuAction()->setVisible(true);
+        m_barn->setShortcutsActive(true);
+        m_houseCentral = takeCentralWidget();
+        if (m_houseCentral) {
+            m_houseCentral->hide();
+            m_houseCentral->setParent(this);
+        }
+        setCentralWidget(m_barn);
+        m_barn->show();
+        m_barn->setFocus();
+        emit m_barn->titleChanged();
+    } else {
+        m_barn->setShortcutsActive(false);
+        for (QMenu *menu : m_barn->menus())
+            menu->menuAction()->setVisible(false);
+        QWidget *barn = takeCentralWidget();
+        if (barn) {
+            barn->hide();
+            barn->setParent(this);
+        }
+        if (m_houseCentral) {
+            setCentralWidget(m_houseCentral);
+            m_houseCentral->show();
+            m_houseCentral = nullptr;
+        }
+        for (QAction *a : m_houseHidden)
+            a->setVisible(true);
+        m_houseHidden.clear();
+        for (auto &[a, keys] : m_houseShortcuts)
+            if (a)
+                a->setShortcuts(keys);
+        m_houseShortcuts.clear();
+        for (QWidget *w : m_houseWidgets)
+            if (w)
+                w->show();
+        m_houseWidgets.clear();
+        refresh();
+    }
 }
