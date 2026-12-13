@@ -148,6 +148,8 @@ QJsonObject toJson(const Project &p)
                                     {"hingeAtEnd", o.hingeAtEnd}};
         if (!o.header.isEmpty())
             op.insert("header", o.header);
+        if (o.grids)
+            op.insert("grids", true);
         openings.append(withPhase(op, o.phase));
     }
 
@@ -183,6 +185,8 @@ QJsonObject toJson(const Project &p)
             room.insert("floorKind", r.floorKind == RoomFloor::House ? "house" : "slab");
         if (r.stepDown >= 0)
             room.insert("stepDown", r.stepDown);
+        if (r.plateHeight > 0)
+            room.insert("plateHeight", r.plateHeight);
         rooms.append(withPhase(room, r.phase));
     }
 
@@ -612,6 +616,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         op.swingFlipped = o["swingFlipped"].toBool(false);
         op.hingeAtEnd = o["hingeAtEnd"].toBool(false);
         op.header = o["header"].toString();
+        op.grids = o["grids"].toBool(false);
         openings.push_back(op);
     }
 
@@ -633,6 +638,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         const QString fk = o["floorKind"].toString();
         r.floorKind = fk == QLatin1String("house") ? RoomFloor::House : fk == QLatin1String("slab") ? RoomFloor::Slab : RoomFloor::Auto;
         r.stepDown = o.contains("stepDown") ? std::clamp(o["stepDown"].toDouble(), 0.0, units::feet(6)) : -1.0;
+        r.plateHeight = std::clamp(o["plateHeight"].toDouble(0), 0.0, units::feet(40));
         if (const QString c = o["wallColor"].toString(); c.startsWith(QLatin1Char('#'))) {
             bool ok = false;
             const unsigned v = c.mid(1).toUInt(&ok, 16);

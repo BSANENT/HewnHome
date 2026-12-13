@@ -8,6 +8,7 @@ add_library(hewn_core STATIC
   selection.h selection.cpp
   mesh.h mesh.cpp
   drafting.h drafting.cpp
+  planassist.h planassist.cpp
   stairs.h stairs.cpp
   roof.h roof.cpp
   skeleton.h skeleton.cpp

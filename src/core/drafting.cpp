@@ -121,6 +121,20 @@ QString roomLabel(const Room &r) { return r.name.isEmpty() ? QObject::tr("a room
 
 } // namespace
 
+std::optional<std::pair<double, double>> stretchAlongWall(const Wall &w, Vec2 a, Vec2 b, double tol) { return alongWall(w, a, b, tol); }
+
+Vec2 wallOutside(const Project &project, const Wall &w)
+{
+    const Vec2 dir = (w.end - w.start).normalized(), n = dir.perpendicular();
+    const Vec2 mid = (w.start + w.end) * 0.5;
+    const double probe = w.thickness / 2 + units::inches(6);
+    const bool left = roomContaining(project, w.level, mid + n * probe) != nullptr;
+    const bool right = roomContaining(project, w.level, mid - n * probe) != nullptr;
+    if (left && !right)
+        return n * -1.0;
+    return n;
+}
+
 // ------------------------------------------------------------ outside faces
 
 Polygon insetPolygon(const Polygon &poly, double inward)
