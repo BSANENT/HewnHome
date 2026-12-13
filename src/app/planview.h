@@ -89,6 +89,8 @@ public:
     void centreSelectionBetweenWalls();
     // "north", "southeast" and so on, for a direction on the plan.
     static QString compassWord(hewn::Vec2 d);
+    // Splits typed wall input into its length and angle: "12' 6\" < 45".
+    static std::pair<QString, std::optional<double>> splitTypedAngle(const QString &text);
     void nudgeSelection(hewn::Vec2 delta);
 
     // One undoable change to the project, without moving the view.
@@ -202,6 +204,7 @@ private:
     std::vector<hewn::Id> m_chainWalls;      // the walls drawn in this run
     hewn::Polygon m_points;              // custom-room corners placed so far
     QGraphicsPathItem *m_preview = nullptr;
+    QGraphicsPathItem *m_guide = nullptr;  // polar tracking line while drawing walls
     QGraphicsItemGroup *m_previewDim = nullptr;
     QGraphicsEllipseItem *m_snapMarker = nullptr;
     hewn::Vec2 m_cursor;                 // last snapped mouse position

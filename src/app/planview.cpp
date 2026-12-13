@@ -94,7 +94,7 @@ QString PlanView::hintForTool() const
     case Tool::Wall:
     case Tool::InsideWall:
         return (m_tool == Tool::Wall ? wallTypes().at(size_t(m_wallType)).name + QStringLiteral(": ") : QString()) +
-               (m_anchor ? tr("Click to end this wall, or type a length like 12' 6\" and press Return. Esc or double-click to stop.")
+               (m_anchor ? tr("Click to end this wall, or type a length like 12' 6\" (and an angle: 12' 6\" < 45) and press Return. Esc or double-click to stop.")
                         : tr("Click where the wall starts."));
     case Tool::Room:
         return m_anchor ? tr("Click the opposite corner, or type a size like 12 x 14 and press Return.")
@@ -272,6 +272,8 @@ void PlanView::clearPreview()
     m_preview = nullptr;
     delete m_previewDim;
     m_previewDim = nullptr;
+    delete m_guide;
+    m_guide = nullptr;
 }
 
 void PlanView::cancelTool()
@@ -314,7 +316,28 @@ void PlanView::updatePreview(const Vec2 &p)
             m_previewDim->setData(kKindRole, QStringLiteral("preview"));
             m_scene->addItem(m_previewDim);
         }
-        emit cursorInfo(tr("Length %1").arg(units::formatLength(distance(*m_anchor, p), proj.unitSystem)));
+        // Polar tracking: on a 15-degree line, a guide runs through the start point,
+        // and the angle shows with the length.
+        const Vec2 d = p - *m_anchor;
+        double deg = std::atan2(d.y, d.x) * 180.0 / M_PI;
+        if (deg < 0)
+            deg += 360;
+        const double nearest = std::round(deg / 15.0) * 15.0;
+        if (distance(*m_anchor, p) > 1.0 && std::abs(deg - nearest) < 0.05) {
+            const Vec2 u = d.normalized();
+            const double reach = units::feet(400);
+            QPainterPath guide;
+            guide.moveTo(toScene(*m_anchor - u * reach));
+            guide.lineTo(toScene(*m_anchor + u * reach));
+            QPen gp(theme().selection, 1.0, Qt::DashDotLine);
+            gp.setCosmetic(true);
+            m_guide = m_scene->addPath(guide, gp);
+            m_guide->setZValue(45);
+            m_guide->setData(kKindRole, QStringLiteral("preview"));
+        }
+        emit cursorInfo(tr("Length %1 · %2°")
+                            .arg(units::formatLength(distance(*m_anchor, p), proj.unitSystem))
+                            .arg(QString::number(std::fmod(std::round(deg * 10) / 10, 360.0))));
     } else if (m_tool == Tool::MovePoints) {
         path.moveTo(toScene(*m_anchor));
         path.lineTo(toScene(p));
@@ -1434,7 +1457,10 @@ bool PlanView::isTypingKey(const QKeyEvent *event) const
     if (c == QLatin1Char(' '))
         return !m_typed.isEmpty();
     static const QString allowed = QStringLiteral("0123456789.'\"/-xXbymcfitn×");
-    return allowed.contains(c);
+    if (allowed.contains(c))
+        return true;
+    // An angle after the length: 12' 6" < 45 (degrees, counter-clockwise from the right, like CAD).
+    return drawsLines() && !m_typed.isEmpty() && (c == QLatin1Char('<') || c == QLatin1Char('@') || c == QLatin1Char(','));
 }
 
 std::optional<Vec2> PlanView::typedPoint() const
@@ -1444,12 +1470,19 @@ std::optional<Vec2> PlanView::typedPoint() const
     const auto system = m_doc->project().unitSystem;
     const Vec2 a = *m_anchor;
     if (drawsLines()) {
-        const auto len = units::parseLength(m_typed, system);
+        const auto [lengthText, angle] = splitTypedAngle(m_typed);
+        const auto len = units::parseLength(lengthText, system);
         if (!len || *len <= 0)
             return std::nullopt;
         Vec2 dir = (m_cursor - a).normalized();
         if (dir.length() == 0.0)
             dir = {1, 0};
+        if (angle) {
+            if (std::isnan(*angle))
+                return std::nullopt;  // an angle that isn't a number
+            const double r = *angle * M_PI / 180.0;
+            dir = {std::cos(r), std::sin(r)};
+        }
         return a + dir * *len;
     }
     if (isRectTool()) {
@@ -1466,6 +1499,20 @@ std::optional<Vec2> PlanView::typedPoint() const
 
 Vec2 PlanView::effectivePoint() const { return typedPoint().value_or(m_cursor); }
 
+// "12' 6\" < 45" → {"12' 6\"", 45}; no angle → {text, nullopt}; a bad angle → NaN.
+std::pair<QString, std::optional<double>> PlanView::splitTypedAngle(const QString &text)
+{
+    const qsizetype at = text.indexOf(QRegularExpression(QStringLiteral("[<@,]")));
+    if (at < 0)
+        return {text, std::nullopt};
+    const QString angleText = text.mid(at + 1).trimmed();
+    if (angleText.isEmpty())
+        return {text.left(at), std::nullopt};  // still typing
+    bool ok = false;
+    const double deg = angleText.toDouble(&ok);
+    return {text.left(at), ok ? deg : std::nan("")};
+}
+
 void PlanView::setTyped(const QString &text)
 {
     m_typed = text;
@@ -1481,7 +1528,7 @@ void PlanView::updateEntryLabel()
         return;
     }
     const bool ok = typedPoint().has_value();
-    const QString what = isRectTool() ? tr("Size") : tr("Length");
+    const QString what = isRectTool() ? tr("Size") : drawsLines() ? tr("Length < angle") : tr("Length");
     m_entry->setText(ok ? QStringLiteral("%1: %2").arg(what, m_typed)
                         : QStringLiteral("%1: %2  <span style='color:#b91c1c'>?</span>").arg(what, m_typed.toHtmlEscaped()));
     m_entry->setTextFormat(ok ? Qt::PlainText : Qt::RichText);
