@@ -57,33 +57,45 @@ int g_forcedScale = -1;
 
 void paintRichTitleBlock(QPainter &painter, const QRectF &printable, const QStringList &captions, const QStringList &values)
 {
-    const hewn::PlanSetSettings &ps = *g_planSet;
     const QRectF block(printable.left(), printable.bottom() - kTitleBlockHeight, printable.width(), kTitleBlockHeight);
     const QString sheetField = values.value(1);
     const int split = sheetField.indexOf(QStringLiteral("  "));
     const QString number = split > 0 ? sheetField.left(split) : sheetField;
     const QString sheetTitle = split > 0 ? sheetField.mid(split + 2) : QString();
+    paintPlanSetTitleBlock(painter, block, *g_planSet, values.value(0), number, sheetTitle, captions.value(2), values.value(2));
+}
+} // namespace
+
+void paintPlanSetTitleBlock(QPainter &painter, const QRectF &block, const hewn::PlanSetSettings &ps, const QString &jobTitle,
+                            const QString &number, const QString &sheetTitle, const QString &scaleCaption, const QString &scale)
+{
     const QString date = ps.date.trimmed().isEmpty() ? QDate::currentDate().toString(QStringLiteral("MMM d, yyyy")) : ps.date.trimmed();
     const double widths[] = {0.22, 0.30, 0.22, 0.15, 0.11};
+    // Laid out for a block 72 points high; a block of another height scales it all.
+    const double k = block.height() / kTitleBlockHeight;
     painter.save();
+    painter.translate(block.topLeft());
+    painter.scale(k, k);
+    const QRectF b(0, 0, block.width() / k, kTitleBlockHeight);
     painter.setPen(QPen(Qt::black, 1.2));
     painter.setBrush(Qt::NoBrush);
-    painter.drawRect(block);
-    double x = block.left();
+    painter.drawRect(b);
+    double x = b.left();
     std::vector<QRectF> cells;
     for (double w : widths) {
-        cells.emplace_back(x, block.top(), block.width() * w, block.height());
-        x += block.width() * w;
-        if (x < block.right() - 1)
-            painter.drawLine(QPointF(x, block.top()), QPointF(x, block.bottom()));
+        cells.emplace_back(x, b.top(), b.width() * w, b.height());
+        x += b.width() * w;
+        if (x < b.right() - 1)
+            painter.drawLine(QPointF(x, b.top()), QPointF(x, b.bottom()));
     }
     auto text = [&](const QRectF &cell, double top, double size, bool bold, const QString &t, Qt::Alignment align = Qt::AlignLeft) {
         QFont f = painter.font();
         f.setPointSizeF(size);
         f.setBold(bold);
         painter.setFont(f);
+        const QFontMetricsF fm(f);
         painter.drawText(QRectF(cell.left() + 8, cell.top() + top, cell.width() - 16, size * 1.5), align | Qt::AlignVCenter,
-                         painter.fontMetrics().elidedText(t, Qt::ElideRight, int(cell.width() - 16)));
+                         fm.elidedText(t, Qt::ElideRight, cell.width() - 16));
     };
     // Who drew it.
     text(cells[0], 5, 6.5, false, QObject::tr("DRAWN BY"));
@@ -92,14 +104,14 @@ void paintRichTitleBlock(QPainter &painter, const QRectF &printable, const QStri
     text(cells[0], 46, 8, false, ps.contact);
     // The job.
     text(cells[1], 5, 6.5, false, QObject::tr("PROJECT"));
-    text(cells[1], 15, 11, true, ps.projectName.isEmpty() ? values.value(0) : ps.projectName);
+    text(cells[1], 15, 11, true, ps.projectName.isEmpty() ? jobTitle : ps.projectName);
     text(cells[1], 33, 8, false, ps.address);
     text(cells[1], 46, 8, false, ps.client.isEmpty() ? QString() : QObject::tr("For %1").arg(ps.client));
     // This sheet.
     text(cells[2], 5, 6.5, false, QObject::tr("SHEET"));
     text(cells[2], 17, 11, true, sheetTitle);
-    text(cells[2], 40, 6.5, false, captions.value(2).toUpper());
-    text(cells[2], 50, 8, false, values.value(2));
+    text(cells[2], 40, 6.5, false, scaleCaption.toUpper());
+    text(cells[2], 50, 8, false, scale);
     // Date and revision.
     text(cells[3], 5, 6.5, false, QObject::tr("DATE"));
     text(cells[3], 15, 9, true, date);
@@ -114,7 +126,41 @@ void paintRichTitleBlock(QPainter &painter, const QRectF &printable, const QStri
     painter.drawText(cells[4].adjusted(4, 14, -4, -4), Qt::AlignCenter, number);
     painter.restore();
 }
+
+namespace {
+void setUpPlanSetDocument(QTextDocument &doc, const QString &html)
+{
+    doc.setDocumentMargin(0);
+    doc.setDefaultStyleSheet(QStringLiteral("body, div, table, td, th, li, p, h2, h3, b { color: #000000; }"));
+    doc.setHtml(html);
+}
 } // namespace
+
+int htmlPageCount(const QString &html, QSizeF pageSize)
+{
+    if (pageSize.width() <= 1 || pageSize.height() <= 1)
+        return 1;
+    QTextDocument doc;
+    setUpPlanSetDocument(doc, html);
+    doc.setPageSize(pageSize);
+    return std::max(1, doc.pageCount());
+}
+
+void paintHtmlPage(QPainter &painter, const QRectF &frame, const QString &html, QSizeF pageSize, int page, double scale)
+{
+    if (pageSize.width() <= 1 || pageSize.height() <= 1)
+        return;
+    QTextDocument doc;
+    setUpPlanSetDocument(doc, html);
+    doc.setPageSize(pageSize);
+    page = std::clamp(page, 0, std::max(0, doc.pageCount() - 1));
+    painter.save();
+    painter.translate(frame.topLeft());
+    painter.scale(scale, scale);
+    painter.translate(0, -page * pageSize.height());
+    doc.drawContents(&painter, QRectF(0, page * pageSize.height(), pageSize.width(), pageSize.height()));
+    painter.restore();
+}
 
 double paintTitleBlock(QPainter &painter, const QRectF &printable, const QStringList &captions, const QStringList &values)
 {
@@ -315,6 +361,51 @@ bool exportPlanPdf(PlanScene *scene, const hewn::Project &project, const QString
 }
 
 namespace {
+QString esc(const QString &s) { return s.toHtmlEscaped(); }
+} // namespace
+
+QString coverProjectDataHtml(const hewn::Project &p)
+{
+    QString html = QStringLiteral("<h3>PROJECT DATA</h3><table cellspacing='0' cellpadding='3' width='100%'>");
+    auto row = [&](const QString &k, const QString &v) {
+        if (!v.isEmpty())
+            html += QStringLiteral("<tr><td width='50%'>%1</td><td><b>%2</b></td></tr>").arg(esc(k), esc(v));
+    };
+    double living = 0, garage = 0;
+    for (const hewn::Room &r : p.rooms()) {
+        const auto t = hewn::roomTypeOf(r);
+        if (t == hewn::RoomType::Garage)
+            garage += r.area();
+        else if (t != hewn::RoomType::Porch)
+            living += r.area();
+    }
+    for (const hewn::Level &l : p.levels())
+        if (p.roomAreaOnLevel(l.id) > 0)
+            row(QObject::tr("%1 area").arg(l.name), hewn::units::formatArea(p.roomAreaOnLevel(l.id), p.unitSystem));
+    row(QObject::tr("Living area"), hewn::units::formatArea(living, p.unitSystem));
+    if (garage > 0)
+        row(QObject::tr("Garage"), hewn::units::formatArea(garage, p.unitSystem));
+    row(QObject::tr("Bedrooms"), [&] {
+        int n = 0;
+        for (const hewn::Room &r : p.rooms())
+            n += hewn::roomTypeOf(r) == hewn::RoomType::Bedroom;
+        return n ? QString::number(n) : QString();
+    }());
+    row(QObject::tr("Foundation"), hewn::foundationKindName(p.foundation.kind));
+    if (p.roof.enabled)
+        row(QObject::tr("Roof"), QObject::tr("%1, %2 in 12, %3").arg(hewn::roofStyleName(p.roof.style)).arg(p.roof.pitch)
+                                     .arg(p.roof.framing == hewn::RoofFraming::Trusses ? QObject::tr("trusses") : QObject::tr("rafters")));
+    if (p.site.placed) {
+        const double lot = p.site.lotWidth * p.site.lotDepth;
+        row(QObject::tr("Lot area"), hewn::units::formatArea(lot, p.unitSystem));
+        const hewn::SitePlan plan = hewn::sitePlan(p);
+        if (lot > 0 && plan.footprint.size() >= 3)
+            row(QObject::tr("Lot coverage"), QStringLiteral("%1%").arg(std::abs(hewn::area(plan.footprint)) / lot * 100, 0, 'f', 1));
+    }
+    return html + QStringLiteral("</table>");
+}
+
+namespace {
 
 // An HTML document across as many sheets as it needs, each with the title block.
 void paintHtmlPages(QPainter &painter, QPdfWriter &pdf, const QRectF &printable, const QString &html, const QString &title,
@@ -339,8 +430,6 @@ void paintHtmlPages(QPainter &painter, QPdfWriter &pdf, const QRectF &printable,
                          QDate::currentDate().toString(Qt::ISODate)});
     }
 }
-
-QString esc(const QString &s) { return s.toHtmlEscaped(); }
 
 // The cover: the job, a picture, the sheet index, project data and general notes.
 void paintCoverSheet(QPainter &painter, const QRectF &printable, const hewn::Project &p, const QString &title,
@@ -378,43 +467,7 @@ void paintCoverSheet(QPainter &painter, const QRectF &printable, const hewn::Pro
                                   "<table cellspacing='0' cellpadding='3' width='100%'>");
     for (const hewn::NumberedSheet &n : index)
         html += QStringLiteral("<tr><td width='28%'><b>%1</b></td><td>%2</td></tr>").arg(esc(n.number), esc(n.name));
-    html += QStringLiteral("</table><h3>PROJECT DATA</h3><table cellspacing='0' cellpadding='3' width='100%'>");
-    auto row = [&](const QString &k, const QString &v) {
-        if (!v.isEmpty())
-            html += QStringLiteral("<tr><td width='50%'>%1</td><td><b>%2</b></td></tr>").arg(esc(k), esc(v));
-    };
-    double living = 0, garage = 0;
-    for (const hewn::Room &r : p.rooms()) {
-        const auto t = hewn::roomTypeOf(r);
-        if (t == hewn::RoomType::Garage)
-            garage += r.area();
-        else if (t != hewn::RoomType::Porch)
-            living += r.area();
-    }
-    for (const hewn::Level &l : p.levels())
-        if (p.roomAreaOnLevel(l.id) > 0)
-            row(QObject::tr("%1 area").arg(l.name), hewn::units::formatArea(p.roomAreaOnLevel(l.id), p.unitSystem));
-    row(QObject::tr("Living area"), hewn::units::formatArea(living, p.unitSystem));
-    if (garage > 0)
-        row(QObject::tr("Garage"), hewn::units::formatArea(garage, p.unitSystem));
-    row(QObject::tr("Bedrooms"), [&] {
-        int n = 0;
-        for (const hewn::Room &r : p.rooms())
-            n += hewn::roomTypeOf(r) == hewn::RoomType::Bedroom;
-        return n ? QString::number(n) : QString();
-    }());
-    row(QObject::tr("Foundation"), hewn::foundationKindName(p.foundation.kind));
-    if (p.roof.enabled)
-        row(QObject::tr("Roof"), QObject::tr("%1, %2 in 12, %3").arg(hewn::roofStyleName(p.roof.style)).arg(p.roof.pitch)
-                                     .arg(p.roof.framing == hewn::RoofFraming::Trusses ? QObject::tr("trusses") : QObject::tr("rafters")));
-    if (p.site.placed) {
-        const double lot = p.site.lotWidth * p.site.lotDepth;
-        row(QObject::tr("Lot area"), hewn::units::formatArea(lot, p.unitSystem));
-        const hewn::SitePlan plan = hewn::sitePlan(p);
-        if (lot > 0 && plan.footprint.size() >= 3)
-            row(QObject::tr("Lot coverage"), QStringLiteral("%1%").arg(std::abs(hewn::area(plan.footprint)) / lot * 100, 0, 'f', 1));
-    }
-    html += QStringLiteral("</table></div>");
+    html += QStringLiteral("</table>") + coverProjectDataHtml(p) + QStringLiteral("</div>");
     QTextDocument doc;
     doc.setDocumentMargin(0);
     doc.setDefaultStyleSheet(QStringLiteral("body, div, table, td, th, li, p, h2, h3, b { color: #000000; }"));

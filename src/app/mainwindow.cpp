@@ -20,6 +20,11 @@
 #include "decks.h"
 #include "catalog.h"
 #include "schedule.h"
+#include "layoutpaint.h"
+#include "layout.h"
+#include "interior.h"
+#include "details.h"
+#include "planset.h"
 #include "planset.h"
 #include "plansetdialog.h"
 #include "finishesdialog.h"
@@ -277,11 +282,18 @@ void MainWindow::createActions()
     })->setToolTip(tr("The plot plan on its own sheet for a permit: lot lines, setbacks, easements, the house and its distances"));
     file->addAction(tr("Project &information…"), this, [this] { editProjectInfo(m_doc, this); })
         ->setToolTip(tr("Owner, address, permits, code and design loads, team and revisions: shown on the cover and in the title block"));
-    file->addAction(tr("&Layout sheets"), this, [this] { openViewTab(QStringLiteral("layout")); })
-        ->setToolTip(tr("The plan set as sheets: place plans, elevations, sections and details at a scale, with your title block, and export a PDF at any architectural paper size"));
-    QAction *planSet = file->addAction(tr("Plan &set…"), this, &MainWindow::exportPlanSet);
+    QAction *planSet = file->addAction(tr("Plan &set"), this, &MainWindow::exportPlanSet);
     planSet->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_P));
-    planSet->setToolTip(tr("Set up the title block, paper and sheets, then export the plan set as one PDF"));
+    planSet->setToolTip(tr("The plan set, sheet by sheet at paper size: page through it, move and resize the drawings, edit the title block and notes, "
+                           "add, remove and reorder sheets, and export exactly what is shown as one PDF"));
+    file->addAction(tr("Plan set se&ttings…"), this, [this] {
+        if (LayoutTab *tab = planSetTab())
+            tab->editPlanSetSettings();
+    })->setToolTip(tr("Paper, title block, general notes, and which sheets go in the plan set, in what order and at what scale"));
+    QAction *send = file->addAction(tr("Send to plan set…"), this, &MainWindow::sendToPlanSet);
+    send->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_L));
+    send->setToolTip(tr("Put the drawing you are looking at (or any other: a plan, the 3D view, an elevation, a section, a schedule, "
+                        "a detail, the materials list) on a sheet of the plan set, new or existing"));
     file->addAction(tr("Export for &CAD (DXF)…"), this, [this] {
         QSettings settings;
         const QString dir = settings.value("exportDir", QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)).toString();
@@ -2399,6 +2411,7 @@ void MainWindow::showPlanMenu(QPoint globalPos, Vec2 at, bool selection)
             m_view->addNote(at, text, std::nullopt);
     });
     add(tr("Detail callout"));
+    add(tr("Send to plan set…"));
     menu.addAction(m_scene->selectedIds().empty() ? tr("Revision cloud here") : tr("Revision cloud around the selection"), this,
                    [this, at] { addRevisionCloud(at); });
     // Dormers stand on a sloped part of the automatic roof.
@@ -2958,7 +2971,7 @@ void MainWindow::createToolbarMenus()
                                   QStringLiteral("Kitchen and bath elevations"), QStringLiteral("Door and window schedules"),
                                   QStringLiteral("Story pole"), QStringLiteral("-"), QStringLiteral("Plan dimension strings")});
     QAction *planSet = dropDown(tr("Plan Set"), "planset", tr("Put the drawings on sheets and export them: PDF, DXF for CAD, plot plan"),
-                                {QStringLiteral("Layout sheets"), QStringLiteral("Project information"), QStringLiteral("Plan set"), QStringLiteral("Export plan as PDF"), QStringLiteral("Export for CAD (DXF)"),
+                                {QStringLiteral("Plan set"), QStringLiteral("Send to plan set"), QStringLiteral("Plan set settings"), QStringLiteral("Project information"), QStringLiteral("Export plan as PDF"), QStringLiteral("Export for CAD (DXF)"),
                                  QStringLiteral("Export plot plan"), QStringLiteral("-"), QStringLiteral("Materials and costs")});
     QAction *show3d = findTool(tr("3D"));
     insertAfter(show3d, drawings);
@@ -3279,51 +3292,165 @@ void MainWindow::createStepBar()
 
 void MainWindow::exportPlanSet()
 {
-    if (!checkBeforePrint())  // mainwindow_planassist.cpp
+    // The plan set opens in its own tab, laid out from its settings the first
+    // time; it is edited there and its PDF printed from what is shown.
+    if (LayoutTab *tab = planSetTab())
+        tab->showPlanSet();
+}
+
+void MainWindow::sendToPlanSet()
+{
+    const Project &p = m_doc->project();
+    if (p.walls().empty()) {
+        QMessageBox::information(this, tr("Send to plan set"), tr("Draw some walls or rooms first."));
         return;
-    PlanSetDialog dialog(m_doc->project(), this);
+    }
+    struct Choice {
+        QString name;
+        LayoutView view;
+    };
+    std::vector<Choice> choices;
+    auto choice = [&](const QString &name, LayoutViewKind kind, const QString &arg = {}, Id level = 0, bool title = true) {
+        LayoutView v;
+        v.kind = kind, v.arg = arg, v.level = level, v.showTitle = title;
+        choices.push_back({name, v});
+    };
+    // What is on screen comes first.
+    const QString tab = m_viewTabs ? m_viewTabs->tabData(m_viewTabs->currentIndex()).toString() : QString();
+    int current = -1;
+    const bool many = p.levels().size() > 1;
+    auto planKinds = std::vector<std::pair<LayoutViewKind, QString>>{
+        {LayoutViewKind::Plan, tr("floor plan")}, {LayoutViewKind::Framing, tr("framing plan")}, {LayoutViewKind::Plumbing, tr("plumbing plan")},
+        {LayoutViewKind::Hvac, tr("heating and cooling plan")}, {LayoutViewKind::Electrical, tr("electrical plan")}};
+    for (const auto &[kind, what] : planKinds)
+        for (const Level &l : p.levels()) {
+            const QString name = many ? QStringLiteral("%1 %2").arg(l.name, what) : what.left(1).toUpper() + what.mid(1);
+            LayoutViewKind onScreen = LayoutViewKind::Plan;
+            switch (m_scene->mode()) {
+            case PlanMode::Framing: onScreen = LayoutViewKind::Framing; break;
+            case PlanMode::Plumbing: onScreen = LayoutViewKind::Plumbing; break;
+            case PlanMode::Hvac: onScreen = LayoutViewKind::Hvac; break;
+            default: onScreen = m_scene->showWiring() ? LayoutViewKind::Electrical : LayoutViewKind::Plan; break;
+            }
+            if ((tab == QLatin1String("plan") || tab == QLatin1String("plan3d")) && kind == onScreen && l.id == p.activeLevel() &&
+                m_scene->mode() != PlanMode::Site && m_scene->mode() != PlanMode::Foundation)
+                current = int(choices.size());
+            choice(name, kind, {}, l.id);
+        }
+    if (tab.startsWith(QLatin1String("plan")) && m_scene->mode() == PlanMode::Site)
+        current = int(choices.size());
+    choice(tr("Site plan"), LayoutViewKind::Site);
+    if (tab.startsWith(QLatin1String("plan")) && m_scene->mode() == PlanMode::Foundation)
+        current = int(choices.size());
+    choice(tr("Foundation plan"), LayoutViewKind::Foundation);
+    if (tab == QLatin1String("3d"))
+        current = int(choices.size());
+    choice(tr("3D view"), LayoutViewKind::Picture3D, {}, 0, false);
+    for (const auto &[f, name] : {std::pair{"S", tr("Front elevation")}, std::pair{"E", tr("Right elevation")}, std::pair{"N", tr("Back elevation")},
+                                  std::pair{"W", tr("Left elevation")}}) {
+        if (tab == QStringLiteral("elev:") + QLatin1String(f))
+            current = int(choices.size());
+        choice(name, LayoutViewKind::Elevation, QString::fromLatin1(f));
+    }
+    if (tab == QLatin1String("section"))
+        current = int(choices.size());
+    choice(tr("Building section"), LayoutViewKind::Section);
+    choice(tr("Typical wall section"), LayoutViewKind::WallSection);
+    const auto interiors = interiorElevations(p);
+    for (size_t i = 0; i < interiors.size(); ++i)
+        choice(tr("Interior elevation: %1").arg(interiors[i].title), LayoutViewKind::Interior, QString::number(i), 0, false);
+    for (const auto &[key, name] : schedulePartNames())
+        choice(name, LayoutViewKind::Schedules, key);
+    choice(tr("All schedules"), LayoutViewKind::Schedules);
+    choice(tr("Materials list"), LayoutViewKind::Materials, {}, 0, false);
+    choice(tr("General notes"), LayoutViewKind::Notes, {}, 0, false);
+    QStringList details = detailsOnSheets(p);
+    for (const QString &id : suggestedDetails(p))
+        if (!details.contains(id))
+            details << id;
+    for (const QString &id : details)
+        if (const DetailInfo *d = detailInfo(id))
+            choice(tr("Detail %1  %2").arg(d->id, d->title), LayoutViewKind::Detail, id);
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Send to plan set"));
+    auto *form = new QFormLayout(&dialog);
+    auto *what = new QComboBox(&dialog);
+    for (const Choice &c : choices)
+        what->addItem(c.name);
+    what->setCurrentIndex(std::max(0, current));
+    what->setMaxVisibleItems(24);
+    form->addRow(tr("Send"), what);
+    auto *where = new QComboBox(&dialog);
+    where->addItem(tr("A new sheet at the end"), -1);
+    const LayoutSettings &layout = p.layout;
+    for (size_t i = 0; i < layout.sheets.size(); ++i)
+        where->addItem(QStringLiteral("%1   %2").arg(layout.sheets[i].number, layout.sheets[i].title), int(i));
+    form->addRow(tr("To"), where);
+    auto *title = new QLineEdit(&dialog);
+    form->addRow(tr("New sheet's title"), title);
+    auto *scale = new QComboBox(&dialog);
+    scale->addItem(tr("Largest that fits"), -1);
+    const auto scales = layoutScales(p.unitSystem);
+    for (size_t i = 0; i < scales.size(); ++i)
+        scale->addItem(scales[i].label, int(i));
+    form->addRow(tr("Scale"), scale);
+    auto sync = [&] {
+        title->setEnabled(where->currentData().toInt() < 0);
+        title->setPlaceholderText(choices[size_t(what->currentIndex())].name);
+        const LayoutViewKind k = choices[size_t(what->currentIndex())].view.kind;
+        scale->setEnabled(k != LayoutViewKind::Picture3D && k != LayoutViewKind::Schedules && k != LayoutViewKind::Materials &&
+                          k != LayoutViewKind::Notes);
+    };
+    connect(what, &QComboBox::currentIndexChanged, &dialog, sync);
+    connect(where, &QComboBox::currentIndexChanged, &dialog, sync);
+    sync();
+    if (layout.sheets.empty()) {
+        auto *note = new QLabel(tr("The plan set is laid out first, then this goes on a sheet of its own after the others."), &dialog);
+        note->setWordWrap(true);
+        form->addRow(note);
+    }
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    buttons->button(QDialogButtonBox::Ok)->setText(tr("Send"));
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    form->addRow(buttons);
     if (dialog.exec() != QDialog::Accepted)
         return;
-    const PlanSetSettings next = dialog.settings();
-    if (!(next == m_doc->project().planSet)) {
-        Project before = m_doc->project();
-        m_doc->project().planSet = next;
-        m_doc->notifyChanged();
-        m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Change plan set"), std::move(before), m_doc->project()));
+    LayoutView v = choices[size_t(what->currentIndex())].view;
+    if (scale->isEnabled())
+        v.scale = scale->currentData().toInt();
+    const int sheet = where->currentData().toInt();
+    const QString newTitle = title->text().trimmed().isEmpty() ? choices[size_t(what->currentIndex())].name : title->text().trimmed();
+    if (LayoutTab *t = planSetTab()) {
+        t->showPlanSet();
+        t->sendView(v, sheet, newTitle);
     }
-    if (!dialog.exportRequested())
-        return;
-    QString path = QFileDialog::getSaveFileName(
-        this, tr("Export plan set"),
-        QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + QLatin1Char('/') + displayName() +
-            tr(" plan set.pdf"),
-        tr("PDF (*.pdf)"));
-    if (path.isEmpty())
-        return;
-    if (!path.endsWith(QLatin1String(".pdf"), Qt::CaseInsensitive))
-        path += QStringLiteral(".pdf");
+}
+
+LayoutTab *MainWindow::planSetTab()
+{
+    openViewTab(QStringLiteral("layout"));
+    auto it = m_drawingPages.find(QStringLiteral("layout"));
+    return it != m_drawingPages.end() ? qobject_cast<LayoutTab *>(it->second) : nullptr;
+}
+
+std::vector<QImage> MainWindow::printPictures()
+{
     // Pictures of the house for the cover and the 3D sheet; the 3D view must be on screen to draw them.
-    std::vector<QImage> pictures;
     const bool hidden = !m_view3dPane->isVisible();
+    QWidget *current = m_viewStack->currentWidget();
     if (hidden) {
+        m_viewStack->setCurrentWidget(m_split);
         m_view3dPane->show();
         QApplication::processEvents();
     }
-    pictures = m_view3d->presentationImages(QSize(1800, 1100));
-    if (hidden)
+    std::vector<QImage> pictures = m_view3d->isValid() ? m_view3d->presentationImages(QSize(1800, 1100)) : std::vector<QImage>{};
+    if (hidden) {
         m_view3dPane->hide();
-    QApplication::setOverrideCursor(Qt::WaitCursor);
-    QString error;
-    const bool ok = ::exportPlanSet(m_scene, m_doc->project(), displayName(), path, &error, pictures);
-    QApplication::restoreOverrideCursor();
-    if (!ok) {
-        QMessageBox::warning(this, tr("Could not export plan set"), error);
-        return;
+        m_viewStack->setCurrentWidget(current);
     }
-    m_planSetSaved = true;
-    refresh();
-    statusBar()->showMessage(tr("Saved %1 (%n sheet(s))", nullptr, int(numberedSheets(m_doc->project()).size()))
-                                 .arg(QFileInfo(path).fileName()), 6000);
+    return pictures;
 }
 
 QString MainWindow::displayName() const
@@ -3721,7 +3848,7 @@ QString MainWindow::viewTabTitle(const QString &kind) const
     if (kind == QLatin1String("section"))
         return tr("Section A");
     if (kind == QLatin1String("layout"))
-        return tr("Layout");
+        return tr("Plan set");
     if (kind.startsWith(QLatin1String("elev:"))) {
         static const std::map<QString, QString> names = {{QStringLiteral("S"), tr("Front elevation")}, {QStringLiteral("N"), tr("Back elevation")},
                                                          {QStringLiteral("E"), tr("Right elevation")}, {QStringLiteral("W"), tr("Left elevation")}};
@@ -3758,6 +3885,13 @@ void MainWindow::createViewTabs()
     }
     add->setMenu(menu);
     tabRow->addWidget(add);
+    // Whatever is on screen, onto a sheet.
+    auto *sendButton = new QToolButton(central);
+    sendButton->setText(tr("Send to plan set"));
+    sendButton->setToolTip(tr("Put this view on a sheet of the plan set (Ctrl+Alt+L)"));
+    sendButton->setAutoRaise(true);
+    connect(sendButton, &QToolButton::clicked, this, &MainWindow::sendToPlanSet);
+    tabRow->addWidget(sendButton);
     tabRow->addStretch(1);
     column->addLayout(tabRow);
     m_viewStack = new QStackedWidget(central);
@@ -3834,9 +3968,18 @@ void MainWindow::showViewTab(int index)
         DrawingTab::Renderer render;
         if (kind == QLatin1String("layout")) {
             // 3D pictures for 3D frames, once the 3D view has been drawn.
-            page = new LayoutTab(m_doc, [this] {
+            auto *tab = new LayoutTab(m_doc, [this] {
                 return m_view3d->isValid() ? m_view3d->presentationImages(QSize(1800, 1100)) : std::vector<QImage>{};
             }, m_viewStack);
+            tab->setPrintPictures([this] { return printPictures(); });
+            tab->setExportHooks([this] { return checkBeforePrint(); },  // mainwindow_planassist.cpp
+                                [this](const QString &path) {
+                                    m_planSetSaved = true;
+                                    refresh();
+                                    statusBar()->showMessage(tr("Saved %1 (%n sheet(s))", nullptr, int(m_doc->project().layout.sheets.size()))
+                                                                 .arg(QFileInfo(path).fileName()), 6000);
+                                });
+            page = tab;
             m_viewStack->addWidget(page);
             m_drawingPages[kind] = page;
             m_viewStack->setCurrentWidget(page);

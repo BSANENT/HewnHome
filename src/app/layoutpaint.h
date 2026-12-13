@@ -16,6 +16,14 @@ class QPainter;
 // (1:5 to 1:1000 in metric).
 std::vector<DrawingScale> layoutScales(hewn::units::System system);
 
+// The largest scale a kitchen or bath wall, or a wall's framing, is drawn at
+// when left to fit (1/2" = 1'-0", 1:20), as in the plan set.
+double layoutInteriorLargestScale(hewn::units::System system);
+
+// Reads a scale typed in: 1/4" = 1'-0", 3/32, 1 1/2" = 1', 1" = 40', 0.75 (inches to the foot)
+// or 1:75. False if it is not one.
+bool parseDrawingScale(const QString &text, DrawingScale *out);
+
 struct LayoutPaintContext {
     const hewn::Project *project = nullptr;
     PlanScene *scene = nullptr;          // a scene of the layout's own, rebuilt per plan view

@@ -2,6 +2,8 @@
 #include "schedule.h"
 
 #include "details.h"
+#include "framing.h"
+#include "interior.h"
 #include "units.h"
 
 #include <QJsonArray>
@@ -24,6 +26,8 @@ const std::vector<LayoutPaper> &layoutPapers()
         {QStringLiteral("ansiC"), QStringLiteral("ANSI C  17 x 22"), 17, 22},
         {QStringLiteral("ansiD"), QStringLiteral("ANSI D  22 x 34"), 22, 34},
         {QStringLiteral("ansiE"), QStringLiteral("ANSI E  34 x 44"), 34, 44},
+        {QStringLiteral("a3"), QStringLiteral("A3  297 x 420 mm"), 297 / 25.4, 420 / 25.4},
+        {QStringLiteral("a1"), QStringLiteral("A1  594 x 841 mm"), 594 / 25.4, 841 / 25.4},
     };
     return list;
 }
@@ -59,6 +63,11 @@ const KindInfo kKinds[] = {
     {LayoutViewKind::Text, "text", "Text"},                 {LayoutViewKind::Image, "image", "Picture or drawing"},
     {LayoutViewKind::ProjectInfo, "projectInfo", "Project information"},
     {LayoutViewKind::Electrical, "electrical", "Electrical plan"},
+    {LayoutViewKind::Interior, "interior", "Kitchen or bath elevation"},
+    {LayoutViewKind::WallFraming, "wallFraming", "Wall framing elevation"},
+    {LayoutViewKind::Materials, "materials", "Materials list"},
+    {LayoutViewKind::JobTitle, "jobTitle", "Job name and address"},
+    {LayoutViewKind::ProjectData, "projectData", "Project data"},
 };
 } // namespace
 
@@ -116,8 +125,21 @@ QString layoutViewTitle(const Project &p, const LayoutView &v)
             if (key == v.arg)
                 return name;
         return QObject::tr("Schedules");
+    case LayoutViewKind::Interior: {
+        const auto all = interiorElevations(p);
+        const size_t i = size_t(std::max(0, v.arg.toInt()));
+        return i < all.size() ? all[i].title : layoutViewKindName(v.kind);
+    }
+    case LayoutViewKind::WallFraming: {
+        const auto all = wallFramingElevations(p);
+        const size_t i = size_t(std::max(0, v.arg.toInt()));
+        return i < all.size() ? all[i].title : layoutViewKindName(v.kind);
+    }
     case LayoutViewKind::Text:
-    case LayoutViewKind::Image: return {};
+    case LayoutViewKind::Image:
+    case LayoutViewKind::Materials:
+    case LayoutViewKind::JobTitle:
+    case LayoutViewKind::ProjectData: return {};
     default: return layoutViewKindName(v.kind);
     }
 }
@@ -130,6 +152,7 @@ LayoutRect layoutTitleBlockArea(const LayoutSettings &s)
     case TitleBlockStyle::Right: return {W - m - t, m, t, H - 2 * m};
     case TitleBlockStyle::Bottom: return {m, H - m - t, W - 2 * m, t};
     case TitleBlockStyle::Header: return {m, m, W - 2 * m, t};
+    case TitleBlockStyle::PlanSet: return {m, H - m - t, W - 2 * m, t};
     }
     return {W - m - t, m, t, H - 2 * m};
 }
@@ -142,6 +165,11 @@ LayoutRect layoutDrawingArea(const LayoutSettings &s)
     case TitleBlockStyle::Right: return {m, m, W - 2 * m - t, H - 2 * m};
     case TitleBlockStyle::Bottom: return {m, m, W - 2 * m, H - 2 * m - t};
     case TitleBlockStyle::Header: return {m, m + t, W - 2 * m - 0.9, H - 2 * m - t};  // the sheet number sits bottom right
+    case TitleBlockStyle::PlanSet: {
+        // Like the plan set's sheets: the drawings run out to the margin, a sixth of an inch above the title block.
+        const double e = s.tmpl.margin;
+        return {e, e, W - 2 * e, H - 2 * e - t - 1.0 / 6.0};
+    }
     }
     return {m, m, W - 2 * m - t, H - 2 * m};
 }
@@ -266,6 +294,10 @@ QJsonObject viewToJson(const LayoutView &v)
         o.insert("title", v.title);
     if (!v.showTitle)
         o.insert("showTitle", false);
+    if (v.page >= 0)
+        o.insert("page", v.page);
+    if (!v.customScale.isEmpty())
+        o.insert("customScale", v.customScale);
     return o;
 }
 LayoutView viewFromJson(const QJsonObject &o)
@@ -281,20 +313,22 @@ LayoutView viewFromJson(const QJsonObject &o)
         v.panX = pan[0].toDouble(), v.panY = pan[1].toDouble();
     v.title = o["title"].toString();
     v.showTitle = o["showTitle"].toBool(true);
+    v.page = std::max(-1, o["page"].toInt(-1));
+    v.customScale = o["customScale"].toString();
     return v;
 }
 } // namespace
 
 QJsonObject layoutTemplateToJson(const LayoutTemplate &t, const QString &paper, bool landscape)
 {
-    static const char *styles[] = {"right", "bottom", "header"};
+    static const char *styles[] = {"right", "bottom", "header", "planSet"};
     static const char *borders[] = {"none", "single", "double", "crossed"};
     QJsonObject o{{"name", t.name}, {"borderStyle", borders[int(t.border)]}, {"margin", t.margin}, {"style", styles[int(t.style)]},
                   {"titleBlockSize", t.titleBlockSize}, {"firmName", t.firmName}, {"firmLine2", t.firmLine2},
                   {"showSheetList", t.showSheetList}, {"paper", paper}, {"landscape", landscape}, {"watermark", t.watermark},
                   {"watermarkOpacity", t.watermarkOpacity}, {"titleFont", t.titleFont}, {"bodyFont", t.bodyFont},
                   {"textScale", t.textScale}, {"lineColor", t.lineColor}, {"accentColor", t.accentColor}, {"lineWeight", t.lineWeight},
-                  {"numberDigits", t.numberDigits}, {"dimensionColor", t.dimensionColor}};
+                  {"numberDigits", t.numberDigits}, {"dimensionColor", t.dimensionColor}, {"titleBubbles", t.titleBubbles}};
     if (!t.logo.isEmpty())
         o.insert("logo", QString::fromLatin1(t.logo.toBase64()));
     return o;
@@ -311,7 +345,8 @@ LayoutTemplate layoutTemplateFromJson(const QJsonObject &o, QString *paper, bool
         t.border = BorderStyle::None;  // older templates
     t.margin = std::clamp(o["margin"].toDouble(0.5), 0.0, 3.0);
     const QString style = o["style"].toString();
-    t.style = style == QLatin1String("header") ? TitleBlockStyle::Header
+    t.style = style == QLatin1String("planSet") ? TitleBlockStyle::PlanSet
+              : style == QLatin1String("header") ? TitleBlockStyle::Header
               : style == QLatin1String("bottom") || (style.isEmpty() && !o["titleBlockRight"].toBool(true)) ? TitleBlockStyle::Bottom
                                                                                                           : TitleBlockStyle::Right;
     t.titleBlockSize = std::clamp(o["titleBlockSize"].toDouble(2.75), 0.5, 8.0);
@@ -332,6 +367,7 @@ LayoutTemplate layoutTemplateFromJson(const QJsonObject &o, QString *paper, bool
         t.dimensionColor.clear();
     t.lineWeight = std::clamp(o["lineWeight"].toDouble(1.0), 0.25, 4.0);
     t.numberDigits = std::clamp(o["numberDigits"].toInt(1), 1, 3);
+    t.titleBubbles = o["titleBubbles"].toBool(true);
     if (paper && o.contains("paper"))
         *paper = o["paper"].toString();
     if (landscape && o.contains("landscape"))
