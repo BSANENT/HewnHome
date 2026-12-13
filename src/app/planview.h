@@ -5,6 +5,7 @@
 #include "snapping.h"
 
 #include <QGraphicsView>
+#include <QPainterPath>
 #include <functional>
 #include <optional>
 
@@ -16,7 +17,8 @@ class QGraphicsPathItem;
 class QGraphicsEllipseItem;
 class QLabel;
 
-enum class Tool { Select, Wall, InsideWall, Room, CustomRoom, Door, Window, Stairs, Fixture, Note, Dimension, Deck, Preset, TraceScale, TraceMove, RoofPlane, OutdoorShape, Point, MovePoints, ElevationCamera };
+enum class Tool { Select, Wall, InsideWall, Room, CustomRoom, Door, Window, Stairs, Fixture, Note, Dimension, Deck, Preset, TraceScale, TraceMove, RoofPlane, OutdoorShape, Point, MovePoints, ElevationCamera,
+                  SplitRoom, ConnectRooms };  // the last two: see planviewdrafting.cpp
 
 // The 2D plan canvas: grid, zoom and pan, and the drawing tools.
 class PlanView : public QGraphicsView {
@@ -107,7 +109,19 @@ public:
     // One undoable change to the project, without moving the view.
     void applyEdit(const QString &undoText, const std::function<void(hewn::Project &)> &change);
 
+    // Drafting helpers (planviewdrafting.cpp).
+    // Fixes T and L joins, overlaps and small gaps between walls on this floor.
+    void cleanupWallJoinsOnFloor();
+    // Puts N doors or windows evenly along the selected wall (asks how many).
+    void spaceOpeningsOnSelectedWall();
+    // Centres the view on `at` and selects `ids` (the plan checker's "show me").
+    void focusOn(hewn::Vec2 at, const std::vector<hewn::Id> &ids);
+    // The tool last used before going back to Select, for Space/Enter to repeat.
+    Tool lastTool() const { return m_lastTool; }
+
 signals:
+    // Space or Enter tapped with the Select tool and nothing in hand: repeat the last command.
+    void repeatRequested();
     void hintChanged(const QString &text);
     void toolChanged(Tool tool);
     void cursorInfo(const QString &text);
@@ -177,6 +191,25 @@ private:
     void selectIds(const std::vector<hewn::Id> &ids);
     void updateHoverCursor(QPointF viewPos);
     QString hintForTool() const;
+    // Drafting helpers (planviewdrafting.cpp).
+    void showReadouts(const hewn::Polygon &outline, const std::vector<hewn::Id> &ignore);
+    void clearReadouts();
+    void showDragReadouts();
+    bool beginRoomEdgeDrag(QMouseEvent *event);
+    bool roomEdgeUnder(hewn::Vec2 p, hewn::Id *room, int *edge) const;
+    void updateSplitPreview(hewn::Vec2 p);
+    void commitSplit(std::optional<double> typed);
+    void connectRoomsClick(hewn::Vec2 p);
+    void updateClosingGhost();
+    QString draftingHint() const;
+    std::optional<double> guidedOffset(const hewn::Wall &wall, const hewn::Opening &o, double offset, QPainterPath *guide) const;
+    std::vector<QGraphicsItem *> m_readoutItems;
+    QGraphicsPathItem *m_closingGhost = nullptr;
+    hewn::Id m_splitRoom = 0;
+    int m_splitEdge = -1;
+    double m_splitDistance = 0;
+    hewn::Id m_connectFirst = 0;
+    Tool m_lastTool = Tool::Wall;
 
     Document *m_doc;
     struct SpanDim {
@@ -233,6 +266,7 @@ private:
         QPoint pressPos;
         hewn::Project before;
         bool active = false;
+        int roomEdge = -1;  // dragging a side of room hit.id (no wall on it needed)
     };
     std::optional<Drag> m_drag;
     int m_foundationTool = 0;

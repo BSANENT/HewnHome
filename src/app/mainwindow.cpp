@@ -199,6 +199,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     createStepBar();
     createFloorControls();  // on the step bar's row, where there is room
     createToolbarMenus();
+    createDraftingTools();
     setMetric(QSettings().value(QStringLiteral("metric"), false).toBool(), false);
     refresh();
     m_view->setTool(Tool::Room);

@@ -4,7 +4,11 @@ qt_add_executable(HewnHome
   autosave.h autosave.cpp
   commands.h commands.cpp
   planscene.h planscene.cpp
-  planview.h planview.cpp
+  planview.h planview.cpp planviewdrafting.cpp
+  checkerpanel.h checkerpanel.cpp
+  hovertips.h hovertips.cpp
+  tutorial.h tutorial.cpp
+  mainwindow_drafting.cpp
   pdfexport.h pdfexport.cpp
   materialsdialog.h materialsdialog.cpp
   finishesdialog.h finishesdialog.cpp
