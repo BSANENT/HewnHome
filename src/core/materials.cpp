@@ -12,6 +12,8 @@
 #include "remodel.h"
 
 #include "decks.h"
+#include "deckplan.h"
+#include "terrain.h"
 #include "finishes.h"
 #include "fixtures.h"
 #include "roof.h"
@@ -100,8 +102,10 @@ std::vector<MaterialLine> materialsList(const Project &p)
     };
     const bool remodel = p.isRemodel();
     auto isNew = [](Phase ph) { return ph == Phase::New; };
-    if (!remodel || !p.remodel.keepFoundation)
+    if (!remodel || !p.remodel.keepFoundation) {
         addFoundationMaterials(p, out);
+        addSlopeMaterials(p, out);
+    }
     if (remodel)
         addDemolitionMaterials(p, out);
     if (p.site.placed)
@@ -461,59 +465,8 @@ std::vector<MaterialLine> materialsList(const Project &p)
         add(cab, QStringLiteral("Toe kick skin, 8'"), sticks(toeLf), QStringLiteral("pcs"));
     }
 
-    // ---- Decks and porches
-    const QString deckCat = QStringLiteral("Decks and porches");
-    auto stock = [](double mm) {  // the shortest common length that covers mm, in feet
-        for (int f : {8, 10, 12, 14, 16, 20})
-            if (ft(mm) <= f + 1e-6)
-                return f;
-        return 20;
-    };
-    double deckArea = 0, boardsLf = 0, ledgerLf = 0, rimLf = 0, beamLf = 0, railLf = 0;
-    int hangers = 0, footings = 0, balusters = 0, railPosts = 0;
-    std::map<int, int> joistStock, postStock;
-    for (const Deck &d : p.decks()) {
-        if (d.flatwork())
-            continue;  // see addFlatworkMaterials
-        const DeckFraming f = deckFraming(p, d);
-        const double a = sqft(d.area());
-        deckArea += a;
-        boardsLf += a * 12.0 / 5.75;  // 5 1/2" boards with a 1/4" gap
-        joistStock[stock(f.width)] += f.joists;
-        ledgerLf += ft(f.ledger);
-        rimLf += ft(f.rim);
-        beamLf += 2 * f.beamRows * ft(f.length);  // doubled
-        if (f.ledger > 0)
-            hangers += f.joists;
-        postStock[std::max(8, stock(f.postLength))] += f.posts;
-        footings += f.posts;
-        railLf += ft(f.railing);
-        balusters += int(std::ceil(f.railing / units::inches(5.5)));
-        for (size_t i = 0; i < d.boundary.size(); ++i)
-            if (d.railing && !deckEdgeAgainstHouse(p, d, i))
-                railPosts += int(std::ceil(distance(d.boundary[i], d.boundary[(i + 1) % d.boundary.size()]) / units::feet(6)));
-    }
-    if (deckArea > 0) {
-        add(deckCat, QStringLiteral("5/4x6 x 16' deck boards"), up(boardsLf * kWaste / 16), QStringLiteral("pcs"),
-            QStringLiteral("%1 sq ft of deck, with 10% extra").arg(formatQuantity(std::round(deckArea))));
-        for (const auto &[len, n] : joistStock)
-            add(deckCat, QStringLiteral("2x8 x %1' joists, treated").arg(len), n, QStringLiteral("pcs"), QStringLiteral("16\" on centre"));
-        add(deckCat, QStringLiteral("2x8 x 16' rim and ledger, treated"), up((ledgerLf + rimLf) * kWaste / 16), QStringLiteral("pcs"));
-        add(deckCat, QStringLiteral("2x10 x 16' beam stock, treated"), up(beamLf / 16), QStringLiteral("pcs"), QStringLiteral("Doubled beams"));
-        for (const auto &[len, n] : postStock)
-            add(deckCat, QStringLiteral("6x6 x %1' posts, treated").arg(len), n, QStringLiteral("pcs"));
-        add(deckCat, QStringLiteral("Concrete footings, 12\" round"), footings, QStringLiteral("pcs"), QStringLiteral("About three 80 lb bags each"));
-        add(deckCat, QStringLiteral("2x8 joist hangers"), hangers, QStringLiteral("pcs"));
-        add(deckCat, QStringLiteral("1/2\" ledger lag screws or LedgerLOKs"), up(ledgerLf * 12 / 16) * 2, QStringLiteral("pcs"),
-            QStringLiteral("Two every 16\", with flashing over the ledger"));
-        add(deckCat, QStringLiteral("Deck screws, 5 lb box"), up(deckArea / 100), QStringLiteral("boxes"));
-        if (railLf > 0) {
-            add(deckCat, QStringLiteral("4x4 x 4' railing posts, treated"), railPosts + 1, QStringLiteral("pcs"));
-            add(deckCat, QStringLiteral("2x4 x 12' rails"), up(railLf * 2 * kWaste / 12), QStringLiteral("pcs"), QStringLiteral("Top and bottom rails"));
-            add(deckCat, QStringLiteral("2x6 x 12' rail cap"), up(railLf * kWaste / 12), QStringLiteral("pcs"));
-            add(deckCat, QStringLiteral("2x2 x 36\" balusters"), balusters, QStringLiteral("pcs"), QStringLiteral("Under 4\" apart"));
-        }
-    }
+    // ---- Decks and porches (see deckplan.h)
+    addDeckMaterials(p, out);
 
     // ---- Electrical: devices, and the boxes they mount in
     const QString elecCat = QStringLiteral("Electrical");

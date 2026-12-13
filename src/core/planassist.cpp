@@ -116,8 +116,8 @@ double usualWallHeight(const Project &project, Id level)
 std::optional<Id> splitWallAt(Project &project, Id wallId, double along)
 {
     const Wall *w = project.wall(wallId);
-    if (!w || along <= kSame || along >= w->length() - kSame)
-        return std::nullopt;
+    if (!w || w->curve || along <= kSame || along >= w->length() - kSame)
+        return std::nullopt;  // a curved wall's flat sections are laid out with the curve
     const Vec2 dir = (w->end - w->start).normalized();
     Wall first = *w, second = *w;
     second.id = project.nextId();
@@ -296,7 +296,7 @@ bool isBearing(const Project &project, const Wall &wall)
 std::optional<Id> bumpOut(Project &project, Id wallId, double centre, double width, double depth)
 {
     const Wall *w0 = project.wall(wallId);
-    if (!w0 || std::abs(depth) < kSame || width < in(12))
+    if (!w0 || w0->curve || std::abs(depth) < kSame || width < in(12))
         return std::nullopt;
     const Wall orig = *w0;
     const double L = orig.length();

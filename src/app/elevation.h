@@ -23,6 +23,9 @@ struct Elevation {
     QImage image;            // transparent where there is no building
     double hMin = 0, hMax = 0;  // across the view, model mm, left to right
     double zMin = 0, zMax = 0;  // height, model mm
+    // On a slope (walkout or split level): the finished grade at the house's face, as
+    // (across, height) points left to right. Empty on level ground.
+    std::vector<std::pair<double, double>> grade;
     bool empty() const { return image.isNull(); }
     double width() const { return hMax - hMin; }
     double height() const { return zMax - zMin; }

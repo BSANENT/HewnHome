@@ -1,4 +1,5 @@
 #include "roof.h"
+
 #include "skeleton.h"
 #include "serialization.h"
 #include "spans.h"
@@ -6,6 +7,8 @@
 #include <QCryptographicHash>
 #include <QJsonDocument>
 #include <deque>
+#include <functional>
+#include <map>
 
 #include <algorithm>
 #include <tuple>
@@ -2203,7 +2206,137 @@ bool rakeAt(const RoofModel &roof, const RoofFace &f, Vec2 across, double at, Ve
     }
     return false;
 }
+
+// The step rakes are sampled in short pieces along the higher roof's edge:
+// join the pieces that follow on from each other into runs.
+std::vector<std::vector<std::array<Vec3, 4>>> stepChains(const RoofModel &roof)
+{
+    std::vector<std::vector<std::array<Vec3, 4>>> chains;
+    auto flat = [](const Vec3 &v) { return Vec2{v.x, v.y}; };
+    for (const auto &piece : roof.stepRakes) {
+        bool joined = false;
+        for (auto &c : chains) {
+            const Vec2 u0 = (flat(c.back()[1]) - flat(c.back()[0])).normalized();
+            const Vec2 u1 = (flat(piece[1]) - flat(piece[0])).normalized();
+            if (distance(flat(c.back()[1]), flat(piece[0])) < 2.0 && dot(u0, u1) > 0.999) {
+                c.push_back(piece);
+                joined = true;
+                break;
+            }
+        }
+        if (!joined)
+            chains.push_back({piece});
+    }
+    return chains;
+}
+
+// The band between a higher roof's wall face (w0-w1) and its edge out over
+// the lower roof (e0-e1).
+struct StepBand {
+    Vec2 e0, e1, w0, w1;
+};
+std::vector<StepBand> stepBands(const RoofModel &roof)
+{
+    std::vector<StepBand> out;
+    for (const auto &c : stepChains(roof)) {
+        const auto &f = c.front(), &l = c.back();
+        out.push_back({{f[0].x, f[0].y}, {l[1].x, l[1].y}, {f[3].x, f[3].y}, {l[2].x, l[2].y}});
+    }
+    return out;
+}
+
+// How a face's edge at across == `at` meets a step band, if it does: 1 when
+// the face is the higher roof (the band's wall face is inside the face), 2
+// when it is the lower roof beyond the band. `wall` is the across position
+// of the wall face.
+int stepSide(const RoofFace &f, const std::vector<StepBand> &bands, Vec2 d, Vec2 across, double at, double lo, double hi,
+             double &wall)
+{
+    const size_t n = f.outline.size();
+    for (size_t i = 0; i < n; ++i) {
+        const Vec2 p{f.outline[i].x, f.outline[i].y}, q{f.outline[(i + 1) % n].x, f.outline[(i + 1) % n].y};
+        if (distance(p, q) < 100 || std::abs(dot(p, across) - at) > 1.0 || std::abs(dot(q, across) - at) > 1.0)
+            continue;
+        const double f0 = std::min(dot(p, d), dot(q, d)), f1 = std::max(dot(p, d), dot(q, d));
+        for (const StepBand &b : bands) {
+            if (std::abs(dot((b.e1 - b.e0).normalized(), across)) > 0.01 || std::abs(dot(b.e0, across) - at) > 2.0)
+                continue;
+            const double b0 = std::min(dot(b.e0, d), dot(b.e1, d)), b1 = std::max(dot(b.e0, d), dot(b.e1, d));
+            // Touching or overlapping along the edge: the lower roof's piece
+            // below the higher one's ridge can stop just short of the step.
+            if (std::max(f0, b0) - std::min(f1, b1) > units::feet(1))
+                continue;
+            wall = dot(b.w0, across);
+            return wall > lo + 1.0 && wall < hi - 1.0 ? 1 : 2;
+        }
+    }
+    return 0;
+}
+
+// A face that lies wholly in a step band: the lower roof carried on under the
+// higher one's overhang. No members are laid out on it.
+bool inStepBand(const RoofFace &f, const std::vector<StepBand> &bands)
+{
+    for (const StepBand &b : bands) {
+        const Vec2 u = (b.e1 - b.e0).normalized();
+        const Vec2 out = u.perpendicular();
+        const double s0 = std::min(dot(b.w0, out), dot(b.e0, out)) - 2.0, s1 = std::max(dot(b.w0, out), dot(b.e0, out)) + 2.0;
+        const double a0 = std::min(dot(b.e0, u), dot(b.e1, u)) - 2.0, a1 = std::max(dot(b.e0, u), dot(b.e1, u)) + 2.0;
+        bool inside = true;
+        for (const Vec3 &v : f.outline) {
+            const Vec2 q{v.x, v.y};
+            if (dot(q, out) < s0 || dot(q, out) > s1 || dot(q, u) < a0 || dot(q, u) > a1)
+                inside = false;
+        }
+        if (inside)
+            return true;
+    }
+    return false;
+}
 } // namespace
+
+double RoofMember::zAt(Vec2 p) const
+{
+    const Vec2 d = a - b;
+    const double l2 = dot(d, d);
+    if (l2 < 1e-9)
+        return za;
+    return zb + (za - zb) * (dot(p - b, d) / l2);
+}
+
+std::vector<RoofRake> roofStepRakes(const RoofModel &roof)
+{
+    std::vector<RoofRake> out;
+    if (roof.overhang < 50 || roof.simplified)
+        return out;
+    for (const auto &c : stepChains(roof)) {
+        // Split where the edge turns from rising to falling (over a ridge).
+        size_t from = 0;
+        int dir = 0;
+        auto addRun = [&](size_t i0, size_t i1) {  // pieces i0..i1 inclusive
+            const auto &f = c[i0], &l = c[i1];
+            const bool rising = l[1].z >= f[0].z;
+            const Vec2 eLo = rising ? Vec2{f[0].x, f[0].y} : Vec2{l[1].x, l[1].y};
+            const Vec2 eHi = rising ? Vec2{l[1].x, l[1].y} : Vec2{f[0].x, f[0].y};
+            const Vec2 wLo = rising ? Vec2{f[3].x, f[3].y} : Vec2{l[2].x, l[2].y};
+            const Vec2 wHi = rising ? Vec2{l[2].x, l[2].y} : Vec2{f[3].x, f[3].y};
+            out.push_back({eLo, eHi, wLo, wHi});
+        };
+        for (size_t i = 0; i < c.size(); ++i) {
+            const double dz = c[i][1].z - c[i][0].z;
+            const int di = dz > 1.0 ? 1 : dz < -1.0 ? -1 : 0;
+            if (di == 0)
+                continue;
+            if (dir != 0 && di != dir) {
+                addRun(from, i - 1);
+                from = i;
+            }
+            dir = di;
+        }
+        addRun(from, c.size() - 1);
+    }
+    return out;
+}
 
 std::vector<RoofRake> roofRakes(const RoofModel &roof)
 {
@@ -2348,79 +2481,231 @@ std::vector<RoofMember> roofMembers(const RoofModel &roof, RoofFraming framing)
         double t0, t1;
         Vec2 origin, d;
         double slope;
+        RoofPlane plane;
     };
     std::vector<Run> runs;
+    const std::vector<StepBand> bands = roof.overhang > 50 ? stepBands(roof) : std::vector<StepBand>{};
+    const double half = units::inches(0.75);
+    // A gable's rakes: the end members sit flush with the outside of the
+    // gable walls, the rest on a grid from there; the overhang beyond is
+    // carried by lookouts (see roofRakes).
+    // A step (a higher roof's gable end over a lower roof beside it) is
+    // laid out like a rake on the higher roof: its end truss flush with
+    // the wall face and nothing out in the overhang. The lower roof runs
+    // on under the overhang to that wall, with its first truss right
+    // beside the higher roof's end truss.
+    struct FaceInfo {
+        const RoofFace *f = nullptr;
+        Vec2 d, across;
+        double slope = 0, lo = 0, hi = 0;
+        int stepLo = 0, stepHi = 0;   // see stepSide
+        double wallLo = 0, wallHi = 0;  // the wall face at a step, or `overhang` in from a rake
+        bool rakeLo = false, rakeHi = false;
+        long pa = 0, pb = 0, pc = 0;
+        size_t group = 0;
+    };
+    std::vector<FaceInfo> infos;
     for (const RoofFace &f : roof.faces) {
-        if (f.outline.size() < 3)
+        if (f.outline.size() < 3 || inStepBand(f, bands))
             continue;
+        FaceInfo fi;
+        fi.f = &f;
         Vec2 g{f.plane.a, f.plane.b};  // uphill
-        const double slope = g.length();
-        Vec2 d = slope > 1e-6 ? g * (1.0 / slope) : flatDir;
+        fi.slope = g.length();
+        fi.d = fi.slope > 1e-6 ? g * (1.0 / fi.slope) : flatDir;
         // The grid runs across the members; give it one sign whichever way the face slopes.
-        Vec2 across = d.perpendicular();
-        if (across.x < -1e-9 || (std::abs(across.x) <= 1e-9 && across.y < 0))
-            across = across * -1.0;
-        double lo = 1e18, hi = -1e18;
+        fi.across = fi.d.perpendicular();
+        if (fi.across.x < -1e-9 || (std::abs(fi.across.x) <= 1e-9 && fi.across.y < 0))
+            fi.across = fi.across * -1.0;
+        fi.lo = 1e18, fi.hi = -1e18;
         for (const Vec3 &v : f.outline) {
-            const double s = v.x * across.x + v.y * across.y;
-            lo = std::min(lo, s);
-            hi = std::max(hi, s);
+            const double s = v.x * fi.across.x + v.y * fi.across.y;
+            fi.lo = std::min(fi.lo, s);
+            fi.hi = std::max(fi.hi, s);
         }
-        // A gable's rakes: the end members sit flush with the outside of the
-        // gable walls, the rest on a grid from there; the overhang beyond is
-        // carried by lookouts (see roofRakes).
-        std::vector<double> lines;
-        {
-            Vec2 ra, rb;
-            const bool rakeLo = roof.overhang > 50 && rakeAt(roof, f, across, lo, ra, rb);
-            const bool rakeHi = roof.overhang > 50 && rakeAt(roof, f, across, hi, ra, rb);
-            const double half = units::inches(0.75);
-            const double from = rakeLo ? lo + roof.overhang + half : lo, to = rakeHi ? hi - roof.overhang - half : hi;
-            if (rakeLo || rakeHi) {
-                // Layout from the outside face of the gable wall: an end truss
-                // flush with it, then one every `spacing` measured from that face
-                // (not from the truss centre, and not added up step by step), and
-                // the last bay short if the length is not a multiple of it.
-                const double gap = units::inches(1);
-                if (rakeLo) {
-                    const double face = from - half;
-                    lines.push_back(from);
-                    for (long k = 1; face + double(k) * spacing < to - (rakeHi ? gap : 1.0); ++k)
-                        lines.push_back(face + double(k) * spacing);
-                    if (rakeHi)
-                        lines.push_back(to);
-                } else {
-                    const double face = to + half;
-                    lines.push_back(to);
-                    for (long k = 1; face - double(k) * spacing > lo + 1.0; ++k)
-                        lines.push_back(face - double(k) * spacing);
+        Vec2 ra, rb;
+        if (!bands.empty()) {
+            fi.stepLo = stepSide(f, bands, fi.d, fi.across, fi.lo, fi.lo, fi.hi, fi.wallLo);
+            fi.stepHi = stepSide(f, bands, fi.d, fi.across, fi.hi, fi.lo, fi.hi, fi.wallHi);
+        }
+        if (fi.stepLo == 1)
+            fi.rakeLo = true;
+        else if (fi.stepLo == 0 && roof.overhang > 50 && rakeAt(roof, f, fi.across, fi.lo, ra, rb))
+            fi.rakeLo = true, fi.wallLo = fi.lo + roof.overhang;
+        if (fi.stepHi == 1)
+            fi.rakeHi = true;
+        else if (fi.stepHi == 0 && roof.overhang > 50 && rakeAt(roof, f, fi.across, fi.hi, ra, rb))
+            fi.rakeHi = true, fi.wallHi = fi.hi - roof.overhang;
+        fi.pa = std::lround(f.plane.a * 1e4), fi.pb = std::lround(f.plane.b * 1e4), fi.pc = std::lround(f.plane.c);
+        infos.push_back(fi);
+    }
+    // The pieces of one roof plane share one grid, laid out from the ends of
+    // the whole plane, so a face split by a dormer, a ridge or a valley on
+    // the other side does not start a layout of its own. Where two blocks
+    // meet the plane is cut: at a step, and at a line straight up the slope
+    // from the eaves (where one block's gable end meets the other's roof).
+    // The roof beyond is the other block's, with its own layout.
+    auto sameAxis = [](Vec2 u, Vec2 v) { return std::abs(u.x * v.y - u.y * v.x) < 1e-3 && dot(u, v) > 0; };
+    std::vector<std::pair<Vec2, double>> cuts;  // across axis, position
+    for (const FaceInfo &fi : infos) {
+        if (fi.stepLo)
+            cuts.push_back({fi.across, fi.lo});
+        if (fi.stepHi)
+            cuts.push_back({fi.across, fi.hi});
+    }
+    for (const auto &[la, lb] : roof.lines) {
+        if (distance(la, lb) < 100 || (!onEaveLine(roof, la) && !onEaveLine(roof, lb)))
+            continue;
+        const Vec2 u = (lb - la).normalized();
+        for (const FaceInfo &fi : infos) {
+            if (std::abs(dot(u, fi.across)) > 1e-3)
+                continue;
+            // Only along an edge of this face: not a ridge out on another part of the roof.
+            const double at = dot(la, fi.across), l0 = std::min(dot(la, u), dot(lb, u)), l1 = std::max(dot(la, u), dot(lb, u));
+            const std::vector<Vec3> &o = fi.f->outline;
+            for (size_t k = 0; k < o.size(); ++k) {
+                const Vec2 p{o[k].x, o[k].y}, q{o[(k + 1) % o.size()].x, o[(k + 1) % o.size()].y};
+                if (std::abs(dot(p, fi.across) - at) > 2.0 || std::abs(dot(q, fi.across) - at) > 2.0)
+                    continue;
+                if (std::min(l1, std::max(dot(p, u), dot(q, u))) - std::max(l0, std::min(dot(p, u), dot(q, u))) > 100.0) {
+                    cuts.push_back({fi.across, at});
+                    break;
                 }
-            } else {
-                for (long k = long(std::ceil((lo + 1.0) / spacing)); k * spacing < hi - 1.0; ++k)
-                    lines.push_back(k * spacing);
             }
         }
+    }
+    // Where a block's end member stands: the wall face at each rake and step,
+    // by across axis and the position of the roof edge.
+    struct Stop {
+        Vec2 across;
+        double edge, wall;
+    };
+    std::vector<Stop> stops;
+    for (const FaceInfo &fi : infos) {
+        if (fi.rakeLo || fi.stepLo == 2)
+            stops.push_back({fi.across, fi.lo, fi.wallLo});
+        if (fi.rakeHi || fi.stepHi == 2)
+            stops.push_back({fi.across, fi.hi, fi.wallHi});
+    }
+    std::vector<size_t> parent(infos.size());
+    for (size_t i = 0; i < infos.size(); ++i) {
+        parent[i] = i;
+        const FaceInfo &A = infos[i];
+        for (size_t j = 0; j < i; ++j) {
+            const FaceInfo &B = infos[j];
+            if (A.pa != B.pa || A.pb != B.pb || std::abs(A.pc - B.pc) > 1)
+                continue;
+            bool cut = false;
+            for (const auto &[axis, at] : cuts)
+                if (sameAxis(axis, A.across) &&
+                    ((A.hi <= at + 2.0 && B.lo >= at - 2.0) || (B.hi <= at + 2.0 && A.lo >= at - 2.0)))
+                    cut = true;
+            if (!cut) {
+                parent[i] = parent[j];
+                break;
+            }
+        }
+    }
+    auto root = [&](size_t i) { return parent[i]; };
+    struct Group {
+        double lo = 1e18, hi = -1e18;
+        int endLo = 0, endHi = 0;  // 1: an end member flush with the wall; 2: a first member beside a wall beyond
+        double wallLo = 0, wallHi = 0;
+        std::vector<double> grid;
+    };
+    std::map<size_t, Group> groups;
+    for (size_t i = 0; i < infos.size(); ++i) {
+        const size_t r = root(i);
+        if (groups.count(r))
+            continue;
+        Group &gr = groups[r];
+        const Vec2 across = infos[i].across;
+        for (size_t j = 0; j < infos.size(); ++j)
+            if (root(j) == r)
+                gr.lo = std::min(gr.lo, infos[j].lo), gr.hi = std::max(gr.hi, infos[j].hi);
+        for (size_t j = 0; j < infos.size(); ++j) {
+            const FaceInfo &fi = infos[j];
+            if (root(j) != r)
+                continue;
+            if (fi.rakeLo && std::abs(fi.lo - gr.lo) < 2.0)
+                gr.endLo = 1, gr.wallLo = fi.wallLo;
+            if (fi.rakeHi && std::abs(fi.hi - gr.hi) < 2.0)
+                gr.endHi = 1, gr.wallHi = fi.wallHi;
+        }
+        // An end at a cut with no rake of its own: the other block's wall stands
+        // there. Inside this plane, its end member is flush with that wall;
+        // beyond it, this block's first member goes right beside it.
+        for (const Stop &st : stops) {
+            if (!sameAxis(st.across, across))
+                continue;
+            if (!gr.endLo && std::abs(st.edge - gr.lo) < 2.0)
+                gr.endLo = st.wall > gr.lo + 1.0 ? 1 : 2, gr.wallLo = st.wall;
+            if (!gr.endHi && std::abs(st.edge - gr.hi) < 2.0)
+                gr.endHi = st.wall < gr.hi - 1.0 ? 1 : 2, gr.wallHi = st.wall;
+        }
+        const bool rakeLo = gr.endLo == 1, rakeHi = gr.endHi == 1;
+        const double lo = gr.lo, hi = gr.hi;
+        const double from = rakeLo ? gr.wallLo + half : lo, to = rakeHi ? gr.wallHi - half : hi;
+        std::vector<double> &grid = gr.grid;
+        if (rakeLo || rakeHi) {
+            // Layout from the outside face of the gable wall: an end truss
+            // flush with it, then one every `spacing` measured from that face
+            // (not from the truss centre, and not added up step by step), and
+            // the last bay short if the length is not a multiple of it.
+            const double gap = units::inches(1);
+            if (rakeLo) {
+                const double face = from - half;
+                grid.push_back(from);
+                for (long k = 1; face + double(k) * spacing < to - (rakeHi ? gap : 1.0); ++k)
+                    grid.push_back(face + double(k) * spacing);
+                if (rakeHi)
+                    grid.push_back(to);
+            } else {
+                const double face = to + half;
+                grid.push_back(to);
+                for (long k = 1; face - double(k) * spacing > lo + 1.0; ++k)
+                    grid.push_back(face - double(k) * spacing);
+            }
+        } else {
+            for (long k = long(std::ceil((lo + 1.0) / spacing)); k * spacing < hi - 1.0; ++k)
+                grid.push_back(k * spacing);
+        }
+    }
+    for (size_t fiIndex = 0; fiIndex < infos.size(); ++fiIndex) {
+        const FaceInfo &fi = infos[fiIndex];
+        const RoofFace &f = *fi.f;
+        const Vec2 d = fi.d, across = fi.across;
+        const Group &gr = groups[root(fiIndex)];
+        std::vector<std::pair<double, double>> lines;  // across position, and where to clip the face there
+        for (double g : gr.grid)
+            lines.push_back({g, g});
+        // The lower roof's first truss, beside the wall back under the
+        // overhang: the face runs on under it, so clip at the face's edge.
+        if (gr.endLo == 2 && std::abs(fi.lo - gr.lo) < 2.0)
+            lines.push_back({gr.wallLo + half, fi.lo + 1.0});
+        if (gr.endHi == 2 && std::abs(fi.hi - gr.hi) < 2.0)
+            lines.push_back({gr.wallHi - half, fi.hi - 1.0});
         for (size_t li = 0; li < lines.size(); ++li) {
-            const double s = lines[li];
+            const double s = lines[li].first, clipAt = lines[li].second;
             const long k = std::lround(s);
-            // Clip the line {p : p.across == s} to the convex face.
-            const Vec2 origin = across * s;
+            // Clip the line {p : p.across == clipAt} to the convex face.
+            const Vec2 origin = across * s, clipOrigin = across * clipAt;
             double t0 = 1e18, t1 = -1e18;
             const size_t n = f.outline.size();
             for (size_t i = 0; i < n; ++i) {
                 const Vec2 p{f.outline[i].x, f.outline[i].y}, q{f.outline[(i + 1) % n].x, f.outline[(i + 1) % n].y};
-                const double sp = dot(p, across) - s, sq = dot(q, across) - s;
+                const double sp = dot(p, across) - clipAt, sq = dot(q, across) - clipAt;
                 if ((sp < 0) == (sq < 0) && sp != 0 && sq != 0)
                     continue;
                 const double denom = sp - sq;
                 const Vec2 hit = std::abs(denom) < 1e-12 ? p : p + (q - p) * (sp / denom);
-                const double t = dot(hit - origin, d);
+                const double t = dot(hit - clipOrigin, d);
                 t0 = std::min(t0, t);
                 t1 = std::max(t1, t);
             }
             if (t1 - t0 < 1.0)
                 continue;
-            runs.push_back({std::lround(f.plane.a * 1e4), std::lround(f.plane.b * 1e4), std::lround(f.plane.c), k, t0, t1, origin, d, slope});
+            runs.push_back({fi.pa, fi.pb, fi.pc, k, t0, t1, origin, d, fi.slope, f.plane});
         }
     }
     std::sort(runs.begin(), runs.end(), [](const Run &x, const Run &y) {
@@ -2434,6 +2719,8 @@ std::vector<RoofMember> roofMembers(const RoofModel &roof, RoofFraming framing)
         m.a = r.origin + r.d * r.t1;
         m.b = r.origin + r.d * r.t0;
         m.length = (r.t1 - r.t0) * std::sqrt(1 + r.slope * r.slope);
+        m.za = r.plane.at(m.a);
+        m.zb = r.plane.at(m.b);
         out.push_back(m);
     };
     for (size_t i = 0; i < runs.size();) {

@@ -109,6 +109,8 @@ QString PlanView::hintForTool() const
                   "Delete removes. Scroll to zoom, hold Space to pan.");
     case Tool::Wall:
     case Tool::InsideWall:
+        if (m_wallShape != WallShape::Straight)
+            return (m_tool == Tool::Wall ? wallTypes().at(size_t(m_wallType)).name + QStringLiteral(". ") : QString()) + arcHint();
         return (m_tool == Tool::Wall ? wallTypes().at(size_t(m_wallType)).name + QStringLiteral(": ") : QString()) +
                (m_anchor ? tr("Click to end this wall, or type a length like 12' 6\" (and an angle: 12' 6\" < 45) and press Return. Esc or double-click to stop.")
                         : tr("Click where the wall starts."));
@@ -204,7 +206,10 @@ WallKind PlanView::wallKind() const
 
 const Vec2 *PlanView::angleAnchor() const
 {
-    // Only walls lock to 15-degree angles; a room's second corner is free.
+    // Only walls lock to 15-degree angles; a room's second corner is free, and so
+    // is the point a curve bends through.
+    if (isWallTool() && m_wallShape == WallShape::Arc && m_arcSecond)
+        return nullptr;
     return drawsLines() && m_anchor ? &*m_anchor : nullptr;
 }
 
@@ -305,6 +310,7 @@ void PlanView::cancelTool()
 {
     setTyped({});
     m_anchor.reset();
+    m_arcSecond.reset();
     m_chainStart.reset();
     m_chainWalls.clear();
     m_dimEnd.reset();
@@ -317,6 +323,8 @@ void PlanView::updatePreview(const Vec2 &p)
 {
     clearPreview();
     if (!m_anchor)
+        return;
+    if (drawArcPreview(p))
         return;
     const Project &proj = m_doc->project();
     QPainterPath path;
@@ -711,7 +719,15 @@ std::optional<Opening> PlanView::openingAt(const Vec2 &p, QString *problem)
         o.width = typicalWidth(m_windowStyle);
     }
     const double len = best->length();
-    if (o.width > len) {
+    if (best->curve) {
+        // A curved wall: it gets a flat section of its own where it is clicked (placeOpening).
+        const auto arc = curveArc(proj, best->curve);
+        if (!arc || o.width + units::inches(4) > 2 * arc->radius || o.width > arc->length()) {
+            if (problem)
+                *problem = tr("This curved wall is too small for a %1 opening.").arg(units::formatLength(o.width, proj.unitSystem));
+            return std::nullopt;
+        }
+    } else if (o.width > len) {
         if (problem)
             *problem = tr("This wall is too short for a %1 opening.").arg(units::formatLength(o.width, proj.unitSystem));
         return std::nullopt;
@@ -723,7 +739,7 @@ std::optional<Opening> PlanView::openingAt(const Vec2 &p, QString *problem)
     offset = std::round(offset / units::kMmPerInch) * units::kMmPerInch;
     if (const auto c = nearestWallCentre(*best, offset))
         offset = *c;
-    o.offset = std::clamp(offset, o.width / 2, len - o.width / 2);
+    o.offset = o.width >= len ? len / 2 : std::clamp(offset, o.width / 2, len - o.width / 2);
     // Smart guides: line up with the centre of a door or window across the plan.
     if (const auto g = guidedOffset(*best, o, o.offset, nullptr))
         o.offset = *g;
@@ -797,6 +813,11 @@ void PlanView::placeOpening(const Vec2 &p)
         return;
     }
     clearPreview();
+    if (const Wall *w = m_doc->project().wall(o->wallId); w && w->curve) {
+        applyEdit(o->kind == OpeningKind::Door ? tr("Add door to curved wall") : tr("Add window to curved wall"),
+                  [&](Project &proj) { addOpeningOnCurve(proj, *o, p); });
+        return;
+    }
     m_doc->undoStack()->push(new AddOpeningCommand(m_doc, *o));
 }
 
@@ -1010,6 +1031,8 @@ void PlanView::commitPoint(Vec2 point)
     switch (m_tool) {
     case Tool::Wall:
     case Tool::InsideWall: {
+        if (commitArcPoint(point))  // a curved wall (planviewcurves.cpp)
+            break;
         if (!m_anchor) {
             m_anchor = point;
             m_chainStart = point;
@@ -1354,6 +1377,16 @@ void PlanView::updateDrag(QMouseEvent *event)
     case HitKind::Opening: {
         Opening o = *proj.opening(d.hit.id);
         const Wall *w = proj.wall(o.wallId);
+        if (w->curve) {
+            // On a curved wall: its flat section slides round the curve with it.
+            if (const auto arc = curveArc(proj, w->curve)) {
+                const double along = arc->along(raw);
+                placeOnCurve(proj, o.id, along);
+                emit cursorInfo(tr("%1 along the curve from its start to the centre")
+                                    .arg(units::formatLength(along, system)));
+            }
+            break;
+        }
         // Keep the spot you grabbed under the pointer instead of jumping to the centre.
         const Vec2 dir = (w->end - w->start).normalized();
         const double grab = o.offset - dot(d.pressModel - w->start, dir);
@@ -1830,6 +1863,9 @@ std::optional<Vec2> PlanView::typedPoint() const
 {
     if (!m_anchor || m_typed.trimmed().isEmpty())
         return std::nullopt;
+    // A curve's last step: a typed radius or turn, the mouse picking the side.
+    if (isWallTool() && m_arcSecond)
+        return pendingArc(m_cursor) ? std::optional<Vec2>(m_cursor) : std::nullopt;
     const auto system = m_doc->project().unitSystem;
     const Vec2 a = *m_anchor;
     if (drawsLines()) {
@@ -1898,7 +1934,9 @@ void PlanView::updateEntryLabel()
     bool bumpOk = false;
     const QString bumpWhat = bump ? bumpEntryText(&bumpOk) : QString();
     const bool ok = bump ? bumpOk : split ? units::parseLength(m_typed, m_doc->project().unitSystem).has_value() : typedPoint().has_value();
-    const QString what = bump ? bumpWhat : split ? tr("From the side") : isRectTool() ? tr("Size") : drawsLines() ? tr("Length < angle") : tr("Length");
+    const QString what = bump ? bumpWhat : split ? tr("From the side") : isRectTool() ? tr("Size") : (isWallTool() && m_arcSecond) ? (m_wallShape == WallShape::Arc ? tr("Radius") : tr("Turn °"))
+                         : (isWallTool() && m_wallShape == WallShape::ArcFromCentre) ? tr("Radius < angle")
+                         : drawsLines() ? tr("Length < angle") : tr("Length");
     m_entry->setText(ok ? QStringLiteral("%1: %2").arg(what, m_typed)
                         : QStringLiteral("%1: %2  <span style='color:#b91c1c'>?</span>").arg(what, m_typed.toHtmlEscaped()));
     m_entry->setTextFormat(ok ? Qt::PlainText : Qt::RichText);
@@ -2242,6 +2280,12 @@ void PlanView::deleteSelection()
     }
     if (ids.empty())
         return;
+    // A curved wall goes as a whole.
+    for (Id id : std::vector<Id>(ids))
+        if (const Wall *w = m_doc->project().wall(id); w && w->curve)
+            for (Id f : wallAndCurve(m_doc->project(), id))
+                if (std::find(ids.begin(), ids.end(), f) == ids.end())
+                    ids.push_back(f);
     auto *cmd = new DeleteCommand(m_doc, ids);
     if (cmd->isEmpty()) {
         delete cmd;
