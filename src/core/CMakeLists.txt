@@ -52,6 +52,11 @@ add_library(hewn_core STATIC
   polebarn.h polebarn.cpp
   polebarnmesh.h polebarnmesh.cpp
   validate.h validate.cpp
+  contractdata.h contractdata.cpp
+  energy.h energy.cpp
+  bid.h bid.cpp
+  changeorder.h changeorder.cpp
+  jobfolder.h jobfolder.cpp
 )
 target_include_directories(hewn_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # The core only uses QtCore (JSON, strings). No widgets, no GUI.
