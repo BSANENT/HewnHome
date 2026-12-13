@@ -915,7 +915,7 @@ void PropertiesPanel::showStair(const Stair &stair)
     m_layout->addRow(new QLabel(QStringLiteral("<b>%1</b>").arg(tr("Stairs")), m_form));
 
     auto *shape = new QComboBox(m_form);
-    for (int i = 0; i <= int(StairShape::LTurnRight); ++i)
+    for (int i = 0; i <= int(kLastStairShape); ++i)
         shape->addItem(shapeName(StairShape(i)));
     shape->setCurrentIndex(int(stair.shape));
     m_layout->addRow(tr("Shape"), shape);

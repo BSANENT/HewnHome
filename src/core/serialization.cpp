@@ -544,7 +544,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         s.start = pointFromJson(o["start"]);
         s.direction = pointFromJson(o["direction"]);
         s.width = o["width"].toDouble();
-        s.shape = StairShape(std::clamp(o["shape"].toInt(0), 0, int(StairShape::LTurnRight)));
+        s.shape = StairShape(std::clamp(o["shape"].toInt(0), 0, int(kLastStairShape)));
         s.layer = idFrom(o["layer"]);
         stairs.push_back(s);
     }

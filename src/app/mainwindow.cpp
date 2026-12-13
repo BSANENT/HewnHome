@@ -457,6 +457,22 @@ void MainWindow::createActions()
     QAction *stairs = mainTool(tr("Stairs"), tr("Click the bottom step, then the way up; risers fit the floor height (S)"),
                                [this] { m_view->setTool(Tool::Stairs); }, {Tool::Stairs});
     stairs->setShortcut(QKeySequence(Qt::Key_S));
+    {
+        auto *shapes = new QActionGroup(this);
+        const std::pair<StairShape, QString> kinds[] = {
+            {StairShape::Straight, tr("Straight")},           {StairShape::StraightLanding, tr("Straight + landing")},
+            {StairShape::LTurnLeft, tr("L left")},            {StairShape::LTurnRight, tr("L right")},
+            {StairShape::WinderLeft, tr("Winder left")},      {StairShape::WinderRight, tr("Winder right")},
+            {StairShape::UTurnLeft, tr("U left")},            {StairShape::UTurnRight, tr("U right")}};
+        for (const auto &[shape, label] : kinds) {
+            QAction *a = option(shapes, label, shapeName(shape), QKeySequence(), [this, shape = shape] {
+                m_view->setStairShape(shape);
+                m_view->setTool(Tool::Stairs);
+            });
+            a->setChecked(shape == StairShape::Straight);
+        }
+        m_options[Tool::Stairs] = shapes->actions();
+    }
     QAction *fixtures = mainTool(tr("Cabinets"), tr("Kitchen cabinets, appliances, bath and laundry fixtures, outlets, switches and lights (F)"),
                                  [this] {
                                      m_fixtureDock->show();
@@ -1828,7 +1844,6 @@ void MainWindow::updateOptionsBar(Tool tool)
     } else {
         switch (tool) {
         case Tool::Select: label(tr("Click or drag to pick things. Tap Space from any tool to come back here."), false); break;
-        case Tool::Stairs: label(tr("Straight or L-shaped, width and direction are in Details once it's placed."), false); break;
         case Tool::Fixture: label(tr("Pick an item in the Cabinets and fixtures panel, then click to place it."), false); break;
         case Tool::Deck: label(tr("Height and railing are in Details once it's placed."), false); break;
         default: break;

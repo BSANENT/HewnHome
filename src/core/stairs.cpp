@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace hewn {
 
@@ -44,8 +45,60 @@ StairLayout layoutStair(const Project &p, const Stair &s)
         return out;
     }
 
+    const bool left = s.shape == StairShape::LTurnLeft || s.shape == StairShape::UTurnLeft || s.shape == StairShape::WinderLeft;
+    const Vec2 turn = left ? d.perpendicular() : d.perpendicular() * -1.0;
+    const double W = s.width;
+
+    if (s.shape == StairShape::StraightLanding) {
+        // A straight run broken by a landing as deep as the stair is wide.
+        const int first = treads / 2, second = treads - first - 1;
+        for (int i = 0; i < first; ++i)
+            out.steps.push_back({box(s.start + d * (i * out.tread), d, out.tread, W), (i + 1) * out.riser});
+        const Vec2 l0 = s.start + d * (first * out.tread);
+        out.steps.push_back({box(l0, d, W, W), (first + 1) * out.riser, true});
+        const Vec2 s2 = l0 + d * W;
+        for (int j = 0; j < second; ++j)
+            out.steps.push_back({box(s2 + d * (j * out.tread), d, out.tread, W), (first + 2 + j) * out.riser});
+        out.walkLine = {s.start, s2 + d * (second * out.tread)};
+        return out;
+    }
+    if (s.shape == StairShape::UTurnLeft || s.shape == StairShape::UTurnRight) {
+        // Switchback: up half way, a landing across both flights, and back down the other way.
+        const int first = treads / 2, second = treads - first - 1;
+        for (int i = 0; i < first; ++i)
+            out.steps.push_back({box(s.start + d * (i * out.tread), d, out.tread, W), (i + 1) * out.riser});
+        const Vec2 l0 = s.start + d * (first * out.tread);
+        out.steps.push_back({box(l0 + turn * (W / 2), d, W, 2 * W), (first + 1) * out.riser, true});
+        const Vec2 s2 = l0 + turn * W;  // the second flight's first tread, at the landing's edge
+        for (int j = 0; j < second; ++j)
+            out.steps.push_back({box(s2 - d * (j * out.tread), d * -1.0, out.tread, W), (first + 2 + j) * out.riser});
+        out.walkLine = {s.start, l0 + d * (W / 2), s2 + d * (W / 2), s2 - d * (second * out.tread)};
+        return out;
+    }
+    if (s.shape == StairShape::WinderLeft || s.shape == StairShape::WinderRight) {
+        // L-shaped with three winder treads in the corner instead of a landing.
+        const int first = std::max(0, (treads - 3) / 2), second = std::max(0, treads - first - 3);
+        for (int i = 0; i < first; ++i)
+            out.steps.push_back({box(s.start + d * (i * out.tread), d, out.tread, W), (i + 1) * out.riser});
+        const Vec2 l0 = s.start + d * (first * out.tread);
+        const Vec2 I = l0 + turn * (W / 2), A = l0 - turn * (W / 2), B = A + d * W, C = I + d * W;
+        const double k = std::tan(std::numbers::pi / 6);  // 30 degrees a tread
+        const Vec2 X = A + d * (W * k), Y = C - turn * (W * k);
+        Polygon w1{I, A, X}, w2{I, X, B, Y}, w3{I, Y, C};
+        for (Polygon *w : {&w1, &w2, &w3})
+            if (signedArea(*w) < 0)
+                std::reverse(w->begin(), w->end());
+        out.steps.push_back({w1, (first + 1) * out.riser, false, true});
+        out.steps.push_back({w2, (first + 2) * out.riser, false, true});
+        out.steps.push_back({w3, (first + 3) * out.riser, false, true});
+        const Vec2 centre = l0 + d * (W / 2), s2 = centre + turn * (W / 2);
+        for (int j = 0; j < second; ++j)
+            out.steps.push_back({box(s2 + turn * (j * out.tread), turn, out.tread, W), (first + 4 + j) * out.riser});
+        out.walkLine = {s.start, centre, s2 + turn * (second * out.tread)};
+        return out;
+    }
+
     // L-shaped: half the treads, a square landing, then the rest at 90 degrees.
-    const Vec2 turn = s.shape == StairShape::LTurnLeft ? d.perpendicular() : d.perpendicular() * -1.0;
     const int first = treads / 2;
     const int second = treads - first - 1;  // the landing takes one riser
     for (int i = 0; i < first; ++i)
@@ -67,6 +120,11 @@ QString shapeName(StairShape shape)
     case StairShape::Straight: return QStringLiteral("Straight");
     case StairShape::LTurnLeft: return QStringLiteral("L-shaped, turning left");
     case StairShape::LTurnRight: return QStringLiteral("L-shaped, turning right");
+    case StairShape::UTurnLeft: return QStringLiteral("U-shaped, turning left");
+    case StairShape::UTurnRight: return QStringLiteral("U-shaped, turning right");
+    case StairShape::WinderLeft: return QStringLiteral("Winders, turning left");
+    case StairShape::WinderRight: return QStringLiteral("Winders, turning right");
+    case StairShape::StraightLanding: return QStringLiteral("Straight with a landing");
     }
     return {};
 }
@@ -153,9 +211,9 @@ StairOpening stairOpening(const Project &p, const Stair &s)
         runStart = runEnd = nullptr;
     };
     for (const StairStep &st : l.steps) {
-        if (!needs(st) || st.footprint.size() != 4)
+        if (!needs(st) || st.footprint.size() < 3)
             continue;
-        if (st.landing) {
+        if (st.landing || st.winder) {
             flush();
             out.pieces.push_back(st.footprint);
             continue;
@@ -191,7 +249,7 @@ StairOpening stairOpening(const Project &p, const Stair &s)
 
     // Guards: leave out the top edge (where you step off) and anything along a wall upstairs.
     const StairStep &last = l.steps.back();
-    const Vec2 topA = last.footprint[1], topB = last.footprint[2];
+    const Vec2 topA = last.footprint[1], topB = last.footprint[std::min<size_t>(2, last.footprint.size() - 1)];
     for (const Segment &e : out.edges) {
         std::vector<std::pair<double, double>> cuts;
         std::pair<double, double> r;

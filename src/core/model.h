@@ -153,7 +153,9 @@ struct Room {
     double area() const { return hewn::area(boundary); }
 };
 
-enum class StairShape { Straight, LTurnLeft, LTurnRight };
+// New shapes go at the end: files store the number.
+enum class StairShape { Straight, LTurnLeft, LTurnRight, UTurnLeft, UTurnRight, WinderLeft, WinderRight, StraightLanding };
+constexpr StairShape kLastStairShape = StairShape::StraightLanding;
 
 // A flight of stairs from its floor up to the floor above. Riser and tread
 // sizes are worked out from the floor-to-floor height (see stairs.h).

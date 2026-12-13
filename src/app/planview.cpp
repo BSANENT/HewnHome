@@ -338,6 +338,7 @@ void PlanView::updatePreview(const Vec2 &p)
             s.start = *m_anchor;
             s.direction = (p - *m_anchor).normalized();
             s.width = proj.defaults.stairWidth;
+            s.shape = m_stairShape;
             path = PlanScene::stairSymbol(proj, s);
             const StairLayout layout = layoutStair(proj, s);
             emit cursorInfo(tr("%1 risers of %2, %3 deep")
@@ -864,7 +865,9 @@ void PlanView::commitPoint(const Vec2 &point)
         if (!m_anchor) {
             m_anchor = point;
         } else if (distance(*m_anchor, point) > 1.0) {
-            m_doc->undoStack()->push(new AddStairCommand(m_doc, proj.makeStair(*m_anchor, point - *m_anchor)));
+            Stair st = proj.makeStair(*m_anchor, point - *m_anchor);
+            st.shape = m_stairShape;
+            m_doc->undoStack()->push(new AddStairCommand(m_doc, st));
             cancelTool();
             return;
         }

@@ -2365,6 +2365,33 @@ private slots:
         QVERIFY(!p.deck(d.id)->railing);  // low decks start without a railing
     }
 
+    void stairShapes()
+    {
+        Project p;
+        p.addLevelAbove();
+        p.setActiveLevel(p.levels().front().id);
+        const double f = units::feet(1);
+        for (int k = 0; k <= int(kLastStairShape); ++k) {
+            Stair s = p.makeStair({0, 0}, {1, 0});
+            s.shape = StairShape(k);
+            const StairLayout l = layoutStair(p, s);
+            QVERIFY2(!l.steps.empty(), qPrintable(shapeName(s.shape)));
+            // Every step one riser above the last, and the top step a riser below the floor above.
+            for (size_t i = 0; i < l.steps.size(); ++i) {
+                QVERIFY(std::abs(l.steps[i].top - (i + 1) * l.riser) < 0.01);
+                QVERIFY(area(l.steps[i].footprint) > 0.05 * f * f);
+            }
+            QVERIFY(std::abs(l.steps.back().top - (l.rise - l.riser)) < 0.01);
+            if (s.shape == StairShape::UTurnLeft) {
+                // Back the way it came: the top step is beside the bottom one.
+                Vec2 c;
+                for (Vec2 v : l.steps.back().footprint)
+                    c = c + v * 0.25;
+                QVERIFY(c.x < 4 * f && c.y > 2 * f);
+            }
+        }
+    }
+
     void noteLeaders()
     {
         Project p;

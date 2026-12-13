@@ -70,6 +70,7 @@ public:
     void addNote(const hewn::Vec2 &at, const QString &text, std::optional<hewn::Vec2> tip = std::nullopt);
     // Note tool: click what the note points to first, for an arrow to it.
     void setNoteLeader(bool on);
+    void setStairShape(hewn::StairShape shape) { m_stairShape = shape; }
     // Move (or copy) the selection from a base point to a destination point.
     void startPointToPoint(bool copy);
     bool noteLeader() const { return m_noteLeader; }
@@ -157,7 +158,8 @@ private:
     hewn::OutdoorKind m_outdoorKind = hewn::OutdoorKind::Deck;
     bool m_outdoorAnyShape = false;
     bool m_presetTurned = false;
-    int m_fixtureTurns = 0;  // quarter turns clockwise for the next fixture (R)
+    int m_fixtureTurns = 0;
+    hewn::StairShape m_stairShape = hewn::StairShape::Straight;  // quarter turns clockwise for the next fixture (R)
     bool m_furnish = true;
     bool m_snapOn = true;
     bool m_shown = false;

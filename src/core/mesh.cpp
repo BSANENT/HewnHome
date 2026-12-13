@@ -642,12 +642,23 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
             const double base = lvl ? lvl->elevation : 0.0;
             // Each step is a solid block from the floor up to its tread: simple and reads well.
             for (const StairStep &step : layoutStair(p, s).steps) {
-                const Polygon &f = step.footprint;
-                const Vec2 a = f[0], b = f[1], d = f[3];
-                const Vec2 along = (b - a).normalized();
-                const Vec2 centreStart = (a + d) * 0.5;
-                addWallBox(mesh, centreStart, along, distance(a, d) / 2, 0, distance(a, b), base, base + step.top,
-                           Surface::Stair);
+                // A solid block under each tread, landing or winder: any convex outline.
+                Polygon f = step.footprint;
+                if (f.size() < 3)
+                    continue;
+                if (signedArea(f) < 0)
+                    std::reverse(f.begin(), f.end());
+                const double z0 = base, z1 = base + step.top;
+                for (size_t i = 1; i + 1 < f.size(); ++i)
+                    mesh.triangles.push_back({{Vec3{f[0].x, f[0].y, z1}, Vec3{f[i].x, f[i].y, z1}, Vec3{f[i + 1].x, f[i + 1].y, z1}},
+                                              {0, 0, 1}, Surface::Stair});
+                for (size_t i = 0; i < f.size(); ++i) {
+                    const Vec2 a = f[i], b = f[(i + 1) % f.size()];
+                    const Vec3 n3 = normalize(Vec3{b.y - a.y, a.x - b.x, 0});
+                    const Vec3 A{a.x, a.y, z0}, B{b.x, b.y, z0}, C{b.x, b.y, z1}, D{a.x, a.y, z1};
+                    mesh.triangles.push_back({{A, B, C}, n3, Surface::Stair});
+                    mesh.triangles.push_back({{A, C, D}, n3, Surface::Stair});
+                }
             }
         }
     }

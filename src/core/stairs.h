@@ -11,6 +11,7 @@ struct StairStep {
     Polygon footprint;  // plan outline of this tread or landing
     double top = 0.0;   // height of its walking surface above the floor
     bool landing = false;
+    bool winder = false;  // a wedge-shaped tread in a turn (its outline is not a plain box)
 };
 
 struct StairLayout {
