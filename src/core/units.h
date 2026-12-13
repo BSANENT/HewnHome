@@ -19,6 +19,8 @@ enum class System { Imperial, Metric };
 QString formatLength(double mm, System system = System::Imperial, int inchFraction = 4);
 
 // 13.94 m^2 -> "150 sq ft"
+// Inches only, for stock sizes: 36", 1 1/2" (metric as formatLength).
+QString formatInches(double mm, System system = System::Imperial);
 QString formatArea(double mm2, System system = System::Imperial);
 
 // Parses what a user types in a dimension box: 12', 12'6", 12' 6 1/2", 150", 3.5m, 350cm, 3500mm, 12.5

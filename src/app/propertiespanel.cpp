@@ -425,7 +425,7 @@ void PropertiesPanel::showFixture(const Fixture &fixture)
         auto *width = new QComboBox(m_form);
         int current = -1;
         for (double w : spec.widths) {
-            width->addItem(system == units::System::Imperial ? QStringLiteral("%1\"").arg(std::lround(w / 25.4)) : units::formatLength(w, system), w);
+            width->addItem(units::formatInches(w, system), w);
             if (std::abs(w - fixture.width) < 1)
                 current = width->count() - 1;
         }
@@ -460,7 +460,7 @@ void PropertiesPanel::showFixture(const Fixture &fixture)
         auto *height = new QComboBox(m_form);
         int current = -1;
         for (double h : spec.heights) {
-            height->addItem(system == units::System::Imperial ? QStringLiteral("%1\"").arg(std::lround(h / 25.4)) : units::formatLength(h, system), h);
+            height->addItem(units::formatInches(h, system), h);
             if (std::abs(h - fixture.height) < 1)
                 current = height->count() - 1;
         }
@@ -492,21 +492,87 @@ void PropertiesPanel::showFixture(const Fixture &fixture)
                 p.defaults.cabinetDoors = f.cabinetStyle;  // new cabinets follow
             });
         });
-        auto *all = new QPushButton(tr("Use on all cabinets"), m_form);
-        all->setToolTip(tr("Give every cabinet in the house these doors"));
+        // Trim and tops.
+        auto combo = [&](const QString &label, const QStringList &items, int current, const QString &tip,
+                         std::function<void(Fixture &, int)> apply) {
+            auto *box = new QComboBox(m_form);
+            box->addItems(items);
+            box->setCurrentIndex(current);
+            box->setToolTip(tip);
+            m_layout->addRow(label, box);
+            connect(box, &QComboBox::activated, this, [this, id, label, apply](int index) {
+                edit(tr("Change %1").arg(label.toLower()), [&](Project &p) {
+                    Fixture f = *p.fixture(id);
+                    apply(f, index);
+                    p.replaceFixture(f);
+                });
+            });
+        };
+        auto check = [&](const QString &label, bool on, const QString &tip, std::function<void(Fixture &, bool)> apply) {
+            auto *box = new QCheckBox(label, m_form);
+            box->setChecked(on);
+            box->setToolTip(tip);
+            m_layout->addRow(QString(), box);
+            connect(box, &QCheckBox::toggled, this, [this, id, label, apply](bool v) {
+                edit(tr("Change %1").arg(label.toLower()), [&](Project &p) {
+                    Fixture f = *p.fixture(id);
+                    apply(f, v);
+                    p.replaceFixture(f);
+                });
+            });
+        };
+        if (hasCountertop(fixture.kind)) {
+            QStringList counters;
+            for (int i = 0; i <= int(kLastCounterKind); ++i)
+                counters << counterName(CounterKind(i));
+            combo(tr("Countertop"), counters, int(fixture.counter), tr("What the top is made of"),
+                  [](Fixture &f, int i) { f.counter = CounterKind(i); });
+            if (fixture.kind != FixtureKind::Island) {
+                QStringList splashes;
+                for (int i = 0; i <= int(kLastBacksplash); ++i)
+                    splashes << backsplashName(Backsplash(i));
+                combo(tr("Backsplash"), splashes, int(fixture.backsplash), tr("A 4\" splash of the counter material, or tile up to the wall cabinets"),
+                      [](Fixture &f, int i) { f.backsplash = Backsplash(i); });
+            }
+        }
+        if (fixture.kind != FixtureKind::BaseFiller && fixture.kind != FixtureKind::WallFiller && fixture.kind != FixtureKind::TallFiller) {
+            QStringList ends;
+            for (int i = 0; i <= int(kLastEndPanels); ++i)
+                ends << endPanelsName(EndPanels(i));
+            combo(tr("End panels"), ends, int(fixture.endPanels),
+                  tr("Finished panels on the sides. On open ends: wherever the side isn't against a wall or another cabinet"),
+                  [](Fixture &f, int i) { f.endPanels = EndPanels(i); });
+        }
+        if (takesCrown(fixture.kind))
+            check(tr("Crown molding"), fixture.crown, tr("Crown along the top, returned around open ends"),
+                  [](Fixture &f, bool v) { f.crown = v; });
+        if (isWallHung(fixture.kind))
+            check(tr("Light rail"), fixture.lightRail, tr("Light rail molding under the front, to hide under-cabinet lights"),
+                  [](Fixture &f, bool v) { f.lightRail = v; });
+
+        auto *all = new QPushButton(tr("Match all cabinets to this one"), m_form);
+        all->setToolTip(tr("Give every cabinet these doors, countertop, backsplash and moldings (where they fit)"));
         m_layout->addRow(QString(), all);
         connect(all, &QPushButton::clicked, this, [this, id] {
-            edit(tr("Change all cabinet doors"), [&](Project &p) {
-                const CabinetStyle st = p.fixture(id)->cabinetStyle;
+            edit(tr("Match all cabinets"), [&](Project &p) {
+                const Fixture model = *p.fixture(id);
                 std::vector<Fixture> change;
                 for (const Fixture &f : p.fixtures())
-                    if (isCabinet(f.kind) && f.cabinetStyle != st)
+                    if (isCabinet(f.kind) && f.id != id)
                         change.push_back(f);
                 for (Fixture f : change) {
-                    f.cabinetStyle = st;
+                    f.cabinetStyle = model.cabinetStyle;
+                    if (hasCountertop(model.kind)) {
+                        f.counter = model.counter;
+                        f.backsplash = model.backsplash;
+                    }
+                    if (takesCrown(model.kind) && takesCrown(f.kind))
+                        f.crown = model.crown;
+                    if (isWallHung(model.kind) && isWallHung(f.kind))
+                        f.lightRail = model.lightRail;
                     p.replaceFixture(f);
                 }
-                p.defaults.cabinetDoors = st;
+                p.defaults.cabinetDoors = model.cabinetStyle;
             });
         });
     }

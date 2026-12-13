@@ -55,7 +55,26 @@ CabinetShape cabinetShape(const Fixture &f);
 Vec2 cabinetToPlan(const Fixture &f, Vec2 local);
 Vec2 cabinetDirToPlan(const Fixture &f, Vec2 dir);
 
-// Box, fronts, hardware and countertop of a cabinet, hood or microwave in 3D.
-void addCabinetToMesh(const Fixture &f, double floorZ, Mesh &mesh);
+// What is beside each end of a cabinet (its left and right as you face it).
+struct CabinetSides {
+    bool wall[2] = {false, false};     // against a wall: scribe molding
+    bool exposed[2] = {false, false};  // open: an end panel, crown returns
+    bool panel[2] = {false, false};    // gets a finished end panel
+};
+CabinetSides cabinetSides(const Project &p, const Fixture &f);
+QString counterName(CounterKind k);
+QString endPanelsName(EndPanels e);
+QString backsplashName(Backsplash b);
+bool isWallHung(FixtureKind k);     // wall cabinets, fillers, hoods and microwaves
+bool takesCrown(FixtureKind k);     // wall and tall cabinets and their fillers
+unsigned counterColor(CounterKind k);  // a typical colour for the material
+// Height of the full backsplash: up to the wall cabinets, or 18" over the counter.
+double backsplashTop(const Project &p, const Fixture &f);
+
+// The countertop and backsplash over a dishwasher, matching the cabinet beside it.
+void addDishwasherTop(const Project &p, const Fixture &f, double floorZ, Mesh &mesh);
+
+// Box, fronts, hardware, countertop and trim of a cabinet, hood or microwave in 3D.
+void addCabinetToMesh(const Project &p, const Fixture &f, double floorZ, Mesh &mesh);
 
 } // namespace hewn

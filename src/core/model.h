@@ -34,6 +34,13 @@ struct Level {
 // How cabinet doors and drawer fronts look.
 enum class CabinetStyle { Shaker, Slab, RaisedPanel, Glass };
 constexpr CabinetStyle kLastCabinetStyle = CabinetStyle::Glass;
+// Finished end panels on a cabinet's sides. Auto: on any side not against a wall or another cabinet.
+enum class EndPanels { Auto, None, Left, Right, Both };
+constexpr EndPanels kLastEndPanels = EndPanels::Both;
+enum class CounterKind { Quartz, Granite, Laminate, ButcherBlock, SolidSurface };
+constexpr CounterKind kLastCounterKind = CounterKind::SolidSurface;
+enum class Backsplash { None, Short, FullHeight };  // Short: a 4" splash; FullHeight: tile up to the wall cabinets
+constexpr Backsplash kLastBacksplash = Backsplash::FullHeight;
 
 struct Defaults {
     double exteriorWallThickness = units::inches(6.5);  // 2x6 framing + sheathing + drywall
@@ -188,8 +195,9 @@ enum class FixtureKind {
     // The cabinet library (see cabinets.h), and the appliances that go with it.
     DrawerBase, BlindCornerBase, LazySusanBase, WallBlindCorner, WallCorner, WallOverFridge,
     OvenCabinet, LinenCabinet, VanityDrawers, RangeHood, Microwave,
+    BaseFiller, WallFiller, TallFiller,
 };
-constexpr FixtureKind kLastFixtureKind = FixtureKind::Microwave;
+constexpr FixtureKind kLastFixtureKind = FixtureKind::TallFiller;
 
 // Outlets, switches, lights and alarms: drawn as symbols, not built in 3D.
 inline bool isElectrical(FixtureKind k) { return int(k) >= int(FixtureKind::Outlet) && int(k) <= int(FixtureKind::ExhaustFan); }
@@ -214,6 +222,12 @@ struct Fixture {
     Phase phase = Phase::New;
     CabinetStyle cabinetStyle = CabinetStyle::Shaker;  // cabinet doors and drawer fronts
     bool mirrored = false;  // corner cabinets: the corner (or blind side) on the right instead of the left
+    // Cabinet trim and tops.
+    EndPanels endPanels = EndPanels::Auto;
+    bool crown = false;      // crown molding along the top (wall and tall cabinets)
+    bool lightRail = false;  // light rail molding under the front (wall cabinets)
+    CounterKind counter = CounterKind::Quartz;
+    Backsplash backsplash = Backsplash::Short;
 
     Polygon outline() const;  // back-left, back-right, front-right, front-left
 };

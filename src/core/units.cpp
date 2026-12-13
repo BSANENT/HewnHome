@@ -36,6 +36,21 @@ QString formatLength(double mm, System system, int inchFraction)
     return negative ? QLatin1Char('-') + out : out;
 }
 
+QString formatInches(double mm, System system)
+{
+    if (system == System::Metric)
+        return formatLength(mm, system);
+    const long long eighths = std::llround(mm / kMmPerInch * 8);
+    const long long whole = eighths / 8;
+    long long num = eighths % 8, den = 8;
+    if (!num)
+        return QStringLiteral("%1\"").arg(whole);
+    const long long g = std::gcd(num, den);
+    num /= g;
+    den /= g;
+    return whole ? QStringLiteral("%1 %2/%3\"").arg(whole).arg(num).arg(den) : QStringLiteral("%1/%2\"").arg(num).arg(den);
+}
+
 QString formatArea(double mm2, System system)
 {
     if (system == System::Metric)

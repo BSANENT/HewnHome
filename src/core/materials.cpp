@@ -375,18 +375,73 @@ std::vector<MaterialLine> materialsList(const Project &p)
     }
     for (const auto &[key, n] : fixtureCounts)
         add(QStringLiteral("Cabinets and fixtures"), key.second, n, QStringLiteral("pcs"));
-    double counterLf = 0;
-    for (const Fixture &f : p.fixtures()) {
-        if (!isNew(f.phase))
-            continue;
-        if (f.kind == FixtureKind::LazySusanBase)
-            counterLf += ft(f.width + f.depth - units::inches(25));  // both legs of the L
-        else if (f.kind == FixtureKind::Dishwasher ||
-                 (hasCountertop(f.kind) && f.kind != FixtureKind::Vanity && f.kind != FixtureKind::DoubleVanity && f.kind != FixtureKind::VanityDrawers))
-            counterLf += ft(f.width);
+    // Countertops by material, vanity tops, backsplash and cabinet trim.
+    {
+        const QString cab = QStringLiteral("Cabinets and fixtures");
+        std::map<int, double> counterLf, vanityLf;
+        std::map<int, int> materialUse;
+        double splashLf = 0, tileSqFt = 0, crownLf = 0, railLf = 0, scribeLf = 0, toeLf = 0;
+        int panels[3] = {0, 0, 0};  // base, wall, tall
+        for (const Fixture &f : p.fixtures()) {
+            if (!isNew(f.phase))
+                continue;
+            if (f.kind == FixtureKind::Dishwasher)
+                counterLf[-1] += ft(f.width);
+            if (!isCabinet(f.kind))
+                continue;
+            const CabinetShape shape = cabinetShape(f);
+            const CabinetSides sides = cabinetSides(p, f);
+            const bool vanity = f.kind == FixtureKind::Vanity || f.kind == FixtureKind::DoubleVanity || f.kind == FixtureKind::VanityDrawers;
+            if (hasCountertop(f.kind)) {
+                const double run = f.kind == FixtureKind::LazySusanBase ? f.width + f.depth - units::inches(25) : f.width;
+                (vanity ? vanityLf : counterLf)[int(f.counter)] += ft(run);
+                ++materialUse[int(f.counter)];
+                if (f.kind != FixtureKind::Island) {
+                    if (f.backsplash == Backsplash::Short)
+                        splashLf += ft(run);
+                    else if (f.backsplash == Backsplash::FullHeight)
+                        tileSqFt += ft(run) * ft(backsplashTop(p, f) - f.elevation - f.height);
+                }
+            }
+            for (int side = 0; side < 2; ++side) {
+                if (sides.panel[side])
+                    ++panels[isWallHung(f.kind) ? 1 : shape.counter.empty() && f.height > units::inches(60) ? 2 : 0];
+                if (sides.wall[side] && !shape.faces.empty())
+                    scribeLf += ft(shape.bodyTop - shape.toe);
+            }
+            const double exposedDepth = (sides.exposed[0] ? f.depth : 0) + (sides.exposed[1] ? f.depth : 0);
+            if (f.crown && takesCrown(f.kind))
+                crownLf += ft(f.width + exposedDepth);
+            if (f.lightRail && isWallHung(f.kind))
+                railLf += ft(f.width + exposedDepth);
+            if (shape.toe > 0)
+                toeLf += ft(f.width + (sides.panel[0] || !sides.exposed[0] ? 0 : f.depth) + (sides.panel[1] || !sides.exposed[1] ? 0 : f.depth));
+        }
+        // The dishwasher is under whichever top is used most.
+        if (counterLf.count(-1)) {
+            int most = int(CounterKind::Quartz), uses = -1;
+            for (const auto &[k, n] : materialUse)
+                if (n > uses)
+                    most = k, uses = n;
+            counterLf[most] += counterLf[-1];
+            counterLf.erase(-1);
+        }
+        for (const auto &[k, lf] : counterLf)
+            add(cab, QStringLiteral("Countertop, %1").arg(counterName(CounterKind(k)).toLower()), std::round(lf * 10) / 10, QStringLiteral("lin ft"),
+                QStringLiteral("Over base cabinets, the dishwasher and the island"));
+        for (const auto &[k, lf] : vanityLf)
+            add(cab, QStringLiteral("Vanity top, %1").arg(counterName(CounterKind(k)).toLower()), std::round(lf * 10) / 10, QStringLiteral("lin ft"));
+        add(cab, QStringLiteral("4\" backsplash"), std::round(splashLf * 10) / 10, QStringLiteral("lin ft"), QStringLiteral("Of the countertop material"));
+        add(cab, QStringLiteral("Backsplash tile"), std::ceil(tileSqFt * 1.1), QStringLiteral("sq ft"), QStringLiteral("Up to the wall cabinets, 10% waste"));
+        static const char *panelNames[] = {"Finished end panel, base", "Finished end panel, wall", "Finished end panel, tall"};
+        for (int i = 0; i < 3; ++i)
+            add(cab, QString::fromLatin1(panelNames[i]), panels[i], QStringLiteral("pcs"));
+        auto sticks = [](double lf) { return std::ceil(lf * 1.1 / 8); };  // 8' lengths, 10% waste
+        add(cab, QStringLiteral("Crown molding, 8'"), sticks(crownLf), QStringLiteral("pcs"), QStringLiteral("Over the wall and tall cabinets"));
+        add(cab, QStringLiteral("Light rail molding, 8'"), sticks(railLf), QStringLiteral("pcs"), QStringLiteral("Under the wall cabinets"));
+        add(cab, QStringLiteral("Scribe molding, 8'"), sticks(scribeLf), QStringLiteral("pcs"), QStringLiteral("Where cabinets meet a wall"));
+        add(cab, QStringLiteral("Toe kick skin, 8'"), sticks(toeLf), QStringLiteral("pcs"));
     }
-    add(QStringLiteral("Cabinets and fixtures"), QStringLiteral("Countertop"), std::round(counterLf * 10) / 10,
-        QStringLiteral("lin ft"), QStringLiteral("Over base cabinets, the dishwasher and the island"));
 
     // ---- Decks and porches
     const QString deckCat = QStringLiteral("Decks and porches");

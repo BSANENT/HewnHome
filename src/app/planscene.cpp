@@ -2033,8 +2033,7 @@ void PlanScene::addFixtures(const Project &p)
     for (const Fixture *f : order) {
         m_cadLayer = dxfFixtureLayer(f->kind);
         // Up on the wall over other things: dashed and see-through.
-        const bool wall = f->kind == FixtureKind::WallCabinet || f->kind == FixtureKind::WallBlindCorner || f->kind == FixtureKind::WallCorner ||
-                          f->kind == FixtureKind::WallOverFridge || f->kind == FixtureKind::RangeHood || f->kind == FixtureKind::Microwave;
+        const bool wall = isWallHung(f->kind);
         const bool removing = f->phase == Phase::Demolish;
         auto *hit = new SelectablePolygon(toScene(f->outline()),
                                           wall || removing || isElectrical(f->kind) ? QColor(0, 0, 0, 0) : theme().fixtureFill,

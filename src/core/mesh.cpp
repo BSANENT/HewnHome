@@ -680,13 +680,13 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
             };
             const double top = units::inches(1.5);
             if (isCabinet(f.kind) || f.kind == FixtureKind::RangeHood || f.kind == FixtureKind::Microwave) {
-                addCabinetToMesh(f, lvl ? lvl->elevation : 0.0, mesh);
+                addCabinetToMesh(p, f, lvl ? lvl->elevation : 0.0, mesh);
                 continue;
             }
             switch (f.kind) {
             case FixtureKind::Dishwasher:
-                box(0, f.depth, 0, f.height - top, Surface::Appliance);
-                box(0, f.depth, f.height - top, f.height, Surface::Counter);
+                box(0, f.depth, 0, f.height, Surface::Appliance);
+                addDishwasherTop(p, f, lvl ? lvl->elevation : 0.0, mesh);
                 break;
             case FixtureKind::Refrigerator:
             case FixtureKind::Range:

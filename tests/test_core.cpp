@@ -2415,7 +2415,7 @@ private slots:
         Fixture glass = p.makeFixture(FixtureKind::WallCabinet, {0, 0}, {0, -1});
         glass.cabinetStyle = CabinetStyle::Glass;
         Mesh mesh;
-        addCabinetToMesh(glass, 0, mesh);
+        addCabinetToMesh(p, glass, 0, mesh);
         bool hasGlass = false;
         for (const Triangle &t : mesh.triangles)
             hasGlass |= t.surface == Surface::Glass;
@@ -2428,6 +2428,31 @@ private slots:
         QVERIFY(fromJson(toJson(p), loaded));
         QCOMPARE(loaded.fixtures().front().cabinetStyle, CabinetStyle::RaisedPanel);
         QVERIFY(loaded.fixtures().front().mirrored);
+
+        // Trim: two base cabinets side by side get end panels only on their open
+        // ends; crown and tops show up on the materials list.
+        Project k;
+        Fixture a = k.makeFixture(FixtureKind::BaseCabinet, {0, 0}, {0, -1});
+        a.width = 24 * in;
+        Fixture b = a;
+        b.id = k.nextId();
+        b.position = a.position + cabinetDirToPlan(a, {1, 0}) * (24 * in);
+        b.counter = CounterKind::Granite;
+        k.addFixture(a);
+        k.addFixture(b);
+        const CabinetSides sa = cabinetSides(k, a), sb = cabinetSides(k, b);
+        QVERIFY(sa.panel[0] && !sa.panel[1]);
+        QVERIFY(!sb.panel[0] && sb.panel[1]);
+        Fixture upper = k.makeFixture(FixtureKind::WallCabinet, a.position, {0, -1});
+        upper.crown = true;
+        k.addFixture(upper);
+        bool crown = false, granite = false, panels = false;
+        for (const MaterialLine &l : materialsList(k)) {
+            crown |= l.item.startsWith("Crown molding");
+            granite |= l.item == "Countertop, granite";
+            panels |= l.item == "Finished end panel, base" && l.quantity == 2;
+        }
+        QVERIFY(crown && granite && panels);
     }
 
     void stairShapes()

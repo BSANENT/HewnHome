@@ -78,9 +78,10 @@ struct Draw {
 // doors and drawers on the faces turned toward the viewer. `xOf` maps a plan
 // point to the elevation's x; `toward` points from the wall at the viewer.
 template <typename XOf>
-void drawCabinet(Draw &dr, const Fixture &f, XOf xOf, Vec2 toward)
+void drawCabinet(Draw &dr, const Project &p, const Fixture &f, XOf xOf, Vec2 toward)
 {
     const CabinetShape s = cabinetShape(f);
+    const CabinetSides sides = cabinetSides(p, f);
     const double E = f.elevation;
     double xl = 1e18, xr = -1e18;
     for (Vec2 p : s.outline) {
@@ -91,10 +92,28 @@ void drawCabinet(Draw &dr, const Fixture &f, XOf xOf, Vec2 toward)
     dr.rect(s.appliance ? ElevPart::Appliance : ElevPart::Cabinet, xl, E, xr, E + s.bodyTop);
     if (s.toe > 0)
         dr.line(xl, E + s.toe, xr, E + s.toe);
+    // Which way the cabinet's own left to right runs in this drawing.
+    const bool flipped = xOf(cabinetToPlan(f, {f.width, 0})) < xOf(cabinetToPlan(f, {0, 0}));
+    const int leftSide = flipped ? 1 : 0;  // the cabinet side drawn at xl
+    const double in75 = in(0.75);
+    if (sides.panel[leftSide])
+        dr.rect(ElevPart::Cabinet, xl - in75, E, xl, E + s.bodyTop);
+    if (sides.panel[1 - leftSide])
+        dr.rect(ElevPart::Cabinet, xr, E, xr + in75, E + s.bodyTop);
     if (!s.counter.empty()) {
         dr.rect(ElevPart::Counter, xl, E + s.bodyTop, xr, E + f.height);
-        dr.rect(ElevPart::Backsplash, xl, E + f.height, xr, E + f.height + in(4));
+        if (f.backsplash == Backsplash::Short)
+            dr.rect(ElevPart::Backsplash, xl, E + f.height, xr, E + f.height + in(4));
+        else if (f.backsplash == Backsplash::FullHeight)
+            dr.rect(ElevPart::Tile, xl, E + f.height, xr, backsplashTop(p, f));
     }
+    if (f.crown && takesCrown(f.kind)) {
+        const double l = sides.exposed[leftSide] ? in(2.5) : 0, r = sides.exposed[1 - leftSide] ? in(2.5) : 0;
+        dr.rect(ElevPart::Cabinet, xl - l * 0.4, E + s.bodyTop, xr + r * 0.4, E + s.bodyTop + in(1.5));
+        dr.rect(ElevPart::Cabinet, xl - l, E + s.bodyTop + in(1.5), xr + r, E + s.bodyTop + in(3.5));
+    }
+    if (f.lightRail && isWallHung(f.kind) && isCabinet(f.kind))
+        dr.rect(ElevPart::Cabinet, xl, E - in(1.5), xr, E);
     auto box = [&](double x0, double z0, double x1, double z1) {
         dr.line(x0, z0, x1, z0);
         dr.line(x1, z0, x1, z1);
@@ -125,7 +144,7 @@ void drawCabinet(Draw &dr, const Fixture &f, XOf xOf, Vec2 toward)
                 continue;
             }
             box(x0, z0, x1, z1);
-            if (c.part == FrontPart::Blind)
+            if (c.part == FrontPart::Blind || c.part == FrontPart::Panel)
                 continue;
             const CabinetStyle style = c.part != FrontPart::Door && f.cabinetStyle == CabinetStyle::Glass ? CabinetStyle::Shaker : f.cabinetStyle;
             const double rail = std::min({in(2.25), w / 4, h / 4});
@@ -284,10 +303,11 @@ std::vector<InteriorElevation> interiorElevations(const Project &p)
                     case K::DrawerBase:
                     case K::BlindCornerBase:
                     case K::LazySusanBase:
-                    case K::VanityDrawers: {
+                    case K::VanityDrawers:
+                    case K::BaseFiller: {
                         const double top = H;
                         anyBase = true;
-                        drawCabinet(dr, *f, xOf, inward);
+                        drawCabinet(dr, p, *f, xOf, inward);
                         const bool sink = f->kind == K::SinkBase || f->kind == K::Vanity || f->kind == K::DoubleVanity;
                         if (f->kind == K::DoubleVanity) {
                             dr.faucet(x0 + (x1 - x0) / 4, top);
@@ -307,19 +327,21 @@ std::vector<InteriorElevation> interiorElevations(const Project &p)
                     case K::WallBlindCorner:
                     case K::WallCorner:
                     case K::WallOverFridge:
+                    case K::WallFiller:
                         anyUpper = true;
                         upperBottom = E;
                         upperTop = std::max(upperTop, E + H);
-                        drawCabinet(dr, *f, xOf, inward);
+                        drawCabinet(dr, p, *f, xOf, inward);
                         break;
                     case K::TallCabinet:
                     case K::OvenCabinet:
                     case K::LinenCabinet:
-                        drawCabinet(dr, *f, xOf, inward);
+                    case K::TallFiller:
+                        drawCabinet(dr, p, *f, xOf, inward);
                         break;
                     case K::RangeHood:
                     case K::Microwave:
-                        drawCabinet(dr, *f, xOf, inward);
+                        drawCabinet(dr, p, *f, xOf, inward);
                         if (f->kind == K::RangeHood)
                             dr.text((x0 + x1) / 2, E + H / 2 - in(1.2), QStringLiteral("HOOD"), in(2.5));
                         break;
@@ -365,7 +387,23 @@ std::vector<InteriorElevation> interiorElevations(const Project &p)
                         dr.line(x0, H - in(4), x1, H - in(4));
                         dr.line(x0 + in(3), H - in(6), x1 - in(3), H - in(6));
                         dr.rect(ElevPart::Counter, x0, H, x1, in(36));
-                        dr.rect(ElevPart::Backsplash, x0, in(36), x1, in(40));
+                        {
+                            // The backsplash continues from the cabinet beside it.
+                            Backsplash splash = Backsplash::Short;
+                            double tileTop = in(54);
+                            for (const Fixture *g : on)
+                                if (hasCountertop(g->kind) && std::abs(std::abs(xOf(g->position) - c) - (g->width + f->width) / 2) < in(2)) {
+                                    splash = g->backsplash;
+                                    Fixture as = *g;
+                                    as.position = f->position;
+                                    as.width = f->width;
+                                    tileTop = backsplashTop(p, as);
+                                }
+                            if (splash == Backsplash::Short)
+                                dr.rect(ElevPart::Backsplash, x0, in(36), x1, in(40));
+                            else if (splash == Backsplash::FullHeight)
+                                dr.rect(ElevPart::Tile, x0, in(36), x1, tileTop);
+                        }
                         dr.text((x0 + x1) / 2, H / 2, QStringLiteral("DW"));
                         break;
                     case K::Toilet: {

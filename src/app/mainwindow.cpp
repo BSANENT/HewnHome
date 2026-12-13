@@ -1858,7 +1858,7 @@ void MainWindow::updateOptionsBar(Tool tool)
                 bar->addWidget(new QLabel(name, bar));
                 auto *box = new QComboBox(bar);
                 for (double v : sizes) {
-                    box->addItem(system == units::System::Imperial ? QStringLiteral("%1\"").arg(std::lround(v / 25.4)) : units::formatLength(v, system), v);
+                    box->addItem(units::formatInches(v, system), v);
                     if (std::abs(v - (current > 0 ? current : usual)) < 1)
                         box->setCurrentIndex(box->count() - 1);
                 }

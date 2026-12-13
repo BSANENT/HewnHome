@@ -194,6 +194,16 @@ QJsonObject toJson(const Project &p)
             fo.insert("cabinetStyle", int(f.cabinetStyle));
         if (f.mirrored)
             fo.insert("mirrored", true);
+        if (f.endPanels != EndPanels::Auto)
+            fo.insert("endPanels", int(f.endPanels));
+        if (f.crown)
+            fo.insert("crown", true);
+        if (f.lightRail)
+            fo.insert("lightRail", true);
+        if (f.counter != CounterKind::Quartz)
+            fo.insert("counter", int(f.counter));
+        if (f.backsplash != Backsplash::Short)
+            fo.insert("backsplash", int(f.backsplash));
         fixtures.append(fo);
     }
 
@@ -572,6 +582,11 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         f.phase = phaseFrom(o["phase"]);
         f.cabinetStyle = CabinetStyle(std::clamp(o["cabinetStyle"].toInt(0), 0, int(kLastCabinetStyle)));
         f.mirrored = o["mirrored"].toBool(false);
+        f.endPanels = EndPanels(std::clamp(o["endPanels"].toInt(0), 0, int(kLastEndPanels)));
+        f.crown = o["crown"].toBool(false);
+        f.lightRail = o["lightRail"].toBool(false);
+        f.counter = CounterKind(std::clamp(o["counter"].toInt(0), 0, int(kLastCounterKind)));
+        f.backsplash = Backsplash(std::clamp(o["backsplash"].toInt(1), 0, int(kLastBacksplash)));
         fixtures.push_back(f);
     }
 

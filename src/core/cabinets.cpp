@@ -96,17 +96,75 @@ bool isCabinet(FixtureKind k)
     case K::Vanity: case K::DoubleVanity:
     case K::DrawerBase: case K::BlindCornerBase: case K::LazySusanBase: case K::WallBlindCorner: case K::WallCorner:
     case K::WallOverFridge: case K::OvenCabinet: case K::LinenCabinet: case K::VanityDrawers:
+    case K::BaseFiller: case K::WallFiller: case K::TallFiller:
         return true;
     default:
         return false;
     }
 }
 
+bool isWallHung(FixtureKind k)
+{
+    return k == K::WallCabinet || k == K::WallBlindCorner || k == K::WallCorner || k == K::WallOverFridge || k == K::WallFiller ||
+           k == K::RangeHood || k == K::Microwave;
+}
+
+bool takesCrown(FixtureKind k)
+{
+    return (isCabinet(k) && isWallHung(k)) || k == K::TallCabinet || k == K::OvenCabinet || k == K::LinenCabinet || k == K::TallFiller;
+}
+
+QString counterName(CounterKind k)
+{
+    switch (k) {
+    case CounterKind::Quartz: return QStringLiteral("Quartz");
+    case CounterKind::Granite: return QStringLiteral("Granite");
+    case CounterKind::Laminate: return QStringLiteral("Laminate");
+    case CounterKind::ButcherBlock: return QStringLiteral("Butcher block");
+    case CounterKind::SolidSurface: return QStringLiteral("Solid surface");
+    }
+    return {};
+}
+
+unsigned counterColor(CounterKind k)
+{
+    switch (k) {
+    case CounterKind::Quartz: return 0xeceae4;
+    case CounterKind::Granite: return 0x5f5a56;
+    case CounterKind::Laminate: return 0xd6cfc0;
+    case CounterKind::ButcherBlock: return 0xb5854f;
+    case CounterKind::SolidSurface: return 0xe4ded2;
+    }
+    return 0;
+}
+
+QString endPanelsName(EndPanels e)
+{
+    switch (e) {
+    case EndPanels::Auto: return QStringLiteral("On open ends");
+    case EndPanels::None: return QStringLiteral("None");
+    case EndPanels::Left: return QStringLiteral("Left");
+    case EndPanels::Right: return QStringLiteral("Right");
+    case EndPanels::Both: return QStringLiteral("Both");
+    }
+    return {};
+}
+
+QString backsplashName(Backsplash b)
+{
+    switch (b) {
+    case Backsplash::None: return QStringLiteral("None");
+    case Backsplash::Short: return QStringLiteral("4\" splash");
+    case Backsplash::FullHeight: return QStringLiteral("Tile to the wall cabinets");
+    }
+    return {};
+}
+
 bool hasCountertop(FixtureKind k)
 {
     switch (k) {
     case K::BaseCabinet: case K::SinkBase: case K::Island: case K::Vanity: case K::DoubleVanity:
-    case K::DrawerBase: case K::BlindCornerBase: case K::LazySusanBase: case K::VanityDrawers:
+    case K::DrawerBase: case K::BlindCornerBase: case K::LazySusanBase: case K::VanityDrawers: case K::BaseFiller:
         return true;
     default:
         return false;
@@ -135,8 +193,7 @@ CabinetShape cabinetShape(const Fixture &f)
     const double W = f.width, D = f.depth, H = f.height, t = in(0.75);
     s.frontThickness = t;
     const bool counter = hasCountertop(f.kind);
-    const bool wall = f.kind == K::WallCabinet || f.kind == K::WallBlindCorner || f.kind == K::WallCorner ||
-                      f.kind == K::WallOverFridge || f.kind == K::RangeHood || f.kind == K::Microwave;
+    const bool wall = isWallHung(f.kind);
     s.toe = wall ? 0.0 : in(4);
     s.bodyTop = counter ? H - in(1.5) : H;
     const double z0 = s.toe, z1 = s.bodyTop;
@@ -262,6 +319,12 @@ CabinetShape cabinetShape(const Fixture &f)
         doors(s.faces.back().fronts, 0, (b - a).length(), z0, z1, -1);
         break;
     }
+    case K::BaseFiller:
+    case K::WallFiller:
+    case K::TallFiller:
+        fr.push_back({0, W, z0, z1, FrontPart::Panel});
+        box(fr);
+        break;
     case K::RangeHood: {
         s.appliance = true;
         s.body.push_back(rect(0, 0, W, D));
@@ -326,7 +389,116 @@ void prism(Mesh &mesh, Polygon poly, double z0, double z1, Surface s)
 
 } // namespace
 
-void addCabinetToMesh(const Fixture &f, double floorZ, Mesh &mesh)
+CabinetSides cabinetSides(const Project &p, const Fixture &f)
+{
+    CabinetSides out;
+    if (!isCabinet(f.kind))
+        return out;
+    const double probeY = std::min(f.depth, in(24)) / 2;
+    const double z0 = f.elevation, z1 = f.elevation + f.height;
+    for (int side = 0; side < 2; ++side) {
+        const Vec2 probe = cabinetToPlan(f, {side == 0 ? -in(1.5) : f.width + in(1.5), probeY});
+        for (const Wall &w : p.walls()) {
+            if (w.level != f.level)
+                continue;
+            const Vec2 d = w.end - w.start;
+            const double len = d.length();
+            if (len < 1)
+                continue;
+            const double t = std::clamp(dot(probe - w.start, d) / (len * len), 0.0, 1.0);
+            if ((probe - (w.start + d * t)).length() < w.thickness / 2 + in(2))
+                out.wall[side] = true;
+        }
+        bool covered = out.wall[side];
+        for (const Fixture &g : p.fixtures()) {
+            if (covered)
+                break;
+            if (g.id == f.id || g.level != f.level || isElectrical(g.kind) || isFurniture(g.kind))
+                continue;
+            if (g.elevation >= z1 - in(1) || g.elevation + g.height <= z0 + in(1))
+                continue;
+            covered = containsPoint(g.outline(), probe);
+        }
+        out.exposed[side] = !covered;
+    }
+    switch (f.endPanels) {
+    case EndPanels::Auto:
+        out.panel[0] = out.exposed[0];
+        out.panel[1] = out.exposed[1];
+        break;
+    case EndPanels::None: break;
+    case EndPanels::Left: out.panel[0] = true; break;
+    case EndPanels::Right: out.panel[1] = true; break;
+    case EndPanels::Both: out.panel[0] = out.panel[1] = true; break;
+    }
+    // Corner cabinets' corner side is against the other run, fillers are trim themselves.
+    if (f.kind == K::BaseFiller || f.kind == K::WallFiller || f.kind == K::TallFiller)
+        out.panel[0] = out.panel[1] = false;
+    if (f.kind == K::LazySusanBase || f.kind == K::WallCorner)
+        out.panel[f.mirrored ? 1 : 0] = false;
+    return out;
+}
+
+double backsplashTop(const Project &p, const Fixture &f)
+{
+    double top = f.elevation + f.height + in(18);
+    const Polygon mine = f.outline();
+    for (const Fixture &g : p.fixtures()) {
+        if (g.level != f.level || !isWallHung(g.kind) || g.elevation < f.elevation + f.height)
+            continue;
+        // A wall cabinet over this one: tile up to its bottom.
+        bool over = false;
+        for (Vec2 q : g.outline())
+            over |= containsPoint(mine, q);
+        over |= containsPoint(mine, g.position);
+        if (over)
+            top = std::min(top, g.elevation);
+    }
+    return std::max(top, f.elevation + f.height + in(4));
+}
+
+void addDishwasherTop(const Project &p, const Fixture &f, double floorZ, Mesh &mesh)
+{
+    // The cabinet with a counter on either side sets the top.
+    const Fixture *next = nullptr;
+    for (double x : {-in(3), f.width + in(3)}) {
+        const Vec2 probe = cabinetToPlan(f, {x, f.depth / 2});
+        for (const Fixture &g : p.fixtures())
+            if (!next && g.id != f.id && g.level == f.level && hasCountertop(g.kind) && g.elevation < in(1) && containsPoint(g.outline(), probe))
+                next = &g;
+    }
+    const double base = floorZ + f.elevation;
+    const double top = next ? next->height : std::max(f.height + in(1.5), in(36));
+    auto plan = [&](const Polygon &local) {
+        Polygon out;
+        for (Vec2 q : local)
+            out.push_back(cabinetToPlan(f, q));
+        return out;
+    };
+    const size_t from = mesh.triangles.size();
+    prism(mesh, plan(rect(0, 0, f.width, f.depth)), base + f.height, base + top, Surface::Counter);
+    const Backsplash splash = next ? next->backsplash : Backsplash::Short;
+    if (splash != Backsplash::None) {
+        const bool full = splash == Backsplash::FullHeight;
+        Fixture as = next ? *next : f;
+        as.position = f.position;
+        as.facing = f.facing;
+        as.width = f.width;
+        as.depth = f.depth;
+        const double splashTop = full ? backsplashTop(p, as) : top + in(4);
+        const size_t s0 = mesh.triangles.size();
+        prism(mesh, plan(rect(0, 0, f.width, full ? in(0.375) : in(0.75))), base + top, floorZ + splashTop, full ? Surface::Wall : Surface::Counter);
+        if (full)
+            for (size_t i = s0; i < mesh.triangles.size(); ++i)
+                mesh.triangles[i].color = 0xe9e4da;
+    }
+    if (next && !p.exterior.partColors.count(surfaceKey(Surface::Counter)))
+        for (size_t i = from; i < mesh.triangles.size(); ++i)
+            if (mesh.triangles[i].surface == Surface::Counter)
+                mesh.triangles[i].color = counterColor(next->counter);
+}
+
+void addCabinetToMesh(const Project &p, const Fixture &f, double floorZ, Mesh &mesh)
 {
     const CabinetShape s = cabinetShape(f);
     const double base = floorZ + f.elevation;
@@ -341,8 +513,53 @@ void addCabinetToMesh(const Fixture &f, double floorZ, Mesh &mesh)
         prism(mesh, plan(p), base + s.toe, base + s.bodyTop, bodySurface);
     for (const Polygon &p : s.toeKick)
         prism(mesh, plan(p), base, base + s.toe, Surface::Cabinet);
-    for (const Polygon &p : s.counter)
-        prism(mesh, plan(p), base + s.bodyTop, base + f.height, Surface::Counter);
+    // The countertop in its material's colour, unless a counter colour was picked in 3D.
+    const bool picked = p.exterior.partColors.count(surfaceKey(Surface::Counter)) > 0;
+    const size_t counterStart = mesh.triangles.size();
+    for (const Polygon &c : s.counter)
+        prism(mesh, plan(c), base + s.bodyTop, base + f.height, Surface::Counter);
+    if (!s.counter.empty() && f.backsplash != Backsplash::None && f.kind != K::Island) {
+        // Along the back of the counter: a 4" splash, or tile up to the wall cabinets.
+        const double W = f.width;
+        const bool full = f.backsplash == Backsplash::FullHeight;
+        const double top = full ? backsplashTop(p, f) - f.elevation : f.height + in(4);
+        const double t = full ? in(0.375) : in(0.75);
+        const Surface surf = full ? Surface::Wall : Surface::Counter;
+        const size_t from = mesh.triangles.size();
+        prism(mesh, plan(rect(0, 0, W, t)), base + f.height, base + top, surf);
+        if (f.kind == K::LazySusanBase)  // and along the other wall
+            prism(mesh, plan(f.mirrored ? rect(W - t, t, W, f.depth) : rect(0, t, t, f.depth)), base + f.height, base + top, surf);
+        if (full)
+            for (size_t i = from; i < mesh.triangles.size(); ++i)
+                mesh.triangles[i].color = 0xe9e4da;  // tile
+    }
+    if (!picked)
+        for (size_t i = counterStart; i < mesh.triangles.size(); ++i)
+            if (mesh.triangles[i].surface == Surface::Counter)
+                mesh.triangles[i].color = counterColor(f.counter);
+
+    // Trim: end panels, scribe, crown and light rail.
+    const CabinetSides sides = cabinetSides(p, f);
+    const double W = f.width, D = f.depth;
+    const double faceY = s.faces.empty() ? D : std::max(s.faces.front().a.y, s.faces.front().b.y);
+    for (int side = 0; side < 2; ++side) {
+        const double x0 = side == 0 ? -in(0.75) : W, x1 = side == 0 ? 0.0 : W + in(0.75);
+        if (sides.panel[side])
+            prism(mesh, plan(rect(x0, 0, x1, std::min(faceY, D))), base, base + s.bodyTop, Surface::Cabinet);  // to the floor, over the toe kick
+        if (sides.wall[side] && !s.faces.empty()) {
+            const double sx0 = side == 0 ? 0.0 : W - in(0.25), sx1 = side == 0 ? in(0.25) : W;
+            prism(mesh, plan(rect(sx0, faceY, sx1, faceY + in(0.75))), base + s.toe, base + s.bodyTop, Surface::Cabinet);
+        }
+    }
+    if (f.crown && takesCrown(f.kind)) {
+        // A stepped crown: a 1 1/2" band 1" proud, then 2" more stepping out to 2 1/2".
+        const double l0 = sides.exposed[0] ? -in(1) : 0.0, r0 = sides.exposed[1] ? W + in(1) : W;
+        const double l1 = sides.exposed[0] ? -in(2.5) : 0.0, r1 = sides.exposed[1] ? W + in(2.5) : W;
+        prism(mesh, plan(rect(l0, 0, r0, faceY + in(1))), base + s.bodyTop, base + s.bodyTop + in(1.5), Surface::Cabinet);
+        prism(mesh, plan(rect(l1, 0, r1, faceY + in(2.5))), base + s.bodyTop + in(1.5), base + s.bodyTop + in(3.5), Surface::Cabinet);
+    }
+    if (f.lightRail && isWallHung(f.kind) && isCabinet(f.kind) && !s.faces.empty())
+        prism(mesh, plan(rect(0, faceY - in(0.75), W, faceY + in(0.25))), base - in(1.5), base, Surface::Cabinet);
 
     // Fronts: each is a box on the face line, built out toward the room.
     const double t = s.frontThickness, gap = in(1.0 / 16);
@@ -369,7 +586,7 @@ void addCabinetToMesh(const Fixture &f, double floorZ, Mesh &mesh)
                     slab(x0 + w * 0.8, x0 + w * 0.8 + in(1), z0 + h * 0.2, z1 - h * 0.2, 0, in(0.5), Surface::Appliance);
                 continue;
             }
-            const CabinetStyle style = c.part == FrontPart::Blind ? CabinetStyle::Slab
+            const CabinetStyle style = c.part == FrontPart::Blind || c.part == FrontPart::Panel ? CabinetStyle::Slab
                                     : (c.part != FrontPart::Door && f.cabinetStyle == CabinetStyle::Glass) ? CabinetStyle::Shaker
                                                                                                          : f.cabinetStyle;
             const double rail = std::min({in(2.25), w / 4, h / 4});
