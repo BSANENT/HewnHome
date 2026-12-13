@@ -25,6 +25,7 @@
 #include "roof.h"
 #include "bonusroom.h"
 #include "detailsdialog.h"
+#include "commandpalette.h"
 #include "plandims.h"
 #include "templates.h"
 #include "presets.h"
@@ -172,6 +173,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     statusBar()->addPermanentWidget(m_totals);
 
     connect(m_view, &PlanView::hintChanged, m_hint, &QLabel::setText);
+    connect(m_view, &PlanView::contextMenuRequested, this, &MainWindow::showPlanMenu);
     connect(m_view, &PlanView::cursorInfo, m_cursorInfo, &QLabel::setText);
     connect(m_doc, &Document::changed, this, &MainWindow::refresh);
     connect(m_doc->undoStack(), &QUndoStack::cleanChanged, this, &MainWindow::updateTitle);
@@ -300,6 +302,12 @@ void MainWindow::createActions()
 
     // ---- Edit
     QMenu *edit = menuBar()->addMenu(tr("&Edit"));
+    QAction *palette = edit->addAction(tr("Find a command…"), QKeySequence(Qt::CTRL | Qt::Key_K), this, [this] {
+        CommandPalette dialog(menuBar(), findChildren<QAction *>(), this);
+        dialog.exec();
+    });
+    palette->setToolTip(tr("Type part of any command's name and press Return"));
+    edit->addSeparator();
     QAction *undo = m_doc->undoStack()->createUndoAction(this, tr("&Undo"));
     undo->setShortcut(QKeySequence::Undo);
     QAction *redo = m_doc->undoStack()->createRedoAction(this, tr("&Redo"));
@@ -2085,6 +2093,56 @@ void MainWindow::editRoof()
                                     "Join the walls into a loop and the roof will appear."));
     else if (roof.simplified)
         statusBar()->showMessage(tr("This house has angled walls, so the roof follows its outer outline."), 8000);
+}
+
+void MainWindow::showPlanMenu(QPoint globalPos, Vec2 at, bool selection)
+{
+    // The Edit menu's own actions, found by name, so shortcuts and behaviour match.
+    auto find = [this](const QString &name) -> QAction * {
+        for (QAction *a : findChildren<QAction *>())
+            if (QString(a->text()).remove(QLatin1Char('&')) == name)
+                return a;
+        return nullptr;
+    };
+    QMenu menu(this);
+    auto add = [&](const QString &name) {
+        if (QAction *a = find(name))
+            menu.addAction(a);
+    };
+    const Project &p = m_doc->project();
+    if (selection) {
+        add(tr("Copy"));
+        add(tr("Duplicate"));
+        add(tr("Delete"));
+        menu.addSeparator();
+        add(tr("Move point to point"));
+        add(tr("Center between walls"));
+        if (QAction *align = find(tr("Align and space")))
+            menu.addMenu(align->menu());
+        int walls = 0;
+        for (Id id : m_scene->selectedIds())
+            walls += p.wall(id) != nullptr;
+        if (walls == 1)
+            add(tr("Offset wall…"));
+        add(tr("Rotate 90° clockwise"));
+        add(tr("Mirror left to right"));
+        menu.addSeparator();
+    }
+    add(tr("Paste"));
+    const bool inRoom = std::any_of(p.rooms().begin(), p.rooms().end(),
+                                    [&](const Room &r) { return r.level == p.activeLevel() && containsPoint(r.boundary, at); });
+    menu.addAction(inRoom ? tr("Room name and type…") : tr("Make a room here…"), this, [this, at] { m_view->editRoomAt(at); });
+    menu.addAction(tr("Note here…"), this, [this, at] {
+        bool ok = false;
+        const QString text = QInputDialog::getMultiLineText(this, tr("Add a note"), tr("Note:"), {}, &ok);
+        if (ok)
+            m_view->addNote(at, text, std::nullopt);
+    });
+    add(tr("Detail callout"));
+    menu.addSeparator();
+    add(tr("Select all"));
+    add(tr("Find a command…"));
+    menu.exec(globalPos);
 }
 
 void MainWindow::placeExteriorDims(bool place)

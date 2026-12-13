@@ -1,4 +1,5 @@
 #include "planview.h"
+#include <QContextMenuEvent>
 #include "refpoints.h"
 #include "annotations.h"
 #include "theme.h"
@@ -763,6 +764,21 @@ QString PlanView::compassWord(Vec2 d)
 }
 
 // ----------------------------------------------------------------- input
+
+void PlanView::contextMenuEvent(QContextMenuEvent *event)
+{
+    if (m_tool != Tool::Select) {
+        QGraphicsView::contextMenuEvent(event);
+        return;
+    }
+    const Vec2 at = toModel(mapToScene(event->pos()));
+    const Hit hit = hitTest(m_doc->project(), at, kSnapPixels / transform().m11());
+    const auto selected = m_scene->selectedIds();
+    if (hit.kind != HitKind::None && hit.id && std::find(selected.begin(), selected.end(), hit.id) == selected.end())
+        selectIds({hit.id});
+    emit contextMenuRequested(event->globalPos(), at, !m_scene->selectedIds().empty());
+    event->accept();
+}
 
 void PlanView::mousePressEvent(QMouseEvent *event)
 {

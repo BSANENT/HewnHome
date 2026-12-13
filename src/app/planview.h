@@ -72,6 +72,8 @@ public:
     void deleteSelection();
     // Puts a note on the plan at `at` (the Note tool asks for the words first).
     void addNote(const hewn::Vec2 &at, const QString &text, std::optional<hewn::Vec2> tip = std::nullopt);
+    // Double-click on a room: its name, type and label; makes the room if walls enclose the spot.
+    bool editRoomAt(hewn::Vec2 at);
     // Note tool: click what the note points to first, for an arrow to it.
     void setNoteLeader(bool on);
     void setStairShape(hewn::StairShape shape) { m_stairShape = shape; }
@@ -108,6 +110,8 @@ signals:
     void cursorInfo(const QString &text);
     // The elevation camera was placed: standing at `at`, looking along `look`.
     void elevationRequested(hewn::Vec2 at, hewn::Vec2 look);
+    // Right-click on the plan with the Select tool: `at` in the model, and whether something is selected now.
+    void contextMenuRequested(QPoint globalPos, hewn::Vec2 at, bool selection);
 
 protected:
     bool event(QEvent *event) override;
@@ -119,6 +123,7 @@ protected:
     void wheelEvent(QWheelEvent *event) override;
     void showEvent(QShowEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
+    void contextMenuEvent(QContextMenuEvent *event) override;
     void keyReleaseEvent(QKeyEvent *event) override;
 
 private:
@@ -129,7 +134,6 @@ private:
     void cancelTool();
     void finishRoom();
     void finishCustomRoom();
-    bool editRoomAt(hewn::Vec2 at);
     // Sizes along the walls that run into the selected wall; click one to type a new size.
     void updateSpanDims();
     bool editSpanAt(QPoint viewPos);

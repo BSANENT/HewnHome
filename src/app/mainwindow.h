@@ -42,6 +42,7 @@ private:
     void editRoof();
     void editBonusRoom();
     void placeExteriorDims(bool place);
+    void showPlanMenu(QPoint globalPos, hewn::Vec2 at, bool selection);
     void editFinishes();
     void editFoundation();
     void editSite();

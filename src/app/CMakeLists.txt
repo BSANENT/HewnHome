@@ -19,6 +19,7 @@ qt_add_executable(HewnHome
   sketchimport.h sketchimport.cpp
   sectionview.h sectionview.cpp
   detailsdialog.h detailsdialog.cpp
+  commandpalette.h commandpalette.cpp
   interiorview.h interiorview.cpp
   dxfexport.h dxfexport.cpp
   plansetdialog.h plansetdialog.cpp
