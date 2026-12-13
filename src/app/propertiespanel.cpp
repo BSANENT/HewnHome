@@ -1290,12 +1290,13 @@ void PropertiesPanel::showRoom(const Room &room)
 
     // Ceiling: flat, vaulted or tray, with its heights.
     auto *ceiling = new QComboBox(m_form);
-    for (CeilingKind k : {CeilingKind::Flat, CeilingKind::Vaulted, CeilingKind::Tray}) {
+    for (CeilingKind k : {CeilingKind::Flat, CeilingKind::Vaulted, CeilingKind::Tray, CeilingKind::Coffered}) {
         ceiling->addItem(ceilingKindName(k), int(k));
         if (k == room.ceiling)
             ceiling->setCurrentIndex(ceiling->count() - 1);
     }
-    ceiling->setToolTip(tr("Vaulted ceilings slope up from two sides to a ridge down the room; a tray ceiling has a raised centre with a step around it."));
+    ceiling->setToolTip(tr("Vaulted ceilings slope up from two sides to a ridge down the room; a tray ceiling has a raised centre with a step around it; "
+                           "a coffered ceiling has a grid of beams dropped below it."));
     m_layout->addRow(tr("Ceiling"), ceiling);
     connect(ceiling, &QComboBox::activated, this, [this, id, ceiling](int index) {
         const auto kind = CeilingKind(ceiling->itemData(index).toInt());
@@ -1361,6 +1362,37 @@ void PropertiesPanel::showRoom(const Room &room)
                   units::inches(2), units::feet(4), &Room::trayDepth);
         lengthRow(tr("Tray inset"), room.trayInset, -1, QString(), tr("How wide the lower ring is, from the walls in to the step."),
                   units::inches(4), units::feet(6), &Room::trayInset);
+    }
+    {
+        // Exposed beams under any ceiling but a coffered one, which is all beams.
+        if (room.ceiling != CeilingKind::Coffered) {
+            auto *beams = new QComboBox(m_form);
+            beams->setObjectName(QStringLiteral("ceilingBeams"));
+            for (CeilingBeams b : {CeilingBeams::None, CeilingBeams::Across, CeilingBeams::Along}) {
+                beams->addItem(ceilingBeamsName(b), int(b));
+                if (b == room.beams)
+                    beams->setCurrentIndex(beams->count() - 1);
+            }
+            beams->setToolTip(tr("Wood box beams under the ceiling. On a vault: a ridge beam with beams down both slopes (across) or purlins (along)."));
+            m_layout->addRow(tr("Beams"), beams);
+            connect(beams, &QComboBox::activated, this, [this, id, beams](int index) {
+                const auto b = CeilingBeams(beams->itemData(index).toInt());
+                if (b == m_doc->project().room(id)->beams)
+                    return;
+                edit(tr("Change ceiling beams"), [&](Project &p) {
+                    Room r = *p.room(id);
+                    r.beams = b;
+                    p.replaceRoom(r);
+                });
+            });
+        }
+        if (room.ceiling == CeilingKind::Coffered || room.beams != CeilingBeams::None) {
+            lengthRow(tr("Beam spacing"), room.beamSpacing, -1, QString(), tr("Centre to centre; the beams are spread evenly at about this spacing."),
+                      units::inches(12), units::feet(12), &Room::beamSpacing);
+            lengthRow(tr("Beam depth"), room.beamDepth, -1, QString(), tr("How far the beams hang below the ceiling."), units::inches(2),
+                      units::inches(24), &Room::beamDepth);
+            lengthRow(tr("Beam width"), room.beamWidth, -1, QString(), QString(), units::inches(2), units::inches(16), &Room::beamWidth);
+        }
     }
     if (const QString note = ceilingNote(m_doc->project(), room); !note.isEmpty())
         m_layout->addRow(QString(), new QLabel(note, m_form));

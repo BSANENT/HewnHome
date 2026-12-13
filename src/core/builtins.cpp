@@ -1,6 +1,7 @@
 #include "builtins.h"
 
 #include "editing.h"
+#include "ceiling.h"
 #include "fixtures.h"
 #include "materials.h"
 #include "roof.h"
@@ -619,6 +620,25 @@ void addBuiltInMaterials(const Project &p, std::vector<MaterialLine> &lines)
             QStringLiteral("16\" deep and 8\" past each side of the opening (IRC R1001.10)"));
         add(fire, QStringLiteral("Fireplace surround, stone or tile"), std::ceil(surroundSqFt * 1.1), QStringLiteral("sq ft"));
     }
+    // Coffers and exposed beams under the ceilings (see ceiling.h).
+    std::map<QString, double> beamFt;
+    double cofferFt = 0;
+    for (const Room &r : p.rooms()) {
+        if (r.phase != Phase::New || (r.ceiling != CeilingKind::Coffered && r.beams == CeilingBeams::None))
+            continue;
+        const CeilingShape c = roomCeiling(p, r);
+        cofferFt += ceilingBeamLength(c, true) / ft;
+        if (const double lf = ceilingBeamLength(c, false); lf > 0)
+            beamFt[QStringLiteral("Box beam, wood, %1 x %2").arg(inchesText(r.beamWidth), inchesText(r.beamDepth))] += lf / ft;
+    }
+    const QString trim = QStringLiteral("Trim");
+    if (cofferFt > 0) {
+        add(trim, QStringLiteral("Coffer beams, 2x4 framed and wrapped"), std::ceil(cofferFt * 1.1), QStringLiteral("lin ft"),
+            QStringLiteral("Blocked to the ceiling joists, drywall or 1x wrap"));
+        add(trim, QStringLiteral("Coffer crown molding"), std::ceil(cofferFt * 2 * 1.15), QStringLiteral("lin ft"), QStringLiteral("Both sides of each beam"));
+    }
+    for (const auto &[name, lf] : beamFt)
+        add(trim, name, std::ceil(lf * 1.1), QStringLiteral("lin ft"), QStringLiteral("Hollow three-sided box, lagged to blocking"));
     if (caps > 0) {
         add(fire, QStringLiteral("Chase studs, 2x4 x 8'"), studs, QStringLiteral("pcs"), QStringLiteral("16\" on centre, with plates"));
         add(fire, QStringLiteral("Chase sheathing, 7/16\" OSB"), chaseSheets, QStringLiteral("sheets"));

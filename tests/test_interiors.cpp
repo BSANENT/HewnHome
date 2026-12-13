@@ -1,6 +1,8 @@
 // Closets, built-ins and fireplaces, wall openings, ceilings and copying a
 // floor up: each built, saved and loaded, meshed and counted.
 #include "builtins.h"
+#include "ceiling.h"
+#include "planset.h"
 #include "floorcopy.h"
 #include "interior.h"
 #include "materials.h"
@@ -321,6 +323,78 @@ private slots:
         for (const Opening &o : loaded.openings())
             found += isDoorless(o.doorStyle) ? 1 : 0;
         QCOMPARE(found, 3);
+        VERIFY_VALID(p);
+    }
+
+    void cofferedAndBeamedCeilings()
+    {
+        Project p;
+        const Polygon o{{0, 0}, {ft(16), 0}, {ft(16), ft(12)}, {0, ft(12)}};
+        for (size_t i = 0; i < o.size(); ++i)
+            p.addWall(p.makeWall(o[i], o[(i + 1) % o.size()]));
+        Room r = p.makeRoom(o, QStringLiteral("Dining"));
+        r.ceiling = CeilingKind::Coffered;
+        r.beamSpacing = ft(4);
+        p.addRoom(r);
+        CeilingShape c = roomCeiling(p, r);
+        // 16' x 12' at 4': three beams one way, two the other, and four round the edge.
+        int coffers = 0;
+        for (const CeilingBeam &b : c.beams) {
+            coffers += b.coffer ? 1 : 0;
+            QCOMPARE(b.a.z, p.defaults.wallHeight);
+        }
+        QCOMPARE(coffers, 3 + 2 + 4);
+        QVERIFY(std::abs(ceilingBeamLength(c, true) - (3 * ft(12) + 2 * ft(16) + 2 * (ft(16) + ft(12)))) < ft(2));
+        QVERIFY(ceilingNote(p, r).startsWith(QStringLiteral("Coffered ceiling")));
+
+        // A vault with beams across: each runs up to the ridge and back down, plus the ridge beam.
+        r.ceiling = CeilingKind::Vaulted;
+        r.beams = CeilingBeams::Across;
+        r.vaultPitch = 6;
+        p.replaceRoom(r);
+        c = roomCeiling(p, r);
+        int sloped = 0, level = 0;
+        for (const CeilingBeam &b : c.beams) {
+            QVERIFY(!b.coffer);
+            if (std::abs(b.a.z - b.b.z) > 1)
+                ++sloped;
+            else
+                ++level;
+            QVERIFY(std::max(b.a.z, b.b.z) <= p.defaults.wallHeight + c.high - c.low + 1);
+        }
+        QCOMPARE(sloped, 2 * 3);
+        QCOMPARE(level, 1);
+
+        // Flat with beams along: level beams the long way.
+        r.ceiling = CeilingKind::Flat;
+        r.beams = CeilingBeams::Along;
+        p.replaceRoom(r);
+        c = roomCeiling(p, r);
+        QCOMPARE(int(c.beams.size()), 2);
+        for (const CeilingBeam &b : c.beams)
+            QVERIFY(std::abs(b.a.y - b.b.y) < 1);  // along the 16' sides
+
+        // Shown in 3D, counted, saved and loaded, and the plan set gets a ceiling plan.
+        r.ceiling = CeilingKind::Coffered;
+        p.replaceRoom(r);
+        const Mesh mesh = buildMesh(p);
+        int trim = 0;
+        for (const Triangle &t : mesh.triangles)
+            trim += t.surface == Surface::Trim && t.p[0].z > p.defaults.wallHeight - r.beamDepth - 1 ? 1 : 0;
+        QVERIFY(trim >= 12 * coffers);
+        QStringList items;
+        for (const MaterialLine &l : materialsList(p))
+            items << l.item;
+        QVERIFY(items.contains(QStringLiteral("Coffer beams, 2x4 framed and wrapped")));
+        Project back;
+        QVERIFY(fromJson(toJson(p), back));
+        QCOMPARE(back.rooms().front().ceiling, CeilingKind::Coffered);
+        QCOMPARE(back.rooms().front().beams, CeilingBeams::Along);
+        QCOMPARE(back.rooms().front().beamSpacing, ft(4));
+        bool ceilingSheet = false;
+        for (const NumberedSheet &n : numberedSheets(p))
+            ceilingSheet |= n.sheet.kind == SheetKind::Ceiling;
+        QVERIFY(ceilingSheet);
         VERIFY_VALID(p);
     }
 

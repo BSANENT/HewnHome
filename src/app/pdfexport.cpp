@@ -528,6 +528,7 @@ bool exportPlanSet(PlanScene *scene, hewn::Project &project, const QString &titl
         case hewn::SheetKind::Framing: plan(PlanMode::Framing, n.sheet.level, n); break;
         case hewn::SheetKind::Plumbing: plan(PlanMode::Plumbing, n.sheet.level, n); break;
         case hewn::SheetKind::Hvac: plan(PlanMode::Hvac, n.sheet.level, n); break;
+        case hewn::SheetKind::Ceiling: plan(PlanMode::Ceiling, n.sheet.level, n); break;
         case hewn::SheetKind::Elevations: paintElevationsSheet(painter, printable, project, title, n.number); break;
         case hewn::SheetKind::Sections: paintSectionsSheet(painter, printable, project, title, n.number); break;
         case hewn::SheetKind::Interiors: {

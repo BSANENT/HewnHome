@@ -167,8 +167,18 @@ QJsonObject toJson(const Project &p)
                          {"wallColor", QStringLiteral("#%1").arg(r.wallColor, 6, 16, QLatin1Char('0'))}};
         if (r.floorColor)
             room.insert("floorColor", QStringLiteral("#%1").arg(r.floorColor, 6, 16, QLatin1Char('0')));
-        if (r.ceiling != CeilingKind::Flat || r.ceilingHeight > 0) {
-            QJsonObject c{{"kind", r.ceiling == CeilingKind::Vaulted ? "vaulted" : r.ceiling == CeilingKind::Tray ? "tray" : "flat"}};
+        if (r.ceiling != CeilingKind::Flat || r.ceilingHeight > 0 || r.beams != CeilingBeams::None) {
+            QJsonObject c{{"kind", r.ceiling == CeilingKind::Vaulted ? "vaulted"
+                                   : r.ceiling == CeilingKind::Tray ? "tray"
+                                   : r.ceiling == CeilingKind::Coffered ? "coffered"
+                                                                        : "flat"}};
+            if (r.beams != CeilingBeams::None)
+                c.insert("beams", r.beams == CeilingBeams::Across ? "across" : "along");
+            if (r.beams != CeilingBeams::None || r.ceiling == CeilingKind::Coffered) {
+                c.insert("beamSpacing", r.beamSpacing);
+                c.insert("beamDepth", r.beamDepth);
+                c.insert("beamWidth", r.beamWidth);
+            }
             if (r.ceilingHeight > 0)
                 c.insert("height", r.ceilingHeight);
             if (r.vaultPitch > 0)
@@ -689,7 +699,15 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         }
         if (const QJsonObject c = o["ceiling"].toObject(); !c.isEmpty()) {
             const QString k = c["kind"].toString();
-            r.ceiling = k == QLatin1String("vaulted") ? CeilingKind::Vaulted : k == QLatin1String("tray") ? CeilingKind::Tray : CeilingKind::Flat;
+            r.ceiling = k == QLatin1String("vaulted")    ? CeilingKind::Vaulted
+                        : k == QLatin1String("tray")     ? CeilingKind::Tray
+                        : k == QLatin1String("coffered") ? CeilingKind::Coffered
+                                                         : CeilingKind::Flat;
+            const QString beams = c["beams"].toString();
+            r.beams = beams == QLatin1String("across") ? CeilingBeams::Across : beams == QLatin1String("along") ? CeilingBeams::Along : CeilingBeams::None;
+            r.beamSpacing = std::clamp(c["beamSpacing"].toDouble(r.beamSpacing), units::inches(12), units::feet(12));
+            r.beamDepth = std::clamp(c["beamDepth"].toDouble(r.beamDepth), units::inches(2), units::inches(24));
+            r.beamWidth = std::clamp(c["beamWidth"].toDouble(r.beamWidth), units::inches(2), units::inches(16));
             r.ceilingHeight = std::clamp(c["height"].toDouble(), 0.0, units::feet(40));
             r.vaultPitch = std::clamp(c["vaultPitch"].toDouble(), 0.0, 24.0);
             r.vaultTop = std::clamp(c["vaultTop"].toDouble(), 0.0, units::feet(40));

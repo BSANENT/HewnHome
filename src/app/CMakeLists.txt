@@ -13,6 +13,7 @@ add_library(hewn_ui STATIC
   mainwindow_library.cpp
   layouttab_presets.cpp
   planscene_overlays.cpp
+  planscene_ceiling.cpp
   planviewassist.cpp
   planviewsite.cpp
   presentationwindow.h presentationwindow.cpp

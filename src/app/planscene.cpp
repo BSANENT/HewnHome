@@ -252,6 +252,10 @@ void PlanScene::rebuild(const Project &project)
         addMep(project, m_mode == PlanMode::Plumbing);
         return;
     }
+    if (m_mode == PlanMode::Ceiling) {
+        addCeilingPlan(project);
+        return;
+    }
     auto layer = [this](const char *name) { m_cadLayer = QString::fromLatin1(name); };
     addTrace(project);
     layer("A-ANNO-REFR");

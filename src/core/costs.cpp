@@ -137,6 +137,7 @@ const Price kPriceBook[] = {
     {"Finished end panel, tall", 160.0}, {"Crown molding, 8'", 34.0}, {"Light rail molding, 8'", 24.0}, {"Scribe molding, 8'", 9.0},
     {"Toe kick skin, 8'", 15.0},
     // Openings with no door (see materials.cpp)
+    {"Coffer beams", 14.0}, {"Coffer crown molding", 3.0}, {"Box beam, wood", 24.0},
     {"Cased opening, ", 85.0}, {"Pass-through, ", 120.0}, {"Wall niche, ", 60.0},
     // Closets, built-ins and fireplaces (see builtins.cpp)
     {"Closet shelf, ", 3.5}, {"Closet rod", 2.5}, {"1x4 closet cleat", 0.9}, {"Shelf and rod brackets", 6.0}, {"Rod sockets", 4.0},

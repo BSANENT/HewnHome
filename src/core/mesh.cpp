@@ -1359,6 +1359,9 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
             }
             for (const auto &t : shape.ends)
                 mesh.triangles.push_back({t, normalize(cross(t[1] - t[0], t[2] - t[0])), Surface::Wall, r.wallColor});
+            // Coffers (painted, like trim) and exposed wood beams.
+            for (const CeilingBeam &b : shape.beams)
+                addSlopedBeam(mesh, b.a, b.b, b.width / 2, b.depth, b.coffer ? Surface::Trim : Surface::Furniture);
         }
     }
     if (options.framing)

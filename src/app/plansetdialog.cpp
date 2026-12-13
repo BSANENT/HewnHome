@@ -22,7 +22,7 @@ namespace {
 bool isPlanSheet(SheetKind k)
 {
     return k == SheetKind::Site || k == SheetKind::Floor || k == SheetKind::Foundation || k == SheetKind::Framing ||
-           k == SheetKind::Plumbing || k == SheetKind::Hvac;
+           k == SheetKind::Plumbing || k == SheetKind::Hvac || k == SheetKind::Ceiling;
 }
 } // namespace
 

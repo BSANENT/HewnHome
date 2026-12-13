@@ -175,8 +175,12 @@ constexpr RoomType kLastRoomType = RoomType::Other;
 enum class RoomFloor { Auto, House, Slab };
 
 // A room's ceiling: flat at the wall top (or a set height), vaulted up from two sides to a
-// ridge along the room's length, or a tray: a raised flat centre with a step around it.
-enum class CeilingKind { Flat, Vaulted, Tray };
+// ridge along the room's length, a tray: a raised flat centre with a step around it, or
+// coffered: a grid of beams dropped below a flat ceiling. New kinds go at the end.
+enum class CeilingKind { Flat, Vaulted, Tray, Coffered };
+// Exposed beams under a ceiling: none, across the room's length (across a vault's
+// ridge, like rafters, with a ridge beam), or along it (a ridge beam and purlins).
+enum class CeilingBeams { None, Across, Along };
 
 struct Room {
     Id id = 0;
@@ -194,6 +198,10 @@ struct Room {
     Vec2 vaultAlong{0, 0};          // vaults: the way the ridge runs; zero: along the longest side
     double trayDepth = units::inches(12);
     double trayInset = units::inches(18);
+    CeilingBeams beams = CeilingBeams::None;
+    double beamSpacing = units::inches(48);  // centre to centre, for beams and coffers
+    double beamDepth = units::inches(6);     // below the ceiling, for beams and coffers
+    double beamWidth = units::inches(6);
     Phase phase = Phase::New;  // Existing keeps the floor and paint as they are
     RoomType type = RoomType::Unset;
     RoomFloor floorKind = RoomFloor::Auto;
@@ -604,8 +612,8 @@ struct SiteSettings {
 
 // The plan set: paper, title block and which sheets go in it, in order.
 enum class PaperSize { Tabloid, ArchC, ArchD, Letter, A3, A1 };
-enum class SheetKind { Cover, Site, Floor, Elevations, Sections, Interiors, Schedules, Foundation, Framing, Plumbing, Hvac, Picture3D, Materials, Details, WallFraming };
-constexpr SheetKind kLastSheetKind = SheetKind::WallFraming;
+enum class SheetKind { Cover, Site, Floor, Elevations, Sections, Interiors, Schedules, Foundation, Framing, Plumbing, Hvac, Picture3D, Materials, Details, WallFraming, Ceiling };
+constexpr SheetKind kLastSheetKind = SheetKind::Ceiling;  // Ceiling: a floor's reflected ceiling plan
 struct PlanSheet {
     SheetKind kind = SheetKind::Floor;
     Id level = 0;       // floor, framing, plumbing and heating sheets: which floor
