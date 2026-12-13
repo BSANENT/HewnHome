@@ -131,6 +131,10 @@ private:
     Document *m_doc;
     hewn::Mesh m_mesh;
     bool m_dirty = true;
+    // Model edits come in bursts while dragging. On a big house a rebuild takes
+    // a while, so the 3D catches up a moment later instead of on every mouse move.
+    QTimer m_changeTimer;
+    qint64 m_lastRebuildMs = 0;
     std::function<hewn::Mesh(const hewn::MeshOptions &)> m_meshSource;
     bool m_fitPending = true;
     bool m_allLevels = false;
