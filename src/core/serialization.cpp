@@ -266,6 +266,8 @@ QJsonObject toJson(const Project &p)
             ao.insert("endPoint", idStr(a.endPoint));
         if (a.leader)
             ao.insert("leader", true);
+        if (a.autoExterior)
+            ao.insert("autoExterior", true);
         annotations.append(ao);
     }
 
@@ -275,6 +277,8 @@ QJsonObject toJson(const Project &p)
             QJsonObject o{{"id", idStr(l.id)}, {"name", l.name}, {"elevation", l.elevation}, {"height", l.height}};
             if (l.attic)
                 o.insert("attic", true);
+            if (l.placedExteriorDims)
+                o.insert("placedExteriorDims", true);
             return o;
         }());
 
@@ -575,7 +579,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
     for (const QJsonValue &v : json.value("levels").toArray()) {
         const QJsonObject o = v.toObject();
         levels.push_back(Level{track(idFrom(o["id"])), o["name"].toString(), o["elevation"].toDouble(), o["height"].toDouble(),
-                               o["attic"].toBool()});
+                               o["attic"].toBool(), o["placedExteriorDims"].toBool()});
     }
 
     std::vector<Stair> stairs;
@@ -634,6 +638,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         a.startPoint = idFrom(o["startPoint"]);
         a.endPoint = idFrom(o["endPoint"]);
         a.leader = o["leader"].toBool();
+        a.autoExterior = o["autoExterior"].toBool();
         a.start = pointFromJson(o["start"]);
         a.end = pointFromJson(o["end"]);
         a.offset = o["offset"].toDouble();

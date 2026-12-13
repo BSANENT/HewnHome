@@ -2528,6 +2528,37 @@ private slots:
         QVERIFY(std::abs(p.fixture(cab.id)->position.x - leftMid) < 1.0);
     }
 
+    void placedExteriorDimensions()
+    {
+        const double f = units::feet(1);
+        Project p;
+        const Vec2 c[] = {{0, 0}, {30 * f, 0}, {30 * f, 20 * f}, {0, 20 * f}};
+        for (int i = 0; i < 4; ++i)
+            p.addWall(p.makeWall(c[i], c[(i + 1) % 4]));
+        const Id lvl = p.activeLevel();
+        const auto auto1 = exteriorDimensions(p, lvl);
+        QVERIFY(!auto1.empty());
+        const int n = placeExteriorDimensions(p, lvl);
+        QCOMPARE(n, int(auto1.size()));
+        QVERIFY(p.level(lvl)->placedExteriorDims);
+        int placed = 0;
+        for (const Annotation &a : p.annotations())
+            placed += a.autoExterior && a.kind == AnnotationKind::Dimension;
+        QCOMPARE(placed, n);
+        // Placing again replaces, and a hand-drawn dimension stays.
+        p.addAnnotation(p.makeDimension({0, 0}, {5 * f, 0}, -f));
+        QCOMPARE(placeExteriorDimensions(p, lvl), n);
+        QCOMPARE(int(p.annotations().size()), n + 1);
+        // Saved and opened.
+        Project q;
+        QVERIFY(fromJson(toJson(p), q));
+        QVERIFY(q.level(lvl)->placedExteriorDims);
+        QCOMPARE(int(std::count_if(q.annotations().begin(), q.annotations().end(), [](const Annotation &a) { return a.autoExterior; })), n);
+        unplaceExteriorDimensions(p, lvl);
+        QVERIFY(!p.level(lvl)->placedExteriorDims);
+        QCOMPARE(int(p.annotations().size()), 1);
+    }
+
     void bonusRoomInTrusses()
     {
         const double f = units::feet(1);

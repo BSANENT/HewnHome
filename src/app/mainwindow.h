@@ -41,6 +41,7 @@ private:
     void createFloorControls();
     void editRoof();
     void editBonusRoom();
+    void placeExteriorDims(bool place);
     void editFinishes();
     void editFoundation();
     void editSite();

@@ -23,6 +23,7 @@
 #include "fixtures.h"
 #include "roof.h"
 #include "bonusroom.h"
+#include "plandims.h"
 #include "templates.h"
 #include "presets.h"
 #include "foundation.h"
@@ -557,7 +558,11 @@ void MainWindow::createActions()
         if (on)
             note->trigger();
     });
-    m_options[Tool::Dimension] = {dimension, point, note, leader};
+    auto *autoDims = new QAction(tr("Auto exterior dimensions"), this);
+    autoDims->setToolTip(tr("Place this floor's outside dimension strings as dimension lines you can move, "
+                            "relabel or delete. Click again after changing walls to place them fresh"));
+    connect(autoDims, &QAction::triggered, this, [this] { placeExteriorDims(true); });
+    m_options[Tool::Dimension] = {dimension, point, note, leader, autoDims};
     m_options[Tool::Note] = m_options[Tool::Dimension];
     m_options[Tool::Point] = m_options[Tool::Dimension];
     connect(m_view, &PlanView::toolChanged, this, [dimension, note, point](Tool now) {
@@ -740,6 +745,14 @@ void MainWindow::createActions()
         if (field == &PlanDimensionSettings::on)
             strings->addSeparator();
     }
+    strings->addSeparator();
+    strings->addAction(tr("Place on this floor as dimension lines"), this, [this] { placeExteriorDims(true); })
+        ->setToolTip(tr("Turns this floor's outside strings into dimension lines you can move, relabel or delete"));
+    QAction *backToAuto = strings->addAction(tr("Back to automatic on this floor"), this, [this] { placeExteriorDims(false); });
+    connect(strings, &QMenu::aboutToShow, backToAuto, [this, backToAuto] {
+        const Level *l = m_doc->project().level(m_doc->project().activeLevel());
+        backToAuto->setEnabled(l && l->placedExteriorDims);
+    });
     QAction *pole = view->addAction(tr("Story &pole…"), this, &MainWindow::editStoryPole);
     pole->setToolTip(tr("Every height on the job, from the footing to the ridge, beside the elevations and sections"));
     view->addAction(tr("&Kitchen and bath elevations…"), this, [this] {
@@ -1907,6 +1920,31 @@ void MainWindow::editRoof()
                                     "Join the walls into a loop and the roof will appear."));
     else if (roof.simplified)
         statusBar()->showMessage(tr("This house has angled walls, so the roof follows its outer outline."), 8000);
+}
+
+void MainWindow::placeExteriorDims(bool place)
+{
+    Project before = m_doc->project();
+    const Id level = m_doc->project().activeLevel();
+    if (!place) {
+        unplaceExteriorDimensions(m_doc->project(), level);
+        m_doc->notifyChanged();
+        m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Automatic exterior dimensions"), std::move(before), m_doc->project()));
+        statusBar()->showMessage(tr("This floor's outside dimensions are drawn automatically again."), 6000);
+        return;
+    }
+    const int n = placeExteriorDimensions(m_doc->project(), level);
+    if (!n) {
+        m_doc->project() = std::move(before);
+        statusBar()->showMessage(tr("This floor has no exterior walls to dimension yet."), 6000);
+        return;
+    }
+    if (!m_doc->project().isLayerVisible(m_doc->project().dimensionLayer()))
+        statusBar()->showMessage(tr("The Dimensions layer is hidden. Tick it in Layers to see them."), 8000);
+    else
+        statusBar()->showMessage(tr("Placed %n outside dimension(s). Drag a string to move it, or select one to relabel or delete it.", "", n), 8000);
+    m_doc->notifyChanged();
+    m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Auto exterior dimensions"), std::move(before), m_doc->project()));
 }
 
 void MainWindow::editBonusRoom()

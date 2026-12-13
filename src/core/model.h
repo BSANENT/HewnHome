@@ -29,6 +29,7 @@ struct Level {
     double elevation = 0.0;  // finished floor height above the first floor
     double height = 0.0;     // floor to floor: wall height plus the floor structure above
     bool attic = false;      // a bonus room in the roof trusses (see bonusroom.h)
+    bool placedExteriorDims = false;  // its outside dimensions are placed lines (Annotation::autoExterior), not drawn automatically
 };
 
 // Smart defaults a first-time user never has to touch.
@@ -304,6 +305,7 @@ struct Annotation {
     // `endPoint` or riding on a wall or fixture by `host`, `along`, `across`.
     Id startPoint = 0, endPoint = 0;
     bool leader = false;
+    bool autoExterior = false;  // a dimension placed by "Place exterior dimensions"; placing again replaces it
 };
 
 // What the outside of the house is covered with, and its colours (0xRRGGBB).

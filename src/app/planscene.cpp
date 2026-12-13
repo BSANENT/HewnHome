@@ -2372,37 +2372,20 @@ void PlanScene::addDimensions(const Project &p)
     if (count)
         middle = middle * (1.0 / count);
 
-    // Dimension strings around the outside: openings, walls, overall.
-    const auto strings = planDimensionStrings(p, p.activeLevel());
-    for (const DimensionString &ds : strings) {
-        // How far out to go: clear any deck on that side.
-        double extra = 0;
-        const Vec2 outward = ds.dir.perpendicular();
-        for (const Deck &d : p.decks()) {
-            if (d.level != p.activeLevel() || !p.isLayerVisible(d.layer))
-                continue;
-            double far = -1e18, lo = 1e18, hi = -1e18;
-            for (Vec2 v : d.boundary) {
-                far = std::max(far, dot(v - ds.points.front(), outward));
-                lo = std::min(lo, dot(v - ds.points.front(), ds.dir));
-                hi = std::max(hi, dot(v - ds.points.front(), ds.dir));
-            }
-            if (far > 0 && hi > 0 && lo < dot(ds.points.back() - ds.points.front(), ds.dir))
-                extra = std::max(extra, far);
-        }
-        for (size_t i = 0; i + 1 < ds.points.size(); ++i) {
-            const double len = distance(ds.points[i], ds.points[i + 1]);
-            if (len < 1)
-                continue;
-            track(makeDimension(ds.points[i], ds.points[i + 1], ds.offset + extra, units::formatLength(len, p.unitSystem)));
-        }
-    }
+    // Dimension strings around the outside: openings, walls, overall. When the
+    // floor's outside dimensions were placed as dimension lines, those show instead.
+    const Level *here = p.level(p.activeLevel());
+    const bool placed = here && here->placedExteriorDims;
+    const auto strings = placed ? std::vector<DimensionString>{} : planDimensionStrings(p, p.activeLevel());
+    if (!strings.empty())
+        for (const ExteriorDimension &d : exteriorDimensions(p, p.activeLevel()))
+            track(makeDimension(d.start, d.end, d.offset, units::formatLength(distance(d.start, d.end), p.unitSystem)));
 
     for (const Wall &w : p.walls()) {
         if (w.length() < 1.0 || !p.onActiveLevel(w) || w.phase == Phase::Demolish)
             continue;
-        if (!strings.empty() && w.kind == WallKind::Exterior)
-            continue;  // the strings cover them
+        if ((placed || !strings.empty()) && w.kind == WallKind::Exterior)
+            continue;  // the strings, or the placed dimensions, cover them
         const Vec2 mid = (w.start + w.end) * 0.5;
         const Vec2 n = (w.end - w.start).normalized().perpendicular();
         // Dimensions go outside the rooms. Walls with a room on both sides are

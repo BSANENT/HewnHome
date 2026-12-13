@@ -15,11 +15,11 @@ Vec2 rot(Vec2 p, double c, double s) { return {p.x * c - p.y * s, p.x * s + p.y 
 
 } // namespace
 
-std::vector<DimensionString> planDimensionStrings(const Project &p, Id level)
+std::vector<DimensionString> planDimensionStrings(const Project &p, Id level, bool always)
 {
     std::vector<DimensionString> out;
     const PlanDimensionSettings &set = p.planDims;
-    if (!set.on)
+    if (!set.on && !always)
         return out;
     const Polygon centre = exteriorOutline(p, level);
     if (centre.size() < 4)
@@ -171,6 +171,101 @@ std::vector<DimensionString> planDimensionStrings(const Project &p, Id level)
         }
     }
     return out;
+}
+
+std::vector<ExteriorDimension> exteriorDimensions(const Project &p, Id level, bool always)
+{
+    std::vector<ExteriorDimension> out;
+    const auto strings = planDimensionStrings(p, level, always);
+    for (const DimensionString &ds : strings) {
+        // How far out to go: clear any deck on that side.
+        double extra = 0;
+        const Vec2 outward = ds.dir.perpendicular();
+        for (const Deck &d : p.decks()) {
+            if (d.level != level || !p.isLayerVisible(d.layer))
+                continue;
+            double far = -1e18, lo = 1e18, hi = -1e18;
+            for (Vec2 v : d.boundary) {
+                far = std::max(far, dot(v - ds.points.front(), outward));
+                lo = std::min(lo, dot(v - ds.points.front(), ds.dir));
+                hi = std::max(hi, dot(v - ds.points.front(), ds.dir));
+            }
+            if (far > 0 && hi > 0 && lo < dot(ds.points.back() - ds.points.front(), ds.dir))
+                extra = std::max(extra, far);
+        }
+        for (size_t i = 0; i + 1 < ds.points.size(); ++i)
+            if (distance(ds.points[i], ds.points[i + 1]) >= 1)
+                out.push_back({ds.points[i], ds.points[i + 1], ds.offset + extra});
+    }
+    if (!strings.empty())
+        return out;
+
+    // Not square-cornered: each exterior wall on its own, on the side away from the rooms.
+    Vec2 middle;
+    int count = 0;
+    for (const Wall &w : p.walls())
+        if (w.level == level) {
+            middle = middle + (w.start + w.end) * 0.5;
+            ++count;
+        }
+    if (count)
+        middle = middle * (1.0 / count);
+    for (const Wall &w : p.walls()) {
+        if (w.level != level || w.kind != WallKind::Exterior || w.length() < 1.0 || w.phase == Phase::Demolish)
+            continue;
+        const Vec2 mid = (w.start + w.end) * 0.5;
+        const Vec2 n = (w.end - w.start).normalized().perpendicular();
+        auto inRoom = [&](Vec2 pt) {
+            return std::any_of(p.rooms().begin(), p.rooms().end(),
+                               [&](const Room &r) { return r.level == level && containsPoint(r.boundary, pt); });
+        };
+        const bool plus = inRoom(mid + n * (w.thickness / 2 + units::inches(12)));
+        const bool minus = inRoom(mid - n * (w.thickness / 2 + units::inches(12)));
+        double side = dot(mid - middle, n) >= 0 ? 1.0 : -1.0;
+        if (plus != minus)
+            side = plus ? -1.0 : 1.0;
+        out.push_back({w.start, w.end, side * (w.thickness / 2 + units::inches(18))});
+    }
+    return out;
+}
+
+int placeExteriorDimensions(Project &p, Id level)
+{
+    const Level *l = p.level(level);
+    if (!l)
+        return 0;
+    std::vector<Id> old;
+    for (const Annotation &a : p.annotations())
+        if (a.level == level && a.autoExterior)
+            old.push_back(a.id);
+    for (Id id : old)
+        p.removeAnnotation(id);
+    const auto lines = exteriorDimensions(p, level, true);
+    for (const ExteriorDimension &d : lines) {
+        Annotation a = p.makeDimension(d.start, d.end, d.offset);
+        a.level = level;
+        a.autoExterior = true;
+        p.addAnnotation(a);
+    }
+    Level next = *l;
+    next.placedExteriorDims = !lines.empty();
+    p.replaceLevel(next);
+    return int(lines.size());
+}
+
+void unplaceExteriorDimensions(Project &p, Id level)
+{
+    std::vector<Id> old;
+    for (const Annotation &a : p.annotations())
+        if (a.level == level && a.autoExterior)
+            old.push_back(a.id);
+    for (Id id : old)
+        p.removeAnnotation(id);
+    if (const Level *l = p.level(level)) {
+        Level next = *l;
+        next.placedExteriorDims = false;
+        p.replaceLevel(next);
+    }
 }
 
 } // namespace hewn
