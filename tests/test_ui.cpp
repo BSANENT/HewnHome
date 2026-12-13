@@ -209,7 +209,10 @@ private slots:
         w = new MainWindow;
         w->resize(1600, 1000);
         w->show();
-        QVERIFY(QTest::qWaitForWindowExposed(w));
+        w->raise();
+        w->activateWindow();
+        // A fresh macOS runner can take a while to put the first window on screen.
+        QVERIFY(QTest::qWaitForWindowExposed(w, 20000));
         view = w->findChild<PlanView *>();
         doc = w->findChild<Document *>();
         QVERIFY(view && doc);
