@@ -100,6 +100,9 @@ struct Wall {
     // wall goes up to the roof. Hip: the roof slopes up from it. High or low shed:
     // the roof is one slope, high over this wall or with its eave here.
     RoofRole roofRole = RoofRole::Auto;
+    // Exterior walls: the pitch (rise per 12) of the roof plane rising from this
+    // wall, for a roof with mixed pitches; 0: the roof's pitch.
+    double roofPitch = 0;
     bool kneeWall = false;  // a bonus room's knee wall, rebuilt with the room
     bool hideDimension = false;  // its automatic length dimension was deleted from the plan
 

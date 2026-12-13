@@ -107,6 +107,8 @@ QJsonObject toJson(const Project &p)
             static const char *roles[] = {"auto", "gable", "hip", "high-shed", "low-shed"};
             wo.insert("roofRole", roles[int(w.roofRole)]);
         }
+        if (w.roofPitch > 0)
+            wo.insert("roofPitch", w.roofPitch);
         if (w.kneeWall)
             wo.insert("kneeWall", true);
         if (w.hideDimension)
@@ -549,6 +551,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
                          : o["gableEnd"].toBool()             ? RoofRole::Gable
                                                               : RoofRole::Auto;
         }
+        w.roofPitch = std::max(0.0, o["roofPitch"].toDouble());
         w.kneeWall = o["kneeWall"].toBool();
         const QJsonArray sides = o["sides"].toArray();
         auto readColor = [](const QJsonValue &v) -> unsigned {
