@@ -27,9 +27,10 @@ SectionLayout layoutSection(const hewn::SectionDrawing &d, double k, double font
 // Paints with the layout's top-left at `topLeft`.
 void paintSection(QPainter &painter, QPointF topLeft, const hewn::SectionDrawing &d, const SectionLayout &layout);
 
-// The building section and the wall section side by side on one sheet.
+// Page 0: the building section and the first wall section side by side on one
+// sheet. Later pages: the rest of the wall sections (wallsections.h), three to a sheet.
 bool paintSectionsSheet(QPainter &painter, const QRectF &printable, const hewn::Project &project, const QString &title,
-                        const QString &sheet);
+                        const QString &sheet, int page = 0);
 
 // One sheet of construction details (details.h): up to six in a grid, each
 // numbered from `firstNumber`, with the details note above the title block.

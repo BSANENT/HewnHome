@@ -6,6 +6,7 @@
 #include <map>
 #include "planview.h"
 #include "model.h"
+#include "newproject.h"
 
 #include <QMainWindow>
 #include <functional>
@@ -31,13 +32,26 @@ public:
     explicit MainWindow(QWidget *parent = nullptr);
     bool openFile(const QString &path);
     // Offers to recover plans left unsaved by a crash. Call once the window is showing.
-    void offerRecovery();
+    // Offers to recover unsaved work after a crash; true if a plan was recovered.
+    bool offerRecovery();
+    // The guided start (File > New project…): house or pole barn, how it starts, size,
+    // floors and foundation. False if cancelled. `atStartup` words it for the first window.
+    bool newProject(bool atStartup = false);
+    // What the guided start does once it has the answers (also for tests): closes
+    // the project showing, asking to save it first, and opens the new one.
+    bool startNewHouse(const hewn::NewHouseOptions &options, const hewn::HouseBrief &brief = {});
+    bool startNewBarn(const hewn::barn::NewBarnOptions &options);
 
 protected:
     void closeEvent(QCloseEvent *event) override;
 
 public:
-    // Pole Barn mode: the window shows the Pole Barn workspace instead of the house.
+    // A window holds one project at a time, a house plan or a pole barn.
+    // switchProjectType closes the one showing (asking to save unsaved changes;
+    // false if cancelled) and starts a fresh one of the other kind.
+    bool switchProjectType(bool poleBarn);
+    // Pole Barn mode: the window shows the Pole Barn workspace instead of the house
+    // (the low-level switch; switchProjectType is the one that closes the other).
     void setPoleBarnMode(bool on);
     bool isPoleBarnMode() const { return m_barnMode; }
 

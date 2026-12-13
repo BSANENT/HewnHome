@@ -53,6 +53,14 @@ struct Builder {
         up = normalize(up);
         box(a - side * (w / 2) - up * (d / 2), b - a, side * w, up * d, s, color);
     }
+    // A sloped member from a to b (centre line) with plumb-cut ends: `w` wide
+    // across `side` and `plumbDepth` measured straight up.
+    void plumbCut(Vec3 a, Vec3 b, Vec3 side, double w, double plumbDepth, Surface s, unsigned color)
+    {
+        side = normalize(side);
+        const Vec3 up{0, 0, plumbDepth};
+        box(a - side * (w / 2) - up * 0.5, b - a, side * w, up, s, color);
+    }
 };
 
 Vec3 P(Vec2 p, double z) { return {p.x, p.y, z}; }
@@ -228,13 +236,31 @@ Mesh barnMesh(const PoleBarn &b, const MeshOptions &opt)
                 case OpeningKind::WalkDoor: panel(a, z, inches(1), Surface::Trim, kDoor); break;
                 case OpeningKind::Window: panel(a, z, inches(1), Surface::Glass, kGlass); break;
                 }
-                // Trim around it
+                // Trim around it: a 4" face on the steel (head, jambs and, under a
+                // window, a sill), and a return lining the opening back to the door or glass.
+                const bool window = o.kind == OpeningKind::Window;
                 const Vec2 ta = a - in * (t + inches(0.5)), tz = z - in * (t + inches(0.5));
+                const double jb = window ? z0 - inches(4) : z0;
                 B.member(P(ta - dir * inches(2), z1 + inches(2)), P(tz + dir * inches(2), z1 + inches(2)), Z, out, inches(4), inches(1), Surface::Trim, b.colors.trim);
                 for (Vec2 s : {ta - dir * inches(2), tz + dir * inches(2)})
-                    B.member(P(s, z0), P(s, z1 + inches(4)), Vec3{dir.x, dir.y, 0}, out, inches(4), inches(1), Surface::Trim, b.colors.trim);
-                if (o.kind == OpeningKind::Window)
+                    B.member(P(s, jb), P(s, z1 + inches(4)), Vec3{dir.x, dir.y, 0}, out, inches(4), inches(1), Surface::Trim, b.colors.trim);
+                if (window) {
                     B.member(P(ta - dir * inches(2), z0 - inches(2)), P(tz + dir * inches(2), z0 - inches(2)), Z, out, inches(4), inches(1), Surface::Trim, b.colors.trim);
+                    // Drip cap over the head trim
+                    B.box(P(ta - dir * inches(4) - in * inches(0.5), z1 + inches(4)), P(dir * (o.width + inches(8)), 0), P(in * inches(1.5), 0),
+                          {0, 0, inches(0.75)}, Surface::Trim, b.colors.trim);
+                }
+                if (o.kind != OpeningKind::Sliding) {
+                    const double inset = o.kind == OpeningKind::Overhead ? inches(2) : inches(1);
+                    const Vec2 face0 = a - in * t, face1 = z - in * t;
+                    const Vec3 depth = P(in * (t + inset), 0);
+                    const double th = inches(0.5);
+                    B.box(P(face0, z0), depth, P(dir * th, 0), {0, 0, o.height}, Surface::Trim, b.colors.trim);
+                    B.box(P(face1, z0), depth, P(dir * -th, 0), {0, 0, o.height}, Surface::Trim, b.colors.trim);
+                    B.box(P(face0, z1 - th), depth, P(dir * o.width, 0), {0, 0, th}, Surface::Trim, b.colors.trim);
+                    if (window)
+                        B.box(P(face0, z0), depth, P(dir * o.width, 0), {0, 0, th}, Surface::Trim, b.colors.trim);
+                }
             }
         }
     }
@@ -261,7 +287,24 @@ Mesh barnMesh(const PoleBarn &b, const MeshOptions &opt)
                 B.box(s0, s1 - s0, {inches(1), 0, 0}, {0, 0, inches(7)}, Surface::Trim, b.colors.trim);
             }
         }
-        B.member({x0, W / 2, rt + rise + inches(1.5)}, {x1, W / 2, rt + rise + inches(1.5)}, {0, 1, 0}, Z, inches(14), inches(2), Surface::Trim, b.colors.trim);
+        // Ridge cap: two flanges down the slopes from a raised crown, lying on the
+        // ribs of the steel, out to the rake trim at each end.
+        {
+            const double steelTop = rt + rise + inches(1.5) + inches(0.75);  // over the ribs
+            const double flange = inches(7), crown = inches(1);
+            const double run = flange * cosT;
+            for (int side = 0; side < 2; ++side) {
+                const double sgn = side == 0 ? -1 : 1;
+                const Vec3 c0{0, W / 2, steelTop + crown}, c1{0, W / 2 + sgn * run, steelTop - run * k};
+                const Vec3 across = normalize(c1 - c0);
+                Vec3 up = cross(Vec3{1, 0, 0}, across);
+                if (up.z < 0)
+                    up = up * -1.0;
+                const Vec3 mid = (c0 + c1) * 0.5 + up * inches(0.1);
+                B.member({x0 - inches(1), mid.y, mid.z}, {x1 + inches(1), mid.y, mid.z}, across, up, std::sqrt(dot3(c1 - c0, c1 - c0)), inches(0.2),
+                         Surface::Trim, b.colors.trim);
+            }
+        }
         // Gable ends close up to the roof
     }
 
@@ -309,6 +352,11 @@ Mesh barnMesh(const PoleBarn &b, const MeshOptions &opt)
                 B.box(P(wallPoint(b, w, g.from) + in * offIn, g.height), P(dir * (g.to - g.from), 0), P(in * thick, 0), {0, 0, face},
                       Surface::Lumber, kWood);
             }
+            // Headers, sills and jambs at windows and walk doors, in the girts' plane
+            for (const OpeningFrame &f : l.openingFrames)
+                if (f.wall == w)
+                    B.box(P(wallPoint(b, w, f.from) + in * offIn, f.bottom), P(dir * (f.to - f.from), 0), P(in * thick, 0), {0, 0, f.top - f.bottom},
+                          Surface::Lumber, kWood);
             // Headers
             for (const Header &h : l.headers)
                 if (h.wall == w)
@@ -340,8 +388,9 @@ Mesh barnMesh(const PoleBarn &b, const MeshOptions &opt)
             chord({x, 0, e}, {x, W, e}, inches(3.5));
             const Vec3 tl{x, -b.eaveOverhang, e + heel - tc - b.eaveOverhang * k}, top{x, W / 2, e + heel + rise - tc};
             const Vec3 tr{x, W + b.eaveOverhang, e + heel - tc - b.eaveOverhang * k};
-            B.member(tl + Vec3{0, 0, tc / 2}, top + Vec3{0, 0, tc / 2}, side, cross(side, normalize(top - tl)), inches(1.5), inches(5.5), Surface::Lumber, kWood);
-            B.member(top + Vec3{0, 0, tc / 2}, tr + Vec3{0, 0, tc / 2}, side, cross(side, normalize(tr - top)), inches(1.5), inches(5.5), Surface::Lumber, kWood);
+            // Top chords with plumb-cut tails, meeting plumb at the peak
+            B.plumbCut(tl + Vec3{0, 0, tc / 2}, top + Vec3{0, 0, tc / 2}, side, inches(1.5), tc, Surface::Lumber, kWood);
+            B.plumbCut(top + Vec3{0, 0, tc / 2}, tr + Vec3{0, 0, tc / 2}, side, inches(1.5), tc, Surface::Lumber, kWood);
             auto topAt = [&](double y) { return e + heel - tc / 2 + std::min(y, W - y) * k; };
             auto web = [&](double ya, double yb) {
                 const Vec3 a{x, ya, e + inches(3.5)}, c{x, yb, topAt(yb)};
@@ -419,8 +468,7 @@ Mesh barnMesh(const PoleBarn &b, const MeshOptions &opt)
             for (int i = 0; i < g.rafters; ++i) {
                 const double u = std::clamp(i * g.length / std::max(1, g.rafters - 1), inches(0.75), g.length - inches(0.75));
                 const Vec3 a = Q(u, 0, g.high + rd / 2), z = Q(u, reach, under(reach) + rd / 2);
-                B.member(a, z, D, normalize(cross(D, z - a)) * (dot3(cross(D, z - a), {0, 0, 1}) < 0 ? -1.0 : 1.0), inches(1.5), g.rafterDepth,
-                         Surface::Lumber, kWood);
+                B.plumbCut(a, z, D, inches(1.5), rd, Surface::Lumber, kWood);  // plumb cut at the ledger and the tail
             }
             if (opt.roof) {
                 const Vec3 up = normalize(O * s + Vec3{0, 0, 1});

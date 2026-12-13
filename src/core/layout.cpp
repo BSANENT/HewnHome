@@ -1,4 +1,5 @@
 #include "layout.h"
+#include "wallsections.h"
 #include "schedule.h"
 
 #include "details.h"
@@ -120,6 +121,13 @@ QString layoutViewTitle(const Project &p, const LayoutView &v)
                 return QStringLiteral("%1  %2").arg(d.id, d.title);
         return v.arg;
     }
+    case LayoutViewKind::WallSection: {
+        const std::vector<WallSectionType> types = wallSectionTypes(p);
+        for (size_t i = 0; i < types.size(); ++i)
+            if (types[i].key == v.arg || (v.arg.isEmpty() && i == 0))
+                return QStringLiteral("%1  %2").arg(wallSectionLetter(int(i)), types[i].title);
+        return layoutViewKindName(v.kind);
+    }
     case LayoutViewKind::Schedules:
         for (const auto &[key, name] : schedulePartNames())
             if (key == v.arg)
@@ -231,14 +239,24 @@ std::vector<LayoutSheet> defaultLayoutSheets(const Project &p, const LayoutSetti
     sheet(QStringLiteral("A"), QObject::tr("Elevations"),
           {cell(LayoutViewKind::Elevation, 0, 0, 2, 2, QStringLiteral("S")), cell(LayoutViewKind::Elevation, 1, 0, 2, 2, QStringLiteral("N")),
            cell(LayoutViewKind::Elevation, 0, 1, 2, 2, QStringLiteral("W")), cell(LayoutViewKind::Elevation, 1, 1, 2, 2, QStringLiteral("E"))});
+    const std::vector<WallSectionType> wallSections = wallSectionTypes(p);
     sheet(QStringLiteral("A"), QObject::tr("Sections"), {cell(LayoutViewKind::Section, 0, 0, 3, 1), [&] {
               LayoutView v = cell(LayoutViewKind::WallSection, 2, 0, 3, 1);
+              if (!wallSections.empty())
+                  v.arg = wallSections.front().key;
               return v;
           }()});
     {
         // The building section across two thirds, the wall section in the last third.
         LayoutSheet &sh = out.back();
         sh.views[0].w = a.w * 2 / 3 - 0.3;
+    }
+    // The house's other wall assemblies, three to a sheet.
+    for (size_t i = kWallSectionsOnFirstSheet; i < wallSections.size(); i += kWallSectionsPerSheet) {
+        std::vector<LayoutView> views;
+        for (size_t j = 0; j < size_t(kWallSectionsPerSheet) && i + j < wallSections.size(); ++j)
+            views.push_back(cell(LayoutViewKind::WallSection, int(j), 0, 3, 1, wallSections[i + j].key));
+        sheet(QStringLiteral("A"), QObject::tr("Wall sections"), std::move(views));
     }
     // Doors and windows side by side over the room finishes.
     sheet(QStringLiteral("A"), QObject::tr("Schedules"),
