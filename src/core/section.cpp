@@ -4,6 +4,7 @@
 
 #include "finishes.h"
 #include "foundation.h"
+#include "terrain.h"
 #include "roof.h"
 #include "units.h"
 
@@ -231,13 +232,25 @@ SectionDrawing buildingSection(const Project &p, const SectionCut &cut)
     // Foundation and the first floor.
     const double fs = df.floorStructure;
     const FloorSystem sys = floorSystem(p);
-    const double deep = sys.footingBottom - units::feet(1);
     const bool slab = isSlabFoundation(f.kind);
     const double grade = sys.grade;
-    b.rect(SectionPart::Earth, 0, deep, sx0, grade);
-    b.rect(SectionPart::Earth, sx1, deep, L, grade);
-    b.line({0, grade}, {sx0, grade});
-    b.line({sx1, grade}, {L, grade});
+    // On a slope (a walkout or split level) each side has its own grade, and a
+    // walkout's walls and footings step down with it (see terrain.h).
+    const GroundSlope slope = houseGround(p);
+    const std::vector<FoundationRun> runs = foundationRuns(p, foundationPlan(p));
+    double deep = sys.footingBottom - units::feet(1);
+    for (const FoundationRun &r : runs)
+        deep = std::min(deep, r.footingBottom - units::feet(1));
+    auto groundAt = [&](double t) { return slope.on ? slope.at(cut.a + dir * t) : grade; };
+    const double gradeL = groundAt(sx0 - units::feet(1)), gradeR = groundAt(sx1 + units::feet(1));
+    b.rect(SectionPart::Earth, 0, deep, sx0, gradeL);
+    b.rect(SectionPart::Earth, sx1, deep, L, gradeR);
+    b.line({0, gradeL}, {sx0, gradeL});
+    b.line({sx1, gradeR}, {L, gradeR});
+    if (std::abs(gradeL - gradeR) > units::inches(12))
+        b.callout({gradeL < gradeR ? units::feet(1.5) : L - units::feet(1.5), std::min(gradeL, gradeR)},
+                  QStringLiteral("Walkout grade, %1 below the uphill side").arg(units::formatLength(std::abs(gradeL - gradeR), units::System::Imperial)),
+                  gradeL < gradeR);
     if (sys.slab) {
         // A floor slab: the first floor, or the basement floor.
         b.rect(SectionPart::Earth, sx0, deep, sx1, sys.slabBottom - in(4));
@@ -260,11 +273,29 @@ SectionDrawing buildingSection(const Project &p, const SectionCut &cut)
     }
     for (const auto &[w0, w1] : groundWalls) {
         const double c = (w0 + w1) / 2;
-        b.rect(SectionPart::Concrete, c - f.footingWidth / 2, sys.footingBottom, c + f.footingWidth / 2, sys.footingTop);
+        double footBottom = sys.footingBottom, footTop = sys.footingTop, wallTop = sys.wallTop;
+        bool framedWall = false;
+        if (!runs.empty()) {
+            // The stepped run the cut crosses here.
+            const Vec2 at = cut.a + dir * c;
+            double best = 1e18;
+            for (const FoundationRun &r : runs)
+                if (const double dd = distance(closestPointOnSegment(at, r.a, r.b), at); dd < best) {
+                    best = dd;
+                    footBottom = r.footingBottom, footTop = r.footingTop, wallTop = r.wallTop;
+                    framedWall = r.framedAbove;
+                }
+        }
+        b.rect(SectionPart::Concrete, c - f.footingWidth / 2, footBottom, c + f.footingWidth / 2, footTop);
         if (f.kind == FoundationKind::Slab)
             b.rect(SectionPart::Concrete, w0, sys.footingTop, w1, sys.slabBottom);
         else
-            b.rect(SectionPart::Concrete, c - f.wallThickness / 2, sys.footingTop, c + f.wallThickness / 2, sys.wallTop);
+            b.rect(SectionPart::Concrete, c - f.wallThickness / 2, footTop, c + f.wallThickness / 2, wallTop);
+        if (framedWall) {
+            b.rect(SectionPart::Insulation, c - f.wallThickness / 2, wallTop, c + f.wallThickness / 2, sys.wallTop);
+            b.callout({c, (wallTop + sys.wallTop) / 2}, QStringLiteral("Framed 2x6 walkout wall on treated sill, concrete 8\" min. above grade"),
+                      c < (sx0 + sx1) / 2);
+        }
         if (sys.framed)
             b.rect(SectionPart::Lumber, c - f.wallThickness / 2, sys.wallTop, c + f.wallThickness / 2, sys.joistBottom);
     }

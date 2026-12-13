@@ -6,6 +6,7 @@
 #include "theme.h"
 #include "sectionview.h"
 #include "interiorview.h"
+#include "deckframingview.h"
 #include "wallframingview.h"
 
 #include "model.h"
@@ -569,6 +570,17 @@ bool exportPlanSet(PlanScene *scene, hewn::Project &project, const QString &titl
                                                                    walls.begin() + std::min(walls.size(), i + kWallFramingPerSheet));
                 paintWallFramingSheet(painter, printable, project, part, title,
                                       prefix + QString::number(start + int(i / kWallFramingPerSheet)));
+            }
+            break;
+        }
+        case hewn::SheetKind::DeckFraming: {
+            const auto decks = hewn::framedDecks(project);
+            const QString prefix = n.number.left(2);
+            const int start = n.number.mid(2).section(QLatin1Char(' '), 0, 0).toInt();
+            for (size_t i = 0; i < decks.size(); ++i) {
+                if (i > 0)
+                    pdf.newPage();
+                paintDeckFramingSheet(painter, printable, project, *project.deck(decks[i]), title, prefix + QString::number(start + int(i)));
             }
             break;
         }

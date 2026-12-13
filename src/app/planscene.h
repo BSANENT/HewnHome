@@ -95,6 +95,7 @@ private:
     void addFloorPattern(const hewn::Room &room);
     void addRooms(const hewn::Project &p);
     void addDimensions(const hewn::Project &p);
+    void addCurveDimensions(const hewn::Project &p, bool outsideStrings);  // radius and length along each curved wall
     void track(QGraphicsItem *item, hewn::Id id = 0);
     // The traced sketch decodes once and is reused across rebuilds.
     QByteArray m_traceBytes;
