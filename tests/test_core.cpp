@@ -47,6 +47,7 @@
 #include "survey.h"
 #include "grading.h"
 #include "landscape.h"
+#include "presentation.h"
 #include "section.h"
 #include "layout.h"
 #include "interior.h"
@@ -3157,6 +3158,31 @@ private slots:
         QVERIFY(!landscapeItem(p, mine));
     }
 
+    void presentationLooks()
+    {
+        Project p = buildTemplate(starterTemplates().front().kind);
+        const ExteriorFinish start = p.exterior;
+        QVERIFY(presetLooks().size() >= 6);
+        const FinishOption farm = presetLooks().front();
+        applyLook(p.exterior, farm);
+        QVERIFY(sameLook(p.exterior, farm));
+        QVERIFY(!sameLook(start, farm));
+        // A saved look goes with the plan.
+        p.exterior.options.push_back(currentLook(p.exterior, QStringLiteral("Option A")));
+        Project q;
+        QVERIFY(fromJson(toJson(p), q));
+        QCOMPARE(int(q.exterior.options.size()), 1);
+        QCOMPARE(q.exterior.options[0], p.exterior.options[0]);
+        QCOMPARE(q.exterior.siding, farm.siding);
+        // Trees go into the 3D model only when asked, after the house's bounds.
+        addLandscapeItem(p, LandscapeKind::ShadeTree, {-20000, -20000});
+        MeshOptions with;
+        with.landscape = true;
+        const Mesh plain = buildMesh(p), trees = buildMesh(p, 0, with);
+        QVERIFY(trees.triangles.size() > plain.triangles.size());
+        QCOMPARE(trees.min.x, plain.min.x);
+    }
+
     void surveyPointsAndGrades()
     {
         // A CSV in PNEZD order with a header, in feet: a plane rising 1' per 10' east.
@@ -3300,6 +3326,7 @@ private slots:
         p.layout.tmpl.logo = QByteArray("png");
         p.layout.tmpl.border = BorderStyle::Crossed;
         p.layout.tmpl.titleFont = QStringLiteral("Didot");
+        p.layout.tmpl.dimensionColor = QStringLiteral("#1f4e9a");
         p.layout.sheets.front().views.front().panX = 1.5;
         p.layout.sheets.front().views.front().scale = 6;
         Project q;

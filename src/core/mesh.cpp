@@ -1,4 +1,5 @@
 #include "mesh.h"
+#include "landscape.h"
 #include "bonusroom.h"
 
 #include "cabinets.h"
@@ -1251,6 +1252,9 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
                 mesh.max = {std::max(mesh.max.x, v.x), std::max(mesh.max.y, v.y), std::max(mesh.max.z, v.z)};
             }
     }
+    // Planting goes in after the bounds, so the camera still frames the house.
+    if (options.landscape && !options.framing && !mesh.triangles.empty())
+        addLandscapeMesh(p, mesh);
     return mesh;
 }
 

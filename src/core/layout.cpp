@@ -5,6 +5,7 @@
 #include "units.h"
 
 #include <QJsonArray>
+#include <QRegularExpression>
 
 namespace hewn {
 
@@ -293,7 +294,7 @@ QJsonObject layoutTemplateToJson(const LayoutTemplate &t, const QString &paper, 
                   {"showSheetList", t.showSheetList}, {"paper", paper}, {"landscape", landscape}, {"watermark", t.watermark},
                   {"watermarkOpacity", t.watermarkOpacity}, {"titleFont", t.titleFont}, {"bodyFont", t.bodyFont},
                   {"textScale", t.textScale}, {"lineColor", t.lineColor}, {"accentColor", t.accentColor}, {"lineWeight", t.lineWeight},
-                  {"numberDigits", t.numberDigits}};
+                  {"numberDigits", t.numberDigits}, {"dimensionColor", t.dimensionColor}};
     if (!t.logo.isEmpty())
         o.insert("logo", QString::fromLatin1(t.logo.toBase64()));
     return o;
@@ -325,6 +326,10 @@ LayoutTemplate layoutTemplateFromJson(const QJsonObject &o, QString *paper, bool
     t.textScale = std::clamp(o["textScale"].toDouble(1.0), 0.5, 3.0);
     t.lineColor = o["lineColor"].toString(t.lineColor);
     t.accentColor = o["accentColor"].toString(t.accentColor);
+    t.dimensionColor = o["dimensionColor"].toString();
+    static const QRegularExpression hex(QStringLiteral("^#[0-9a-fA-F]{6}$"));
+    if (!hex.match(t.dimensionColor).hasMatch())
+        t.dimensionColor.clear();
     t.lineWeight = std::clamp(o["lineWeight"].toDouble(1.0), 0.25, 4.0);
     t.numberDigits = std::clamp(o["numberDigits"].toInt(1), 1, 3);
     if (paper && o.contains("paper"))

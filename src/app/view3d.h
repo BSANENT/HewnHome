@@ -42,6 +42,28 @@ public:
         update();
     }
 
+    // Frames the whole house from an angle (yaw and pitch in degrees), `zoom` times the fitted distance.
+    void frameHouse(float yaw, float pitch, float zoom = 1.0f)
+    {
+        if (m_mesh.empty()) {
+            m_fitPending = true;
+            m_dirty = true;
+        } else {
+            fitCamera();
+        }
+        m_yaw = yaw;
+        m_pitch = pitch;
+        m_distance *= zoom;
+        m_pendingYaw = yaw, m_pendingPitch = pitch, m_pendingZoom = zoom;
+        update();
+    }
+    float yaw() const { return m_yaw; }
+    void setYaw(float yaw)
+    {
+        m_yaw = yaw;
+        update();
+    }
+
     // Sets the format every 3D view needs (call before QApplication is created).
     static void setDefaultSurfaceFormat();
 
@@ -129,6 +151,7 @@ private:
     void changeWalkFloor(int step);
 
     Document *m_doc;
+    float m_pendingYaw = 0, m_pendingPitch = 0, m_pendingZoom = 0;  // frameHouse() before the model was built
     hewn::Mesh m_mesh;
     bool m_dirty = true;
     // Model edits come in bursts while dragging. On a big house a rebuild takes

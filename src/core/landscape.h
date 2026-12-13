@@ -60,6 +60,9 @@ QStringList landscapeNotes(const Project &p);
 
 // The "Landscaping" section of the materials list: plants, lights, transformer, cable and mulch.
 struct MaterialLine;
+struct Mesh;
+// Simple 3D trees, shrubs and light posts on the ground.
+void addLandscapeMesh(const Project &p, Mesh &mesh);
 void addLandscapeMaterials(const Project &p, std::vector<MaterialLine> &lines);
 
 } // namespace hewn

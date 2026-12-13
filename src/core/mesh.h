@@ -43,6 +43,7 @@ struct MeshOptions {
     bool siding = true;     // off: the sheathing shows
     bool furniture = true;  // cabinets, fixtures and furniture
     bool subfloor = true;   // off: the floor joists show from above
+    bool landscape = false; // trees, shrubs and landscape lights from the site plan (3D views turn it on)
 };
 
 // `upToLevel`: when set, storeys above it are left out (to look inside a lower floor).

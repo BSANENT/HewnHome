@@ -339,6 +339,14 @@ QJsonObject toJson(const Project &p)
                  e.insert("sidingProduct", p.exterior.sidingProduct);
              if (!p.exterior.roofProduct.isEmpty())
                  e.insert("roofProduct", p.exterior.roofProduct);
+             if (!p.exterior.options.empty()) {
+                 QJsonArray opts;
+                 auto hex = [](unsigned c) { return QStringLiteral("#%1").arg(c, 6, 16, QLatin1Char('0')); };
+                 for (const FinishOption &o : p.exterior.options)
+                     opts.append(QJsonObject{{"name", o.name}, {"siding", sidingKey(o.siding)}, {"sidingColor", hex(o.sidingColor)},
+                                             {"roofing", roofingKey(o.roofing)}, {"roofColor", hex(o.roofColor)}, {"trimColor", hex(o.trimColor)}});
+                 e.insert("options", opts);
+             }
              return e;
          }()},
         {"costs", [&] {
@@ -953,6 +961,17 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
                 project.exterior.partColors[it.key()] = c;
         project.exterior.sidingProduct = ext.value("sidingProduct").toString();
         project.exterior.roofProduct = ext.value("roofProduct").toString();
+        for (const QJsonValue &v : ext.value("options").toArray()) {
+            const QJsonObject o = v.toObject();
+            FinishOption f;
+            f.name = o.value("name").toString();
+            f.siding = sidingFromKey(o.value("siding").toString());
+            f.sidingColor = colour(o.value("sidingColor"), f.sidingColor);
+            f.roofing = roofingFromKey(o.value("roofing").toString());
+            f.roofColor = colour(o.value("roofColor"), f.roofColor);
+            f.trimColor = colour(o.value("trimColor"), f.trimColor);
+            project.exterior.options.push_back(f);
+        }
     }
 
     const QJsonObject roof = json.value("roof").toObject();

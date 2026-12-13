@@ -346,6 +346,17 @@ struct Annotation {
 enum class SidingKind { FiberCementLap, VinylLap, BoardAndBatten, CedarShingle, Stucco, Brick };
 enum class RoofingKind { AsphaltShingle, StandingSeamMetal, ConcreteTile };
 
+// A whole outside look, to compare with a client (see presentation.h).
+struct FinishOption {
+    QString name;
+    SidingKind siding = SidingKind::FiberCementLap;
+    unsigned sidingColor = 0xd9d4c7;
+    RoofingKind roofing = RoofingKind::AsphaltShingle;
+    unsigned roofColor = 0x4a4440;
+    unsigned trimColor = 0xf7f4ee;
+    bool operator==(const FinishOption &) const = default;
+};
+
 struct ExteriorFinish {
     SidingKind siding = SidingKind::FiberCementLap;
     unsigned sidingColor = 0xd9d4c7;  // warm light grey
@@ -356,6 +367,8 @@ struct ExteriorFinish {
     std::map<QString, unsigned> partColors;
     // Catalog products chosen for the siding and roofing ("hardie-plank-select-cedarmill"), or empty.
     QString sidingProduct, roofProduct;
+    // Looks saved to show a client side by side.
+    std::vector<FinishOption> options;
 };
 
 // Hip: slopes on every side. Gable: triangle walls at the ends. Shed: one slope.
@@ -649,6 +662,7 @@ struct LayoutTemplate {
     QString accentColor = QStringLiteral("#000000"); // the job name and sheet number
     double lineWeight = 1.0;          // border and title block lines, times the usual
     int numberDigits = 1;             // sheet numbers: A1 (1) or A01 (2)
+    QString dimensionColor;           // dimensions in the drawings on the sheets; empty: the usual dark grey
     bool operator==(const LayoutTemplate &) const = default;
 };
 struct LayoutSettings {

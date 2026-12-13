@@ -11,6 +11,7 @@
 #include "annotations.h"
 #include "grading.h"
 #include "landscape.h"
+#include "presentationwindow.h"
 #include <QDate>
 #include "polebarnworkspace.h"
 
@@ -823,6 +824,10 @@ void MainWindow::createActions()
         m_scene->setShowWiring(on);
         refresh();
     });
+    view->addAction(tr("&Present to client…"), this, [this] {
+        auto *w = new PresentationWindow(m_doc, this);
+        w->showFullScreen();
+    })->setToolTip(tr("The house full screen in 3D: switch between outside looks and colours, camera views, a turntable and a walk inside"));
     QAction *dark = m_darkAction = view->addAction(tr("&Dark plan"));
     dark->setCheckable(true);
     dark->setChecked(theme().darkPlan);
