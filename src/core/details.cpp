@@ -5,6 +5,7 @@
 #include "framing.h"
 #include "planset.h"
 #include "units.h"
+#include "wallsections.h"
 
 #include <algorithm>
 #include <cmath>
@@ -976,6 +977,76 @@ void windowFlashing(const Project &, const Inputs &, Pen &d)
     d.note({w / 2, sill + h * 0.7}, QStringLiteral("Flanged window; follow the window maker's instructions where they ask for more"));
 }
 
+// FL-13: the floor between two stories where it bears on the exterior wall below.
+void secondFloorRim(const Project &, const Inputs &in, Pen &d)
+{
+    // The lower wall's top plate at y = 0, outside to the left.
+    const double s = in.stud, jd = in.joistD, reach = I(36);
+    d.rect(SectionPart::Framing, 0, -I(14), s, -I(3));
+    d.rect(SectionPart::Insulation, I(0.5), -I(14), s - I(0.5), -I(3.5));
+    d.rect(SectionPart::LumberEnd, 0, -I(3), s, -I(1.5));
+    d.rect(SectionPart::LumberEnd, 0, -I(1.5), s, 0);
+    d.rect(SectionPart::Board, s, -I(14), s + I(0.5), -I(0.625));       // drywall below
+    d.rect(SectionPart::Board, s + I(0.5), -I(0.625), reach, 0);          // its ceiling
+    d.rect(SectionPart::Lumber, 0, 0, I(1.5), jd);                        // rim
+    d.rect(SectionPart::Lumber, I(1.5), 0, reach, jd);                    // joist
+    d.rect(SectionPart::Rigid, I(1.5), I(0.5), I(3.5), jd - I(0.5));
+    d.rect(SectionPart::Insulation, I(3.5), I(0.5), I(9), jd - I(0.5));
+    d.rect(SectionPart::Board, 0, jd, reach, jd + I(0.75));               // subfloor
+    const double y = jd + I(0.75);
+    d.rect(SectionPart::LumberEnd, 0, y, s, y + I(1.5));
+    d.rect(SectionPart::Framing, 0, y + I(1.5), s, y + I(14));
+    d.rect(SectionPart::Insulation, I(0.5), y + I(2), s - I(0.5), y + I(14));
+    d.rect(SectionPart::Board, s, y + I(0.5), s + I(0.5), y + I(14));    // drywall above
+    d.rect(SectionPart::Board, -I(0.5), -I(14), 0, y + I(14));            // sheathing, unbroken
+    d.rect(SectionPart::Siding, -I(1.25), -I(14), -I(0.5), y + I(14));
+    d.breakX(-I(1.5), s + I(0.5), -I(14));
+    d.breakX(-I(1.5), s + I(0.5), y + I(14));
+    d.breakY(-I(2), y + I(1), reach);
+    d.note({s / 2, -I(0.75)}, QStringLiteral("Double %1 top plate, splices lapped 24\" min.").arg(in.studName));
+    d.note({I(0.75), jd / 2}, QStringLiteral("%1 rim joist, toe-nailed to the top plate with 8d at 6\" o.c. (Table R602.3(1))").arg(in.joistName), true);
+    d.note({I(20), jd / 2}, QStringLiteral("%1 floor joists at %2\" o.c., (3) 8d toe-nails to the plate each").arg(in.joistName).arg(std::lround(in.joistSpacing / I(1))));
+    d.note({I(2.5), jd / 2 + I(2)}, QStringLiteral("Rigid foam or spray foam at the rim, sealed to the plate and subfloor (air barrier), R-value per climate zone"));
+    d.note({I(24), y - I(0.4)}, QStringLiteral("%1 subfloor, glued, 8d at 6\" edges / 12\" field").arg(in.subfloor));
+    d.note({s / 2, y + I(0.75)}, QStringLiteral("%1 bottom plate, 16d at 16\" o.c. through the subfloor into the joists or rim").arg(in.studName));
+    d.note({-I(0.25), jd + I(6)}, QStringLiteral("Wall sheathing continuous across the rim, nailed to the plates and rim of both walls (R602.10.8)"), true);
+    d.note({-I(0.9), -I(8)}, in.siding, true);
+    d.note({I(28), -I(0.3)}, QStringLiteral("1/2\" drywall ceiling"));
+    d.dim({reach, 0}, {reach, jd}, -I(3));
+}
+
+// FD-24: a garage slab floating inside a frost wall.
+void garageFrostWall(const Project &, const Inputs &in, Pen &d)
+{
+    // Grade at y = 0, the slab's top 4" above it, outside to the left.
+    const double top = I(4), wt = in.stemT, fw = in.footW, ftk = in.footT, bottom = -in.frost, slabT = in.slabT, reach = I(40);
+    const double fc = wt / 2;
+    d.rect(SectionPart::Earth, -I(24), bottom - I(6), reach, top - slabT - I(4));
+    d.rect(SectionPart::Earth, -I(24), top - slabT - I(4), 0, 0);
+    d.rect(SectionPart::Gravel, wt, top - slabT - I(4), reach, top - slabT);
+    d.rect(SectionPart::Concrete, wt + I(0.5), top - slabT, reach, top);
+    d.rect(SectionPart::Rigid, wt, top - slabT, wt + I(0.5), top);                      // isolation joint
+    d.rect(SectionPart::Concrete, fc - fw / 2, bottom, fc + fw / 2, bottom + ftk);       // footing
+    d.rect(SectionPart::Concrete, 0, bottom + ftk, wt, top);                             // frost wall
+    d.rebarEnds(fc - fw / 2 + I(3), fc + fw / 2 - I(3), bottom + I(3), 2);
+    d.anchorBolt(I(2.75), top - I(7), top + I(2.5), top + I(1.75));
+    d.rect(SectionPart::Membrane, 0, top, I(5.5), top + I(0.25));
+    d.wallStub(in, 0, top + I(0.25), I(16));
+    d.line({-I(24), 0}, {0, 0});
+    d.breakY(top - slabT - I(5), top + I(1), reach);
+    d.note({I(1), (bottom + ftk + top) / 2},
+           QStringLiteral("%1 concrete frost wall to a footing below the frost depth (R403.1.4)").arg(in.len(wt)), true);
+    d.note({fc, bottom + ftk / 2},
+           QStringLiteral("Footing %1 x %2, bottom %3 below grade; (2) #4 where required (SDC D0-D2) or by design")
+               .arg(in.len(fw), in.len(ftk), in.len(in.frost)),
+           true);
+    d.note({reach - I(8), top - slabT / 2}, QStringLiteral("%1 garage slab floating inside the wall, sloped to the door (R309.1)").arg(in.len(slabT)));
+    d.note({wt + I(0.25), top - I(1)}, QStringLiteral("1/2\" isolation joint at the wall (R506)"));
+    d.note({reach - I(4), top - slabT - I(2)}, QStringLiteral("4\" compacted gravel base"));
+    d.note({I(2.75), top + I(1)}, QStringLiteral("Treated sill on sill seal; 1/2\" anchor bolts at 6' o.c., within 12\" of each plate end and door jamb"));
+    d.note({-I(12), 0}, QStringLiteral("Finished grade, slope away 6\" in 10'"), true);
+}
+
 struct Drawer {
     const char *id;
     std::function<void(const Project &, const Inputs &, Pen &)> draw;
@@ -992,6 +1063,7 @@ const std::vector<Drawer> &drawers()
         {"RF-03", raisedHeel},        {"RF-04", standardEave}, {"EN-12", eaveDripIce},  {"FS-02", garageCeiling},
         {"ST-04", handrailProfile},   {"DK-10", joistHanger},  {"EN-01", windowFlashing},
         {"RF-21", birdBox},           {"RF-22", hipReturn},    {"RF-23", gableLookouts},
+        {"FL-13", secondFloorRim},    {"FD-24", garageFrostWall},
     };
     return list;
 }
@@ -1119,6 +1191,10 @@ QStringList detailsOnSheets(const Project &p)
     QStringList out;
     for (const QString &id : p.details)
         if (detailIsDrawn(id) && !out.contains(id))
+            out << id;
+    // The details the wall sections point to come along by themselves.
+    for (const QString &id : wallSectionDetails(p))
+        if (!out.contains(id))
             out << id;
     return out;
 }

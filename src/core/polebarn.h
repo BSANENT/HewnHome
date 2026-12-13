@@ -184,10 +184,27 @@ struct Header {
     QString size;
 };
 
+// Framing around a window or walk door, the way post-frame does it: a header
+// over the opening and a sill under a window, each run from post to post in the
+// girts' plane, and a jamb of the girt lumber up each side between them (where
+// no post stands right beside the opening). Girts that would cross the header or
+// sill come out for that bay, and the girts across the opening stop at the jambs.
+enum class FrameRole { Header, Sill, Jamb };
+QString frameRoleName(FrameRole r);
+
+struct OpeningFrame {
+    Wall wall;
+    FrameRole role;
+    double from, to;      // along the wall
+    double bottom, top;   // above the slab
+    int opening = -1;     // index into PoleBarn::openings
+};
+
 struct BarnLayout {
     std::vector<Post> posts;
     std::vector<Girt> girts;
     std::vector<Header> headers;
+    std::vector<OpeningFrame> openingFrames;
     std::vector<double> trusses;   // x of each truss (along the length)
     int trussCount = 0;
     double trussSpacing = 0;       // actual

@@ -35,4 +35,5 @@ private:
     QListWidget *m_sheets;
     QLineEdit *m_sheetTitle;
     QComboBox *m_scale;
+    QComboBox *m_layerSet = nullptr;  // plan sheets: which layers it shows
 };

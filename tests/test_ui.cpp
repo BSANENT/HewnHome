@@ -18,6 +18,8 @@
 #include "polebarn.h"
 #include "polebarnworkspace.h"
 #include "serialization.h"
+#include "layersets.h"
+#include "snappanel.h"
 #include "templates.h"
 #include "units.h"
 #include "validate.h"
@@ -230,6 +232,67 @@ private slots:
         delete w;
         w = nullptr;
         checkNoDialogs();
+    }
+
+    // The Beam tool: B, click two ends on the floor below the open upstairs; the beam
+    // is sized, drawn, selectable with its Details, deleted and undone.
+    void drawBeamWithMouse()
+    {
+        Project p;
+        const Id first = p.levels().front().id;
+        const Polygon box{{0, 0}, {ft(36), 0}, {ft(36), ft(26)}, {0, ft(26)}};
+        for (Id level : {first, p.addLevelAbove()})
+            for (size_t i = 0; i < box.size(); ++i) {
+                Wall wl = p.makeWall(box[i], box[(i + 1) % box.size()]);
+                wl.level = level;
+                p.addWall(wl);
+            }
+        p.setActiveLevel(first);
+        doc->newProject(p);
+        QApplication::processEvents();
+        frame({0, 0}, {ft(36), ft(26)});
+        QAction *beam = action(QStringLiteral("Beam"));
+        QVERIFY(beam);
+        beam->trigger();
+        QCOMPARE(view->tool(), Tool::Beam);
+        click({0, ft(13)});
+        click({ft(14), ft(13)});
+        QApplication::processEvents();
+        const Project &now = doc->project();
+        QCOMPARE(now.floorBeams.size(), size_t(1));
+        const FloorBeam b = now.floorBeams[0];
+        QCOMPARE(b.level, first);
+        QVERIFY(std::abs(b.b.x - ft(14)) < units::inches(6) && std::abs(b.b.y - ft(13)) < units::inches(6));
+        QCOMPARE(b.posts.size(), size_t(1));  // the free end
+        QCOMPARE(doc->undoStack()->count(), 1);
+        QVERIFY(idsInPlan().count(b.id));
+        // Selected with its Details: the size it was given from its load.
+        QCOMPARE(scene->selectedIds(), std::vector<Id>{b.id});
+        QApplication::processEvents();
+        QComboBox *size = nullptr;
+        for (QComboBox *c : w->findChildren<QComboBox *>())
+            if (c->count() && c->itemText(0).startsWith(QStringLiteral("Sized from its load")))
+                size = c;
+        QVERIFY(size);
+        // Escape the tool, click it with Select, delete it, and bring it back.
+        key(Qt::Key_Escape);
+        view->setTool(Tool::Select);
+        scene->clearSelection();
+        click({ft(7), ft(13)});
+        QCOMPARE(scene->selectedIds(), std::vector<Id>{b.id});
+        key(Qt::Key_Delete);
+        QApplication::processEvents();
+        QVERIFY(doc->project().floorBeams.empty());
+        doc->undoStack()->undo();
+        QCOMPARE(doc->project().floorBeams.size(), size_t(1));
+        // The framing plan draws it too.
+        loadTemplate(StarterTemplate::TwoStory);
+        doc->project().setActiveLevel(doc->project().levels().front().id);
+        scene->setMode(PlanMode::Framing);
+        scene->rebuild(doc->project());
+        QVERIFY(idsInPlan().count(doc->project().floorBeams.at(0).id));
+        scene->setMode(PlanMode::Floor);
+        scene->rebuild(doc->project());
     }
 
     // Curved walls with the Wall tool: by two ends and a point on the curve, and
@@ -708,14 +771,18 @@ private slots:
         QCOMPARE(undo->index(), steps);
     }
 
-    // Pole Barn mode: switch over, place doors, undo, draw every drawing,
-    // export the plan set, and back to the house with it untouched.
+    // Pole Barn mode: a window is a house plan or a pole barn, never both.
+    // Starting a barn closes the house plan; place doors, undo, draw every
+    // drawing, export the plan set; going back closes the barn.
     void poleBarn()
     {
         loadTemplate(StarterTemplate::Garage);
-        const QByteArray house = jsonBytes(doc->project());
-        w->setPoleBarnMode(true);
+        QVERIFY(!doc->project().walls().empty());
+        QVERIFY(w->switchProjectType(true));
         QApplication::processEvents();
+        QVERIFY(w->isPoleBarnMode());
+        QVERIFY(doc->project().walls().empty());  // the house plan was closed
+        QVERIFY(!doc->isModified());
         auto *ws = w->findChild<PoleBarnWorkspace *>();
         QVERIFY(ws && ws->isVisible());
         const size_t openings = ws->barn().openings.size();
@@ -740,17 +807,108 @@ private slots:
         QVERIFY2(PoleBarnWorkspace::exportPdf(ws->barn(), dir.filePath(QStringLiteral("barn.pdf")), &error), qPrintable(error));
         QVERIFY(QFileInfo(dir.filePath(QStringLiteral("barn.pdf"))).size() > 10000);
 
-        w->setPoleBarnMode(false);
+        // Back to a house: the unsaved barn asks first (the guard answers Discard), then is closed.
+        QVERIFY(w->switchProjectType(false));
         QApplication::processEvents();
+        QVERIFY(guard->seen.join(QLatin1Char(' ')).contains(QStringLiteral("Start a house plan?")));
+        guard->seen.clear();
+        QVERIFY(!w->isPoleBarnMode());
         QVERIFY(view->isVisible());
-        QCOMPARE(jsonBytes(doc->project()), house);
-        w->setPoleBarnMode(true);
-        QCOMPARE(ws->barn().openings.size(), openings + 1);  // each mode keeps its own work
-        w->setPoleBarnMode(false);
+        QVERIFY(!ws->isModified());
+        QCOMPARE(ws->barn().openings.size(), openings);  // a fresh barn waits for next time
     }
 
     // The 3D view draws the house, not a blank or washed-out picture, and
     // stays the same after many rebuilds. Skipped where there is no OpenGL.
+    // Ortho lock from the keyboard: a wall clicked a little off level comes out level.
+    void orthoLockDrawsSquare()
+    {
+        saveSnapOptions(SnapSettings{});
+        frame({0, 0}, {ft(30), ft(20)});
+        QVERIFY(!view->orthoOn());
+        key(Qt::Key_O, Qt::ShiftModifier);
+        QApplication::processEvents();
+        QVERIFY2(view->orthoOn(), "Shift+O did not turn ortho on");
+        view->setTool(Tool::Wall);
+        click({ft(2), ft(2)});
+        click({ft(20), ft(4)});  // 2' high at the far end
+        key(Qt::Key_Escape);
+        QApplication::processEvents();
+        QCOMPARE(int(doc->project().walls().size()), 1);
+        const Wall level = doc->project().walls().front();
+        QVERIFY2(std::abs(level.start.y - level.end.y) < 0.5, qPrintable(QStringLiteral("%1 vs %2").arg(level.start.y).arg(level.end.y)));
+        // 45° from the Ortho button's menu.
+        QAction *step45 = nullptr;
+        for (QAction *a : w->findChildren<QAction *>())
+            if (a->text() == QStringLiteral("45°"))
+                step45 = a;
+        QVERIFY(step45);
+        step45->trigger();
+        QCOMPARE(view->snapOptions().orthoStepDegrees, 45.0);
+        view->setTool(Tool::Wall);
+        click({ft(2), ft(10)});
+        click({ft(10), ft(17)});
+        key(Qt::Key_Escape);
+        QApplication::processEvents();
+        QCOMPARE(int(doc->project().walls().size()), 2);
+        const Wall d = doc->project().walls().back();
+        QVERIFY(std::abs(std::abs(d.end.x - d.start.x) - std::abs(d.end.y - d.start.y)) < 0.5);
+        key(Qt::Key_O, Qt::ShiftModifier);
+        QVERIFY(!view->orthoOn());
+        saveSnapOptions(SnapSettings{});
+    }
+
+    // Each view on the Show list switches to its own layers, and the floor plan gets its own back.
+    void layerSetsPerView()
+    {
+        loadTemplate(StarterTemplate::Ranch);
+        QComboBox *modes = combo(QStringLiteral("Floor plan"));
+        QVERIFY(modes);
+        Project &p = doc->project();
+        QVERIFY(p.isLayerVisible(p.furnitureLayer()));
+        p.setLayerVisible(p.noteLayer(), false);  // your own choice on the floor plan
+        auto show = [&](const QString &view) {
+            const int i = modes->findData(view);
+            QVERIFY(i >= 0);
+            modes->setCurrentIndex(i);
+            emit modes->activated(i);
+            QApplication::processEvents();
+        };
+        show(QStringLiteral("framing"));
+        QCOMPARE(scene->mode(), PlanMode::Framing);
+        QVERIFY(!p.isLayerVisible(p.furnitureLayer()));
+        QCOMPARE(matchingLayerSet(p), QStringLiteral("*trade:framing"));
+        show(QStringLiteral("electrical"));
+        QCOMPARE(scene->mode(), PlanMode::Floor);
+        QVERIFY(p.isLayerVisible(p.electricalLayer()));
+        QVERIFY(!p.isLayerVisible(p.furnitureLayer()));
+        show(QStringLiteral("client"));
+        QVERIFY(p.isLayerVisible(p.furnitureLayer()));
+        QVERIFY(!p.isLayerVisible(p.electricalLayer()));
+        show(QStringLiteral("floor"));
+        QVERIFY(p.isLayerVisible(p.furnitureLayer()));
+        QVERIFY2(!p.isLayerVisible(p.noteLayer()), "the floor plan lost its own layers");
+
+        // "This view" on the Layers panel: the floor plan now always shows the permit set; undo takes it back.
+        QComboBox *thisView = nullptr;
+        for (QComboBox *c : w->findChildren<QComboBox *>())
+            if (c->toolTip().startsWith(QStringLiteral("The layer set this view switches to")))
+                thisView = c;
+        QVERIFY(thisView);
+        const int permit = thisView->findData(QStringLiteral("*permit"));
+        QVERIFY(permit >= 0);
+        thisView->setCurrentIndex(permit);
+        emit thisView->activated(permit);
+        QApplication::processEvents();
+        QCOMPARE(doc->project().viewLayerSets.at(QStringLiteral("floor")), QStringLiteral("*permit"));
+        QVERIFY(!doc->project().isLayerVisible(doc->project().furnitureLayer()));
+        show(QStringLiteral("client"));
+        show(QStringLiteral("floor"));
+        QVERIFY(!doc->project().isLayerVisible(doc->project().furnitureLayer()));
+        doc->undoStack()->undo();
+        QVERIFY(!doc->project().viewLayerSets.count(QStringLiteral("floor")));
+    }
+
     void view3dIsNotBlank()
     {
         loadTemplate(StarterTemplate::Ranch);

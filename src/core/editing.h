@@ -17,7 +17,8 @@ struct WallEnd {
 
 enum class HitKind { None, Corner, Opening, Annotation, Fixture, Stair, Wall, DeckEdge, Deck,
                      FoundationPost, FoundationBeam, FoundationBeamEnd,  // these three: see foundation.h
-                     Landscape };  // a tree, shrub or landscape light on the site plan
+                     Landscape,    // a tree, shrub or landscape light on the site plan
+                     FloorBeam, FloorBeamEnd };  // a beam over the floor (beams.h); edge: 0 end a, 1 end b
 
 struct Hit {
     HitKind kind = HitKind::None;
