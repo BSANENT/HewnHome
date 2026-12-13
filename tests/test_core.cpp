@@ -2439,6 +2439,7 @@ private slots:
         const double f = units::feet(1);
         const Wall house = p.makeWall({0, 0}, {20 * f, 0});
         p.addWall(house);
+        p.foundation.kind = FoundationKind::Basement;  // the floor well up, room to frame under the deck
         const double face = -house.thickness / 2;
         // A 12' x 12' deck off the house wall.
         p.addDeck(p.makeDeck({{4 * f, face}, {4 * f, face - 12 * f}, {16 * f, face - 12 * f}, {16 * f, face}}));

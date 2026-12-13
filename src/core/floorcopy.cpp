@@ -73,7 +73,7 @@ Id copyFloorUp(Project &p, Id from, const CopyFloorOptions &opt)
     const Polygon outline = opt.exteriorWalls ? exteriorOutline(p, from) : Polygon{};
     const Project before = p;  // read from a stable copy while adding
     const Id id = p.addLevelAbove();
-    std::map<Id, Id> wallIds;
+    std::map<Id, Id> wallIds, curveIds;  // a copied curved wall gets a curve of its own
     for (const Wall &src : before.walls()) {
         if (!copiesWall(src, from, opt))
             continue;
@@ -83,6 +83,12 @@ Id copyFloorUp(Project &p, Id from, const CopyFloorOptions &opt)
         w.height = p.defaults.wallHeight;
         w.phase = Phase::New;
         w.hideDimension = false;
+        if (w.curve) {
+            auto [it, fresh] = curveIds.try_emplace(w.curve, 0);
+            if (fresh)
+                it->second = p.nextId();
+            w.curve = it->second;
+        }
         wallIds[src.id] = w.id;
         p.addWall(w);
     }

@@ -1,6 +1,8 @@
 #include "propertiespanel.h"
 
 #include "builtins.h"
+#include "curvedwalls.h"
+#include "deckframingview.h"
 #include "landscape.h"
 #include "planassist.h"
 #include "electrical.h"
@@ -418,11 +420,12 @@ void PropertiesPanel::showDeck(const Deck &deck)
             }, units::inches(2));
         return;
     }
-    lengthField(tr("Above ground"), deck.height, tr("Change deck height"), [id](Project &p, double v) {
-        Deck d = *p.deck(id);
-        d.height = v;
-        p.replaceDeck(d);
-    }, 0.0);
+    if (!deckAgainstHouse(proj, deck))
+        lengthField(tr("Above ground"), deck.height, tr("Change deck height"), [id](Project &p, double v) {
+            Deck d = *p.deck(id);
+            d.height = v;
+            p.replaceDeck(d);
+        }, 0.0);
 
     auto *railing = new QCheckBox(tr("Railing on the open sides"), m_form);
     railing->setChecked(deck.railing);
@@ -434,18 +437,37 @@ void PropertiesPanel::showDeck(const Deck &deck)
             p.replaceDeck(d);
         });
     });
-    if (!deck.railing && deck.height >= kGuardHeight) {
+    const DeckPlan plan = deckPlan(proj, deck);
+    if (!deck.railing && plan.highest >= kGuardHeight) {
         auto *warn = new QLabel(tr("Decks 30\" or more above the ground need a railing at least 36\" high."), m_form);
         warn->setWordWrap(true);
         warn->setStyleSheet(QStringLiteral("color: #fcd34d;"));
         m_layout->addRow(QString(), warn);
     }
 
-    const DeckFraming f = deckFraming(proj, deck);
-    m_layout->addRow(tr("Framing"), new QLabel(tr("%n joist(s) at 16\", ", nullptr, f.joists) +
-                                                  tr("%n post(s)", nullptr, f.posts), m_form));
-    m_layout->addRow(tr("Ledger"), new QLabel(f.ledger > 0 ? units::formatLength(f.ledger, system) + tr(" against the house")
-                                                           : tr("Free-standing"), m_form));
+    if (plan.valid) {
+        if (deckAgainstHouse(proj, deck))
+            m_layout->addRow(tr("Above ground"), new QLabel(tr("%1 at most").arg(units::formatLength(plan.highest, system)), m_form));
+        m_layout->addRow(tr("Joists"), new QLabel(tr("%1 at %2 on centre").arg(plan.joistSize, units::formatInches(plan.spacing, system)), m_form));
+        m_layout->addRow(tr("Beam"), new QLabel(tr("%1 on %n %2 post(s)", nullptr, int(plan.posts.size())).arg(plan.beamName, plan.postSize), m_form));
+        m_layout->addRow(tr("Ledger"), new QLabel(plan.ledgered ? tr("%1 with %n lag screw(s)", nullptr, plan.ledgerFasteners).arg(plan.joistSize)
+                                                                : tr("Free-standing"), m_form));
+        if (!plan.stairs.empty())
+            m_layout->addRow(tr("Stairs"), new QLabel(tr("%n stair(s), %1 risers", nullptr, int(plan.stairs.size())).arg(plan.stairs.front().risers), m_form));
+        if (!plan.problems.isEmpty()) {
+            auto *warn = new QLabel(plan.problems.join(QStringLiteral("\n")), m_form);
+            warn->setWordWrap(true);
+            warn->setStyleSheet(QStringLiteral("color: #fcd34d;"));
+            m_layout->addRow(QString(), warn);
+        }
+    }
+    auto *builder = new QPushButton(tr("Deck builder…"), m_form);
+    builder->setToolTip(tr("Joists, beams, posts, boards, railing and stairs, with the framing plan"));
+    m_layout->addRow(QString(), builder);
+    connect(builder, &QPushButton::clicked, this, [this, id] {
+        DeckBuilderDialog dialog(m_doc, id, window());
+        dialog.exec();
+    });
 }
 
 void PropertiesPanel::showAnnotation(const Annotation &a)
@@ -944,42 +966,134 @@ void PropertiesPanel::phaseField(Phase current, bool canRemove, const std::funct
     });
 }
 
+// A curved wall: its radius, turn and length along the curve, how many flat
+// sections a bay has, and a way back to a straight wall.
+void PropertiesPanel::showCurve(const Wall &wall)
+{
+    const Id curve = wall.curve;
+    const auto arc = curveArc(m_doc->project(), curve);
+    if (!arc)
+        return;
+    const auto system = m_doc->project().unitSystem;
+    const double turn = arc->sweep * 180 / M_PI;
+    lengthField(tr("Radius"), arc->radius, tr("Change curve radius"), [curve](Project &p, double r) {
+        // Same ends, a new radius: the turn changes to fit (a radius under half the
+        // span can't reach both ends, so it stays a half circle).
+        const auto a = curveArc(p, curve);
+        const double chord = distance(a->start(), a->end());
+        const double rr = std::max(r, chord / 2 + 0.5);
+        double sweep = 2 * std::asin(std::min(1.0, chord / (2 * rr)));
+        if (std::abs(a->sweep) > M_PI)
+            sweep = 2 * M_PI - sweep;  // stays the long way round
+        if (const auto next = arcWithSweep(a->start(), a->end(), a->sweep < 0 ? -sweep : sweep))
+            rebuildCurve(p, curve, *next);
+    });
+    auto *sweep = new QDoubleSpinBox(m_form);
+    sweep->setRange(-359, 359);
+    sweep->setDecimals(1);
+    sweep->setSuffix(QStringLiteral("°"));
+    sweep->setValue(turn);
+    sweep->setToolTip(tr("How far the curve turns, from its start (negative: clockwise). It keeps its centre and start."));
+    m_layout->addRow(tr("Turn"), sweep);
+    connect(sweep, &QDoubleSpinBox::editingFinished, this, [this, curve, sweep] {
+        const auto a = curveArc(m_doc->project(), curve);
+        if (!a || std::abs(sweep->value() - a->sweep * 180 / M_PI) < 0.05)
+            return;
+        edit(tr("Change curve turn"), [&](Project &p) {
+            if (const auto next = arcAround(a->centre, a->start(), sweep->value()))
+                rebuildCurve(p, curve, *next);
+        });
+    });
+    lengthField(tr("Bulge"), std::abs(arc->bulge()), tr("Change curve bulge"), [curve](Project &p, double b) {
+        const auto a = curveArc(p, curve);
+        if (const auto next = arcWithBulge(a->start(), a->end(), a->bulge() < 0 ? -b : b))
+            rebuildCurve(p, curve, *next);
+    });
+    m_layout->addRow(tr("Along the curve"), new QLabel(units::formatLength(arc->length(), system), m_form));
+    m_layout->addRow(tr("End to end"), new QLabel(units::formatLength(distance(arc->start(), arc->end()), system), m_form));
+    auto *sections = new QSpinBox(m_form);
+    sections->setRange(0, 24);
+    sections->setSpecialValueText(tr("Smooth"));
+    sections->setValue(wall.curveSegments);
+    sections->setToolTip(tr("Smooth: a true curve (doors and windows each get a flat section). "
+                            "2 or more: a bay of that many equal flat sections, like a bow window."));
+    m_layout->addRow(tr("Flat sections"), sections);
+    connect(sections, &QSpinBox::editingFinished, this, [this, curve, sections] {
+        const auto a = curveArc(m_doc->project(), curve);
+        const auto facets = curveFacets(m_doc->project(), curve);
+        if (!a || facets.empty() || facets.front()->curveSegments == sections->value())
+            return;
+        const int n = sections->value() == 1 ? 2 : sections->value();
+        edit(n ? tr("Curved bay of %1 sections").arg(n) : tr("Smooth curve"), [&](Project &p) { rebuildCurve(p, curve, *a, n); });
+    });
+    auto *straighten = new QPushButton(tr("Make it straight"), m_form);
+    straighten->setToolTip(tr("One straight wall from the curve's start to its end; doors and windows stay on it"));
+    connect(straighten, &QPushButton::clicked, this, [this, curve] {
+        edit(tr("Straighten curved wall"), [&](Project &p) { straightenCurve(p, curve); });
+    });
+    m_layout->addRow(straighten);
+}
+
 void PropertiesPanel::showWall(const Wall &wall)
 {
     const Id id = wall.id;
-    auto *title = new QLabel(QStringLiteral("<b>%1</b>").arg(wall.kind == WallKind::Exterior ? tr("Exterior wall") : tr("Interior wall")), m_form);
+    const bool curved = wall.curve != 0;
+    QString what = wall.kind == WallKind::Exterior ? tr("Exterior wall") : tr("Interior wall");
+    if (curved)
+        what = wall.curveSegments > 0 ? tr("%1, curved bay").arg(what) : tr("%1, curved").arg(what);
+    auto *title = new QLabel(QStringLiteral("<b>%1</b>").arg(what), m_form);
     m_layout->addRow(title);
+
+    // A change to a curved wall goes to every flat section of it.
+    auto each = [id](Project &p, const std::function<void(Wall &)> &change) {
+        for (Id f : wallAndCurve(p, id)) {
+            Wall w = *p.wall(f);
+            change(w);
+            p.replaceWall(w);
+        }
+    };
 
     auto *kind = new QComboBox(m_form);
     kind->addItems({tr("Exterior wall"), tr("Interior wall")});
     kind->setCurrentIndex(wall.kind == WallKind::Exterior ? 0 : 1);
     m_layout->addRow(tr("Type"), kind);
-    connect(kind, &QComboBox::currentIndexChanged, this, [this, id](int index) {
+    connect(kind, &QComboBox::currentIndexChanged, this, [this, each](int index) {
         edit(tr("Change wall type"), [&](Project &p) {
-            Wall w = *p.wall(id);
-            w.kind = index == 0 ? WallKind::Exterior : WallKind::Interior;
-            w.thickness = index == 0 ? p.defaults.exteriorWallThickness : p.defaults.interiorWallThickness;
-            p.replaceWall(w);
+            each(p, [&](Wall &w) {
+                w.kind = index == 0 ? WallKind::Exterior : WallKind::Interior;
+                w.thickness = index == 0 ? p.defaults.exteriorWallThickness : p.defaults.interiorWallThickness;
+            });
         });
     });
-    phaseField(wall.phase, true, [id](Project &p, Phase ph) {
-        Wall w = *p.wall(id);
-        w.phase = ph;
-        p.replaceWall(w);
-    });
+    phaseField(wall.phase, true, [each](Project &p, Phase ph) { each(p, [&](Wall &w) { w.phase = ph; }); });
 
-    lengthField(tr("Length"), wall.length(), tr("Change wall length"), [id](Project &p, double len) {
-        setWallLength(p, id, len);
+    if (curved) {
+        showCurve(wall);
+    } else {
+        lengthField(tr("Length"), wall.length(), tr("Change wall length"), [id](Project &p, double len) {
+            setWallLength(p, id, len);
+        });
+        // Its direction: type an angle to turn it about its start.
+        auto *angle = new QDoubleSpinBox(m_form);
+        angle->setRange(-360, 360);
+        angle->setDecimals(1);
+        angle->setSuffix(QStringLiteral("°"));
+        angle->setValue(wallAngle(wall));
+        angle->setToolTip(tr("The wall's direction, counter-clockwise from the right (0° runs right, 90° up). "
+                             "Type an angle such as 45 to turn it about its start; walls joined at its end follow."));
+        m_layout->addRow(tr("Angle"), angle);
+        connect(angle, &QDoubleSpinBox::editingFinished, this, [this, id, angle] {
+            const Wall *w = m_doc->project().wall(id);
+            if (!w || std::abs(angle->value() - wallAngle(*w)) < 0.05)
+                return;
+            edit(tr("Turn wall to %1°").arg(angle->value()), [&](Project &p) { setWallAngle(p, id, angle->value()); });
+        });
+    }
+    lengthField(tr("Thickness"), wall.thickness, tr("Change wall thickness"), [each](Project &p, double t) {
+        each(p, [&](Wall &w) { w.thickness = t; });
     });
-    lengthField(tr("Thickness"), wall.thickness, tr("Change wall thickness"), [id](Project &p, double t) {
-        Wall w = *p.wall(id);
-        w.thickness = t;
-        p.replaceWall(w);
-    });
-    lengthField(tr("Height"), wall.height, tr("Change wall height"), [id](Project &p, double h) {
-        Wall w = *p.wall(id);
-        w.height = h;
-        p.replaceWall(w);
+    lengthField(tr("Height"), wall.height, tr("Change wall height"), [each](Project &p, double h) {
+        each(p, [&](Wall &w) { w.height = h; });
     });
 
     const auto openings = m_doc->project().openingsOnWall(id);
@@ -1060,9 +1174,11 @@ void PropertiesPanel::showWall(const Wall &wall)
         m_layout->addRow(new QLabel(QStringLiteral("<b>%1</b>").arg(sideName.toHtmlEscaped()), m_form));
         auto setSide = [this, id, k](const QString &what, std::function<void(WallSide &)> change) {
             edit(what, [&](Project &p) {
-                Wall w = *p.wall(id);
-                change(w.sides[k]);
-                p.replaceWall(w);
+                for (Id f : wallAndCurve(p, id)) {  // a curved wall: all of it
+                    Wall w = *p.wall(f);
+                    change(w.sides[k]);
+                    p.replaceWall(w);
+                }
             });
         };
 

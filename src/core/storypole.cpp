@@ -1,4 +1,5 @@
 #include "storypole.h"
+#include "terrain.h"
 
 #include "ceiling.h"
 #include "foundation.h"
@@ -36,8 +37,12 @@ std::vector<StoryMark> storyPole(const Project &p, const StoryPoleSettings &s)
         const FloorSystem fs = floorSystem(p);
         if (s.footing && fs.footingTop < fs.grade - 1)  // a slab's thickened edge has no footing top of its own
             add(fs.footingTop, QStringLiteral("TOP OF FOOTING"), StoryMarkKind::Footing);
-        if (s.grade)
+        if (s.grade) {
             add(fs.grade, QStringLiteral("GRADE"), StoryMarkKind::Grade);
+            // A walkout or split level: the low grade too.
+            if (const GroundSlope g = houseGround(p); g.on)
+                add(g.z1, hasWalkout(p) ? QStringLiteral("GRADE AT WALKOUT") : QStringLiteral("GRADE AT LOWER LEVEL"), StoryMarkKind::Grade);
+        }
         if (s.foundation && std::abs(fs.wallTop) > 3)
             add(fs.wallTop, fs.slab && !fs.framed ? QStringLiteral("TOP OF SLAB") : QStringLiteral("TOP OF FOUNDATION"),
                 StoryMarkKind::Foundation);
