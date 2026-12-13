@@ -26,7 +26,13 @@ add_test(NAME test_plans COMMAND test_plans)
 qt_add_executable(test_ui test_ui.cpp)
 target_link_libraries(test_ui PRIVATE hewn_ui Qt6::Test)
 add_test(NAME test_ui COMMAND test_ui)
-set_tests_properties(test_ui PROPERTIES TIMEOUT 900)
+# macOS CI runners draw with a slow software renderer, so give the whole
+# window-driving suite longer there. Every case still runs.
+if(APPLE)
+    set_tests_properties(test_ui PROPERTIES TIMEOUT 2400)
+else()
+    set_tests_properties(test_ui PROPERTIES TIMEOUT 900)
+endif()
 
 qt_add_executable(test_contractor test_contractor.cpp)
 target_link_libraries(test_contractor PRIVATE hewn_core Qt6::Gui Qt6::Test)

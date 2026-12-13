@@ -1,5 +1,10 @@
 #include "roof.h"
 #include "skeleton.h"
+#include "serialization.h"
+
+#include <QCryptographicHash>
+#include <QJsonDocument>
+#include <deque>
 
 #include <algorithm>
 #include <tuple>
@@ -870,12 +875,35 @@ void buildDormerWalls(RoofModel::DormerModel &d)
     quad(P(-hw, 0, d.head), P(hw, 0, d.head), P(hw, depth, d.head), P(-hw, depth, d.head), Surface::Trim, {0, 0, -1});
 }
 
+RoofModel buildRoofUncached(const Project &p);
+
 } // namespace
 
+// The roof is asked for by the plan, the 3D view, materials, costs, framing,
+// elevations and more, often several times for one edit. Building it samples
+// every edge against every roof unit, so keep the last few results, keyed by
+// the whole saved plan.
 RoofModel buildRoof(const Project &p)
 {
+    const QByteArray key =
+        QCryptographicHash::hash(QJsonDocument(toJson(p)).toJson(QJsonDocument::Compact), QCryptographicHash::Sha1);
+    thread_local std::deque<std::pair<QByteArray, RoofModel>> cache;
+    for (const auto &[k, model] : cache)
+        if (k == key)
+            return model;
+    RoofModel m = buildRoofUncached(p);
+    cache.emplace_front(key, m);
+    if (cache.size() > 4)
+        cache.pop_back();
+    return m;
+}
+
+namespace {
+
+RoofModel buildRoofUncached(const Project &p)
+{
     if (p.hasDemolition())
-        return buildRoof(asBuilt(p));
+        return buildRoofUncached(asBuilt(p));
     RoofModel m;
     m.style = p.roof.style;
     m.eaveReturn = p.roof.eaveReturn;
@@ -1411,16 +1439,27 @@ RoofModel buildRoof(const Project &p)
     auto underRoof = [&](Vec2 q) {
         return std::any_of(units.begin(), units.end(), [&](const Unit &u) { return u.contains(q); });
     };
+    // Every eave edge with its box, so most edges are ruled out without a distance.
+    struct EaveEdge {
+        Vec2 a, b;
+        double x0, x1, y0, y1;
+    };
+    std::vector<EaveEdge> eaveEdges;
+    auto addEaves = [&](const Polygon &poly) {
+        for (size_t i = 0; i < poly.size(); ++i) {
+            const Vec2 a = poly[i], b = poly[(i + 1) % poly.size()];
+            eaveEdges.push_back({a, b, std::min(a.x, b.x) - kMerge, std::max(a.x, b.x) + kMerge,
+                                 std::min(a.y, b.y) - kMerge, std::max(a.y, b.y) + kMerge});
+        }
+    };
+    addEaves(local);
+    for (const Polygon &poly : customLocal)
+        addEaves(poly);
     auto onEaves = [&](Vec2 q) {
-        auto near = [&](const Polygon &poly) {
-            for (size_t i = 0; i < poly.size(); ++i)
-                if (distance(closestPointOnSegment(q, poly[i], poly[(i + 1) % poly.size()]), q) < kMerge)
-                    return true;
-            return false;
-        };
-        if (near(local))
-            return true;
-        return std::any_of(customLocal.begin(), customLocal.end(), near);
+        return std::any_of(eaveEdges.begin(), eaveEdges.end(), [&](const EaveEdge &e) {
+            return q.x >= e.x0 && q.x <= e.x1 && q.y >= e.y0 && q.y <= e.y1 &&
+                   distance(closestPointOnSegment(q, e.a, e.b), q) < kMerge;
+        });
     };
     auto toModel = [&](Vec2 v) { return rotate(v, cs, sn); };
 
@@ -1742,6 +1781,8 @@ RoofModel buildRoof(const Project &p)
         buildDormerWalls(d);
     return m;
 }
+
+} // namespace
 
 double RoofModel::surfaceArea() const
 {

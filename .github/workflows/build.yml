@@ -16,7 +16,7 @@ jobs:
   # test including the UI tests, which drive the real window on the runner's display.
   macos:
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
