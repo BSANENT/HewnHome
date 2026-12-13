@@ -6,6 +6,7 @@
 #include "projectinfodialog.h"
 #include "sitesurvey.h"
 #include "electricaldialog.h"
+#include "wizarddialog.h"
 #include "polebarnworkspace.h"
 
 #include "cabinets.h"
@@ -212,6 +213,8 @@ void MainWindow::createActions()
     // ---- File
     QMenu *file = menuBar()->addMenu(tr("&File"));
     file->addAction(tr("&New plan"), QKeySequence::New, this, &MainWindow::newPlan);
+    file->addAction(tr("New house from a &brief…"), this, &MainWindow::newFromBrief)
+        ->setToolTip(tr("Size, floors, bedrooms, baths and garage in; a whole first plan out"));
     file->addAction(tr("New from &template…"), this, &MainWindow::newFromTemplate)
         ->setToolTip(tr("Start from a finished ranch, two-story, garage or backyard cottage"));
     // Pole barns (post-frame) are their own section, in their own window.
@@ -3208,6 +3211,19 @@ void MainWindow::newPlan()
         return;
     m_doc->newProject();
     setMetric(QSettings().value(QStringLiteral("metric"), false).toBool(), false);  // new plans use your last choice
+}
+
+void MainWindow::newFromBrief()
+{
+    const auto brief = askHouseBrief(this);
+    if (!brief || !confirmDiscard())
+        return;
+    QStringList notes;
+    m_doc->newProject(buildHouse(*brief, &notes));
+    setMetric(QSettings().value(QStringLiteral("metric"), false).toBool(), false);
+    m_view->zoomToFit();
+    if (!notes.isEmpty())
+        statusBar()->showMessage(notes.join(QLatin1Char(' ')), 15000);
 }
 
 void MainWindow::newFromTemplate()

@@ -6,6 +6,7 @@
 #include "catalog.h"
 #include "schedule.h"
 #include "electrical.h"
+#include "wizard.h"
 #include <set>
 #include "planset.h"
 #include "templates.h"
@@ -2645,6 +2646,54 @@ private slots:
         QVERIFY(centreBetweenWalls(p, cab.id));
         const double leftMid = (p.wall(ids[3])->thickness / 2 + 12 * f - inner->thickness / 2) / 2;
         QVERIFY(std::abs(p.fixture(cab.id)->position.x - leftMid) < 1.0);
+    }
+
+    void houseWizard()
+    {
+        for (int stories : {1, 2})
+            for (int cars : {0, 2, 3})
+                for (bool left : {false, true}) {
+                    HouseBrief b;
+                    b.stories = stories;
+                    b.garageCars = cars;
+                    b.garageLeft = left;
+                    b.bedrooms = 4;
+                    b.halfBaths = 1;
+                    b.office = true;
+                    b.mudroom = cars > 0;
+                    b.pantry = true;
+                    QStringList notes;
+                    const Project p = buildHouse(b, &notes);
+                    QCOMPARE(int(p.levels().size()), stories);
+                    int beds = 0;
+                    for (const Room &r : p.rooms())
+                        beds += roomTypeOf(r) == RoomType::Bedroom;
+                    QCOMPARE(beds, 4);
+                    QCOMPARE(int(p.stairs().size()), stories == 2 ? 1 : 0);
+                    // Rooms don't overlap, and every walled room has a way in.
+                    for (const Room &r : p.rooms()) {
+                        const Vec2 c = centroid(r.boundary);
+                        for (const Room &o : p.rooms())
+                            if (o.id != r.id && o.level == r.level)
+                                QVERIFY2(!containsPoint(o.boundary, c), qPrintable(r.name + " inside " + o.name));
+                        const RoomType t = roomTypeOf(r);
+                        if (t == RoomType::Kitchen || t == RoomType::Dining || t == RoomType::Living || t == RoomType::Hallway || r.name == "Loft")
+                            continue;
+                        bool door = false;
+                        for (const Opening &op : p.openings()) {
+                            const Wall *w = p.wall(op.wallId);
+                            if (op.kind != OpeningKind::Door || !w || w->level != r.level)
+                                continue;
+                            const Vec2 at = w->start + (w->end - w->start).normalized() * op.offset;
+                            for (size_t i = 0; i < r.boundary.size(); ++i)
+                                if (distance(closestPointOnSegment(at, r.boundary[i], r.boundary[(i + 1) % r.boundary.size()]), at) < units::inches(6))
+                                    door = true;
+                        }
+                        QVERIFY2(door, qPrintable(r.name + " has no door"));
+                        if (t == RoomType::Bedroom)
+                            QVERIFY(std::abs(r.area()) > units::feet(9) * units::feet(10));
+                    }
+                }
     }
 
     void autoElectricalPlan()
