@@ -561,6 +561,12 @@ QJsonObject toJson(const Project &p)
              }
              return sets;
          }()},
+        {"viewLayerSets", [&] {
+             QJsonObject views;
+             for (const auto &[view, set] : p.viewLayerSets)
+                 views.insert(view, set);
+             return views;
+         }()},
         {"planDims", QJsonObject{{"on", p.planDims.on}, {"openings", p.planDims.openings}, {"walls", p.planDims.walls},
                                  {"overall", p.planDims.overall},
                                  {"face", p.planDims.face == DimensionFace::Finish ? "finish" : "framing"}}},
@@ -592,6 +598,8 @@ QJsonObject toJson(const Project &p)
                          so.insert("scale", sh.scale);
                      if (!sh.title.isEmpty())
                          so.insert("title", sh.title);
+                     if (!sh.layerSet.isEmpty())
+                         so.insert("layerSet", sh.layerSet);
                      sheets.append(so);
                  }
                  o.insert("sheets", sheets);
@@ -1163,6 +1171,12 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         if (!o["name"].toString().trimmed().isEmpty())
             project.layerSets[o["name"].toString()] = hidden;
     }
+    project.viewLayerSets.clear();
+    {
+        const QJsonObject views = json.value("viewLayerSets").toObject();
+        for (auto it = views.begin(); it != views.end(); ++it)
+            project.viewLayerSets[it.key()] = it.value().toString();
+    }
     project.planDims = PlanDimensionSettings{};
     if (const QJsonObject o = json.value("planDims").toObject(); !o.isEmpty()) {
         project.planDims.on = o["on"].toBool(true);
@@ -1206,6 +1220,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
             sh.include = so.value("include").toBool(true);
             sh.scale = so.value("scale").toInt(-1);
             sh.title = so.value("title").toString();
+            sh.layerSet = so.value("layerSet").toString();
             ps.sheets.push_back(sh);
         }
     }

@@ -2800,6 +2800,7 @@ private slots:
         // Drawing a wall straight up into another: it stays plumb and stops on the wall's line.
         SnapSettings s;
         s.tolerance = units::inches(12);
+        s.midpoints = false;  // the wall's middle is right there too; this is about the line
         const Vec2 anchor{20 * f, 10 * f};
         const SnapResult r = snapPoint(p, {20 * f + units::inches(5), 30 * f - units::inches(4)}, s, &anchor);
         QCOMPARE(r.kind, SnapKind::OnWall);

@@ -11,6 +11,10 @@ add_library(hewn_ui STATIC
   mainwindow_drafting.cpp
   mainwindow_planassist.cpp
   mainwindow_library.cpp
+  mainwindow_snap.cpp
+  mainwindow_layersets.cpp
+  layersetui.h layersetui.cpp
+  snappanel.h snappanel.cpp
   layouttab_presets.cpp
   planscene_overlays.cpp
   planviewassist.cpp

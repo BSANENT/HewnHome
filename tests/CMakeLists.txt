@@ -49,3 +49,7 @@ endif()
 qt_add_executable(test_contractor test_contractor.cpp)
 target_link_libraries(test_contractor PRIVATE hewn_core Qt6::Gui Qt6::Test)
 add_test(NAME test_contractor COMMAND test_contractor)
+
+qt_add_executable(test_snaplayers test_snaplayers.cpp)
+target_link_libraries(test_snaplayers PRIVATE hewn_core Qt6::Test)
+add_test(NAME test_snaplayers COMMAND test_snaplayers)

@@ -18,6 +18,8 @@
 #include "polebarn.h"
 #include "polebarnworkspace.h"
 #include "serialization.h"
+#include "layersets.h"
+#include "snappanel.h"
 #include "templates.h"
 #include "units.h"
 #include "validate.h"
@@ -680,6 +682,95 @@ private slots:
 
     // The 3D view draws the house, not a blank or washed-out picture, and
     // stays the same after many rebuilds. Skipped where there is no OpenGL.
+    // Ortho lock from the keyboard: a wall clicked a little off level comes out level.
+    void orthoLockDrawsSquare()
+    {
+        saveSnapOptions(SnapSettings{});
+        frame({0, 0}, {ft(30), ft(20)});
+        QVERIFY(!view->orthoOn());
+        key(Qt::Key_O, Qt::ShiftModifier);
+        QApplication::processEvents();
+        QVERIFY2(view->orthoOn(), "Shift+O did not turn ortho on");
+        view->setTool(Tool::Wall);
+        click({ft(2), ft(2)});
+        click({ft(20), ft(4)});  // 2' high at the far end
+        key(Qt::Key_Escape);
+        QApplication::processEvents();
+        QCOMPARE(int(doc->project().walls().size()), 1);
+        const Wall level = doc->project().walls().front();
+        QVERIFY2(std::abs(level.start.y - level.end.y) < 0.5, qPrintable(QStringLiteral("%1 vs %2").arg(level.start.y).arg(level.end.y)));
+        // 45° from the Ortho button's menu.
+        QAction *step45 = nullptr;
+        for (QAction *a : w->findChildren<QAction *>())
+            if (a->text() == QStringLiteral("45°"))
+                step45 = a;
+        QVERIFY(step45);
+        step45->trigger();
+        QCOMPARE(view->snapOptions().orthoStepDegrees, 45.0);
+        view->setTool(Tool::Wall);
+        click({ft(2), ft(10)});
+        click({ft(10), ft(17)});
+        key(Qt::Key_Escape);
+        QApplication::processEvents();
+        QCOMPARE(int(doc->project().walls().size()), 2);
+        const Wall d = doc->project().walls().back();
+        QVERIFY(std::abs(std::abs(d.end.x - d.start.x) - std::abs(d.end.y - d.start.y)) < 0.5);
+        key(Qt::Key_O, Qt::ShiftModifier);
+        QVERIFY(!view->orthoOn());
+        saveSnapOptions(SnapSettings{});
+    }
+
+    // Each view on the Show list switches to its own layers, and the floor plan gets its own back.
+    void layerSetsPerView()
+    {
+        loadTemplate(StarterTemplate::Ranch);
+        QComboBox *modes = combo(QStringLiteral("Floor plan"));
+        QVERIFY(modes);
+        Project &p = doc->project();
+        QVERIFY(p.isLayerVisible(p.furnitureLayer()));
+        p.setLayerVisible(p.noteLayer(), false);  // your own choice on the floor plan
+        auto show = [&](const QString &view) {
+            const int i = modes->findData(view);
+            QVERIFY(i >= 0);
+            modes->setCurrentIndex(i);
+            emit modes->activated(i);
+            QApplication::processEvents();
+        };
+        show(QStringLiteral("framing"));
+        QCOMPARE(scene->mode(), PlanMode::Framing);
+        QVERIFY(!p.isLayerVisible(p.furnitureLayer()));
+        QCOMPARE(matchingLayerSet(p), QStringLiteral("*trade:framing"));
+        show(QStringLiteral("electrical"));
+        QCOMPARE(scene->mode(), PlanMode::Floor);
+        QVERIFY(p.isLayerVisible(p.electricalLayer()));
+        QVERIFY(!p.isLayerVisible(p.furnitureLayer()));
+        show(QStringLiteral("client"));
+        QVERIFY(p.isLayerVisible(p.furnitureLayer()));
+        QVERIFY(!p.isLayerVisible(p.electricalLayer()));
+        show(QStringLiteral("floor"));
+        QVERIFY(p.isLayerVisible(p.furnitureLayer()));
+        QVERIFY2(!p.isLayerVisible(p.noteLayer()), "the floor plan lost its own layers");
+
+        // "This view" on the Layers panel: the floor plan now always shows the permit set; undo takes it back.
+        QComboBox *thisView = nullptr;
+        for (QComboBox *c : w->findChildren<QComboBox *>())
+            if (c->toolTip().startsWith(QStringLiteral("The layer set this view switches to")))
+                thisView = c;
+        QVERIFY(thisView);
+        const int permit = thisView->findData(QStringLiteral("*permit"));
+        QVERIFY(permit >= 0);
+        thisView->setCurrentIndex(permit);
+        emit thisView->activated(permit);
+        QApplication::processEvents();
+        QCOMPARE(doc->project().viewLayerSets.at(QStringLiteral("floor")), QStringLiteral("*permit"));
+        QVERIFY(!doc->project().isLayerVisible(doc->project().furnitureLayer()));
+        show(QStringLiteral("client"));
+        show(QStringLiteral("floor"));
+        QVERIFY(!doc->project().isLayerVisible(doc->project().furnitureLayer()));
+        doc->undoStack()->undo();
+        QVERIFY(!doc->project().viewLayerSets.count(QStringLiteral("floor")));
+    }
+
     void view3dIsNotBlank()
     {
         loadTemplate(StarterTemplate::Ranch);

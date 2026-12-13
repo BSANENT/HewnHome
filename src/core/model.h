@@ -634,6 +634,7 @@ struct PlanSheet {
     bool include = true;
     int scale = -1;     // plan sheets: an index into the standard scales, or -1 for the largest that fits
     QString title;      // empty: the usual name
+    QString layerSet;   // plan sheets: the layer set it shows (layersets.h); empty: the layers showing on screen
     bool operator==(const PlanSheet &) const = default;
 };
 struct PlanSetSettings {
@@ -683,6 +684,7 @@ struct LayoutView {
     double panX = 0, panY = 0;  // the drawing moved within its frame, paper inches (cropping)
     QString title;       // empty: the usual name
     bool showTitle = true;
+    QString layerSet;    // plans: the layer set it shows (layersets.h); empty: the layers showing on screen
     bool operator==(const LayoutView &) const = default;
 };
 struct LayoutSheet {
@@ -812,6 +814,9 @@ public:
     PlanDimensionSettings planDims;
     // Saved layer sets: a name and the layers it hides (layers added later show).
     std::map<QString, std::vector<Id>> layerSets;
+    // The layer set each plan view switches to ("framing" -> "*trade:framing",
+    // see layersets.h). A view not listed uses its usual set; "" keeps your own layers.
+    std::map<QString, QString> viewLayerSets;
     // The building section's cut line when moved by hand (otherwise worked out from the house).
     bool sectionCutSet = false;
     Vec2 sectionCutA, sectionCutB;
