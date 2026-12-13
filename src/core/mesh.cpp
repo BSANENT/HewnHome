@@ -433,18 +433,73 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
                         addWallBox(mesh, o, dir, proud / 2, a - trim, b + trim, bottom - units::inches(2), bottom, Surface::Trim);
                 }
             }
-            // Inside faces take the paint colour of the room they face.
+            // Inside faces take the paint colour of the room they face, or the wall side's own
+            // paint, boards or tile.
+            bool sideInside[2] = {false, false};
+            unsigned sidePaint[2] = {0, 0};
             for (size_t i = first; i < mesh.triangles.size(); ++i) {
                 Triangle &t = mesh.triangles[i];
                 if (t.surface != Surface::Wall || std::abs(t.normal.z) > 0.1)
                     continue;
+                const Vec2 n2{t.normal.x, t.normal.y};
+                const int k = wallSideFacing(w, n2);
+                const bool face = std::abs(dot(n2, dir)) < 0.1;  // a face along the wall, not an end
                 const Vec2 c{(t.p[0].x + t.p[1].x + t.p[2].x) / 3 + t.normal.x * 60,
                              (t.p[0].y + t.p[1].y + t.p[2].y) / 3 + t.normal.y * 60};
+                unsigned roomPaint = Room{}.wallColor;
                 for (const Room &r : p.rooms())
                     if (r.level == w.level && containsPoint(r.boundary, c)) {
-                        t.color = r.wallColor;
+                        roomPaint = r.wallColor;
                         break;
                     }
+                const WallSide &sd = w.sides[k];
+                t.color = face ? wallSidePaint(sd, roomPaint) : roomPaint;
+                if (face) {
+                    sideInside[k] = true;
+                    sidePaint[k] = t.color;
+                    if (sd.finish != WallFinish::Paint && sd.finishHeight <= 0) {
+                        t.color = wallFinishColor(sd);
+                        t.finish = 100 + int(sd.finish);
+                    }
+                }
+            }
+            // Wainscots: boards or tile up to a height, standing just proud of the wall,
+            // stopping at doors and under windows, with a cap rail on boards.
+            for (int k = 0; k < 2; ++k) {
+                const WallSide &sd = w.sides[k];
+                if (!sideInside[k] || sd.finish == WallFinish::Paint || sd.finishHeight <= 0)
+                    continue;
+                const Vec2 n = dir.perpendicular() * (k == 0 ? 1.0 : -1.0);
+                const double proud = units::inches(0.375), h = std::min(sd.finishHeight, height);
+                const size_t from = mesh.triangles.size();
+                const Vec2 o = w.start + n * (half + proud / 2);
+                const bool cap = sd.finish != WallFinish::Tile;
+                const Vec2 oc = w.start + n * (half + units::inches(0.75) / 2);
+                auto span = [&](double a, double b, double top) {
+                    if (b - a < 1 || top < 1)
+                        return;
+                    addWallBox(mesh, o, dir, proud / 2, a, b, 0, top);
+                    if (cap && top >= h - 1)
+                        addWallBox(mesh, oc, dir, units::inches(0.75) / 2, a, b, h, h + units::inches(1.5));
+                };
+                double cursor = 0;
+                for (const Opening &op : openings) {
+                    const double a = std::max(op.offset - op.width / 2, cursor), b = std::min(op.offset + op.width / 2, len);
+                    if (b <= a)
+                        continue;
+                    span(cursor, a, h);
+                    if (op.kind == OpeningKind::Window)
+                        span(a, b, std::min(h, op.sill));
+                    cursor = b;
+                }
+                span(cursor, len, h);
+                for (size_t i = from; i < mesh.triangles.size(); ++i) {
+                    Triangle &t = mesh.triangles[i];
+                    t.color = wallFinishColor(sd);
+                    if (t.p[0].z < h + 1 || t.p[1].z < h + 1 || t.p[2].z < h + 1)
+                        t.finish = 100 + int(sd.finish);
+                }
+                (void)sidePaint;
             }
             for (size_t i = first; i < mesh.triangles.size(); ++i)
                 for (Vec3 &v : mesh.triangles[i].p)

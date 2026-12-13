@@ -271,6 +271,76 @@ std::vector<MaterialLine> materialsList(const Project &p)
     add(drywall, QStringLiteral("Drywall tape, 500' roll"), up(board * 0.37 / 500), QStringLiteral("rolls"));
     add(drywall, QStringLiteral("Primer"), up(board / 300), QStringLiteral("gal"), QStringLiteral("One coat"));
     add(drywall, QStringLiteral("Ceiling paint, flat white"), up(sqft(ceiling) * 2 / 350), QStringLiteral("gal"), QStringLiteral("Two coats"));
+    // Wall sides with their own paint, boards or tile: move their area from the room's paint.
+    std::map<int, double> wallFinishArea;  // sq ft by WallFinish
+    double capRail = 0, battens = 0;        // lin ft
+    for (const Wall &w : p.walls()) {
+        if (!isNew(w.phase) || (w.sides[0].isDefault() && w.sides[1].isDefault()))
+            continue;
+        const double len = w.length();
+        if (len < 1)
+            continue;
+        const Vec2 dir = (w.end - w.start) * (1.0 / len);
+        double holes = 0;
+        for (const Opening &o : p.openingsOnWall(w.id))
+            holes += o.width * o.height;
+        for (int k = 0; k < 2; ++k) {
+            const WallSide &sd = w.sides[k];
+            if (sd.isDefault())
+                continue;
+            const Vec2 n = dir.perpendicular() * (k == 0 ? 1.0 : -1.0);
+            const Vec2 at = (w.start + w.end) * 0.5 + n * (w.thickness / 2 + 100);
+            const Room *room = nullptr;
+            for (const Room &r : p.rooms())
+                if (r.level == w.level && isNew(r.phase) && containsPoint(r.boundary, at)) {
+                    room = &r;
+                    break;
+                }
+            if (!room)
+                continue;  // the outside face
+            const double h = w.height > 0 ? w.height : p.defaults.wallHeight;
+            const double face = std::max(0.0, sqft(len * h - holes));
+            double finished = 0;
+            if (sd.finish != WallFinish::Paint) {
+                const double fh = sd.finishHeight > 0 ? std::min(sd.finishHeight, h) : h;
+                finished = face * fh / h;
+                wallFinishArea[int(sd.finish)] += finished;
+                if (sd.finishHeight > 0 && sd.finish != WallFinish::Tile)
+                    capRail += ft(len);
+                if (sd.finish == WallFinish::BoardAndBatten)
+                    battens += (std::floor(len / units::inches(16)) + 1) * ft(fh);
+            }
+            const double painted = face - finished;
+            paintArea[room->wallColor] -= face * 0.85;  // what the room's count gave it
+            if (painted > 0)
+                paintArea[wallSidePaint(sd, room->wallColor)] += painted;
+        }
+    }
+    for (auto it = paintArea.begin(); it != paintArea.end();)
+        it = it->second < 1 ? paintArea.erase(it) : std::next(it);
+    const QString wallFinishes = QStringLiteral("Wall finishes");
+    if (const double a = wallFinishArea[int(WallFinish::Shiplap)]; a > 0)
+        add(wallFinishes, QStringLiteral("Shiplap, 1x6 primed pine"), up(a * kWaste / 0.42), QStringLiteral("lin ft"),
+            QStringLiteral("%1 sq ft of wall at 5\" exposure").arg(formatQuantity(std::round(a))));
+    if (const double a = wallFinishArea[int(WallFinish::Beadboard)]; a > 0)
+        add(wallFinishes, QStringLiteral("Beadboard panel, 4x8"), up(a * kWaste / 32), QStringLiteral("sheets"),
+            QStringLiteral("%1 sq ft of wall").arg(formatQuantity(std::round(a))));
+    if (const double a = wallFinishArea[int(WallFinish::BoardAndBatten)]; a > 0) {
+        add(wallFinishes, QStringLiteral("1/4\" smooth panel, 4x8"), up(a * kWaste / 32), QStringLiteral("sheets"),
+            QStringLiteral("Behind the battens, or skip it over smooth drywall"));
+        add(wallFinishes, QStringLiteral("1x3 primed battens"), up(battens * kWaste), QStringLiteral("lin ft"), QStringLiteral("16\" apart"));
+    }
+    if (const double a = wallFinishArea[int(WallFinish::Tile)]; a > 0) {
+        add(wallFinishes, QStringLiteral("Wall tile"), up(a * 1.12), QStringLiteral("sq ft"), QStringLiteral("Plus 12% for cuts"));
+        add(wallFinishes, QStringLiteral("Wall tile mortar, 50 lb"), up(a / 60), QStringLiteral("bags"));
+        add(wallFinishes, QStringLiteral("Grout, 25 lb"), up(a / 120), QStringLiteral("bags"));
+    }
+    if (capRail > 0)
+        add(wallFinishes, QStringLiteral("Wainscot cap rail"), up(capRail * kWaste), QStringLiteral("lin ft"));
+    if (wallFinishArea[int(WallFinish::Shiplap)] + wallFinishArea[int(WallFinish::Beadboard)] + wallFinishArea[int(WallFinish::BoardAndBatten)] > 0)
+        add(wallFinishes, QStringLiteral("Trim paint, semi-gloss"),
+            up((wallFinishArea[int(WallFinish::Shiplap)] + wallFinishArea[int(WallFinish::Beadboard)] + wallFinishArea[int(WallFinish::BoardAndBatten)]) * 2 / 350),
+            QStringLiteral("gal"), QStringLiteral("Two coats on the boards"));
     for (const auto &[rgb, sqftWall] : paintArea)
         add(drywall, QStringLiteral("Wall paint, %1").arg(wallPaintName(rgb)), up(sqftWall * 2 / 350), QStringLiteral("gal"),
             QStringLiteral("Two coats over %1 sq ft").arg(formatQuantity(std::round(sqftWall))));

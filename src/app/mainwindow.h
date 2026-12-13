@@ -85,7 +85,10 @@ private:
     void setMetric(bool on, bool undoable);
     void addShortcutToTip(QAction *a);
     void surfaceClicked(const View3D::Pick &pick, QPoint globalPos, bool menu);
-    void setSurfaceColour(const View3D::Pick &pick, std::optional<unsigned> rgb);  // nullopt: back to the default
+    // nullopt: back to the default. Walls: just the side clicked, or every wall of the room.
+    void setSurfaceColour(const View3D::Pick &pick, std::optional<unsigned> rgb, bool wholeRoom = false);
+    // The wall face a 3D pick landed on, and which side (0 left, 1 right); id 0 if none.
+    std::pair<hewn::Id, int> wallSideAt(const View3D::Pick &pick) const;
     QString surfaceTargetName(const View3D::Pick &pick) const;
     const hewn::Room *roomAt(const View3D::Pick &pick) const;
     void setPickedColour(unsigned rgb);

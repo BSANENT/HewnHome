@@ -67,6 +67,14 @@ TexParams texFor(const Triangle &t, const ExteriorFinish &ext)
     case Surface::Concrete: return {TexConcrete, 0, 0, 0};
     case Surface::Sheathing: return {TexOsb, 1.22f, 2.44f, 0};
     case Surface::Ceiling: return {TexCeiling, 0, 0, 0};
+    case Surface::Wall:
+        switch (t.finish - 100) {
+        case int(WallFinish::Shiplap): return {TexGrooves, 0.152f, 0, 0};
+        case int(WallFinish::Beadboard): return {TexGrooves, 0, 0.051f, 0};
+        case int(WallFinish::BoardAndBatten): return {TexGrooves, 0, 0.406f, 0};
+        case int(WallFinish::Tile): return {TexTile, 0.305f, 0.305f, 0};
+        default: return {};
+        }
     case Surface::Lumber: return {TexPlanks, 0, 0, 0};
     default: return {};
     }

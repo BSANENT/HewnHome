@@ -805,12 +805,56 @@ QString MainWindow::surfaceTargetName(const View3D::Pick &pick) const
     return surfaceLabel(pick.surface);
 }
 
-void MainWindow::setSurfaceColour(const View3D::Pick &pick, std::optional<unsigned> rgb)
+std::pair<Id, int> MainWindow::wallSideAt(const View3D::Pick &pick) const
+{
+    if (pick.surface != Surface::Wall || std::abs(pick.normal.z) > 0.3)
+        return {0, 0};
+    const Project &p = m_doc->project();
+    const Vec2 pt{pick.point.x, pick.point.y}, n{pick.normal.x, pick.normal.y};
+    Id best = 0;
+    double bestGap = units::inches(3);
+    for (const Wall &w : p.walls()) {
+        const Level *l = p.level(w.level);
+        const double z0 = l ? l->elevation : 0.0;
+        if (pick.point.z < z0 - units::feet(2) || pick.point.z > z0 + w.height + units::inches(6))
+            continue;
+        const double len = w.length();
+        if (len < 1)
+            continue;
+        const Vec2 d = (w.end - w.start) * (1.0 / len);
+        if (std::abs(dot(n, d)) > 0.2)
+            continue;
+        const double along = dot(pt - w.start, d);
+        if (along < -w.thickness || along > len + w.thickness)
+            continue;
+        const double gap = std::abs(std::abs(dot(pt - w.start, d.perpendicular())) - w.thickness / 2);
+        if (gap < bestGap) {
+            bestGap = gap;
+            best = w.id;
+        }
+    }
+    if (!best)
+        return {0, 0};
+    return {best, wallSideFacing(*p.wall(best), n)};
+}
+
+void MainWindow::setSurfaceColour(const View3D::Pick &pick, std::optional<unsigned> rgb, bool wholeRoom)
 {
     Project before = m_doc->project();
     Project &p = m_doc->project();
     const ExteriorFinish defaults;
     const Room *room = (pick.surface == Surface::Floor || pick.surface == Surface::Wall) ? roomAt(pick) : nullptr;
+    const auto [wallId, side] = room && !wholeRoom ? wallSideAt(pick) : std::pair<Id, int>{0, 0};
+    if (wallId) {
+        // Just this side of this wall, such as an accent wall.
+        Wall w = *p.wall(wallId);
+        WallSide &sd = w.sides[side];
+        sd.color = rgb ? (*rgb == room->wallColor && sd.finish == WallFinish::Paint ? 0u : *rgb) : 0u;
+        p.replaceWall(w);
+        m_doc->notifyChanged();
+        m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Paint wall"), std::move(before), m_doc->project()));
+        return;
+    }
     if (room) {
         Room r = *room;
         if (pick.surface == Surface::Floor)
@@ -863,12 +907,19 @@ void MainWindow::surfaceClicked(const View3D::Pick &pick, QPoint globalPos, bool
         return;
     }
     QMenu popup(this);
-    popup.addSection(name);
-    popup.addAction(tr("Change colour…"), this, [this, pick, name] {
+    const bool oneWall = wallSideAt(pick).first && roomAt(pick);
+    popup.addSection(oneWall ? tr("This wall (%1)").arg(name.toLower()) : name);
+    popup.addAction(oneWall ? tr("Change colour of this wall…") : tr("Change colour…"), this, [this, pick, name] {
         const QColor c = QColorDialog::getColor(QColor::fromRgb(QRgb(pick.color)), this, tr("Colour of %1").arg(name.toLower()));
         if (c.isValid())
             setSurfaceColour(pick, unsigned(c.rgb() & 0xffffff));
     });
+    if (oneWall)
+        popup.addAction(tr("Change colour of all %1…").arg(name.toLower()), this, [this, pick, name] {
+            const QColor c = QColorDialog::getColor(QColor::fromRgb(QRgb(pick.color)), this, tr("Colour of %1").arg(name.toLower()));
+            if (c.isValid())
+                setSurfaceColour(pick, unsigned(c.rgb() & 0xffffff), true);
+        });
     popup.addAction(tr("Pick up this colour"), this, [this, pick] { setPickedColour(pick.color); });
     if (m_pickedColour) {
         QPixmap swatch(16, 16);
@@ -877,7 +928,8 @@ void MainWindow::surfaceClicked(const View3D::Pick &pick, QPoint globalPos, bool
                         [this, pick] { setSurfaceColour(pick, *m_pickedColour); });
     }
     popup.addSeparator();
-    popup.addAction(tr("Back to the usual colour"), this, [this, pick] { setSurfaceColour(pick, std::nullopt); });
+    popup.addAction(oneWall ? tr("Back to the room's colour") : tr("Back to the usual colour"), this,
+                    [this, pick] { setSurfaceColour(pick, std::nullopt); });
     popup.exec(globalPos);
 }
 

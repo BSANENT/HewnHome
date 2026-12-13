@@ -2,6 +2,7 @@
 // Exterior finishes: names, the colour choices offered, and the numbers the
 // materials list and drawings use (lap exposure, coverage, patterns).
 #include "model.h"
+#include "units.h"
 
 #include <QString>
 #include <optional>
@@ -30,6 +31,17 @@ FloorFinish floorFinishFromKey(const QString &key);
 unsigned floorFinishColor(FloorFinish f);  // for the 3D view
 const std::vector<ColorChoice> &wallPaintColors();
 QString wallPaintName(unsigned rgb);  // the preset's name, or "colour #rrggbb"
+QString wallFinishName(WallFinish f);  // "Shiplap"
+QString wallFinishKey(WallFinish f);
+WallFinish wallFinishFromKey(const QString &key);
+unsigned wallFinishColor(const WallSide &side);  // the boards' or tile's colour
+// The paint on a wall side: its own, or the room's it faces.
+unsigned wallSidePaint(const WallSide &side, unsigned roomPaint);
+// Which side of the wall faces direction `normal`: 0 left, 1 right.
+int wallSideFacing(const Wall &wall, Vec2 normal);
+// "Shiplap to 4' 0\", Agreeable Gray above" or empty for plain room paint.
+QString wallSideNote(const WallSide &side, units::System system);
+
 // What a room called `name` usually has underfoot: tile in kitchens, baths
 // and laundries, carpet in bedrooms. Empty if the name says nothing.
 std::optional<FloorFinish> usualFloorFor(const QString &name);

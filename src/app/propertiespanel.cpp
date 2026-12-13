@@ -399,6 +399,103 @@ void PropertiesPanel::showWall(const Wall &wall)
 
     const auto openings = m_doc->project().openingsOnWall(id);
     m_layout->addRow(tr("Openings"), new QLabel(openings.empty() ? tr("None") : QString::number(openings.size()), m_form));
+
+    // Each inside face: its own paint (an accent wall), or boards or tile.
+    const Project &proj = m_doc->project();
+    const auto system = proj.unitSystem;
+    const double len = wall.length();
+    if (len < 1)
+        return;
+    const Vec2 dir = (wall.end - wall.start) * (1.0 / len);
+    for (int k = 0; k < 2; ++k) {
+        const Vec2 n = dir.perpendicular() * (k == 0 ? 1.0 : -1.0);
+        const Vec2 at = (wall.start + wall.end) * 0.5 + n * (wall.thickness / 2 + 100);
+        const Room *room = nullptr;
+        for (const Room &r : proj.rooms())
+            if (r.level == wall.level && containsPoint(r.boundary, at)) {
+                room = &r;
+                break;
+            }
+        if (!room && wall.kind == WallKind::Exterior)
+            continue;  // the outside face takes the siding
+        const QString sideName = room ? tr("%1 side").arg(room->name.isEmpty() ? tr("Room") : room->name)
+                                      : (k == 0 ? tr("Left side") : tr("Right side"));
+        const WallSide sd = wall.sides[k];
+        const unsigned roomPaint = room ? room->wallColor : Room{}.wallColor;
+        m_layout->addRow(new QLabel(QStringLiteral("<b>%1</b>").arg(sideName.toHtmlEscaped()), m_form));
+        auto setSide = [this, id, k](const QString &what, std::function<void(WallSide &)> change) {
+            edit(what, [&](Project &p) {
+                Wall w = *p.wall(id);
+                change(w.sides[k]);
+                p.replaceWall(w);
+            });
+        };
+
+        std::vector<ColorChoice> paints{{tr("Same as the room"), 0}};
+        for (const ColorChoice &c : wallPaintColors())
+            paints.push_back(c);
+        QComboBox *paint = colourChooser(m_form, paints, sd.color, roomPaint);
+        paint->setToolTip(tr("Paint just this side of this wall, such as an accent wall. You can also right-click it in 3D."));
+        m_layout->addRow(tr("Paint"), paint);
+        connect(paint, &QComboBox::currentIndexChanged, this, [this, id, k, paint, setSide](int index) {
+            const QVariant v = paint->itemData(index);
+            if (!v.isValid() || v.toUInt() == m_doc->project().wall(id)->sides[k].color)
+                return;
+            const unsigned rgb = v.toUInt();
+            setSide(tr("Paint wall"), [rgb](WallSide &s) { s.color = rgb; });
+        });
+
+        auto *finish = new QComboBox(m_form);
+        for (WallFinish f : {WallFinish::Paint, WallFinish::Shiplap, WallFinish::Beadboard, WallFinish::BoardAndBatten, WallFinish::Tile}) {
+            finish->addItem(f == WallFinish::Paint ? tr("Paint only") : wallFinishName(f), int(f));
+            if (f == sd.finish)
+                finish->setCurrentIndex(finish->count() - 1);
+        }
+        m_layout->addRow(tr("Finish"), finish);
+        connect(finish, &QComboBox::activated, this, [this, id, k, finish, setSide](int index) {
+            const auto f = WallFinish(finish->itemData(index).toInt());
+            if (f == m_doc->project().wall(id)->sides[k].finish)
+                return;
+            setSide(tr("Change wall finish"), [f](WallSide &s) {
+                // Boards usually go up as a wainscot; tile and shiplap often go full height.
+                if (s.finish == WallFinish::Paint)
+                    s.finishHeight = (f == WallFinish::Beadboard || f == WallFinish::BoardAndBatten) ? units::inches(36) : 0;
+                s.finish = f;
+            });
+        });
+        if (sd.finish != WallFinish::Paint) {
+            auto *height = new QLineEdit(sd.finishHeight > 0 ? units::formatLength(sd.finishHeight, system) : QString(), m_form);
+            height->setPlaceholderText(tr("full height"));
+            height->setToolTip(tr("How high the %1 goes, such as 36\" or 4' for a wainscot with paint above. Clear it for the full height.")
+                                   .arg(wallFinishName(sd.finish).toLower()));
+            m_layout->addRow(tr("Up to"), height);
+            connect(height, &QLineEdit::editingFinished, this, [this, id, k, height, system, setSide] {
+                const QString text = height->text().trimmed();
+                double v = 0;
+                if (!text.isEmpty()) {
+                    const auto parsed = units::parseLength(text, system);
+                    if (!parsed)
+                        return;
+                    v = std::clamp(*parsed, units::inches(6), units::feet(20));
+                }
+                if (std::abs(v - m_doc->project().wall(id)->sides[k].finishHeight) < 0.5)
+                    return;
+                setSide(tr("Change wainscot height"), [v](WallSide &s) { s.finishHeight = v; });
+            });
+            std::vector<ColorChoice> boards{{sd.finish == WallFinish::Tile ? tr("White tile") : tr("White"), 0}};
+            for (const ColorChoice &c : wallPaintColors())
+                boards.push_back(c);
+            QComboBox *boardColour = colourChooser(m_form, boards, sd.finishColor, wallFinishColor(WallSide{0, sd.finish, 0, 0}));
+            m_layout->addRow(sd.finish == WallFinish::Tile ? tr("Tile colour") : tr("Board colour"), boardColour);
+            connect(boardColour, &QComboBox::currentIndexChanged, this, [this, id, k, boardColour, setSide](int index) {
+                const QVariant v = boardColour->itemData(index);
+                if (!v.isValid() || v.toUInt() == m_doc->project().wall(id)->sides[k].finishColor)
+                    return;
+                const unsigned rgb = v.toUInt();
+                setSide(tr("Change finish colour"), [rgb](WallSide &s) { s.finishColor = rgb; });
+            });
+        }
+    }
 }
 
 void PropertiesPanel::showRoom(const Room &room)

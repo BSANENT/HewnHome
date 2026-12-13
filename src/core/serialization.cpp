@@ -88,15 +88,34 @@ QJsonObject toJson(const Project &p)
         layers.append(QJsonObject{{"id", idStr(l.id)}, {"name", l.name}, {"visible", l.visible}, {"locked", l.locked}});
 
     QJsonArray walls;
-    for (const Wall &w : p.walls())
-        walls.append(withPhase(QJsonObject{{"id", idStr(w.id)},
+    auto colorStr = [](unsigned c) { return QStringLiteral("#%1").arg(c, 6, 16, QLatin1Char('0')); };
+    for (const Wall &w : p.walls()) {
+        QJsonObject wo = withPhase(QJsonObject{{"id", idStr(w.id)},
                                  {"start", pointToJson(w.start)},
                                  {"end", pointToJson(w.end)},
                                  {"thickness", w.thickness},
                                  {"height", w.height},
                                  {"kind", w.kind == WallKind::Exterior ? "exterior" : "interior"},
                                  {"layer", idStr(w.layer)},
-                                 {"level", idStr(w.level)}}, w.phase));
+                                 {"level", idStr(w.level)}}, w.phase);
+        if (!w.sides[0].isDefault() || !w.sides[1].isDefault()) {
+            QJsonArray sides;
+            for (const WallSide &sd : w.sides) {
+                QJsonObject so;
+                if (sd.color)
+                    so.insert("color", colorStr(sd.color));
+                if (sd.finish != WallFinish::Paint) {
+                    so.insert("finish", wallFinishKey(sd.finish));
+                    so.insert("finishHeight", sd.finishHeight);
+                    if (sd.finishColor)
+                        so.insert("finishColor", colorStr(sd.finishColor));
+                }
+                sides.append(so);
+            }
+            wo.insert("sides", sides);
+        }
+        walls.append(wo);
+    }
 
     QJsonArray openings;
     for (const Opening &o : p.openings()) {
@@ -392,6 +411,21 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         w.layer = idFrom(o["layer"]);
         w.level = idFrom(o["level"]);
         w.phase = phaseFrom(o["phase"]);
+        const QJsonArray sides = o["sides"].toArray();
+        auto readColor = [](const QJsonValue &v) -> unsigned {
+            const QString c = v.toString();
+            bool ok = false;
+            const unsigned x = c.startsWith(QLatin1Char('#')) ? c.mid(1).toUInt(&ok, 16) : 0;
+            return ok && x <= 0xffffff ? x : 0;
+        };
+        for (int k = 0; k < 2 && k < sides.size(); ++k) {
+            const QJsonObject so = sides[k].toObject();
+            WallSide &sd = w.sides[k];
+            sd.color = readColor(so["color"]);
+            sd.finish = wallFinishFromKey(so["finish"].toString());
+            sd.finishHeight = std::clamp(so["finishHeight"].toDouble(), 0.0, units::feet(20));
+            sd.finishColor = readColor(so["finishColor"]);
+        }
         walls.push_back(w);
     }
 

@@ -137,6 +137,7 @@ std::vector<InteriorElevation> interiorElevations(const Project &p)
 
                 // Doors and windows in the walls along this edge.
                 const Vec2 mid = (a + q) * 0.5;
+                QString wallNote;
                 for (const Wall &w : p.walls()) {
                     if (w.level != level.id)
                         continue;
@@ -147,6 +148,16 @@ std::vector<InteriorElevation> interiorElevations(const Project &p)
                         continue;
                     if (w.height > 0)
                         e.height = w.height;
+                    const WallSide &face = w.sides[wallSideFacing(w, inward)];
+                    if (!face.isDefault()) {
+                        wallNote = wallSideNote(face, p.unitSystem);
+                        if (face.finish != WallFinish::Paint && face.finishHeight > 0) {
+                            dr.line(0, face.finishHeight, len, face.finishHeight);
+                            dr.text(len / 2, face.finishHeight / 2, wallFinishName(face.finish).toUpper(), in(2.5));
+                        } else if (face.finish != WallFinish::Paint) {
+                            dr.text(len / 2, e.height - in(10), wallFinishName(face.finish).toUpper(), in(2.5));
+                        }
+                    }
                     for (const Opening &o : p.openings()) {
                         if (o.wallId != w.id)
                             continue;
@@ -336,7 +347,7 @@ std::vector<InteriorElevation> interiorElevations(const Project &p)
                 std::sort(e.heights.begin(), e.heights.end());
                 e.heights.erase(std::unique(e.heights.begin(), e.heights.end(), [](double x, double y) { return std::abs(x - y) < 1.0; }),
                                 e.heights.end());
-                e.notes << QStringLiteral("Walls: %1").arg(wallPaintName(room.wallColor));
+                e.notes << QStringLiteral("Walls: %1").arg(wallNote.isEmpty() ? wallPaintName(room.wallColor) : wallNote);
                 e.notes << QStringLiteral("Floor: %1").arg(floorFinishName(room.floor));
                 out.push_back(std::move(e));
             }

@@ -2135,6 +2135,56 @@ private slots:
         noRoof.roof = false;
         QCOMPARE(count(buildMesh(p, 0, noRoof)), 0);
     }
+
+    void wallSideFinishes()
+    {
+        Project p;
+        p.roof.enabled = false;
+        const double f = units::feet(1);
+        addLoop(p, {{0, 0}, {16 * f, 0}, {16 * f, 12 * f}, {0, 12 * f}});
+        p.addRoom(p.makeRoom({{0, 0}, {16 * f, 0}, {16 * f, 12 * f}, {0, 12 * f}}, QStringLiteral("Den")));
+        // The wall along y = 0: find which side faces the room.
+        Wall w;
+        for (const Wall &x : p.walls())
+            if (std::abs(x.start.y) < 1 && std::abs(x.end.y) < 1)
+                w = x;
+        QVERIFY(w.id);
+        const int inside = wallSideFacing(w, {0, 1});
+        w.sides[inside].color = 0x2f4f6f;  // accent
+        p.replaceWall(w);
+        unsigned accent = 0;
+        for (const Triangle &t : buildMesh(p).triangles)
+            if (t.surface == Surface::Wall && t.normal.y > 0.9 && t.p[0].y < 200)
+                accent = t.color;
+        QCOMPARE(accent, 0x2f4f6fu);
+
+        // Beadboard wainscot to 36": panels and a cap rail, and the materials count them.
+        w.sides[inside].finish = WallFinish::Beadboard;
+        w.sides[inside].finishHeight = units::inches(36);
+        p.replaceWall(w);
+        int panels = 0;
+        for (const Triangle &t : buildMesh(p).triangles)
+            panels += t.finish == 100 + int(WallFinish::Beadboard);
+        QVERIFY(panels > 0);
+        bool bead = false, cap = false, accentPaint = false;
+        for (const MaterialLine &l : materialsList(p)) {
+            bead |= l.item.startsWith(QStringLiteral("Beadboard panel")) && l.quantity == 2;  // 16' x 3' = 48 sq ft
+            cap |= l.item == QStringLiteral("Wainscot cap rail") && l.quantity >= 16 && l.quantity < 19;
+            accentPaint |= l.item.startsWith(QStringLiteral("Wall paint")) && l.item.contains(QStringLiteral("2f4f6f"));
+        }
+        QVERIFY(bead);
+        QVERIFY(cap);
+        QVERIFY(accentPaint);
+        QCOMPARE(wallSideNote(w.sides[inside], units::System::Imperial).left(17), QStringLiteral("Beadboard to 3' 0"));
+
+        Project back;
+        QVERIFY(fromJson(toJson(p), back));
+        const Wall *bw = back.wall(w.id);
+        QCOMPARE(bw->sides[inside].finish, WallFinish::Beadboard);
+        QCOMPARE(bw->sides[inside].color, 0x2f4f6fu);
+        QCOMPARE(bw->sides[inside].finishHeight, units::inches(36));
+        QVERIFY(bw->sides[1 - inside].isDefault());
+    }
 };
 
 QTEST_GUILESS_MAIN(TestCore)

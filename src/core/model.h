@@ -54,6 +54,17 @@ enum class WallKind { Exterior, Interior };
 enum class Phase { New, Existing, Demolish };
 QString phaseName(Phase ph);
 
+// What covers one side of an inside wall face: paint, or boards or tile over
+// the whole height or as a wainscot with paint above.
+enum class WallFinish { Paint, Shiplap, Beadboard, BoardAndBatten, Tile };
+struct WallSide {
+    unsigned color = 0;              // paint, 0xRRGGBB; 0: the room's paint
+    WallFinish finish = WallFinish::Paint;
+    double finishHeight = 0;         // boards or tile up to here, paint above; 0: full height
+    unsigned finishColor = 0;        // the boards' or tile's colour; 0: the usual (white)
+    bool isDefault() const { return color == 0 && finish == WallFinish::Paint; }
+};
+
 struct Wall {
     Id id = 0;
     Vec2 start;
@@ -64,6 +75,8 @@ struct Wall {
     Id layer = 0;
     Id level = 0;
     Phase phase = Phase::New;
+    // Inside finishes: [0] the face to the left going from start to end, [1] the right.
+    WallSide sides[2];
 
     double length() const { return distance(start, end); }
     // The four corners of the wall's footprint (centre-line +/- half thickness).

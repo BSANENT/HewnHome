@@ -363,4 +363,62 @@ ExteriorTakeoff exteriorTakeoff(const Project &p)
     return t;
 }
 
+QString wallFinishName(WallFinish f)
+{
+    switch (f) {
+    case WallFinish::Paint: return QStringLiteral("Paint");
+    case WallFinish::Shiplap: return QStringLiteral("Shiplap");
+    case WallFinish::Beadboard: return QStringLiteral("Beadboard");
+    case WallFinish::BoardAndBatten: return QStringLiteral("Board and batten");
+    case WallFinish::Tile: return QStringLiteral("Tile");
+    }
+    return {};
+}
+
+QString wallFinishKey(WallFinish f)
+{
+    switch (f) {
+    case WallFinish::Paint: return QStringLiteral("paint");
+    case WallFinish::Shiplap: return QStringLiteral("shiplap");
+    case WallFinish::Beadboard: return QStringLiteral("beadboard");
+    case WallFinish::BoardAndBatten: return QStringLiteral("board-and-batten");
+    case WallFinish::Tile: return QStringLiteral("tile");
+    }
+    return {};
+}
+
+WallFinish wallFinishFromKey(const QString &key)
+{
+    for (WallFinish f : {WallFinish::Shiplap, WallFinish::Beadboard, WallFinish::BoardAndBatten, WallFinish::Tile})
+        if (wallFinishKey(f) == key)
+            return f;
+    return WallFinish::Paint;
+}
+
+unsigned wallFinishColor(const WallSide &side)
+{
+    if (side.finishColor)
+        return side.finishColor;
+    return side.finish == WallFinish::Tile ? 0xeceae4 : 0xf6f4ee;
+}
+
+unsigned wallSidePaint(const WallSide &side, unsigned roomPaint) { return side.color ? side.color : roomPaint; }
+
+int wallSideFacing(const Wall &wall, Vec2 normal)
+{
+    const Vec2 left = (wall.end - wall.start).normalized().perpendicular();
+    return dot(normal, left) >= 0 ? 0 : 1;
+}
+
+QString wallSideNote(const WallSide &side, units::System system)
+{
+    QStringList parts;
+    if (side.finish != WallFinish::Paint)
+        parts << (side.finishHeight > 0 ? QStringLiteral("%1 to %2").arg(wallFinishName(side.finish), units::formatLength(side.finishHeight, system))
+                                        : QStringLiteral("%1, full height").arg(wallFinishName(side.finish)));
+    if (side.color && (side.finish == WallFinish::Paint || side.finishHeight > 0))
+        parts << (side.finish == WallFinish::Paint ? wallPaintName(side.color) : QStringLiteral("%1 above").arg(wallPaintName(side.color)));
+    return parts.join(QStringLiteral(", "));
+}
+
 } // namespace hewn
