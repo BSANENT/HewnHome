@@ -2624,7 +2624,10 @@ private slots:
         QCOMPARE(detailRefs(p).size(), size_t(2));
         // Saved with the plan, and templates on their own.
         p.layout.tmpl.firmName = QStringLiteral("Hewn Builders");
-        p.layout.tmpl.titleBlockRight = false;
+        p.layout.tmpl.style = TitleBlockStyle::Header;
+        p.layout.tmpl.logo = QByteArray("png");
+        p.layout.tmpl.border = BorderStyle::Crossed;
+        p.layout.tmpl.titleFont = QStringLiteral("Didot");
         p.layout.sheets.front().views.front().panX = 1.5;
         p.layout.sheets.front().views.front().scale = 6;
         Project q;

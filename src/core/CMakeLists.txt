@@ -29,6 +29,7 @@ add_library(hewn_core STATIC
   templates.h templates.cpp
   costs.h costs.cpp
   foundation.h foundation.cpp
+  projectinfo.h projectinfo.cpp
   framing.h framing.cpp
   mep.h mep.cpp
   presets.h presets.cpp

@@ -3,6 +3,7 @@
 #include <QTabBar>
 #include "drawingtab.h"
 #include "layouttab.h"
+#include "projectinfodialog.h"
 #include "polebarnworkspace.h"
 
 #include "cabinets.h"
@@ -254,6 +255,8 @@ void MainWindow::createActions()
             statusBar()->showMessage(tr("Saved %1").arg(QFileInfo(path).fileName()), 5000);
         m_scene->rebuild(m_doc->project());
     })->setToolTip(tr("The plot plan on its own sheet for a permit: lot lines, setbacks, easements, the house and its distances"));
+    file->addAction(tr("Project &information…"), this, [this] { editProjectInfo(m_doc, this); })
+        ->setToolTip(tr("Owner, address, permits, code and design loads, team and revisions: shown on the cover and in the title block"));
     file->addAction(tr("&Layout sheets"), this, [this] { openViewTab(QStringLiteral("layout")); })
         ->setToolTip(tr("The plan set as sheets: place plans, elevations, sections and details at a scale, with your title block, and export a PDF at any architectural paper size"));
     QAction *planSet = file->addAction(tr("Plan &set…"), this, &MainWindow::exportPlanSet);
@@ -2634,7 +2637,7 @@ void MainWindow::createToolbarMenus()
                                   QStringLiteral("Kitchen and bath elevations"), QStringLiteral("Door and window schedules"),
                                   QStringLiteral("Story pole"), QStringLiteral("-"), QStringLiteral("Plan dimension strings")});
     QAction *planSet = dropDown(tr("Plan Set"), "planset", tr("Put the drawings on sheets and export them: PDF, DXF for CAD, plot plan"),
-                                {QStringLiteral("Layout sheets"), QStringLiteral("Plan set"), QStringLiteral("Export plan as PDF"), QStringLiteral("Export for CAD (DXF)"),
+                                {QStringLiteral("Layout sheets"), QStringLiteral("Project information"), QStringLiteral("Plan set"), QStringLiteral("Export plan as PDF"), QStringLiteral("Export for CAD (DXF)"),
                                  QStringLiteral("Export plot plan"), QStringLiteral("-"), QStringLiteral("Materials and costs")});
     QAction *show3d = findTool(tr("3D"));
     insertAfter(show3d, drawings);

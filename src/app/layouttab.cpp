@@ -6,6 +6,7 @@
 #include "layout.h"
 #include "layoutpaint.h"
 #include "planscene.h"
+#include "projectinfodialog.h"
 
 #include <QApplication>
 #include <QBuffer>
@@ -18,6 +19,10 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QSpinBox>
+#include <QPlainTextEdit>
+#include <QColorDialog>
+#include <QFontComboBox>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QJsonDocument>
@@ -449,8 +454,8 @@ void LayoutTab::startUsualSet(bool ask)
             QMessageBox::Yes)
         return;
     LayoutSettings s = p.layout;
-    if (s.sheets.empty()) {
-        // A new layout starts from the saved template.
+    if (s.sheets.empty() && s.tmpl == LayoutTemplate()) {
+        // A new layout starts from the saved template, unless one was set up already.
         s.tmpl = defaultTemplate(&s.paper, &s.landscape);
     }
     s.sheets = defaultLayoutSheets(p, s);
@@ -508,82 +513,199 @@ void LayoutTab::editTemplate()
     dlg.setWindowTitle(tr("Sheet template"));
     auto *form = new QFormLayout(&dlg);
     LayoutSettings s = p.layout;
-    PlanSetSettings ps = p.planSet;
+    const PlanSetSettings &ps = p.planSet;
     auto *name = new QLineEdit(s.tmpl.name, &dlg);
-    auto *border = new QCheckBox(tr("Draw a border"), &dlg);
-    border->setChecked(s.tmpl.border);
+    auto *where = new QComboBox(&dlg);
+    where->addItem(tr("Strip down the right side"), int(TitleBlockStyle::Right));
+    where->addItem(tr("Strip across the bottom"), int(TitleBlockStyle::Bottom));
+    where->addItem(tr("Header across the top, number bottom right"), int(TitleBlockStyle::Header));
+    auto *size = new QDoubleSpinBox(&dlg);
+    size->setRange(0.75, 6);
+    size->setSingleStep(0.25);
+    size->setSuffix(QStringLiteral("\""));
+    auto *border = new QComboBox(&dlg);
+    border->addItem(tr("None"), int(BorderStyle::None));
+    border->addItem(tr("Single line"), int(BorderStyle::Single));
+    border->addItem(tr("Double line"), int(BorderStyle::Double));
+    border->addItem(tr("Double lines past the corners"), int(BorderStyle::Crossed));
     auto *margin = new QDoubleSpinBox(&dlg);
     margin->setRange(0.125, 2);
     margin->setSingleStep(0.125);
     margin->setSuffix(QStringLiteral("\""));
-    margin->setValue(s.tmpl.margin);
-    auto *where = new QComboBox(&dlg);
-    where->addItem(tr("Down the right side"), true);
-    where->addItem(tr("Across the bottom"), false);
-    where->setCurrentIndex(s.tmpl.titleBlockRight ? 0 : 1);
-    auto *size = new QDoubleSpinBox(&dlg);
-    size->setRange(1, 6);
-    size->setSingleStep(0.25);
-    size->setSuffix(QStringLiteral("\""));
-    size->setValue(s.tmpl.titleBlockSize);
-    auto *firm = new QLineEdit(s.tmpl.firmName, &dlg);
+    auto *firm = new QLineEdit(&dlg);
     firm->setPlaceholderText(ps.company.isEmpty() ? tr("Your company") : ps.company);
-    auto *firm2 = new QLineEdit(s.tmpl.firmLine2, &dlg);
+    auto *firm2 = new QPlainTextEdit(&dlg);
     firm2->setPlaceholderText(tr("Address, phone, website"));
+    firm2->setFixedHeight(52);
     auto *index = new QCheckBox(tr("List the sheets in the title block"), &dlg);
-    index->setChecked(s.tmpl.showSheetList);
+    // Logo.
+    QByteArray logo = s.tmpl.logo;
+    auto *logoPreview = new QLabel(&dlg);
+    logoPreview->setFixedSize(160, 56);
+    logoPreview->setAlignment(Qt::AlignCenter);
+    logoPreview->setStyleSheet(QStringLiteral("background: white; border: 1px solid #888;"));
+    auto showLogo = [&] {
+        QImage img;
+        img.loadFromData(logo);
+        logoPreview->setPixmap(img.isNull() ? QPixmap() : QPixmap::fromImage(img.scaled(156, 52, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+        logoPreview->setText(img.isNull() ? tr("No logo") : QString());
+    };
+    auto *pickLogo = new QPushButton(tr("Choose…"), &dlg);
+    auto *clearLogo = new QPushButton(tr("Remove"), &dlg);
+    auto *logoRow = new QHBoxLayout;
+    logoRow->addWidget(logoPreview);
+    logoRow->addWidget(pickLogo);
+    logoRow->addWidget(clearLogo);
+    connect(pickLogo, &QPushButton::clicked, &dlg, [&] {
+        const QString path = QFileDialog::getOpenFileName(&dlg, tr("Company logo"), QString(), tr("Images (*.png *.jpg *.jpeg *.bmp *.svg)"));
+        if (path.isEmpty())
+            return;
+        QImage img(path);
+        if (img.isNull()) {
+            QMessageBox::warning(&dlg, tr("Could not open logo"), tr("%1 is not a picture HewnHome can read.").arg(path));
+            return;
+        }
+        if (img.width() > 1600 || img.height() > 1600)
+            img = img.scaled(1600, 1600, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        QBuffer buffer(&logo);
+        logo.clear();
+        buffer.open(QIODevice::WriteOnly);
+        img.save(&buffer, "PNG");
+        showLogo();
+    });
+    connect(clearLogo, &QPushButton::clicked, &dlg, [&] {
+        logo.clear();
+        showLogo();
+    });
+    auto *watermark = new QCheckBox(tr("Repeat the logo faintly across each sheet"), &dlg);
+    auto *opacity = new QSpinBox(&dlg);
+    opacity->setRange(2, 30);
+    opacity->setSuffix(QStringLiteral("%"));
+    auto *wmRow = new QHBoxLayout;
+    wmRow->addWidget(watermark);
+    wmRow->addWidget(opacity);
+    // Fonts and colours.
+    auto *titleFont = new QFontComboBox(&dlg);
+    auto *bodyFont = new QFontComboBox(&dlg);
+    auto *titleUsual = new QCheckBox(tr("Usual"), &dlg);
+    auto *bodyUsual = new QCheckBox(tr("Usual"), &dlg);
+    auto fontRow = [&](QFontComboBox *box, QCheckBox *usual) {
+        auto *row = new QHBoxLayout;
+        row->addWidget(box, 1);
+        row->addWidget(usual);
+        connect(usual, &QCheckBox::toggled, box, [box](bool on) { box->setEnabled(!on); });
+        return row;
+    };
+    auto *textScale = new QSpinBox(&dlg);
+    textScale->setRange(50, 300);
+    textScale->setSuffix(QStringLiteral("%"));
+    QString lineColor = s.tmpl.lineColor, accentColor = s.tmpl.accentColor;
+    auto colorButton = [&](QString *value) {
+        auto *b = new QPushButton(&dlg);
+        auto paint = [b, value] { b->setStyleSheet(QStringLiteral("background: %1; min-width: 60px; min-height: 18px;").arg(*value)); };
+        paint();
+        connect(b, &QPushButton::clicked, &dlg, [&dlg, value, paint] {
+            const QColor c = QColorDialog::getColor(QColor(*value), &dlg);
+            if (c.isValid()) {
+                *value = c.name();
+                paint();
+            }
+        });
+        return b;
+    };
+    auto *lineButton = colorButton(&lineColor);
+    auto *accentButton = colorButton(&accentColor);
+    auto *weight = new QDoubleSpinBox(&dlg);
+    weight->setRange(0.25, 4);
+    weight->setSingleStep(0.25);
+    weight->setSuffix(QStringLiteral(" x"));
+    auto *digits = new QComboBox(&dlg);
+    digits->addItem(QStringLiteral("A1, A2 …"), 1);
+    digits->addItem(QStringLiteral("A01, A02 …"), 2);
+
+    auto write = [&](const LayoutTemplate &t) {
+        name->setText(t.name);
+        where->setCurrentIndex(where->findData(int(t.style)));
+        size->setValue(t.titleBlockSize);
+        border->setCurrentIndex(border->findData(int(t.border)));
+        margin->setValue(t.margin);
+        firm->setText(t.firmName);
+        firm2->setPlainText(t.firmLine2);
+        index->setChecked(t.showSheetList);
+        logo = t.logo;
+        showLogo();
+        watermark->setChecked(t.watermark);
+        opacity->setValue(int(std::lround(t.watermarkOpacity * 100)));
+        titleUsual->setChecked(t.titleFont.isEmpty());
+        bodyUsual->setChecked(t.bodyFont.isEmpty());
+        titleFont->setEnabled(!t.titleFont.isEmpty());
+        bodyFont->setEnabled(!t.bodyFont.isEmpty());
+        if (!t.titleFont.isEmpty())
+            titleFont->setCurrentFont(QFont(t.titleFont));
+        if (!t.bodyFont.isEmpty())
+            bodyFont->setCurrentFont(QFont(t.bodyFont));
+        textScale->setValue(int(std::lround(t.textScale * 100)));
+        lineColor = t.lineColor, accentColor = t.accentColor;
+        lineButton->setStyleSheet(QStringLiteral("background: %1; min-width: 60px; min-height: 18px;").arg(lineColor));
+        accentButton->setStyleSheet(QStringLiteral("background: %1; min-width: 60px; min-height: 18px;").arg(accentColor));
+        weight->setValue(t.lineWeight);
+        digits->setCurrentIndex(t.numberDigits >= 2 ? 1 : 0);
+    };
+    auto read = [&]() {
+        s.tmpl.name = name->text().trimmed();
+        s.tmpl.style = TitleBlockStyle(where->currentData().toInt());
+        s.tmpl.titleBlockSize = size->value();
+        s.tmpl.border = BorderStyle(border->currentData().toInt());
+        s.tmpl.margin = margin->value();
+        s.tmpl.firmName = firm->text().trimmed();
+        s.tmpl.firmLine2 = firm2->toPlainText().trimmed();
+        s.tmpl.showSheetList = index->isChecked();
+        s.tmpl.logo = logo;
+        s.tmpl.watermark = watermark->isChecked();
+        s.tmpl.watermarkOpacity = opacity->value() / 100.0;
+        s.tmpl.titleFont = titleUsual->isChecked() ? QString() : titleFont->currentFont().family();
+        s.tmpl.bodyFont = bodyUsual->isChecked() ? QString() : bodyFont->currentFont().family();
+        s.tmpl.textScale = textScale->value() / 100.0;
+        s.tmpl.lineColor = lineColor;
+        s.tmpl.accentColor = accentColor;
+        s.tmpl.lineWeight = weight->value();
+        s.tmpl.numberDigits = digits->currentData().toInt();
+    };
+    write(s.tmpl);
+    // A header wants less height than a strip wants width.
+    connect(where, &QComboBox::activated, &dlg, [&] {
+        const auto st = TitleBlockStyle(where->currentData().toInt());
+        size->setValue(st == TitleBlockStyle::Right ? 2.75 : st == TitleBlockStyle::Bottom ? 1.75 : 1.5);
+    });
+
     form->addRow(tr("Template name"), name);
-    form->addRow(QString(), border);
-    form->addRow(tr("Margin"), margin);
     form->addRow(tr("Title block"), where);
     form->addRow(tr("Title block size"), size);
+    form->addRow(tr("Border"), border);
+    form->addRow(tr("Margin"), margin);
+    form->addRow(tr("Logo"), logoRow);
+    form->addRow(QString(), wmRow);
     form->addRow(tr("Firm name"), firm);
     form->addRow(tr("Firm details"), firm2);
     form->addRow(QString(), index);
-    auto *jobLabel = new QLabel(tr("<b>This job</b> (shown in the title block)"), &dlg);
-    form->addRow(jobLabel);
-    auto *project = new QLineEdit(ps.projectName, &dlg);
-    auto *address = new QLineEdit(ps.address, &dlg);
-    auto *client = new QLineEdit(ps.client, &dlg);
-    auto *designer = new QLineEdit(ps.designer, &dlg);
-    auto *contact = new QLineEdit(ps.contact, &dlg);
-    auto *revision = new QLineEdit(ps.revision, &dlg);
-    auto *date = new QLineEdit(ps.date, &dlg);
-    date->setPlaceholderText(tr("The day it is printed"));
-    form->addRow(tr("Project"), project);
-    form->addRow(tr("Address"), address);
-    form->addRow(tr("Client"), client);
-    form->addRow(tr("Designer"), designer);
-    form->addRow(tr("Contact / licence"), contact);
-    form->addRow(tr("Revision"), revision);
-    form->addRow(tr("Date"), date);
+    form->addRow(tr("Title font"), fontRow(titleFont, titleUsual));
+    form->addRow(tr("Text font"), fontRow(bodyFont, bodyUsual));
+    form->addRow(tr("Text size"), textScale);
+    form->addRow(tr("Line colour"), lineButton);
+    form->addRow(tr("Name and number colour"), accentButton);
+    form->addRow(tr("Line weight"), weight);
+    form->addRow(tr("Sheet numbers"), digits);
+    auto *info = new QPushButton(tr("Project information…"), &dlg);
+    info->setToolTip(tr("Owner, address, permits, code and loads, team: shown in the title block and on the cover"));
+    connect(info, &QPushButton::clicked, &dlg, [this] { editProjectInfo(m_doc, this); });
+    form->addRow(info);
 
-    auto read = [&]() {
-        s.tmpl.name = name->text().trimmed();
-        s.tmpl.border = border->isChecked();
-        s.tmpl.margin = margin->value();
-        s.tmpl.titleBlockRight = where->currentData().toBool();
-        s.tmpl.titleBlockSize = size->value();
-        s.tmpl.firmName = firm->text().trimmed();
-        s.tmpl.firmLine2 = firm2->text().trimmed();
-        s.tmpl.showSheetList = index->isChecked();
-    };
-    auto write = [&](const LayoutTemplate &t) {
-        name->setText(t.name);
-        border->setChecked(t.border);
-        margin->setValue(t.margin);
-        where->setCurrentIndex(t.titleBlockRight ? 0 : 1);
-        size->setValue(t.titleBlockSize);
-        firm->setText(t.firmName);
-        firm2->setText(t.firmLine2);
-        index->setChecked(t.showSheetList);
-    };
     auto *files = new QHBoxLayout;
     auto *saveDefault = new QPushButton(tr("Save as my default"), &dlg);
     saveDefault->setToolTip(tr("New plan sets start from this template and paper"));
+    auto *useDefault = new QPushButton(tr("Use my default"), &dlg);
     auto *saveFile = new QPushButton(tr("Save to file…"), &dlg);
     auto *loadFile = new QPushButton(tr("Load…"), &dlg);
-    auto *useDefault = new QPushButton(tr("Use my default"), &dlg);
     files->addWidget(saveDefault);
     files->addWidget(useDefault);
     files->addWidget(saveFile);
@@ -593,9 +715,7 @@ void LayoutTab::editTemplate()
         read();
         saveDefaultTemplate(s.tmpl, s.paper, s.landscape);
     });
-    connect(useDefault, &QPushButton::clicked, &dlg, [&] {
-        write(defaultTemplate(&s.paper, &s.landscape));
-    });
+    connect(useDefault, &QPushButton::clicked, &dlg, [&] { write(defaultTemplate(&s.paper, &s.landscape)); });
     connect(saveFile, &QPushButton::clicked, &dlg, [&] {
         read();
         QString path = QFileDialog::getSaveFileName(&dlg, tr("Save template"), s.tmpl.name + QStringLiteral(".hewnsheet"),
@@ -603,8 +723,7 @@ void LayoutTab::editTemplate()
         if (path.isEmpty())
             return;
         QFile f(path);
-        if (!f.open(QIODevice::WriteOnly) ||
-            f.write(QJsonDocument(layoutTemplateToJson(s.tmpl, s.paper, s.landscape)).toJson()) < 0)
+        if (!f.open(QIODevice::WriteOnly) || f.write(QJsonDocument(layoutTemplateToJson(s.tmpl, s.paper, s.landscape)).toJson()) < 0)
             QMessageBox::warning(&dlg, tr("Could not save template"), f.errorString());
     });
     connect(loadFile, &QPushButton::clicked, &dlg, [&] {
@@ -625,23 +744,25 @@ void LayoutTab::editTemplate()
     if (dlg.exec() != QDialog::Accepted)
         return;
     read();
-    ps.projectName = project->text().trimmed();
-    ps.address = address->text().trimmed();
-    ps.client = client->text().trimmed();
-    ps.designer = designer->text().trimmed();
-    ps.contact = contact->text().trimmed();
-    ps.revision = revision->text().trimmed();
-    ps.date = date->text().trimmed();
-    const Project before = p;
-    p.layout.tmpl = s.tmpl;
-    p.layout.paper = s.paper;
-    p.layout.landscape = s.landscape;
-    refitLayoutViews(p.layout, before.layout);
-    p.planSet = ps;
-    if (p.layout == before.layout && p.planSet == before.planSet)
-        return;
-    m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Change sheet template"), before, p));
-    m_doc->notifyChanged();
+    const int digitsBefore = p.layout.tmpl.numberDigits;
+    edit(tr("Change sheet template"), [&](LayoutSettings &l) {
+        const LayoutSettings before = l;
+        l.tmpl = s.tmpl;
+        l.paper = s.paper;
+        l.landscape = s.landscape;
+        refitLayoutViews(l, before);
+        // Sheet numbers follow A1 / A01.
+        if (digitsBefore != l.tmpl.numberDigits)
+            for (LayoutSheet &sh : l.sheets) {
+                int i = 0;
+                while (i < sh.number.size() && !sh.number[i].isDigit())
+                    ++i;
+                bool ok = false;
+                const int n = sh.number.mid(i).toInt(&ok);
+                if (ok)
+                    sh.number = sh.number.left(i) + QStringLiteral("%1").arg(n, l.tmpl.numberDigits, 10, QLatin1Char('0'));
+            }
+    });
 }
 
 void LayoutTab::setCurrentSheet(int index)
