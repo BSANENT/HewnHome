@@ -181,18 +181,134 @@ QString openingTag(const Opening &o)
 double roofTopAtWall(const PoleBarn &b, const BarnLayout &l) { return b.eaveHeight + l.heelHeight + purlinDepth(b) + inches(0.5); }
 double slope(const PoleBarn &b) { return b.pitch / 12.0; }
 
+// ---------------------------------------------------------------- Add-on helpers
+
+Vec2 dirOf(const PoleBarn &b, Wall w) { return (wallPoint(b, w, wallLength(b, w)) - wallPoint(b, w, 0)).normalized(); }
+// Where a plan point falls along a wall's elevation (from its left end seen from outside).
+double uOn(const PoleBarn &b, Wall w, Vec2 p) { return dot(p - wallPoint(b, w, 0), dirOf(b, w)); }
+// How far things reach out past a wall in plan: the roof overhang or an add-on.
+double reachOut(const PoleBarn &b, Wall w) { return std::max(overhangAt(b, w), addOnReach(b, w)); }
+// The main roof's run past a wall's two ends, as seen in that wall's elevation.
+double runAtStart(const PoleBarn &b, Wall w)
+{
+    if (isEndwall(w))
+        return b.eaveOverhang;
+    return wallPoint(b, w, 0).x < 1 ? roofRunLeft(b) : roofRunRight(b);
+}
+double runAtEnd(const PoleBarn &b, Wall w)
+{
+    if (isEndwall(w))
+        return b.eaveOverhang;
+    return wallPoint(b, w, wallLength(b, w)).x < 1 ? roofRunLeft(b) : roofRunRight(b);
+}
+// Lean-to roof: rafter underside `d` out from the wall, and the depth from there to the top of the steel.
+double leanUnder(const AddOnGeometry &g, double d) { return g.high - d * g.pitch / 12.0; }
+double leanTop(const AddOnGeometry &g) { return g.rafterDepth / std::cos(std::atan(g.pitch / 12.0)) + inches(2); }
+double leanReach(const AddOnGeometry &g) { return g.depth + g.overhang; }
+bool isAdjacent(Wall a, Wall b) { return isEndwall(a) != isEndwall(b); }
+// Elevation extents past a wall's ends: roof runs, and add-ons seen side-on.
+void elevationReach(const PoleBarn &b, Wall w, double *left, double *right)
+{
+    const double wl = wallLength(b, w);
+    *left = runAtStart(b, w);
+    *right = runAtEnd(b, w);
+    const Vec2 dir = dirOf(b, w);
+    for (const AddOnGeometry &g : addOnGeometry(b)) {
+        if (!isAdjacent(g.wall, w))
+            continue;
+        const double u = uOn(b, w, g.a) + dot(g.out, dir) * leanReach(g);
+        *left = std::max(*left, -u);
+        *right = std::max(*right, u - wl);
+    }
+}
+std::vector<double> porchTrusses(const PoleBarn &b)
+{
+    std::vector<double> xs;
+    for (const AddOnGeometry &g : addOnGeometry(b))
+        if (g.kind == AddOnKind::GablePorch && isEndwall(g.wall))
+            for (int i = 1; i <= g.rafters; ++i) {
+                const double d = std::min(i * g.depth / g.rafters, g.depth - inches(0.75));
+                xs.push_back(g.wall == Wall::Left ? -d : b.length + d);
+            }
+    return xs;
+}
+QString addOnTitle(const AddOnGeometry &g)
+{
+    return QObject::tr("%1 x %2 %3").arg(len(g.depth), len(g.length), addOnKindName(g.kind).toUpper());
+}
+
 // ---------------------------------------------------------------- Plan
+
+void drawAddOnsPlan(Canvas &c, const PoleBarn &b)
+{
+    const Style &st = c.st;
+    const double t = steelThickness(b);
+    const double pw = postWidth(b.postSize), pd = postDepth(b.postSize);
+    for (const AddOnGeometry &g : addOnGeometry(b)) {
+        if (g.kind == AddOnKind::GablePorch && !isEndwall(g.wall))
+            continue;
+        const Vec2 dir = (g.b - g.a).normalized();
+        auto Q = [&](double u, double d) {
+            const Vec2 v = g.a + dir * u + g.out * d;
+            return QPointF(v.x, v.y);
+        };
+        if (g.slab && b.slab)
+            c.poly({Q(0, 0), Q(g.length, 0), Q(g.length, g.depth), Q(0, g.depth)}, Qt::NoPen,
+                   QColor(st.faint.red(), st.faint.green(), st.faint.blue(), 28));
+        const bool along = std::abs(dir.x) > 0.5;  // the add-on runs along x
+        if (g.kind == AddOnKind::LeanTo) {
+            const double reach = leanReach(g);
+            c.polyline({Q(0, 0), Q(0, reach), Q(g.length, reach), Q(g.length, 0)}, c.pen(0.6, st.faint, Qt::DashLine));
+            c.polyline({Q(0, g.depth - pd / 2), Q(g.length, g.depth - pd / 2)}, c.pen(0.5, st.faint, Qt::DashDotLine));
+            if (g.enclosed) {
+                auto band = [&](QPointF a, QPointF z, Vec2 outward) {
+                    const QPointF o(outward.x * t, outward.y * t);
+                    c.poly({a, z, z + o, a + o}, c.pen(0.8, st.ink), st.ink);
+                };
+                const Vec2 back = dir * -1.0;
+                band(Q(-t, g.depth), Q(g.length + t, g.depth), g.out);
+                band(Q(0, 0), Q(0, g.depth), back);
+                band(Q(g.length, 0), Q(g.length, g.depth), dir);
+            }
+        }
+        for (Vec2 p : g.posts) {
+            const bool alongX = g.kind == AddOnKind::GablePorch ? true : along;
+            const double sx = alongX ? pw : pd, sy = alongX ? pd : pw;
+            c.rect(p.x - sx / 2, p.y - sy / 2, sx, sy, c.pen(0.6, st.ink), st.ink);
+            const double r = (b.mount == PostMount::Embedded ? b.holeDiameter : b.pierDiameter) / 2;
+            c.p.setPen(c.pen(0.4, st.faint, Qt::DashLine));
+            c.p.setBrush(Qt::NoBrush);
+            c.p.drawEllipse(c.m(p.x, p.y), r * c.s, r * c.s);
+        }
+        // Label and depth
+        const QPointF mid = Q(g.length / 2, g.depth / 2);
+        const double ang = isEndwall(g.wall) ? 90 : 0;
+        const QPointF off = ang == 0 ? QPointF(0, inches(9)) : QPointF(-inches(9), 0);
+        c.text(mid.x() + off.x(), mid.y() + off.y(), addOnTitle(g), 6.5, Qt::AlignCenter, st.ink, true, ang);
+        const QString sub = g.kind == AddOnKind::LeanTo
+                                ? QObject::tr("%1/12 shed roof, %2").arg(g.pitch, 0, 'g', 3).arg(g.enclosed ? QObject::tr("enclosed") : QObject::tr("open"))
+                                : QObject::tr("main roof carried out on posts");
+        c.text(mid.x() - off.x(), mid.y() - off.y(), sub, 6, Qt::AlignCenter, st.ink, false, ang);
+        // Depth, beside the far end of the add-on
+        const QPointF a = Q(g.length, 0), z = Q(g.length, g.depth);
+        const Vec2 n{-(z.y() - a.y()), z.x() - a.x()};
+        const double side = dot(n, dir) > 0 ? 1 : -1;
+        c.dim(a.x(), a.y(), z.x(), z.y(), side * feet(1.5), len(g.depth));
+    }
+}
 
 void drawPlan(Canvas &c, const PoleBarn &b, const BarnLayout &l)
 {
     const double W = b.width, L = b.length, t = steelThickness(b);
     const Style &st = c.st;
     // Roof overhang and ridge
-    c.rect(-b.gableOverhang, -b.eaveOverhang, L + 2 * b.gableOverhang, W + 2 * b.eaveOverhang, c.pen(0.6, st.faint, Qt::DashLine));
-    c.line(-b.gableOverhang, W / 2, L + b.gableOverhang, W / 2, c.pen(0.6, st.faint, Qt::DashDotLine));
-    c.text(L * 0.75, W / 2 + inches(4), QObject::tr("RIDGE ABOVE"), 6, Qt::AlignHCenter | Qt::AlignBottom, st.faint);
+    const double runL = roofRunLeft(b), runR = roofRunRight(b);
+    c.rect(-runL, -b.eaveOverhang, L + runL + runR, W + 2 * b.eaveOverhang, c.pen(0.6, st.faint, Qt::DashLine));
+    c.line(-runL, W / 2, L + runR, W / 2, c.pen(0.6, st.faint, Qt::DashDotLine));
+    c.text(std::min(L * 0.12, feet(6)), W / 2 + inches(4), QObject::tr("RIDGE ABOVE"), 6, Qt::AlignLeft | Qt::AlignBottom, st.faint);
     if (b.slab)
         c.rect(0, 0, L, W, Qt::NoPen, QColor(st.faint.red(), st.faint.green(), st.faint.blue(), 28));
+    drawAddOnsPlan(c, b);
 
     // Walls: the girt and steel band, broken at doors.
     for (Wall w : kWalls) {
@@ -293,8 +409,8 @@ void drawPlan(Canvas &c, const PoleBarn &b, const BarnLayout &l)
     }
 
     // Dimension strings
-    const double d1 = b.eaveOverhang + feet(2.5), d2 = b.eaveOverhang + feet(5);
-    const double e1 = b.gableOverhang + feet(2.5), e2 = b.gableOverhang + feet(5);
+    auto d1 = [&](Wall w) { return reachOut(b, w) + feet(2.5); };
+    auto d2 = [&](Wall w) { return reachOut(b, w) + feet(5); };
     for (Wall w : kWalls) {
         std::vector<double> pts{0, wallLength(b, w)};
         for (const Post &p : l.posts)
@@ -314,15 +430,15 @@ void drawPlan(Canvas &c, const PoleBarn &b, const BarnLayout &l)
         }
         std::sort(plan.begin(), plan.end());
         switch (w) {
-        case Wall::Front: c.dimString(plan, true, 0, -d1); break;
-        case Wall::Back: c.dimString(plan, true, W, d1); break;
-        case Wall::Left: c.dimString(plan, false, 0, e1); break;
-        case Wall::Right: c.dimString(plan, false, L, -e1); break;
+        case Wall::Front: c.dimString(plan, true, 0, -d1(w)); break;
+        case Wall::Back: c.dimString(plan, true, W, d1(w)); break;
+        case Wall::Left: c.dimString(plan, false, 0, d1(w)); break;
+        case Wall::Right: c.dimString(plan, false, L, -d1(w)); break;
         }
     }
-    c.dim(0, 0, L, 0, -d2);
-    c.dim(0, 0, 0, W, e2);
-    c.dim(L, 0, L, W, -e2);
+    c.dim(0, 0, L, 0, -d2(Wall::Front));
+    c.dim(0, 0, 0, W, d2(Wall::Left));
+    c.dim(L, 0, L, W, -d2(Wall::Right));
     // Labels
     const double area = W * L / std::pow(units::kMmPerFoot, 2);
     c.text(L / 2, W / 2 + feet(2), QObject::tr("%1 x %2 POST-FRAME BUILDING").arg(len(W), len(L)), 9, Qt::AlignCenter, st.ink, true);
@@ -332,10 +448,10 @@ void drawPlan(Canvas &c, const PoleBarn &b, const BarnLayout &l)
     c.text(L / 2, W / 2 - feet(4.3),
            QObject::tr("%1 posts @ %2 o.c.").arg(postSizeName(b.postSize), len(l.sidewallPostSpacing)), 7, Qt::AlignCenter, st.ink);
     // Wall names outside each wall
-    c.text(L / 2, -b.eaveOverhang - feet(7.2), wallName(Wall::Front).toUpper(), 6.5, Qt::AlignCenter, st.faint);
-    c.text(L / 2, W + b.eaveOverhang + feet(7.2), wallName(Wall::Back).toUpper(), 6.5, Qt::AlignCenter, st.faint);
-    c.text(-b.gableOverhang - feet(7.2), W / 2, wallName(Wall::Left).toUpper(), 6.5, Qt::AlignCenter, st.faint, false, 90);
-    c.text(L + b.gableOverhang + feet(7.2), W / 2, wallName(Wall::Right).toUpper(), 6.5, Qt::AlignCenter, st.faint, false, -90);
+    c.text(L / 2, -reachOut(b, Wall::Front) - feet(7.2), wallName(Wall::Front).toUpper(), 6.5, Qt::AlignCenter, st.faint);
+    c.text(L / 2, W + reachOut(b, Wall::Back) + feet(7.2), wallName(Wall::Back).toUpper(), 6.5, Qt::AlignCenter, st.faint);
+    c.text(-reachOut(b, Wall::Left) - feet(7.2), W / 2, wallName(Wall::Left).toUpper(), 6.5, Qt::AlignCenter, st.faint, false, 90);
+    c.text(L + reachOut(b, Wall::Right) + feet(7.2), W / 2, wallName(Wall::Right).toUpper(), 6.5, Qt::AlignCenter, st.faint, false, -90);
 }
 
 // ---------------------------------------------------------------- Elevations
@@ -354,13 +470,114 @@ std::vector<WallFrame> wallArrangement(const PoleBarn &b, bool framing, QSizeF *
     const double below = framing ? b.holeDepth + feet(5) : feet(5);
     const double rowH = l.ridgeHeight + below + feet(3);
     const double colGap = feet(8) + margin;
-    std::vector<WallFrame> out{{Wall::Front, margin + b.gableOverhang, below + rowH},
-                               {Wall::Right, margin + sideW + colGap + b.eaveOverhang, below + rowH},
-                               {Wall::Back, margin + b.gableOverhang, below},
-                               {Wall::Left, margin + sideW + colGap + b.eaveOverhang, below}};
+    // Elevations grow for roof runs and add-ons seen side-on; framing shows the main walls only.
+    double left[4], right[4];
+    for (Wall w : kWalls) {
+        const int i = int(w);
+        if (framing) {
+            left[i] = sideOverhang(b, w);
+            right[i] = sideOverhang(b, w);
+        } else {
+            elevationReach(b, w, &left[i], &right[i]);
+        }
+    }
+    auto L_ = [&](Wall w) { return left[int(w)]; };
+    auto R_ = [&](Wall w) { return right[int(w)]; };
+    const double sideCol = std::max(L_(Wall::Front) + R_(Wall::Front), L_(Wall::Back) + R_(Wall::Back)) + b.length;
+    const double endCol = std::max(L_(Wall::Left) + R_(Wall::Left), L_(Wall::Right) + R_(Wall::Right)) + b.width;
+    Q_UNUSED(sideW);
+    Q_UNUSED(endW);
+    const double endX = margin + sideCol + colGap;
+    std::vector<WallFrame> out{{Wall::Front, margin + L_(Wall::Front), below + rowH},
+                               {Wall::Right, endX + L_(Wall::Right), below + rowH},
+                               {Wall::Back, margin + L_(Wall::Back), below},
+                               {Wall::Left, endX + L_(Wall::Left), below}};
     if (extent)
-        *extent = QSizeF(margin + sideW + colGap + endW + feet(3), 2 * rowH);
+        *extent = QSizeF(endX + endCol + feet(3), 2 * rowH);
     return out;
+}
+
+void drawSteelWall(Canvas &c, const PoleBarn &b, const BarnLayout &l, Wall w);
+// Lean-tos and porches in an elevation: facing the viewer, or seen side-on past a corner.
+void drawAddOnsElevation(Canvas &c, const PoleBarn &b, const BarnLayout &l, Wall w)
+{
+    Q_UNUSED(l);
+    const Style &st = c.st;
+    const QColor wallC = st.colorFills ? rgb(b.colors.walls) : st.paper;
+    const QColor trimC = st.colorFills ? rgb(b.colors.trim) : st.paper;
+    const QColor wainC = st.colorFills ? rgb(b.colors.wainscot) : st.paper;
+    const QColor roofC = st.colorFills ? rgb(b.colors.roof) : st.paper;
+    const QColor ribC = st.colorFills ? QColor(0, 0, 0, 45) : st.faint;
+    const QPen outline = c.pen(0.9, st.ink);
+    const double pw = postWidth(b.postSize), pd = postDepth(b.postSize);
+    const Vec2 dirW = dirOf(b, w);
+    const double hd = inches(9.25);
+    for (const AddOnGeometry &g : addOnGeometry(b)) {
+        if (g.kind == AddOnKind::GablePorch && !isEndwall(g.wall))
+            continue;
+        const bool facing = g.wall == w;
+        if (!facing && !isAdjacent(g.wall, w))
+            continue;
+        if (g.kind == AddOnKind::GablePorch) {
+            // Posts and the eave beams they carry
+            std::vector<double> us;
+            for (Vec2 p : g.posts)
+                us.push_back(uOn(b, w, p));
+            std::sort(us.begin(), us.end());
+            us.erase(std::unique(us.begin(), us.end(), [](double x, double y) { return std::abs(x - y) < 1; }), us.end());
+            for (double u : us)
+                c.rect(u - pw / 2, 0, pw, g.postHeight, c.pen(0.6, st.ink), trimC);
+            if (!facing) {
+                const double u0 = uOn(b, w, g.a), u1 = u0 + dot(g.out, dirW) * g.depth;
+                c.rect(std::min(u0, u1), b.eaveHeight - inches(11.25), std::abs(u1 - u0), inches(11.25), c.pen(0.6, st.ink), trimC);
+            }
+            continue;
+        }
+        const double top = leanTop(g), reach = leanReach(g);
+        const double eTop = leanUnder(g, reach) + top, wTop = leanUnder(g, 0) + top;
+        if (facing) {
+            const double a = g.from, z = g.to;
+            if (g.enclosed) {
+                c.rect(a, 0, z - a, g.low, outline, wallC);
+                for (double u = a + inches(9); u < z - 1; u += inches(9))
+                    c.line(u, b.wainscotHeight, u, g.low, c.pen(0.3, ribC));
+                if (b.wainscotHeight > 0)
+                    c.rect(a, 0, z - a, std::min(b.wainscotHeight, g.low), c.pen(0.6, st.ink), wainC);
+                c.rect(a, 0, inches(4), g.low, c.pen(0.4, st.ink), trimC);
+                c.rect(z - inches(4), 0, inches(4), g.low, c.pen(0.4, st.ink), trimC);
+            } else {
+                for (Vec2 p : g.posts) {
+                    const double u = uOn(b, w, p);
+                    c.rect(u - pw / 2, 0, pw, g.low, c.pen(0.6, st.ink), trimC);
+                }
+                c.rect(a, g.low - hd, z - a, hd, c.pen(0.6, st.ink), trimC);
+            }
+            // Roof seen from the low side: steel up to the wall, the fascia in front
+            c.rect(a - inches(2), eTop, z - a + inches(4), wTop - eTop, outline, roofC);
+            for (double u = a + inches(9); u < z - 1; u += inches(9))
+                c.line(u, eTop, u, wTop, c.pen(0.3, ribC));
+            c.rect(a - inches(3), leanUnder(g, reach) - inches(1), z - a + inches(6), top + inches(2), c.pen(0.6, st.ink), trimC);
+        } else {
+            // Side-on: the lean-to's profile past the corner
+            const double s = dot(g.out, dirW) >= 0 ? 1.0 : -1.0;
+            const double u0 = uOn(b, w, g.a);
+            auto U = [&](double d) { return u0 + s * d; };
+            if (g.enclosed) {
+                c.poly({{U(0), 0}, {U(g.depth), 0}, {U(g.depth), g.low}, {U(0), g.high}}, outline, wallC);
+                if (b.wainscotHeight > 0)
+                    c.poly({{U(0), 0}, {U(g.depth), 0}, {U(g.depth), std::min(b.wainscotHeight, g.low)}, {U(0), std::min(b.wainscotHeight, g.low)}},
+                           c.pen(0.6, st.ink), wainC);
+                for (double d = inches(9); d < g.depth - 1; d += inches(9))
+                    c.line(U(d), std::max(b.wainscotHeight, 0.0), U(d), leanUnder(g, d), c.pen(0.3, ribC));
+                c.rect(std::min(U(g.depth), U(g.depth - inches(4))), 0, inches(4), g.low, c.pen(0.4, st.ink), trimC);
+            } else {
+                c.rect(std::min(U(g.depth - pd), U(g.depth)), 0, pd, g.low, c.pen(0.6, st.ink), trimC);
+                c.rect(std::min(U(g.depth - pd), U(g.depth)), g.low - hd, pd, hd, c.pen(0.6, st.ink), trimC);
+            }
+            c.poly({{U(0), leanUnder(g, 0)}, {U(reach), leanUnder(g, reach)}, {U(reach), leanUnder(g, reach) + top}, {U(0), wTop}}, outline, roofC);
+            c.rect(std::min(U(reach), U(reach + inches(1))), leanUnder(g, reach) - inches(1), inches(1), top + inches(2), c.pen(0.6, st.ink), trimC);
+        }
+    }
 }
 
 void drawSteelWall(Canvas &c, const PoleBarn &b, const BarnLayout &l, Wall w)
@@ -400,13 +617,14 @@ void drawSteelWall(Canvas &c, const PoleBarn &b, const BarnLayout &l, Wall w)
     if (!isEndwall(w)) {
         const double edge = rt - oh * slope(b);
         const double ridge = l.ridgeHeight;
-        c.rect(-side, edge, wl + 2 * side, ridge - edge, outline, roofC);
-        for (double u = -side + inches(9); u < wl + side - 1; u += inches(9))
+        const double s0 = runAtStart(b, w), s1 = runAtEnd(b, w);
+        c.rect(-s0, edge, wl + s0 + s1, ridge - edge, outline, roofC);
+        for (double u = -s0 + inches(9); u < wl + s1 - 1; u += inches(9))
             c.line(u, edge, u, ridge, c.pen(0.3, ribC));
-        c.rect(-side, edge - inches(6), wl + 2 * side, inches(6), c.pen(0.6, st.ink), trimC);  // eave trim
-        c.rect(-side, ridge - inches(3), wl + 2 * side, inches(5), c.pen(0.6, st.ink), trimC); // ridge cap
-        c.rect(-side, edge - inches(6), inches(4), ridge - edge + inches(6), c.pen(0.4, st.ink), trimC);
-        c.rect(wl + side - inches(4), edge - inches(6), inches(4), ridge - edge + inches(6), c.pen(0.4, st.ink), trimC);
+        c.rect(-s0, edge - inches(6), wl + s0 + s1, inches(6), c.pen(0.6, st.ink), trimC);  // eave trim
+        c.rect(-s0, ridge - inches(3), wl + s0 + s1, inches(5), c.pen(0.6, st.ink), trimC); // ridge cap
+        c.rect(-s0, edge - inches(6), inches(4), ridge - edge + inches(6), c.pen(0.4, st.ink), trimC);
+        c.rect(wl + s1 - inches(4), edge - inches(6), inches(4), ridge - edge + inches(6), c.pen(0.4, st.ink), trimC);
     } else {
         // The roof edge-on: rake trim along the gable with the overhang.
         const double edgeL = rt - side * slope(b);
@@ -462,7 +680,10 @@ void drawSteelWall(Canvas &c, const PoleBarn &b, const BarnLayout &l, Wall w)
         }
         }
     }
-    c.line(-side - feet(2), 0, wl + side + feet(2), 0, c.pen(1.6, st.ink));  // grade
+    drawAddOnsElevation(c, b, l, w);
+    double gl = side, gr = side;
+    elevationReach(b, w, &gl, &gr);
+    c.line(-gl - feet(2), 0, wl + gr + feet(2), 0, c.pen(1.6, st.ink));  // grade
 }
 
 void drawElevations(Canvas &c, const PoleBarn &b, const BarnLayout &l)
@@ -473,10 +694,11 @@ void drawElevations(Canvas &c, const PoleBarn &b, const BarnLayout &l)
         drawSteelWall(c, b, l, f.w);
         const double wl = wallLength(b, f.w);
         // Heights at the left
-        const double side = sideOverhang(b, f.w);
-        c.dim(-side - feet(1.5), 0, -side - feet(1.5), b.eaveHeight, feet(0), QObject::tr("%1 EAVE").arg(len(b.eaveHeight)));
+        double el = 0, er = 0;
+        elevationReach(b, f.w, &el, &er);
+        c.dim(-el - feet(1.5), 0, -el - feet(1.5), b.eaveHeight, feet(0), QObject::tr("%1 EAVE").arg(len(b.eaveHeight)));
         if (isEndwall(f.w))
-            c.dim(wl + side + feet(1.5), 0, wl + side + feet(1.5), l.ridgeHeight, 0, QObject::tr("%1 PEAK").arg(len(l.ridgeHeight)));
+            c.dim(wl + er + feet(1.5), 0, wl + er + feet(1.5), l.ridgeHeight, 0, QObject::tr("%1 PEAK").arg(len(l.ridgeHeight)));
         c.title(wl / 2, -feet(1.2), QObject::tr("%1 ELEVATION").arg(wallName(f.w).section(QLatin1Char(' '), 0, 0).toUpper()),
                 isEndwall(f.w) ? QObject::tr("endwall") : QObject::tr("sidewall"));
     }
@@ -642,14 +864,68 @@ void drawWallFramingSheet(Canvas &c, const PoleBarn &b, const BarnLayout &l)
 
 // ---------------------------------------------------------------- Roof framing plan
 
+void drawAddOnsRoofFraming(Canvas &c, const PoleBarn &b)
+{
+    const Style &st = c.st;
+    const QColor wood = st.colorFills ? QColor("#e9d7b5") : st.paper;
+    const double pw = postWidth(b.postSize), pd = postDepth(b.postSize);
+    for (const AddOnGeometry &g : addOnGeometry(b)) {
+        if (g.kind == AddOnKind::GablePorch) {
+            for (Vec2 p : g.posts)
+                c.rect(p.x - pw / 2, p.y - pd / 2, pw, pd, c.pen(0.4, st.faint), st.faint);
+            continue;
+        }
+        const Vec2 dir = (g.b - g.a).normalized();
+        auto Q = [&](double u, double d) {
+            const Vec2 v = g.a + dir * u + g.out * d;
+            return QPointF(v.x, v.y);
+        };
+        const double reach = leanReach(g);
+        c.poly({Q(0, 0), Q(g.length, 0), Q(g.length, reach), Q(0, reach)}, c.pen(0.8, st.ink));
+        for (Vec2 p : g.posts) {
+            const bool along = std::abs(dir.x) > 0.5;
+            const double sx = along ? pw : pd, sy = along ? pd : pw;
+            c.rect(p.x - sx / 2, p.y - sy / 2, sx, sy, c.pen(0.4, st.faint), st.faint);
+        }
+        // Ledger on the wall, header on the outer posts
+        c.poly({Q(0, -inches(1.5)), Q(g.length, -inches(1.5)), Q(g.length, 0), Q(0, 0)}, c.pen(0.6, st.ink), wood);
+        c.poly({Q(0, g.depth - pd), Q(g.length, g.depth - pd), Q(g.length, g.depth), Q(0, g.depth)}, c.pen(0.6, st.ink), wood);
+        // Purlins across the rafters
+        const double cosL = std::cos(std::atan(g.pitch / 12.0));
+        for (int i = 0; i < g.purlinRows; ++i) {
+            const double d = std::min(inches(6) + i * inches(24) * cosL, reach - inches(2));
+            const QPointF a = Q(0, d), z = Q(g.length, d);
+            c.line(a.x(), a.y(), z.x(), z.y(), c.pen(0.5, st.dim));
+        }
+        // Rafters
+        for (int i = 0; i < g.rafters; ++i) {
+            const double u = std::clamp(i * g.length / std::max(1, g.rafters - 1), inches(0.75), g.length - inches(0.75));
+            const QPointF a = Q(u, 0), z = Q(u, reach);
+            c.line(a.x(), a.y(), z.x(), z.y(), c.pen(1.4, st.ink));
+        }
+        const QPointF mid = Q(g.length / 2, g.depth / 2);
+        const QString t = QObject::tr("%1 RAFTERS @ %2 O.C., %3/12").arg(g.rafterSize.toUpper(), len(g.length / std::max(1, g.rafters - 1))).arg(g.pitch, 0, 'g', 3);
+        const double ang = isEndwall(g.wall) ? 90 : 0;
+        const QRectF r = QFontMetricsF([&] { QFont f = c.p.font(); f.setPointSizeF(6.5); return f; }()).boundingRect(t);
+        c.p.save();
+        c.p.translate(c.m(mid.x(), mid.y()));
+        c.p.rotate(-ang);
+        c.p.fillRect(QRectF(-r.width() / 2 - 3, -r.height() / 2 - 1, r.width() + 6, r.height() + 2), st.paper);
+        c.p.restore();
+        c.text(mid.x(), mid.y(), t, 6.5, Qt::AlignCenter, st.ink, false, ang);
+    }
+}
+
 void drawRoofFraming(Canvas &c, const PoleBarn &b, const BarnLayout &l)
 {
     const Style &st = c.st;
     const double W = b.width, L = b.length;
     const double pw = postWidth(b.postSize), pd = postDepth(b.postSize);
     const QColor wood = st.colorFills ? QColor("#e9d7b5") : st.paper;
-    c.rect(-b.gableOverhang, -b.eaveOverhang, L + 2 * b.gableOverhang, W + 2 * b.eaveOverhang, c.pen(0.8, st.ink));
+    const double runL = roofRunLeft(b), runR = roofRunRight(b);
+    c.rect(-runL, -b.eaveOverhang, L + runL + runR, W + 2 * b.eaveOverhang, c.pen(0.8, st.ink));
     c.rect(0, 0, L, W, c.pen(0.5, st.faint, Qt::DashLine));
+    drawAddOnsRoofFraming(c, b);
     // Posts
     for (const Post &p : l.posts) {
         const bool end = isEndwall(p.wall);
@@ -660,7 +936,7 @@ void drawRoofFraming(Canvas &c, const PoleBarn &b, const BarnLayout &l)
     if (!l.carrierSize.isEmpty())
         for (double y : {0.0, W - pd})
             for (double yy : {y - inches(1.5), y + pd})
-                c.rect(0, yy, L, inches(1.5), c.pen(0.6, st.ink), wood);
+                c.rect(-(runL - b.gableOverhang), yy, L + (runL - b.gableOverhang) + (runR - b.gableOverhang), inches(1.5), c.pen(0.6, st.ink), wood);
     // Purlins
     const double cosT = std::cos(std::atan(slope(b)));
     const double sp = b.purlinSpacing * cosT;
@@ -670,7 +946,7 @@ void drawRoofFraming(Canvas &c, const PoleBarn &b, const BarnLayout &l)
             if (off > W / 2 - inches(3))
                 off = W / 2 - inches(3);
             const double y = side == 0 ? off : W - off;
-            c.line(-b.gableOverhang, y, L + b.gableOverhang, y, c.pen(0.5, st.dim));
+            c.line(-runL, y, L + runR, y, c.pen(0.5, st.dim));
         }
     // Trusses
     for (size_t i = 0; i < l.trusses.size(); ++i) {
@@ -678,7 +954,9 @@ void drawRoofFraming(Canvas &c, const PoleBarn &b, const BarnLayout &l)
         const bool gable = i == 0 || i + 1 == l.trusses.size();
         c.line(x, -b.eaveOverhang, x, W + b.eaveOverhang, c.pen(gable ? 2.2 : 1.6, st.ink));
     }
-    c.line(-b.gableOverhang, W / 2, L + b.gableOverhang, W / 2, c.pen(0.8, st.ink, Qt::DashDotLine));
+    for (double x : porchTrusses(b))
+        c.line(x, -b.eaveOverhang, x, W + b.eaveOverhang, c.pen(1.6, st.ink));
+    c.line(-runL, W / 2, L + runR, W / 2, c.pen(0.8, st.ink, Qt::DashDotLine));
     // Labels
     const QString purl = QObject::tr("%1 PURLINS %2 @ %3 O.C.")
                              .arg(l.purlinSize.toUpper(), b.purlinMount == PurlinMount::Flat ? QObject::tr("FLAT") : QObject::tr("ON EDGE"), ins(b.purlinSpacing));
@@ -701,9 +979,14 @@ void drawRoofFraming(Canvas &c, const PoleBarn &b, const BarnLayout &l)
         if (x > 1 && x < L - 1)
             xs.push_back(x);
     std::sort(xs.begin(), xs.end());
-    c.dimString(xs, true, W + b.eaveOverhang, feet(2));
-    c.dim(-b.gableOverhang, -b.eaveOverhang, L + b.gableOverhang, -b.eaveOverhang, -feet(2.5));
-    c.dim(-b.gableOverhang, -b.eaveOverhang, -b.gableOverhang, W + b.eaveOverhang, feet(2.5));
+    c.dimString(xs, true, W + reachOut(b, Wall::Back), feet(2));
+    c.dim(-runL, -reachOut(b, Wall::Front), L + runR, -reachOut(b, Wall::Front), -feet(2.5));
+    c.dim(-reachOut(b, Wall::Left), -b.eaveOverhang, -reachOut(b, Wall::Left), W + b.eaveOverhang, feet(2.5));
+    for (const AddOnGeometry &g : addOnGeometry(b))
+        if (g.kind == AddOnKind::GablePorch && isEndwall(g.wall)) {
+            const double x = g.wall == Wall::Left ? -g.depth / 2 : L + g.depth / 2;
+            label(x, W * 0.25, QObject::tr("PORCH"));
+        }
 }
 
 // ---------------------------------------------------------------- Section
@@ -826,11 +1109,100 @@ void drawSection(Canvas &c, const PoleBarn &b, const BarnLayout &l)
             c.line(a, e + heel - oh * k - tcD, a + oh, e + heel - oh * k - tcD, c.pen(0.8, st.ink));
         }
 
+    // Insulation and liner
+    const QColor insul = st.colorFills ? QColor(240, 200, 120, 150) : QColor(0, 0, 0, 0);
+    if (b.ceilingInsulation != CeilingInsulation::None) {
+        const double depth = b.ceilingInsulation == CeilingInsulation::BlownOnLiner ? inches(15) : inches(9.5);
+        const double z0 = e + inches(3.5), z1 = z0 + depth;
+        std::vector<QPointF> pts{{0, z0}};
+        for (int i = 0; i <= 60; ++i) {
+            const double u = W * i / 60.0;
+            pts.push_back({u, std::min(z1, e + heel - tcD + std::min(u, W - u) * k)});
+        }
+        pts.push_back({W, z0});
+        QBrush hatch(st.colorFills ? QColor(200, 150, 60) : st.faint, Qt::BDiagPattern);
+        c.poly(pts, Qt::NoPen, insul);
+        c.poly(pts, c.pen(0.4, st.faint), hatch);
+        c.line(0, e - inches(0.5), W, e - inches(0.5), c.pen(1.2, st.ink));  // ceiling liner
+    }
+    if (b.wallInsulation != WallInsulation::None) {
+        QBrush hatch(st.colorFills ? QColor(200, 150, 60) : st.faint, Qt::FDiagPattern);
+        const double top = e - carrierDepth;
+        for (int side = 0; side < 2; ++side) {
+            double a = 0, w = 0;
+            if (b.wallInsulation == WallInsulation::SprayFoam) {
+                // Foam on the back of the steel, between the girts
+                w = inches(2);
+                a = side == 0 ? 0.0 : W - w;
+            } else {
+                // Batts filling the post depth behind the liner
+                w = pd;
+                a = side == 0 ? 0.0 : W - pd;
+            }
+            c.rect(a, 0, w, top, Qt::NoPen, insul);
+            c.rect(a, 0, w, top, c.pen(0.3, st.faint), hatch);
+        }
+    }
+    if (b.wallLiner) {
+        const double h = b.linerHeight > 0 ? std::min(b.linerHeight, e) : e;
+        c.line(pd + inches(0.5), 0, pd + inches(0.5), h, c.pen(1.2, st.ink));
+        c.line(W - pd - inches(0.5), 0, W - pd - inches(0.5), h, c.pen(1.2, st.ink));
+    }
+
+    // Lean-tos on the sidewalls, cut through
+    for (const AddOnGeometry &g : addOnGeometry(b)) {
+        if (g.kind != AddOnKind::LeanTo || isEndwall(g.wall))
+            continue;
+        const double sgn = g.wall == Wall::Front ? -1.0 : 1.0;
+        const double base = g.wall == Wall::Front ? 0.0 : W;
+        auto U = [&](double d) { return base + sgn * d; };
+        const double reach = leanReach(g), top = leanTop(g);
+        const double rdP = g.rafterDepth / std::cos(std::atan(g.pitch / 12.0));
+        if (g.slab && b.slab)
+            c.rect(std::min(U(0), U(g.depth)), -b.slabThickness, g.depth, b.slabThickness, ln, concrete);
+        // Outer post, its hole or pier, and the header
+        const double pa = std::min(U(g.depth - pd), U(g.depth));
+        const double pc = pa + pd / 2;
+        if (b.mount == PostMount::Embedded) {
+            const double r = b.holeDiameter / 2, ft = b.footing == Footing::PrecastPad ? inches(4) : b.footingThickness;
+            c.rect(pc - r, -b.holeDepth, 2 * r, b.holeDepth, c.pen(0.5, st.faint, Qt::DashLine));
+            c.rect(pc - r, -b.holeDepth, 2 * r, ft, ln, concrete);
+            c.rect(pa, -embed, pd, embed + g.low, c.pen(0.8, st.ink), wood);
+            c.rect(pa, -embed, pd, embed, c.pen(0.8, st.ink), treated);
+        } else {
+            const double r = b.pierDiameter / 2;
+            c.rect(pc - r, -b.holeDepth, 2 * r, b.holeDepth, ln, concrete);
+            c.rect(pa, inches(1), pd, g.low - inches(1), c.pen(0.8, st.ink), wood);
+        }
+        c.rect(pa - inches(1.5), g.low - inches(9.25), inches(1.5), inches(9.25), ln, wood);
+        c.rect(pa + pd, g.low - inches(9.25), inches(1.5), inches(9.25), ln, wood);
+        // Ledger on the main posts, then the rafter and the steel
+        const double la = g.wall == Wall::Front ? -faceT - inches(1.5) : W + faceT;
+        c.rect(la, g.high - inches(1), inches(1.5), inches(11.25), ln, wood);
+        c.poly({{U(0), leanUnder(g, 0)}, {U(reach), leanUnder(g, reach)}, {U(reach), leanUnder(g, reach) + rdP}, {U(0), leanUnder(g, 0) + rdP}}, ln, wood);
+        c.polyline({{U(0), leanUnder(g, 0) + top}, {U(reach), leanUnder(g, reach) + top}}, c.pen(2.0, steel));
+        c.rect(std::min(U(reach), U(reach + inches(1))), leanUnder(g, reach) - inches(1), inches(1), top + inches(1), c.pen(0.6, st.ink),
+               st.colorFills ? rgb(b.colors.trim) : st.paper);
+        if (g.enclosed) {
+            const double su = U(g.depth + inches(0.75));
+            c.line(su, 0, su, g.low, c.pen(1.4, st.colorFills ? rgb(b.colors.walls).darker(160) : st.ink));
+        }
+        // Lean-to sizes
+        c.dim(U(0), -b.holeDepth - feet(1), U(g.depth), -b.holeDepth - feet(1), sgn > 0 ? -feet(1.2) : feet(1.2), len(g.depth));
+        if (sgn > 0)
+            c.dim(U(reach) + feet(1.5), 0, U(reach) + feet(1.5), g.low, 0, QObject::tr("%1 LOW").arg(len(g.low)));
+        else
+            c.dim(U(g.depth) + feet(1.5), 0, U(g.depth) + feet(1.5), g.low, 0, QObject::tr("%1 LOW").arg(len(g.low)));
+        c.text((U(0) + U(g.depth)) / 2, leanUnder(g, g.depth / 2) - feet(0.8), QObject::tr("LEAN-TO, %1/12").arg(g.pitch, 0, 'g', 3),
+               6, Qt::AlignHCenter | Qt::AlignTop, st.ink);
+    }
+
     // Dimensions
     c.dim(0, -b.holeDepth - feet(1), W, -b.holeDepth - feet(1), -feet(1.2), QObject::tr("%1 SPAN").arg(len(W)));
-    c.dim(-oh - feet(2.5), 0, -oh - feet(2.5), e, 0, QObject::tr("%1 EAVE").arg(len(e)));
-    c.dim(-oh - feet(2.5), -b.holeDepth, -oh - feet(2.5), 0, 0, len(b.holeDepth));
-    c.dim(-oh - feet(5), 0, -oh - feet(5), l.ridgeHeight, 0, QObject::tr("%1 TO PEAK").arg(len(l.ridgeHeight)));
+    const double dl = std::max(oh, reachOut(b, Wall::Front));
+    c.dim(-dl - feet(2.5), 0, -dl - feet(2.5), e, 0, QObject::tr("%1 EAVE").arg(len(e)));
+    c.dim(-dl - feet(2.5), -b.holeDepth, -dl - feet(2.5), 0, 0, len(b.holeDepth));
+    c.dim(-dl - feet(5), 0, -dl - feet(5), l.ridgeHeight, 0, QObject::tr("%1 TO PEAK").arg(len(l.ridgeHeight)));
     if (oh > 0)
         c.dim(W, e + heel + feet(2.5), W + oh, e + heel + feet(2.5), 0, len(oh));
     // Pitch triangle
@@ -841,7 +1213,7 @@ void drawSection(Canvas &c, const PoleBarn &b, const BarnLayout &l)
     c.text(tx + feet(2) + inches(2), ty + feet(1) * k, QString::number(b.pitch, 'g', 3), 6.5, Qt::AlignLeft | Qt::AlignVCenter, st.ink);
 
     // Callouts on the right, with leaders to the right-hand side of the section
-    const double cx = W + oh + feet(4);
+    const double cx = W + std::max(oh, reachOut(b, Wall::Back)) + feet(4);
     struct Callout { double y; QString text; double tx, ty; };
     const QString purl = QObject::tr("%1 purlins %2 @ %3 o.c.").arg(l.purlinSize, b.purlinMount == PurlinMount::Flat ? QObject::tr("flat") : QObject::tr("on edge"), ins(b.purlinSpacing));
     const double pu = W - W / 4;
@@ -873,6 +1245,27 @@ void drawSection(Canvas &c, const PoleBarn &b, const BarnLayout &l)
     } else {
         calls.push_back({-feet(2), QObject::tr("Wet-set bracket on %1 pier").arg(ins(b.pierDiameter)), W - pd / 2 + b.pierDiameter / 2, -feet(1)});
     }
+    switch (b.ceilingInsulation) {
+    case CeilingInsulation::None: break;
+    case CeilingInsulation::BlownOnLiner:
+        calls.push_back({e + heel + rise * 0.4, QObject::tr("R-38 blown fiberglass on steel ceiling liner"), W - W / 5, e + inches(9)});
+        break;
+    case CeilingInsulation::BattsOnLiner:
+        calls.push_back({e + heel + rise * 0.4, QObject::tr("R-30 batts on steel ceiling liner"), W - W / 5, e + inches(7)});
+        break;
+    }
+    if (b.wallInsulation != WallInsulation::None)
+        calls.push_back({e - feet(4), b.wallInsulation == WallInsulation::Batts ? QObject::tr("Faced batts and 6 mil vapor retarder")
+                                                                               : QObject::tr("2\" closed-cell foam on the wall steel"),
+                         W - pd / 2, e - feet(4)});
+    if (b.wallLiner)
+        calls.push_back({e - feet(6), b.linerHeight > 0 ? QObject::tr("Steel liner to %1").arg(len(std::min(b.linerHeight, e))) : QObject::tr("Steel liner, full height"),
+                         W - pd - inches(0.5), std::min(b.linerHeight > 0 ? b.linerHeight : e, e) * 0.6});
+    // Keep the callouts apart: top to bottom, at least a line apart.
+    const double gap = 10 / c.s;
+    std::sort(calls.begin(), calls.end(), [](const Callout &a, const Callout &z) { return a.y > z.y; });
+    for (size_t i = 1; i < calls.size(); ++i)
+        calls[i].y = std::min(calls[i].y, calls[i - 1].y - gap);
     for (const Callout &co : calls) {
         c.line(co.tx, co.ty, cx - inches(4), co.y, c.pen(0.4, st.dim));
         const QPointF tip = c.m(co.tx, co.ty);
@@ -930,7 +1323,8 @@ Frame frameOf(Drawing d, const PoleBarn &b)
     switch (d) {
     case Drawing::Plan:
     case Drawing::RoofFraming:
-        return {-b.gableOverhang - feet(9), -b.eaveOverhang - feet(9), b.length + b.gableOverhang + feet(9), b.width + b.eaveOverhang + feet(9)};
+        return {-reachOut(b, Wall::Left) - feet(9), -reachOut(b, Wall::Front) - feet(9), b.length + reachOut(b, Wall::Right) + feet(9),
+                b.width + reachOut(b, Wall::Back) + feet(9)};
     case Drawing::Elevations:
     case Drawing::WallFraming: {
         QSizeF ext;
@@ -938,7 +1332,7 @@ Frame frameOf(Drawing d, const PoleBarn &b)
         return {0, 0, ext.width(), ext.height()};
     }
     case Drawing::Section:
-        return {-b.eaveOverhang - feet(7), -b.holeDepth - feet(4), b.width + b.eaveOverhang + feet(4) + std::max(feet(16), b.width * 0.45),
+        return {-reachOut(b, Wall::Front) - feet(7), -b.holeDepth - feet(4), b.width + reachOut(b, Wall::Back) + feet(4) + std::max(feet(21), b.width * 0.6),
                 l.ridgeHeight + feet(4)};
     }
     return {0, 0, 1, 1};
