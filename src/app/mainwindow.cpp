@@ -859,7 +859,7 @@ void MainWindow::createActions()
     sections->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E));
     sections->setToolTip(tr("A cut through the house, and a wall from footing to roof"));
     // Dimension strings around the plan, each tier on or off.
-    QMenu *strings = view->addMenu(tr("Plan &dimension strings"));
+    QMenu *strings = view->addMenu(tr("Plan &dimensions"));
     struct DimItem {
         QString text;
         bool PlanDimensionSettings::*field;
@@ -882,6 +882,30 @@ void MainWindow::createActions()
         if (field == &PlanDimensionSettings::on)
             strings->addSeparator();
     }
+    // What every automatic dimension measures to: never a wall's centre line.
+    strings->addSeparator();
+    for (const auto &[text, face, tip] :
+         std::vector<std::tuple<QString, DimensionFace, QString>>{
+             {tr("Measure to framing (stud faces)"), DimensionFace::Framing,
+              tr("Outside of the studs on exterior walls, one stud face on interior walls: the sizes a framer lays out")},
+             {tr("Measure to finished faces"), DimensionFace::Finish,
+              tr("Outside of the sheathing on exterior walls, drywall face on interior walls")}}) {
+        QAction *a = strings->addAction(text);
+        a->setCheckable(true);
+        a->setToolTip(tip);
+        a->setObjectName(face == DimensionFace::Framing ? QStringLiteral("dimFaceFraming") : QStringLiteral("dimFaceFinish"));
+        const DimensionFace f = face;
+        connect(strings, &QMenu::aboutToShow, a, [this, a, f] { a->setChecked(m_doc->project().planDims.face == f); });
+        connect(a, &QAction::triggered, this, [this, f, text] {
+            if (m_doc->project().planDims.face == f)
+                return;
+            Project before = m_doc->project();
+            m_doc->project().planDims.face = f;
+            m_doc->notifyChanged();
+            m_doc->undoStack()->push(new SnapshotCommand(m_doc, text, std::move(before), m_doc->project()));
+        });
+    }
+    strings->setToolTipsVisible(true);
     strings->addSeparator();
     strings->addAction(tr("Place on this floor as dimension lines"), this, [this] { placeExteriorDims(true); })
         ->setToolTip(tr("Turns this floor's outside strings into dimension lines you can move, relabel or delete"));
@@ -1592,8 +1616,9 @@ void MainWindow::editFoundation()
     };
     const Field footingWidth = length(tr("Footing width"), f.footingWidth, 8, 48);
     const Field footingDepth = length(tr("Footing thickness"), f.footingDepth, 6, 24);
-    const Field frost = length(tr("Footing bottom below grade (frost depth)"), f.frostDepth, 6, 100);
+    const Field frost = length(tr("Frost depth (footings at least this deep)"), f.frostDepth, 6, 100);
     const Field wallThick = length(tr("Stem or basement wall thickness"), f.wallThickness, 6, 16);
+    const Field wallHeight = length(tr("Foundation wall height (footing to top)"), f.wallHeight, 12, 144);
     const Field stem = length(tr("Top of wall above grade"), f.stemHeight, 4, 72);
     const Field basementHeight = length(tr("Basement wall height (footing to top)"), f.basementWallHeight, 48, 144);
     const Field slabThick = length(tr("Slab thickness"), f.slabThickness, 3, 8);
@@ -1626,6 +1651,7 @@ void MainWindow::editFoundation()
         n.frostDepth = frost.value();
         n.wallThickness = wallThick.value();
         n.stemHeight = stem.value();
+        n.wallHeight = wallHeight.value();
         n.basementWallHeight = basementHeight.value();
         n.slabThickness = slabThick.value();
         n.slabAboveGrade = slabAbove.value();
@@ -1644,6 +1670,7 @@ void MainWindow::editFoundation()
         };
         show(frost, n.kind != FoundationKind::Basement);
         show(wallThick, n.kind != FoundationKind::Slab);
+        show(wallHeight, n.kind == FoundationKind::StemWallSlab || n.kind == FoundationKind::Crawlspace);
         show(stem, framed);
         show(basementHeight, n.kind == FoundationKind::Basement);
         show(slabThick, n.kind != FoundationKind::Crawlspace);
@@ -1663,22 +1690,24 @@ void MainWindow::editFoundation()
                                           "Girders on piers or posts keep each joist span under %4.")
                                            .arg(floorJoistName(n.joist), len(n.joistSpacing), subfloorName(n.subfloorThickness),
                                                 len(maxJoistSpan(n)));
-        if (n.kind == FoundationKind::Crawlspace)
+        if (n.kind == FoundationKind::Crawlspace) {
             text += QLatin1Char(' ') + tr("Crawlspace %1 from the ground to the joists (codes want 18\").")
-                                          .arg(len(fs.joistBottom - fs.grade));
+                                          .arg(len(fs.joistBottom - fs.crawlFloor));
+            if (fs.crawlFloor < fs.grade - 1)
+                text += QLatin1Char(' ') + tr("The inside is dug %1 below grade for it.").arg(len(fs.grade - fs.crawlFloor));
+        }
+        if (n.kind != FoundationKind::Slab && n.kind != FoundationKind::Basement) {
+            text += QLatin1Char(' ') + tr("Footings bottom out %1 below grade.").arg(len(fs.grade - fs.footingBottom));
+            if (fs.grade - fs.footingBottom < n.frostDepth - 1)
+                text += QLatin1Char(' ') + tr("That is above the %1 frost depth: make the wall taller.").arg(len(n.frostDepth));
+        }
         if (n.kind == FoundationKind::Basement)
             text += QLatin1Char(' ') + tr("Basement %1 from slab to joists.").arg(len(fs.joistBottom - fs.slabTop));
         summary->setText(text);
         dialog.adjustSize();
     };
-    connect(kind, &QComboBox::currentIndexChanged, &dialog, [&] {
-        // Sensible starting heights for the new type.
-        const auto k = FoundationKind(kind->currentData().toInt());
-        if (hasFramedFloor(k) && stem.value() < units::inches(12))
-            stem.spin->setValue(units::inches(k == FoundationKind::Basement ? 12 : 24) / stem.k);
-        refresh();
-    });
-    for (const Field *fl : {&footingWidth, &footingDepth, &frost, &wallThick, &stem, &basementHeight, &slabThick, &slabAbove})
+    connect(kind, &QComboBox::currentIndexChanged, &dialog, refresh);
+    for (const Field *fl : {&footingWidth, &footingDepth, &frost, &wallThick, &wallHeight, &stem, &basementHeight, &slabThick, &slabAbove})
         connect(fl->spin, &QDoubleSpinBox::valueChanged, &dialog, refresh);
     for (QComboBox *c : {joists, spacing, subfloor})
         connect(c, &QComboBox::currentIndexChanged, &dialog, refresh);
@@ -2969,7 +2998,7 @@ void MainWindow::createToolbarMenus()
     QAction *drawings = dropDown(tr("Drawings"), "drawings", tr("Elevations, sections, construction details, schedules and the story pole"),
                                  {QStringLiteral("Elevations"), QStringLiteral("Sections"), QStringLiteral("Construction details"),
                                   QStringLiteral("Kitchen and bath elevations"), QStringLiteral("Door and window schedules"),
-                                  QStringLiteral("Story pole"), QStringLiteral("-"), QStringLiteral("Plan dimension strings")});
+                                  QStringLiteral("Story pole"), QStringLiteral("-"), QStringLiteral("Plan dimensions")});
     QAction *planSet = dropDown(tr("Plan Set"), "planset", tr("Put the drawings on sheets and export them: PDF, DXF for CAD, plot plan"),
                                 {QStringLiteral("Plan set"), QStringLiteral("Send to plan set"), QStringLiteral("Plan set settings"), QStringLiteral("Project information"), QStringLiteral("Export plan as PDF"), QStringLiteral("Export for CAD (DXF)"),
                                  QStringLiteral("Export plot plan"), QStringLiteral("-"), QStringLiteral("Materials and costs")});
