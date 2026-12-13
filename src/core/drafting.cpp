@@ -1,4 +1,5 @@
 #include "drafting.h"
+#include "plandims.h"
 
 #include "curvedwalls.h"
 
@@ -189,7 +190,12 @@ Polygon roomOutlineForOutsideFaces(const Project &project, const Polygon &drawn)
 {
     if (drawn.size() < 3 || touchesWalls(project, project.activeLevel(), drawn))
         return drawn;
-    const double half = project.defaults.exteriorWallThickness / 2;
+    // In to the face the plan measures to: the outside of the studs for framing
+    // dimensions, so a 36' x 36' box is framed 36' x 36'.
+    Wall typical;
+    typical.thickness = project.defaults.exteriorWallThickness;
+    typical.kind = WallKind::Exterior;
+    const double half = dimensionFaceOffset(project, typical);
     // Too small to take the walls inside it: leave it as drawn.
     const Polygon inset = insetPolygon(drawn, half);
     if (area(inset) < area(drawn) * 0.25 || windingSign(inset) != windingSign(drawn))
@@ -231,7 +237,8 @@ bool insetClosedRun(Project &project, const std::vector<Id> &run)
     for (size_t i = 0; i < n; ++i) {
         const Wall &prev = walls[(i + n - 1) % n], &cur = walls[i];
         const Vec2 d1 = (prev.end - prev.start).normalized(), d2 = (cur.end - cur.start).normalized();
-        const Vec2 o1 = d1.perpendicular() * (sign * prev.thickness / 2), o2 = d2.perpendicular() * (sign * cur.thickness / 2);
+        const Vec2 o1 = d1.perpendicular() * (sign * dimensionFaceOffset(project, prev)),
+                   o2 = d2.perpendicular() * (sign * dimensionFaceOffset(project, cur));
         const auto x = lineIntersection(prev.start + o1, d1, cur.start + o2, d2);
         newCorners[i] = x ? *x : cur.start + o2;
     }
