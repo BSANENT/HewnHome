@@ -1286,6 +1286,70 @@ RoofModel buildRoof(const Project &p)
         }
     }
 
+    // Chimneys, with a cricket on the uphill side of a wide one: a little
+    // gable roof whose ridge runs level back from the chimney until it meets
+    // the roof, its two sides at the roof's own slope.
+    if (autoRoof && style != RoofStyle::Flat) {
+        const std::vector<Unit> mainUnits(units.begin(), units.end());
+        for (const Chimney &c : p.chimneys) {
+            const Vec2 at = rotate(c.at, cs, -sn);
+            double z0 = -1e18;
+            RoofPlane main;
+            for (const Unit &u : mainUnits)
+                if (!u.dormer && u.contains(at)) {
+                    const auto [z, k] = u.height(at);
+                    if (z > z0) {
+                        z0 = z;
+                        main = u.planes[size_t(k)];
+                    }
+                }
+            if (z0 < -1e17)
+                continue;
+            const double sm = std::hypot(main.a, main.b);
+            const Vec2 up = sm > 1e-6 ? Vec2{main.a / sm, main.b / sm} : Vec2{0, 1}, across = up.perpendicular();
+            const double hw = c.width / 2, hd = c.depth / 2;
+            auto P = [&](double t, double s) { return at + up * t + across * s; };
+            RoofModel::ChimneyModel cm;
+            cm.id = c.id;
+            Polygon box{P(-hd, -hw), P(hd, -hw), P(hd, hw), P(-hd, hw)};
+            if (signedArea(box) < 0)
+                std::reverse(box.begin(), box.end());
+            // Top: 3' above where it comes through, and 2' above any roof within 10'.
+            double through = -1e18, near = -1e18;
+            for (const Unit &u : mainUnits) {
+                for (Vec2 v : box)
+                    if (u.contains(v))
+                        through = std::max(through, u.height(v).first);
+                for (int i = 0; i < 16; ++i)
+                    for (double r : {units::feet(3), units::feet(6), units::feet(10)}) {
+                        const double ang = i * 2 * std::numbers::pi / 16;
+                        const Vec2 q = at + Vec2{std::cos(ang), std::sin(ang)} * r;
+                        if (u.contains(q))
+                            near = std::max(near, u.height(q).first);
+                    }
+            }
+            cm.zTop = std::max(through + units::feet(3), near + units::feet(2));
+            const Level *lvl = p.level(m.level);
+            cm.zBottom = lvl ? lvl->elevation : 0.0;
+            for (Vec2 v : box)
+                cm.outline.push_back(rotate(v, cs, sn));
+            cm.cricket = c.width > units::inches(30) && sm > 0.05;
+            if (cm.cricket) {
+                const double zb = main.at(P(hd, 0));
+                Unit u;
+                u.poly = {P(hd, -hw), P(hd + hw + 300, -hw), P(hd + hw + 300, hw), P(hd, hw)};
+                if (signedArea(u.poly) < 0)
+                    std::reverse(u.poly.begin(), u.poly.end());
+                u.edges = edgesOf(u.poly);
+                u.dormer = true;
+                // Its sides rise from the chimney's back corners, level along the slope.
+                u.planes = {slopeFrom(P(hd, -hw), across, zb, sm), slopeFrom(P(hd, hw), across * -1.0, zb, sm)};
+                units.push_back(u);
+            }
+            m.chimneys.push_back(cm);
+        }
+    }
+
     // Visible pieces of each roof plane, in the local frame.
     struct Piece {
         Polygon poly;
@@ -2004,6 +2068,36 @@ void addRoofToMesh(const RoofModel &roof, Mesh &mesh)
     }
     for (const Polygon &c : roof.customOutlines)
         edgeTrim(c, nullptr, false);
+    for (const RoofModel::ChimneyModel &c : roof.chimneys) {
+        const unsigned brick = 0x8a4b3a;
+        const Polygon &o = c.outline;
+        auto tri = [&](Vec3 a, Vec3 b, Vec3 d) {
+            Triangle t{{a, b, d}, normalize(cross(b - a, d - a)), Surface::Concrete};
+            t.color = brick;
+            mesh.triangles.push_back(t);
+        };
+        for (size_t i = 0; i < o.size(); ++i) {
+            const Vec2 a = o[i], b = o[(i + 1) % o.size()];
+            tri({a.x, a.y, c.zBottom}, {b.x, b.y, c.zBottom}, {b.x, b.y, c.zTop});
+            tri({a.x, a.y, c.zBottom}, {b.x, b.y, c.zTop}, {a.x, a.y, c.zTop});
+        }
+        // A cap stepping out a little all round.
+        const Vec2 mid = centroid(o);
+        Polygon cap;
+        for (Vec2 v : o)
+            cap.push_back(mid + (v - mid) * 1.12);
+        const double z1 = c.zTop + units::inches(4);
+        for (size_t i = 0; i < cap.size(); ++i) {
+            const Vec2 a = cap[i], b = cap[(i + 1) % cap.size()];
+            const Vec3 A{a.x, a.y, c.zTop}, B{b.x, b.y, c.zTop}, C{b.x, b.y, z1}, D{a.x, a.y, z1};
+            mesh.triangles.push_back({{A, B, C}, normalize(cross(B - A, C - A)), Surface::Concrete});
+            mesh.triangles.push_back({{A, C, D}, normalize(cross(B - A, C - A)), Surface::Concrete});
+        }
+        for (size_t i = 1; i + 1 < cap.size(); ++i) {
+            mesh.triangles.push_back({{Vec3{cap[0].x, cap[0].y, z1}, Vec3{cap[i].x, cap[i].y, z1}, Vec3{cap[i + 1].x, cap[i + 1].y, z1}}, {0, 0, 1}, Surface::Concrete});
+            mesh.triangles.push_back({{Vec3{cap[0].x, cap[0].y, c.zTop}, Vec3{cap[i + 1].x, cap[i + 1].y, c.zTop}, Vec3{cap[i].x, cap[i].y, c.zTop}}, {0, 0, -1}, Surface::Concrete});
+        }
+    }
     for (const RoofModel::DormerModel &d : roof.dormers) {
         edgeTrim(d.eaves, nullptr, false);
         for (const auto &t : d.walls) {

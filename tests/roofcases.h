@@ -129,6 +129,20 @@ inline std::vector<RoofCase> roofCases()
         d.at = Vec2{36.5, 12} * f;
         p->dormers.push_back(d);
     }
+    // A wide chimney on a hip roof gets a cricket; a narrow one on the gable doesn't.
+    {
+        Project *p = add(QStringLiteral("chimneys-cricket"), RoofStyle::Hip, {{0, 0}, {40, 0}, {40, 28}, {0, 28}}, {}, 8);
+        const double f = units::feet(1);
+        Chimney c;
+        c.id = p->nextId();
+        c.at = Vec2{14, 5} * f;
+        c.width = 48 * units::inches(1);
+        p->chimneys.push_back(c);
+        c.id = p->nextId();
+        c.at = Vec2{30, 22} * f;
+        c.width = 24 * units::inches(1);
+        p->chimneys.push_back(c);
+    }
     // Mixed pitches: steep ends on a hip, a shallow front slope on a gable L.
     {
         Project *p = add(QStringLiteral("rect-hip-steep-ends"), RoofStyle::Hip, {{0, 0}, {40, 0}, {40, 28}, {0, 28}});

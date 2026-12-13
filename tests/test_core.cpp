@@ -1271,6 +1271,37 @@ private slots:
         QVERIFY(buildMesh(p, 0, o).triangles.size() > buildMesh(it->project, 0, o).triangles.size() / 2);
     }
 
+    void chimneysGetCricketsAndSave()
+    {
+        const auto cases = roofCases();
+        const auto it = std::find_if(cases.begin(), cases.end(), [](const RoofCase &c) { return c.name == QLatin1String("chimneys-cricket"); });
+        QVERIFY(it != cases.end());
+        const Project &p = it->project;
+        const RoofModel r = buildRoof(p);
+        QCOMPARE(r.chimneys.size(), size_t(2));
+        QVERIFY(r.chimneys[0].cricket);   // 48" wide
+        QVERIFY(!r.chimneys[1].cricket);  // 24" wide
+        for (const auto &c : r.chimneys) {
+            QCOMPARE(c.outline.size(), size_t(4));
+            double z = 0;
+            // The flue clears the roof it passes through by at least 3'.
+            const Vec2 mid = (c.outline[0] + c.outline[2]) * 0.5;
+            Project noChimney = p;
+            noChimney.chimneys.clear();
+            QVERIFY(roofHeightAt(buildRoof(noChimney), mid, z));
+            QVERIFY(c.zTop >= z + units::feet(3) - 1);
+        }
+        // More roof faces with the cricket than without.
+        Project bare = p;
+        bare.chimneys.clear();
+        QVERIFY(r.faces.size() > buildRoof(bare).faces.size());
+        Project back;
+        QVERIFY(fromJson(toJson(p), back));
+        QCOMPARE(back.chimneys.size(), size_t(2));
+        QVERIFY(std::abs(back.chimneys[0].width - p.chimneys[0].width) < 0.01);
+        QVERIFY(std::abs(back.chimneys[1].at.x - p.chimneys[1].at.x) < 0.01);
+    }
+
     void hipRoofOnRectangle()
     {
         Project p;

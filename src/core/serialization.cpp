@@ -451,6 +451,12 @@ QJsonObject toJson(const Project &p)
                                         {"windowHeight", d.windowHeight}});
              return out;
          }()},
+        {"chimneys", [&] {
+             QJsonArray out;
+             for (const Chimney &c : p.chimneys)
+                 out.append(QJsonObject{{"at", pointToJson(c.at)}, {"width", c.width}, {"depth", c.depth}});
+             return out;
+         }()},
         {"roofPlanes", [&] {
              QJsonArray planes;
              for (const CustomRoofPlane &c : p.roofPlanes) {
@@ -957,6 +963,16 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         d.windowWidth = std::max(0.0, o["windowWidth"].toDouble(d.windowWidth));
         d.windowHeight = std::max(0.0, o["windowHeight"].toDouble(d.windowHeight));
         project.dormers.push_back(d);
+    }
+    project.chimneys.clear();
+    for (const QJsonValue &v : json.value("chimneys").toArray()) {
+        const QJsonObject o = v.toObject();
+        Chimney c;
+        c.id = project.nextId();
+        c.at = pointFromJson(o["at"]);
+        c.width = std::clamp(o["width"].toDouble(c.width), units::inches(12), units::feet(12));
+        c.depth = std::clamp(o["depth"].toDouble(c.depth), units::inches(12), units::feet(12));
+        project.chimneys.push_back(c);
     }
     project.roofPlanes.clear();
     for (const QJsonValue &v : json.value("roofPlanes").toArray()) {

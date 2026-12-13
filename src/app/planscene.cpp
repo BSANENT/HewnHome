@@ -2402,6 +2402,19 @@ void PlanScene::addRoof(const Project &p)
         dormerWalls.lineTo(P(0, half));
         dormerWalls.lineTo(P(d.cheek, half));
     }
+    // Chimneys: their plan outline, solid with an X through the flue box.
+    for (const RoofModel::ChimneyModel &c : roof.chimneys) {
+        if (c.outline.size() < 4)
+            continue;
+        dormerWalls.moveTo(::toScene(c.outline[0]));
+        for (size_t i = 1; i < c.outline.size(); ++i)
+            dormerWalls.lineTo(::toScene(c.outline[i]));
+        dormerWalls.closeSubpath();
+        dormerWalls.moveTo(::toScene(c.outline[0]));
+        dormerWalls.lineTo(::toScene(c.outline[2]));
+        dormerWalls.moveTo(::toScene(c.outline[1]));
+        dormerWalls.lineTo(::toScene(c.outline[3]));
+    }
     if (!dormerWalls.isEmpty()) {
         auto *walls = new QGraphicsPathItem(dormerWalls);
         walls->setPen(lines);

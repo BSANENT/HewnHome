@@ -166,7 +166,7 @@ int main(int argc, char **argv)
         // Drop the ground and floors for clarity.
         std::vector<Triangle> keep;
         for (const Triangle &t : m.triangles)
-            if (t.surface != Surface::Floor && t.surface != Surface::Concrete)
+            if (t.surface != Surface::Floor && !(t.surface == Surface::Concrete && t.p[0].z < 600 && t.p[1].z < 600 && t.p[2].z < 600))
                 keep.push_back(t);
         m.triangles = keep;
         const int W = 900, H = 600;

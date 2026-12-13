@@ -388,6 +388,16 @@ struct Dormer {
     bool operator==(const Dormer &) const = default;
 };
 
+// A masonry chimney through the roof. Wider than 30" across the slope, it gets
+// a cricket (saddle) on its uphill side to shed water round it.
+struct Chimney {
+    Id id = 0;
+    Vec2 at;                              // plan centre
+    double width = units::inches(32);     // across the roof's slope
+    double depth = units::inches(24);     // along it
+    bool operator==(const Chimney &) const = default;
+};
+
 // The automatic roof. It is built from the exterior walls of the top floor,
 // so it follows the plan as walls change. Pitch is rise in inches per 12" run.
 // Where a gable's rake overhang meets the level eave: the eave soffit runs out
@@ -696,6 +706,7 @@ public:
     std::vector<TraceImage> traces;
     std::vector<CustomRoofPlane> roofPlanes;  // at most one per floor
     std::vector<Dormer> dormers;               // on the automatic roof
+    std::vector<Chimney> chimneys;             // through the automatic roof
     PlanSetSettings planSet;
     ProjectInfo info;
     LayoutSettings layout;

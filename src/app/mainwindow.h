@@ -50,6 +50,7 @@ private:
     void createFloorControls();
     void createToolbarMenus();  // buttons that bring the menu-only commands onto the toolbar
     void addDormer(hewn::Vec2 at, hewn::DormerKind kind, const QString &name);
+    void addChimney(hewn::Vec2 at);
     void editRoof();
     void editBonusRoom();
     void placeExteriorDims(bool place);

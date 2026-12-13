@@ -80,6 +80,14 @@ struct RoofModel {
         std::vector<Triangle> parts;             // window glass and trim
     };
     std::vector<DormerModel> dormers;
+    // Chimneys: a masonry box from the floor up past the roof, and the cricket behind it.
+    struct ChimneyModel {
+        Id id = 0;
+        Polygon outline;      // plan, counter-clockwise
+        double zBottom = 0, zTop = 0;
+        bool cricket = false;
+    };
+    std::vector<ChimneyModel> chimneys;
     bool simplified = false;  // angled walls: the roof follows the convex outline
     bool valid() const { return !faces.empty(); }
     double surfaceArea() const;  // area of the roof surface itself, along the slope
