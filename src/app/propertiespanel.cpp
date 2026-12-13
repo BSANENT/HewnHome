@@ -1,5 +1,6 @@
 #include "propertiespanel.h"
 #include "ceiling.h"
+#include "porch.h"
 #include "framing.h"
 #include "finishes.h"
 #include "foundation.h"
@@ -124,6 +125,66 @@ void PropertiesPanel::showDeck(const Deck &deck)
             p.replaceDeck(d);
         });
     });
+    if (deck.kind == OutdoorKind::Deck || deck.kind == OutdoorKind::ConcretePatio || deck.kind == OutdoorKind::PaverPatio) {
+        // A covered porch: a roof on columns.
+        auto *covered = new QCheckBox(tr("Covered: roof on columns"), m_form);
+        covered->setChecked(deck.covered);
+        covered->setToolTip(tr("A shed roof off the house over this porch, on a beam and columns along the open side"));
+        m_layout->addRow(tr("Porch roof"), covered);
+        connect(covered, &QCheckBox::toggled, this, [this, id](bool on) {
+            edit(on ? tr("Cover porch") : tr("Uncover porch"), [&](Project &p) {
+                Deck d = *p.deck(id);
+                d.covered = on;
+                p.replaceDeck(d);
+            });
+        });
+        if (deck.covered) {
+            auto *style = new QComboBox(m_form);
+            for (int i = 0; i <= int(kLastColumnStyle); ++i)
+                style->addItem(columnStyleName(ColumnStyle(i)), i);
+            style->setCurrentIndex(int(deck.columns));
+            m_layout->addRow(tr("Columns"), style);
+            connect(style, &QComboBox::activated, this, [this, id, style](int index) {
+                const auto cs = ColumnStyle(style->itemData(index).toInt());
+                if (cs == m_doc->project().deck(id)->columns)
+                    return;
+                edit(tr("Change porch columns"), [&](Project &p) {
+                    Deck d = *p.deck(id);
+                    d.columns = cs;
+                    d.columnSize = 0;
+                    p.replaceDeck(d);
+                });
+            });
+            const PorchCover pc = porchCover(proj, deck);
+            lengthField(tr("Column size"), pc.valid ? pc.size : usualColumnSize(deck.columns), tr("Change column size"),
+                        [id](Project &p, double v) {
+                            Deck d = *p.deck(id);
+                            d.columnSize = v;
+                            p.replaceDeck(d);
+                        }, units::inches(3.5));
+            auto *pitch = new QComboBox(m_form);
+            pitch->addItem(tr("Usual (house roof, 4/12 at most)"), 0.0);
+            for (int r = 1; r <= 8; ++r) {
+                pitch->addItem(QStringLiteral("%1/12").arg(r), double(r));
+                if (std::abs(deck.roofPitch - r) < 0.01)
+                    pitch->setCurrentIndex(pitch->count() - 1);
+            }
+            m_layout->addRow(tr("Roof slope"), pitch);
+            connect(pitch, &QComboBox::activated, this, [this, id, pitch](int index) {
+                const double v = pitch->itemData(index).toDouble();
+                edit(tr("Change porch roof slope"), [&](Project &p) {
+                    Deck d = *p.deck(id);
+                    d.roofPitch = v;
+                    p.replaceDeck(d);
+                });
+            });
+            if (pc.valid)
+                m_layout->addRow(QString(), new QLabel(tr("%n column(s), %1 under the beam, %2/12 roof", nullptr, int(pc.columns.size()))
+                                                           .arg(units::formatLength(pc.beamBottom - pc.floor, system))
+                                                           .arg(pc.pitch, 0, 'f', 1),
+                                                       m_form));
+        }
+    }
     if (deck.kind == OutdoorKind::Outbuilding) {
         lengthField(tr("Wall height"), deck.thickness, tr("Change outbuilding height"), [id](Project &p, double v) {
             Deck d = *p.deck(id);

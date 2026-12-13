@@ -21,6 +21,7 @@ add_library(hewn_core STATIC
   storypole.h storypole.cpp
   refpoints.h refpoints.cpp
   plandims.h plandims.cpp
+  porch.h porch.cpp
   templates.h templates.cpp
   costs.h costs.cpp
   foundation.h foundation.cpp

@@ -1,4 +1,5 @@
 #include "planscene.h"
+#include "porch.h"
 #include "plandims.h"
 #include "ceiling.h"
 #include "schedule.h"
@@ -322,6 +323,44 @@ void PlanScene::addDecks(const Project &p)
         fill->setZValue(-0.5);
         fill->setToolTip(QObject::tr("%1, %2").arg(d.name, units::formatArea(d.area(), p.unitSystem)));
         track(fill, d.id);
+
+        // A covered porch: its roof dashed, its columns solid.
+        if (const PorchCover pc = porchCover(p, d); pc.valid) {
+            QPen dash(theme().ink, 1.0, Qt::DashLine);
+            dash.setCosmetic(true);
+            auto *roofLine = new QGraphicsPolygonItem(toScene(pc.roof));
+            roofLine->setPen(dash);
+            roofLine->setZValue(26);
+            roofLine->setAcceptedMouseButtons(Qt::NoButton);
+            track(roofLine);
+            QPainterPath beam;
+            beam.moveTo(::toScene(pc.beamA));
+            beam.lineTo(::toScene(pc.beamB));
+            auto *beamItem = new QGraphicsPathItem(beam);
+            beamItem->setPen(dash);
+            beamItem->setZValue(26);
+            track(beamItem);
+            for (Vec2 c : pc.columns) {
+                QGraphicsItem *col;
+                const QPointF sc = ::toScene(c);
+                const double h = pc.size / 2;
+                if (d.columns == ColumnStyle::Round)
+                    col = new QGraphicsEllipseItem(sc.x() - h, sc.y() - h, 2 * h, 2 * h);
+                else {
+                    const Vec2 u = (pc.beamB - pc.beamA).normalized(), v = u.perpendicular();
+                    col = new QGraphicsPolygonItem(toScene(Polygon{c - u * h - v * h, c + u * h - v * h, c + u * h + v * h, c - u * h + v * h}));
+                }
+                auto *shape = static_cast<QAbstractGraphicsShapeItem *>(col);
+                QPen cp(theme().ink, 1.2);
+                cp.setCosmetic(true);
+                shape->setPen(cp);
+                shape->setBrush(theme().wallFill);
+                col->setZValue(27);
+                col->setAcceptedMouseButtons(Qt::NoButton);
+                col->setToolTip(QObject::tr("%1, %2").arg(columnStyleName(d.columns), units::formatLength(pc.size, p.unitSystem)));
+                track(col);
+            }
+        }
 
         // Board lines, clipped to the deck.
         const Vec2 u = deckBoardDirection(p, d), v = u.perpendicular();

@@ -1,5 +1,6 @@
 #include "materials.h"
 #include "ceiling.h"
+#include "porch.h"
 #include "catalog.h"
 
 #include <set>
@@ -100,6 +101,7 @@ std::vector<MaterialLine> materialsList(const Project &p)
     if (p.site.placed)
         addSiteMaterials(p, out);  // the driveway's length depends on the real lot
     addFlatworkMaterials(p, out);
+    addPorchMaterials(p, out);
 
     // ---- Walls
     std::map<QString, double> studs;  // label -> count

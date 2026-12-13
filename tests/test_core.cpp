@@ -16,6 +16,7 @@
 #include "fixtures.h"
 #include "geometry.h"
 #include "materials.h"
+#include "porch.h"
 #include "plandims.h"
 #include "refpoints.h"
 #include "storypole.h"
@@ -2396,6 +2397,44 @@ private slots:
         QCOMPARE(openingStrings, 1);
         p.planDims.on = false;
         QVERIFY(planDimensionStrings(p, p.activeLevel()).empty());
+    }
+
+    void coveredPorch()
+    {
+        Project p;
+        const double f = units::feet(1);
+        addLoop(p, {{0, 0}, {40 * f, 0}, {40 * f, 30 * f}, {0, 30 * f}});
+        p.roof.enabled = true;
+        p.roof.style = RoofStyle::Gable;
+        const double t = p.defaults.exteriorWallThickness / 2;
+        // A 24' x 8' porch along the front, against the outside face.
+        Deck d = p.makeDeck({{8 * f, -t - 8 * f}, {32 * f, -t - 8 * f}, {32 * f, -t}, {8 * f, -t}});
+        d.covered = true;
+        d.columns = ColumnStyle::Tapered;
+        p.addDeck(d);
+        const PorchCover pc = porchCover(p, d);
+        QVERIFY(pc.valid);
+        QCOMPARE(int(pc.columns.size()), 4);  // 24' needs three bays at 10' or less
+        QVERIFY(pc.beamBottom - pc.floor >= units::inches(90) - 1);  // headroom
+        for (Vec2 c : pc.columns)
+            QVERIFY(c.y < -t - 7 * f);                                 // along the open front
+        int roofTris = 0;
+        Mesh m;
+        addPorchCoverToMesh(p, d, m);
+        for (const Triangle &tr : m.triangles)
+            roofTris += tr.surface == Surface::Roof;
+        QCOMPARE(roofTris, 2);
+        bool columns = false, rafters = false;
+        for (const MaterialLine &l : materialsList(p)) {
+            columns |= l.item.startsWith(QStringLiteral("Tapered craftsman column")) && l.quantity == 4;
+            rafters |= l.item.contains(QStringLiteral("rafters")) && l.category == QStringLiteral("Covered porches");
+        }
+        QVERIFY(columns);
+        QVERIFY(rafters);
+        Project back;
+        QVERIFY(fromJson(toJson(p), back));
+        QVERIFY(back.decks().front().covered);
+        QCOMPARE(back.decks().front().columns, ColumnStyle::Tapered);
     }
 };
 

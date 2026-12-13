@@ -2,6 +2,7 @@
 #include "planset.h"
 
 #include "finishes.h"
+#include "porch.h"
 
 #include <QFile>
 #include <QJsonArray>
@@ -206,6 +207,14 @@ QJsonObject toJson(const Project &p)
             static const char *keys[] = {"deck", "concretepatio", "paverpatio", "walkway", "driveway", "outbuilding"};
             deck.insert("kind", QString::fromLatin1(keys[int(d.kind)]));
             deck.insert("thickness", d.thickness);
+        }
+        if (d.covered) {
+            deck.insert("covered", true);
+            deck.insert("columns", columnStyleKey(d.columns));
+            if (d.columnSize > 0)
+                deck.insert("columnSize", d.columnSize);
+            if (d.roofPitch > 0)
+                deck.insert("roofPitch", d.roofPitch);
         }
         decks.append(deck);
     }
@@ -590,6 +599,10 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         d.height = std::max(0.0, o["height"].toDouble(units::inches(24)));
         d.railing = o["railing"].toBool(true);
         d.layer = idFrom(o["layer"]);
+        d.covered = o["covered"].toBool();
+        d.columns = columnStyleFromKey(o["columns"].toString());
+        d.columnSize = std::clamp(o["columnSize"].toDouble(), 0.0, units::inches(36));
+        d.roofPitch = std::clamp(o["roofPitch"].toDouble(), 0.0, 12.0);
         {
             static const char *keys[] = {"deck", "concretepatio", "paverpatio", "walkway", "driveway", "outbuilding"};
             const QString k = o["kind"].toString();

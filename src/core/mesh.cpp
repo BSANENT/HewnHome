@@ -1,5 +1,6 @@
 #include "mesh.h"
 #include "ceiling.h"
+#include "porch.h"
 
 #include "decks.h"
 #include "finishes.h"
@@ -681,8 +682,10 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
     addFoundationToMesh(p, mesh);
 
     for (const Deck &d : p.decks())
-        if (shown(d.level) && p.isLayerVisible(d.layer))
+        if (shown(d.level) && p.isLayerVisible(d.layer)) {
             addDeckToMesh(p, d, mesh);
+            addPorchCoverToMesh(p, d, mesh, options.roof && p.isLayerVisible(p.roofLayer()));
+        }
 
     if (p.isLayerVisible(p.roofLayer()) && (p.roof.enabled || !p.roofPlanes.empty()) && options.roof) {
         const Id top = roofLevel(p);

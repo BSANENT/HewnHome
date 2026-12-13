@@ -212,6 +212,10 @@ struct Fixture {
 enum class OutdoorKind { Deck, ConcretePatio, PaverPatio, Walkway, Driveway, Outbuilding };
 constexpr OutdoorKind kLastOutdoorKind = OutdoorKind::Outbuilding;
 
+// Porch columns under a covered porch's roof.
+enum class ColumnStyle { Post, Square, Tapered, Round, StoneBase };
+constexpr ColumnStyle kLastColumnStyle = ColumnStyle::StoneBase;
+
 struct Deck {
     Id id = 0;
     Id level = 0;
@@ -222,6 +226,11 @@ struct Deck {
     Id layer = 0;
     OutdoorKind kind = OutdoorKind::Deck;
     double thickness = units::inches(4);  // concrete flatwork
+    // A covered porch: a shed roof off the house on columns along the open side.
+    bool covered = false;
+    ColumnStyle columns = ColumnStyle::Square;
+    double columnSize = 0;   // across the column (or its base); 0: the style's usual
+    double roofPitch = 0;    // rise per 12; 0: the house roof's, but no steeper than 4/12
 
     bool flatwork() const { return kind != OutdoorKind::Deck; }
 
