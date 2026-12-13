@@ -207,8 +207,28 @@ vec3 textured(vec3 c, vec3 n, vec3 p) {
         float k = 1.0 - 0.35 * max(lines(uv.x, boards, 0.004), lines(uv.y, courses, 0.004));
         return c * k * (0.86 + 0.24 * flakes);
     }
-    if (kind == 10) return c * (0.95 + 0.06 * noise(uv * 25.0) + 0.04 * noise(uv * 2.0));
-    if (kind == 11) return c * (0.90 + 0.10 * noise(uv * 2.0) + 0.06 * noise(uv * 30.0));
+    if (kind == 10) {  // concrete: cloudy, with fine aggregate; poured walls show form seams and tie holes
+        float px = max(fwidth(uv.x), 1e-5);
+        float fineFade = clamp(1.0 - px * 150.0, 0.0, 1.0);
+        float m = noise(uv * 1.1) * 0.45 + noise(uv * 4.3) * 0.35 + noise(uv * 19.0) * 0.20;
+        float speck = (hash(floor(uv * 350.0)) - 0.5) * fineFade;
+        float k = 0.86 + 0.20 * m + 0.10 * speck;
+        if (abs(n.z) < 0.3) {
+            k -= 0.10 * max(lines(uv.x, 2.44, 0.006), lines(uv.y, 0.61, 0.004));
+            vec2 tie = (fract(uv / 0.61 + vec2(0.25, 0.5)) - 0.5) * 0.61;
+            k -= 0.30 * (1.0 - smoothstep(0.010, 0.010 + px, length(tie))) * fineFade;
+        }
+        return c * k;
+    }
+    if (kind == 11) {  // grass: patches of greener and drier turf, and blades up close
+        float px = max(fwidth(uv.x), 1e-5);
+        float patches = noise(uv * 0.12) * 0.55 + noise(uv * 0.5) * 0.30 + noise(uv * 2.2) * 0.15;
+        vec3 g = mix(c * vec3(0.80, 0.92, 0.78), c * vec3(1.18, 1.10, 0.80), patches);
+        float blades = noise(vec2(uv.x * 210.0, uv.y * 150.0)) * 0.55 + noise(uv * 70.0) * 0.45;
+        float fade = clamp(1.0 - px * 60.0, 0.0, 1.0);
+        float clumps = noise(uv * 9.0);
+        return g * (1.0 + (blades - 0.5) * 0.45 * fade + (clumps - 0.5) * 0.16);
+    }
     if (kind == 12) return c * 1.55;  // ceilings: no sun reaches them, but rooms bounce light up
     return c;
 }
@@ -360,7 +380,7 @@ void View3D::upload()
     const float y0 = m_mesh.empty() ? -10.f : float(m_mesh.min.y) * kMm - pad;
     const float x1 = m_mesh.empty() ? 30.f : float(m_mesh.max.x) * kMm + pad;
     const float y1 = m_mesh.empty() ? 30.f : float(m_mesh.max.y) * kMm + pad;
-    const QVector3D g(0.80f, 0.85f, 0.76f);
+    const QVector3D g(0.34f, 0.47f, 0.24f);  // turf green
     const float gz = float(m_mesh.groundZ) * kMm - 0.002f;
     for (auto [x, y] : {std::pair{x0, y0}, {x1, y0}, {x1, y1}, {x0, y0}, {x1, y1}, {x0, y1}})
         verts.push_back({x, y, gz, 0, 0, 1, g.x(), g.y(), g.z(), float(TexGrass), 0, 0, 0});

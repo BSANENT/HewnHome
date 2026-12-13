@@ -609,7 +609,29 @@ RoofModel buildRoof(const Project &p)
     const double overhang = std::max(0.0, p.roof.overhang);
     m.overhang = overhang;
     constexpr double kFlatRise = 305.0;  // flat roofs: joists and a parapet band above the wall top
-    m.eaveHeight = style == RoofStyle::Flat ? m.wallTop + kFlatRise : m.wallTop - s * overhang;
+    // Rafters and trusses bear on the top plate, so the roof sits a heel
+    // above it at the outside face of the wall: trusses a 2x4 bottom chord
+    // and top chord, rafters about two thirds of their depth past the
+    // birdsmouth seat; plus the sheathing.
+    if (style != RoofStyle::Flat) {
+        const double cosA = 1.0 / std::sqrt(1 + s * s);
+        double depth = units::inches(3.5);
+        if (p.roof.framing == RoofFraming::Rafters) {
+            double x0 = 1e18, x1 = -1e18, y0 = 1e18, y1 = -1e18;
+            for (Vec2 v : m.wallOutline)
+                x0 = std::min(x0, v.x), x1 = std::max(x1, v.x), y0 = std::min(y0, v.y), y1 = std::max(y1, v.y);
+            const double run = m.wallOutline.empty() ? units::feet(12) : std::min(x1 - x0, y1 - y0) / 2;
+            const QString size = rafterSize(run);
+            depth = units::inches(size == QLatin1String("2x6") ? 5.5 : size == QLatin1String("2x8") ? 7.25
+                                  : size == QLatin1String("2x10") ? 9.25 : 11.25);
+            m.heel = units::inches(0.5) + depth / cosA * 2.0 / 3.0;
+            m.memberDepth = depth;
+        } else {
+            m.heel = units::inches(0.5) + units::inches(3.5) + depth / cosA;
+            m.memberDepth = depth;
+        }
+    }
+    m.eaveHeight = style == RoofStyle::Flat ? m.wallTop + kFlatRise : m.wallTop + m.heel - s * overhang;
 
     // Work in a frame lined up with the longest wall.
     double cs = 1, sn = 0;
@@ -1015,7 +1037,21 @@ RoofModel buildRoof(const Project &p)
         if (outline.size() >= 3 && containsPoint(outline, mid + n * w.thickness))
             n = n * -1.0;  // n points outside
         const Vec2 a = w.start + n * (w.thickness / 2), b = w.end + n * (w.thickness / 2);
-        const double base = floorZ + w.height;
+        // The heel: the band between the top plate and the roof at the wall's
+        // face is blocked and sided all along the wall.
+        if (m.heel > 1.0) {
+            const Vec3 A{a.x, a.y, floorZ + w.height}, B{b.x, b.y, floorZ + w.height};
+            const Vec3 C{b.x, b.y, floorZ + w.height + m.heel}, D{a.x, a.y, floorZ + w.height + m.heel};
+            const bool outward = dot(Vec2{(B - A).y, -(B - A).x}, n) > 0;
+            if (outward) {
+                m.gableEnds.push_back({A, B, C});
+                m.gableEnds.push_back({A, C, D});
+            } else {
+                m.gableEnds.push_back({B, A, D});
+                m.gableEnds.push_back({B, D, C});
+            }
+        }
+        const double base = floorZ + w.height + m.heel;
         const int steps = std::clamp(int(w.length() / 100.0), 2, 600);
         std::vector<Vec2> pts;   // along the face
         std::vector<double> zs;  // roof height there, or below base

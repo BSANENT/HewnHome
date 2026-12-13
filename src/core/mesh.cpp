@@ -127,33 +127,58 @@ void addRoofFramingToMesh(const Project &p, const RoofModel &roof, Mesh &mesh)
         double z = 0;
         return roofHeightAt(roof, v, z) ? z - sheathing : roof.wallTop;
     };
-    double maxRun = 0;
     const std::vector<RoofMember> members = roofMembers(roof, p.roof.framing);
-    for (const RoofMember &mb : members)
-        maxRun = std::max(maxRun, distance(mb.a, mb.b));
-    const QString size = rafterSize(maxRun - roof.overhang);
-    const double depth = rafters ? units::inches(size == QLatin1String("2x6") ? 5.5 : size == QLatin1String("2x8") ? 7.25 : size == QLatin1String("2x10") ? 9.25 : 11.25)
-                                 : units::inches(3.5);
+    // Sized with the roof, so the heel it left above the plate fits: rafters
+    // sit on the plate at a birdsmouth, trusses on their bottom chord.
+    const double depth = roof.memberDepth > 0 ? roof.memberDepth : units::inches(rafters ? 7.25 : 3.5);
+    const double chordH = units::inches(3.5);
     for (const RoofMember &mb : members) {
         const Vec2 d = (mb.b - mb.a).normalized();
         const Vec2 a = mb.a + d * 1.0, b = mb.b - d * 1.0;
         addSlopedBeam(mesh, {a.x, a.y, topAt(a)}, {b.x, b.y, topAt(b)}, t / 2, depth, L);
-        if (!rafters) {
-            // Bottom chord at the wall top from the wall line to the high end, and a post at the high end.
-            const Vec2 start = mb.b + (mb.a - mb.b).normalized() * std::min(roof.overhang, distance(mb.a, mb.b));
-            const double chord = roof.wallTop;
-            addSlopedBeam(mesh, {start.x, start.y, chord + units::inches(3.5)}, {a.x, a.y, chord + units::inches(3.5)}, t / 2,
-                          units::inches(3.5), L);
-            const double rise = topAt(a) - depth - (chord + units::inches(3.5));
-            if (rise > units::inches(6))
-                addBeam(mesh, a - d * (t / 2), a + d * (t / 2), t / 2, chord + units::inches(3.5), topAt(a) - depth, L);
+        if (rafters)
+            continue;
+        // A half truss: bottom chord on the plate from the wall's outside face
+        // to the high end, a post there, and Fink webs between.
+        const Vec2 S = mb.b + (mb.a - mb.b).normalized() * std::min(roof.overhang, distance(mb.a, mb.b));
+        const double chord = roof.wallTop;
+        addSlopedBeam(mesh, {S.x, S.y, chord + chordH}, {a.x, a.y, chord + chordH}, t / 2, chordH, L);
+        const double rise = topAt(a) - depth - (chord + chordH);
+        if (rise > units::inches(6))
+            addBeam(mesh, a - d * (t / 2), a + d * (t / 2), t / 2, chord + chordH, topAt(a) - depth, L);
+        if (rise > units::inches(18) && distance(S, a) > units::feet(4)) {
+            const Vec2 p1 = S + (a - S) * (1.0 / 3.0), p2 = S + (a - S) * (2.0 / 3.0), tc = S + (a - S) * 0.5;
+            const double zTop = topAt(tc) - depth, zBot = chord + chordH;
+            addSlopedBeam(mesh, {p1.x, p1.y, zBot + chordH / 2}, {tc.x, tc.y, zTop + chordH / 2}, t / 2, chordH, L);
+            addSlopedBeam(mesh, {tc.x, tc.y, zTop + chordH / 2}, {p2.x, p2.y, zBot + chordH / 2}, t / 2, chordH, L);
         }
     }
     if (rafters) {
-        // Ridge, hip and valley boards, a size deeper than the rafters.
-        for (const auto &[a, b] : roof.lines)
-            addSlopedBeam(mesh, {a.x, a.y, topAt(a) + units::inches(1)}, {b.x, b.y, topAt(b) + units::inches(1)}, t / 2,
+        // Ridge, hip and valley boards, a size deeper than the rafters. A
+        // level ridge stops at the walls (it does not run out over the rake).
+        const Polygon walls = roof.wallOutline;
+        for (auto [a, b] : roof.lines) {
+            const Vec2 dir = (b - a).normalized();
+            const double za = topAt(a + dir * 5.0), zb = topAt(b - dir * 5.0);
+            if (std::abs(za - zb) < 25.0 && walls.size() >= 3) {
+                double t0 = 0, t1 = 1;
+                const double len = distance(a, b);
+                const int n = std::max(2, int(len / 25.0));
+                while (t0 < 1 && !containsPoint(walls, a + (b - a) * t0))
+                    t0 += 1.0 / n;
+                while (t1 > t0 && !containsPoint(walls, a + (b - a) * t1))
+                    t1 -= 1.0 / n;
+                if (t1 <= t0)
+                    continue;
+                const Vec2 a2 = a + (b - a) * t0, b2 = a + (b - a) * t1;
+                const double z = std::max(za, zb);
+                addSlopedBeam(mesh, {a2.x, a2.y, z + units::inches(1)}, {b2.x, b2.y, z + units::inches(1)}, t / 2,
+                              depth + units::inches(2), L);
+                continue;
+            }
+            addSlopedBeam(mesh, {a.x, a.y, za + units::inches(1)}, {b.x, b.y, zb + units::inches(1)}, t / 2,
                           depth + units::inches(2), L);
+        }
     }
     // Gable walls: studs at 16" up to the roof (a framed wall, or a gable-end truss's verticals).
     for (const RoofModel::GableWall &g : roof.gableWalls) {

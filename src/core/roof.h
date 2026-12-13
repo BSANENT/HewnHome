@@ -46,6 +46,8 @@ struct RoofModel {
     std::vector<double> lineLengths;  // true (sloped) length of each line
     double eaveHeight = 0;  // height of the eave line
     double wallTop = 0;     // top of the exterior walls
+    double memberDepth = 0;  // rafter or truss top chord depth (mm), sized for the span
+    double heel = 0;        // roof surface above the wall top at the wall's outside face (rafters or trusses bear on the plate)
     double ridgeHeight = 0; // highest point
     double overhang = 0;    // from the outside face of the walls to the eave line
     RoofStyle style = RoofStyle::Hip;

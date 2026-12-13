@@ -1161,7 +1161,9 @@ private slots:
         const double halfSpan = (units::feet(30) + units::inches(6.5) + 2 * units::inches(12)) / 2;
         QVERIFY(std::abs(r.ridgeHeight - (r.eaveHeight + halfSpan / 2)) < 1.0);
         QVERIFY(std::abs(r.wallTop - units::feet(9)) < 0.01);
-        QVERIFY(std::abs(r.eaveHeight - (units::feet(9) - units::inches(6))) < 0.01);
+        // Trusses bear on the top plate: the roof sits a heel above it at the wall face.
+        QVERIFY(r.heel > units::inches(6) && r.heel < units::inches(10));
+        QVERIFY(std::abs(r.eaveHeight - (units::feet(9) + r.heel - units::inches(6))) < 0.01);
     }
 
     void hipRoofOnLShapeCoversItOnce()
@@ -1191,12 +1193,15 @@ private slots:
         QCOMPARE(r.lines.size(), size_t(1));  // the ridge
         // Gable walls are flush with the outside face of the short walls below.
         const double face = 20 * f + p.walls().front().thickness / 2;
-        for (const auto &t : r.gableEnds)
+        for (const auto &t : r.gableEnds) {
+            if (std::max({t[0].z, t[1].z, t[2].z}) < r.wallTop + r.heel + 1.0)
+                continue;  // the heel band along every wall
             for (const Vec3 &v : t)
                 QVERIFY(std::abs(std::abs(v.x - 20 * f) - face) < 1.0);
+        }
         for (const auto &g : r.gableWalls) {
             QVERIFY2(std::abs(g.length - 30 * f) < 120.0, qPrintable(QString::number(g.length)));
-            QVERIFY(std::abs(g.rise - (r.ridgeHeight - r.wallTop)) < 60.0);
+            QVERIFY(std::abs(g.rise - (r.ridgeHeight - r.wallTop - r.heel)) < 60.0);
         }
 
         // An L: the main roof keeps both gables and the wing adds one.
