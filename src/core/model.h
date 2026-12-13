@@ -263,6 +263,9 @@ struct Fixture {
     Backsplash backsplash = Backsplash::Short;
     CounterEdge counterEdge = CounterEdge::Eased;
     double seatingOverhang = 0;  // islands and peninsulas: the counter past the back, for stools
+    // Lights and fans: the switch that turns them on (0: the nearest in the room).
+    // A 3-way switch: its partner at the room's other door.
+    Id switchedBy = 0;
 
     Polygon outline() const;  // back-left, back-right, front-right, front-left
 };
@@ -549,8 +552,8 @@ struct ProjectInfo {
 // a template that can be saved and reused. Sizes on the sheet are in inches
 // from its top-left corner. See layout.h.
 enum class LayoutViewKind { Plan, Site, Foundation, Framing, Plumbing, Hvac, Elevation, Section, WallSection, Detail,
-                            Picture3D, Schedules, Notes, SheetList, Text, Image, ProjectInfo };
-constexpr LayoutViewKind kLastLayoutViewKind = LayoutViewKind::ProjectInfo;
+                            Picture3D, Schedules, Notes, SheetList, Text, Image, ProjectInfo, Electrical };
+constexpr LayoutViewKind kLastLayoutViewKind = LayoutViewKind::Electrical;
 struct LayoutView {
     LayoutViewKind kind = LayoutViewKind::Plan;
     Id level = 0;        // plans: which floor (0: the first)

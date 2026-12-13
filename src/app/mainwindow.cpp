@@ -5,6 +5,7 @@
 #include "layouttab.h"
 #include "projectinfodialog.h"
 #include "sitesurvey.h"
+#include "electricaldialog.h"
 #include "polebarnworkspace.h"
 
 #include "cabinets.h"
@@ -791,6 +792,13 @@ void MainWindow::createActions()
     m_metric->setIconText(tr("Metric"));
     m_metric->setToolTip(tr("Show and type lengths in metres and millimetres, with metric drawing scales"));
     connect(m_metric, &QAction::triggered, this, [this](bool on) { setMetric(on, true); });
+    m_wiringAction = view->addAction(tr("Show switch &wiring"));
+    m_wiringAction->setCheckable(true);
+    m_wiringAction->setToolTip(tr("Dashed arcs from each switch to the lights and fans it turns on"));
+    connect(m_wiringAction, &QAction::toggled, this, [this](bool on) {
+        m_scene->setShowWiring(on);
+        refresh();
+    });
     QAction *dark = m_darkAction = view->addAction(tr("&Dark plan"));
     dark->setCheckable(true);
     dark->setChecked(theme().darkPlan);
@@ -1374,7 +1382,7 @@ void MainWindow::createLayersPanel()
             else if (which == QLatin1String("trade:hvac"))
                 hidden = {p.furnitureLayer(), p.electricalLayer(), p.plumbingLayer(), p.deckLayer()}, mode = PlanMode::Hvac;
             else if (which == QLatin1String("trade:electrical"))
-                hidden = {p.furnitureLayer(), p.plumbingLayer(), p.deckLayer()};
+                hidden = {p.furnitureLayer(), p.plumbingLayer(), p.deckLayer(), p.roofLayer(), p.roofNoteLayer()};
             else if (which == QLatin1String("trade:site"))
                 hidden = {p.furnitureLayer(), p.electricalLayer(), p.plumbingLayer(), p.fixtureLayer()}, mode = PlanMode::Site;
             else if (which == QLatin1String("furniture"))
@@ -1387,6 +1395,8 @@ void MainWindow::createLayersPanel()
             hidden = it->second;
         for (const Layer &l : std::vector<Layer>(p.layers()))
             p.setLayerVisible(l.id, std::find(hidden.begin(), hidden.end(), l.id) == hidden.end());
+        if (m_wiringAction)
+            m_wiringAction->setChecked(name == QLatin1String("*electrical") || name == QLatin1String("*trade:electrical"));
         if (mode && (*mode != PlanMode::Floor || name.startsWith(QLatin1String("*trade:"))))
             setPlanMode(*mode);
         refresh();
@@ -2488,6 +2498,8 @@ void MainWindow::createFloorControls()
     menu->addAction(tr("Foundation…"), this, &MainWindow::editFoundation)
         ->setToolTip(tr("Slab or crawlspace, footing sizes and frost depth"));
     menu->addAction(tr("Show foundation plan"), this, [this] { setPlanMode(PlanMode::Foundation); });
+    menu->addAction(tr("Electrical plan for this floor…"), this, &MainWindow::autoElectricalPlan)
+        ->setToolTip(tr("Outlets spaced to code, counter and bath GFCIs, lights and fans by room, switches at the doors and smoke alarms"));
     // Posts, piers and girders under a framed floor.
     auto framedOnly = [this] {
         if (hasFramedFloor(m_doc->project().foundation.kind))
@@ -3564,4 +3576,13 @@ void MainWindow::showViewTab(int index)
         m_drawingPages[kind] = page;
     }
     m_viewStack->setCurrentWidget(page);
+}
+
+void MainWindow::autoElectricalPlan()
+{
+    if (runElectricalDialog(m_doc, this)) {
+        setPlanMode(PlanMode::Floor);
+        if (m_wiringAction)
+            m_wiringAction->setChecked(true);
+    }
 }

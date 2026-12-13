@@ -1,4 +1,5 @@
 #include "layoutpaint.h"
+#include "electrical.h"
 
 #include "elevation.h"
 #include "layout.h"
@@ -89,7 +90,7 @@ PlanMode planModeOf(LayoutViewKind k)
 bool isPlanKind(LayoutViewKind k)
 {
     return k == LayoutViewKind::Plan || k == LayoutViewKind::Site || k == LayoutViewKind::Foundation || k == LayoutViewKind::Framing ||
-           k == LayoutViewKind::Plumbing || k == LayoutViewKind::Hvac;
+           k == LayoutViewKind::Plumbing || k == LayoutViewKind::Hvac || k == LayoutViewKind::Electrical;
 }
 
 // Rich text fitted to the frame's width, shrunk if it runs too long.
@@ -129,8 +130,16 @@ QString paintView(QPainter &painter, const QRectF &frame, const LayoutView &v, c
             return {};
         Project copy = p;
         copy.setActiveLevel(v.level && p.level(v.level) ? v.level : p.levels().front().id);
+        const bool electrical = v.kind == LayoutViewKind::Electrical;
+        if (electrical) {
+            for (Id hide : {copy.furnitureLayer(), copy.roofLayer(), copy.roofNoteLayer(), copy.deckLayer()})
+                copy.setLayerVisible(hide, false);
+            copy.setLayerVisible(copy.electricalLayer(), true);
+        }
         ctx.scene->setMode(planModeOf(v.kind));
+        ctx.scene->setShowWiring(electrical);
         ctx.scene->rebuild(copy);
+        ctx.scene->setShowWiring(false);
         const QRectF bounds = planBounds(ctx.scene);
         if (bounds.isEmpty())
             return {};
@@ -224,7 +233,18 @@ QString paintView(QPainter &painter, const QRectF &frame, const LayoutView &v, c
         paintHtml(painter, frame, v.arg.isEmpty() ? schedulesHtml(p, ctx.title) : scheduleHtml(p, v.arg), fontPt);
         return {};
     case LayoutViewKind::Notes: {
-        QString html = QStringLiteral("<b><u>%1</u></b><ol>").arg(QObject::tr("General Notes"));
+        const bool elec = v.arg == QLatin1String("electrical");
+        QString html = QStringLiteral("<b><u>%1</u></b><ol>").arg(elec ? QObject::tr("Electrical Notes") : QObject::tr("General Notes"));
+        if (elec) {
+            for (const QString &n : electricalNotes(p))
+                html += QStringLiteral("<li>%1</li>").arg(n.toHtmlEscaped());
+            html += QStringLiteral("</ol><p><b>%1</b><br>%2</p>")
+                        .arg(QObject::tr("Legend"),
+                             QObject::tr("Duplex outlet: circle with two lines. GFI: ground-fault outlet. S: switch. S3: 3-way switch. "
+                                         "Dashed arc: switch leg. Dash-dot arc: 3-way traveller. SD: smoke alarm. Fan: bath exhaust fan."));
+            paintHtml(painter, frame, html, fontPt * 1.1, p.layout.tmpl.bodyFont);
+            return {};
+        }
         for (const QString &n : generalNotes(p))
             html += QStringLiteral("<li>%1</li>").arg(n.toHtmlEscaped());
         html += QStringLiteral("</ol>");

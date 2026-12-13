@@ -1,4 +1,5 @@
 #include "propertiespanel.h"
+#include "electrical.h"
 
 #include "cabinets.h"
 #include "refpoints.h"
@@ -538,6 +539,39 @@ void PropertiesPanel::showFixture(const Fixture &fixture)
             f.depth = v;  // a fan's blade sweep is round
         p.replaceFixture(f);
     };
+    if (isLightFixture(fixture.kind) || fixture.kind == FixtureKind::ThreeWaySwitch) {
+        // Which switch turns it on (a 3-way: its partner at the other door).
+        const Project &pr = m_doc->project();
+        auto *pick = new QComboBox(m_form);
+        const bool partner = fixture.kind == FixtureKind::ThreeWaySwitch;
+        pick->addItem(partner ? tr("None (the first of a pair)") : tr("Nearest switch in the room"), QVariant::fromValue<qulonglong>(0));
+        std::vector<std::pair<double, const Fixture *>> near;
+        for (const Fixture &g : pr.fixtures())
+            if (g.level == fixture.level && g.id != fixture.id && isSwitchFixture(g.kind) && (!partner || g.kind == FixtureKind::ThreeWaySwitch))
+                near.push_back({distance(g.position, fixture.position), &g});
+        std::sort(near.begin(), near.end(), [](auto a, auto b) { return a.first < b.first; });
+        int current = 0;
+        for (const auto &[d, g] : near) {
+            const Room *r = roomAt(pr, g->level, g->position + g->facing.normalized() * units::inches(6));
+            pick->addItem(tr("%1 in %2, %3 away")
+                              .arg(g->kind == FixtureKind::ThreeWaySwitch ? tr("3-way switch") : tr("Switch"),
+                                   r && !r->name.isEmpty() ? r->name : tr("this floor"), units::formatLength(d, system)),
+                          QVariant::fromValue<qulonglong>(g->id));
+            if (g->id == fixture.switchedBy)
+                current = pick->count() - 1;
+        }
+        pick->setCurrentIndex(current);
+        pick->setToolTip(partner ? tr("The other 3-way switch, drawn with a traveller between them") : tr("The switch leg on the electrical plan"));
+        m_layout->addRow(partner ? tr("Partner switch") : tr("Switched from"), pick);
+        connect(pick, &QComboBox::currentIndexChanged, this, [this, pick, id](int index) {
+            const Id s = Id(pick->itemData(index).toULongLong());
+            edit(tr("Change switch"), [&](Project &p) {
+                Fixture f = *p.fixture(id);
+                f.switchedBy = s;
+                p.replaceFixture(f);
+            });
+        });
+    }
     const bool electrical = isElectrical(fixture.kind);
     if (electrical && spec.widths.empty()) {
         // Outlets, switches and lights: only where they sit matters.

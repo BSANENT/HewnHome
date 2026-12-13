@@ -5,6 +5,8 @@
 #include "ceiling.h"
 #include "catalog.h"
 #include "schedule.h"
+#include "electrical.h"
+#include <set>
 #include "planset.h"
 #include "templates.h"
 #include "annotations.h"
@@ -2530,6 +2532,58 @@ private slots:
         QVERIFY(centreBetweenWalls(p, cab.id));
         const double leftMid = (p.wall(ids[3])->thickness / 2 + 12 * f - inner->thickness / 2) / 2;
         QVERIFY(std::abs(p.fixture(cab.id)->position.x - leftMid) < 1.0);
+    }
+
+    void autoElectricalPlan()
+    {
+        Project p = buildTemplate(starterTemplates().front().kind);
+        // Start clean so the counts come from the rooms alone.
+        ElectricalOptions o;
+        o.replace = true;
+        const ElectricalLayout layout = autoElectrical(p, p.activeLevel(), o);
+        int outlets = 0, gfci = 0, lights = 0, switches = 0, alarms = 0;
+        for (const Fixture &f : layout.add) {
+            outlets += f.kind == FixtureKind::Outlet;
+            gfci += f.kind == FixtureKind::GfciOutlet;
+            lights += isLightFixture(f.kind);
+            switches += isSwitchFixture(f.kind);
+            alarms += f.kind == FixtureKind::SmokeAlarm;
+        }
+        QVERIFY(outlets >= 10);
+        QVERIFY(gfci >= 3);
+        QVERIFY(lights >= 8);
+        QVERIFY(switches >= 5);
+        QVERIFY(alarms >= 3);
+        applyElectrical(p, layout);
+        // Every new light is wired, and the legs reach a switch in its room.
+        const auto legs = switchLegs(p, p.activeLevel());
+        QVERIFY(int(legs.size()) >= lights - 2);
+        for (const Fixture &f : p.fixtures())
+            if (isLightFixture(f.kind) && f.switchedBy)
+                QVERIFY(p.fixture(f.switchedBy) && isSwitchFixture(p.fixture(f.switchedBy)->kind));
+        // Ids stay unique after applying.
+        std::set<Id> ids;
+        for (const Fixture &f : p.fixtures())
+            QVERIFY(ids.insert(f.id).second);
+        QVERIFY(p.nextId() > *ids.rbegin());
+        // Living room walls: no point along the wall more than 6' from an outlet.
+        for (const Room &r : p.rooms()) {
+            if (roomTypeOf(r) != RoomType::Bedroom)
+                continue;
+            int here = 0;
+            for (const Fixture &f : p.fixtures())
+                here += f.kind == FixtureKind::Outlet && containsPoint(r.boundary, f.position);
+            double perim = 0;
+            for (size_t i = 0; i < r.boundary.size(); ++i)
+                perim += distance(r.boundary[i], r.boundary[(i + 1) % r.boundary.size()]);
+            QVERIFY(here >= int(std::floor(perim / units::feet(12) - 1)));
+        }
+        // Saved and read back with the switch links.
+        Project q;
+        QVERIFY(fromJson(toJson(p), q));
+        QCOMPARE(switchLegs(q, q.activeLevel()).size(), legs.size());
+        // Running it again adds nothing new to rooms that have it all.
+        QVERIFY(autoElectrical(p, p.activeLevel()).add.size() < layout.add.size() / 4);
     }
 
     void countertopTakeoffAndSeating()

@@ -54,7 +54,7 @@ double snap(double v) { return std::round(v / kSnap) * kSnap; }
 bool isPlanKind(LayoutViewKind k)
 {
     return k == LayoutViewKind::Plan || k == LayoutViewKind::Site || k == LayoutViewKind::Foundation || k == LayoutViewKind::Framing ||
-           k == LayoutViewKind::Plumbing || k == LayoutViewKind::Hvac;
+           k == LayoutViewKind::Plumbing || k == LayoutViewKind::Hvac || k == LayoutViewKind::Electrical;
 }
 bool hasScale(LayoutViewKind k)
 {
@@ -347,6 +347,7 @@ QMenu *LayoutTab::buildAddMenu(QWidget *parent)
         planItem(tr("Framing plan"), LayoutViewKind::Framing);
         planItem(tr("Plumbing plan"), LayoutViewKind::Plumbing);
         planItem(tr("Heating and cooling plan"), LayoutViewKind::Hvac);
+        planItem(tr("Electrical plan"), LayoutViewKind::Electrical);
         QMenu *elev = menu->addMenu(tr("Elevation"));
         for (const auto &[f, name] : {std::pair{"S", tr("Front")}, std::pair{"N", tr("Back")}, std::pair{"W", tr("Left")}, std::pair{"E", tr("Right")}}) {
             const QString facing = QString::fromLatin1(f);
@@ -383,6 +384,7 @@ QMenu *LayoutTab::buildAddMenu(QWidget *parent)
         schedules->addSeparator();
         schedules->addAction(tr("All schedules together"), this, [add] { add(LayoutViewKind::Schedules); });
         menu->addAction(tr("General notes"), this, [add] { add(LayoutViewKind::Notes); });
+        menu->addAction(tr("Electrical notes"), this, [add] { add(LayoutViewKind::Notes, QStringLiteral("electrical")); });
         menu->addAction(tr("Sheet index"), this, [add] { add(LayoutViewKind::SheetList); });
         menu->addSeparator();
         menu->addAction(tr("Text…"), this, [this] {

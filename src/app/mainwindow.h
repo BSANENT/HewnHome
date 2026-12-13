@@ -78,6 +78,8 @@ private:
     Document *m_doc;
     Autosave *m_autosave;
     PlanScene *m_scene;
+    QAction *m_wiringAction = nullptr;
+    void autoElectricalPlan();
     PlanView *m_view;
     View3D *m_view3d;
     QSplitter *m_split;

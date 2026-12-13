@@ -30,6 +30,7 @@ qt_add_executable(HewnHome
   layouttab.h layouttab.cpp
   projectinfodialog.h projectinfodialog.cpp
   sitesurvey.h sitesurvey.cpp
+  electricaldialog.h electricaldialog.cpp
 )
 
 # The app icon is made from packaging/macos/icon-1024.png by make-icns.sh (macOS only).

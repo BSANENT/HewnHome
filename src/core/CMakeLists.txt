@@ -31,6 +31,7 @@ add_library(hewn_core STATIC
   foundation.h foundation.cpp
   projectinfo.h projectinfo.cpp
   survey.h survey.cpp
+  electrical.h electrical.cpp
   framing.h framing.cpp
   mep.h mep.cpp
   presets.h presets.cpp

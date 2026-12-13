@@ -18,6 +18,7 @@
 #include "foundation.h"
 #include "site.h"
 #include "survey.h"
+#include "electrical.h"
 #include "section.h"
 #include "dxf.h"
 #include "framing.h"
@@ -183,6 +184,30 @@ std::vector<Id> PlanScene::selectedIds() const
     return ids;
 }
 
+void PlanScene::addWiring(const Project &p)
+{
+    if (!p.isLayerVisible(p.electricalLayer()))
+        return;
+    QPen leg(theme().ink, 0.9, Qt::DashLine);
+    leg.setCosmetic(true);
+    QPen traveller(theme().ink, 0.9, Qt::DashDotLine);
+    traveller.setCosmetic(true);
+    for (const SwitchLeg &l : switchLegs(p, p.activeLevel())) {
+        // A gentle arc, bowed to the left of the run, the way wiring is drawn.
+        const QPointF a = ::toScene(l.a), b = ::toScene(l.b);
+        const QPointF d = b - a;
+        const QPointF bow(-d.y() * 0.18, d.x() * 0.18);
+        QPainterPath path(a);
+        path.quadTo((a + b) / 2 + bow, b);
+        auto *item = new QGraphicsPathItem(path);
+        item->setPen(l.traveller ? traveller : leg);
+        item->setZValue(14);
+        item->setAcceptedMouseButtons(Qt::NoButton);
+        item->setData(kKindRole, QStringLiteral("wiring"));
+        track(item);
+    }
+}
+
 void PlanScene::setPrintMode(bool on)
 {
     SelectablePolygon::printMode = on;
@@ -232,6 +257,8 @@ void PlanScene::rebuild(const Project &project)
     layer("A-DOOR");
     addOpenings(project);
     addFixtures(project);
+    if (m_showWiring)
+        addWiring(project);
     layer("A-FLOR-STRS");
     addStairs(project);
     layer("A-ROOF-OTLN");

@@ -57,6 +57,7 @@ const KindInfo kKinds[] = {
     {LayoutViewKind::Notes, "notes", "General notes"},      {LayoutViewKind::SheetList, "sheetList", "Sheet index"},
     {LayoutViewKind::Text, "text", "Text"},                 {LayoutViewKind::Image, "image", "Picture or drawing"},
     {LayoutViewKind::ProjectInfo, "projectInfo", "Project information"},
+    {LayoutViewKind::Electrical, "electrical", "Electrical plan"},
 };
 } // namespace
 
@@ -97,6 +98,7 @@ QString layoutViewTitle(const Project &p, const LayoutView &v)
     case LayoutViewKind::Framing: return levelName(QObject::tr("framing plan"));
     case LayoutViewKind::Plumbing: return levelName(QObject::tr("plumbing plan"));
     case LayoutViewKind::Hvac: return levelName(QObject::tr("heating and cooling plan"));
+    case LayoutViewKind::Electrical: return levelName(QObject::tr("electrical plan"));
     case LayoutViewKind::Elevation: {
         const QString f = v.arg.toUpper();
         return f == QLatin1String("N") ? QObject::tr("Back elevation") : f == QLatin1String("E") ? QObject::tr("Right elevation")
@@ -226,6 +228,15 @@ std::vector<LayoutSheet> defaultLayoutSheets(const Project &p, const LayoutSetti
         for (int j = 0; j < 6 && i + j < details.size(); ++j)
             views.push_back(cell(LayoutViewKind::Detail, j % 3, j / 3, 3, 2, details[i + j]));
         sheet(QStringLiteral("S"), QObject::tr("Construction details"), std::move(views));
+    }
+    for (const Level &l : p.levels()) {
+        // The plan with the electrical notes down the right side.
+        LayoutView el = full(LayoutViewKind::Electrical, l.id);
+        el.w = a.w * 0.78 - 0.3;
+        LayoutView notes = cell(LayoutViewKind::Notes, 0, 0, 1, 1, QStringLiteral("electrical"));
+        notes.x = a.x + a.w * 0.78 + 0.15, notes.w = a.w * 0.22 - 0.3;
+        notes.showTitle = false;
+        sheet(QStringLiteral("E"), p.levels().size() > 1 ? QObject::tr("%1 electrical plan").arg(l.name) : QObject::tr("Electrical plan"), {el, notes});
     }
     for (const Level &l : p.levels()) {
         LayoutView pl = full(LayoutViewKind::Plumbing, l.id);
