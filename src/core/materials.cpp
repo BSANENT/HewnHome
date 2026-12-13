@@ -1,4 +1,5 @@
 #include "materials.h"
+#include "ceiling.h"
 #include "catalog.h"
 
 #include <set>
@@ -182,7 +183,7 @@ std::vector<MaterialLine> materialsList(const Project &p)
         up(sqft(extInsulated) * kWaste), QStringLiteral("sq ft"));
 
     // ---- Rooms: ceilings, floors, trim
-    double ceiling = 0, topCeiling = 0;
+    double ceiling = 0, topCeiling = 0, vaultEnds = 0;  // vaultEnds: wall above the wall top under vaults
     const Id top = roofLevel(p);
     const QString floors = QStringLiteral("Flooring");
     std::map<int, double> floorArea;  // sq ft by kind of floor
@@ -191,9 +192,13 @@ std::vector<MaterialLine> materialsList(const Project &p)
         if (!isNew(r.phase))
             continue;  // an existing room keeps its floor, ceiling and paint
         const double a = r.area();
-        ceiling += a;
+        const CeilingShape cs = roomCeiling(p, r);
+        ceiling += cs.area > 0 ? cs.area : a;
+        vaultEnds += cs.endArea;
+        if (cs.endArea > 0)
+            paintArea[r.wallColor] += sqft(cs.endArea);
         if (r.level == top)
-            topCeiling += a;
+            topCeiling += a;  // insulation sits on the attic floor
         {
             double perimeter = 0;
             for (size_t i = 0; i < r.boundary.size(); ++i)
@@ -257,6 +262,7 @@ std::vector<MaterialLine> materialsList(const Project &p)
     add(trim, QStringLiteral("Window casing sets"), windowCasings, QStringLiteral("sets"));
 
     const QString drywall = QStringLiteral("Drywall and paint");
+    drywallWalls += vaultEnds;
     const double board = sqft(drywallWalls + ceiling);
     add(drywall, QStringLiteral("1/2\" drywall, 4x8"), up(board * kWaste / kSheet), QStringLiteral("sheets"),
         QStringLiteral("%1 sq ft of walls and %2 sq ft of ceilings")

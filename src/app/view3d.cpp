@@ -30,7 +30,7 @@ struct Vertex {
 };
 
 // Textures drawn in the shader from world position, so they need no images.
-enum TexKind { TexNone = 0, TexGrooves, TexBrick, TexStucco, TexPlanks, TexTile, TexCarpet, TexShingles, TexSeams, TexOsb, TexConcrete, TexGrass };
+enum TexKind { TexNone = 0, TexGrooves, TexBrick, TexStucco, TexPlanks, TexTile, TexCarpet, TexShingles, TexSeams, TexOsb, TexConcrete, TexGrass, TexCeiling };
 
 struct TexParams {
     float kind = 0, courses = 0, boards = 0, staggered = 0;
@@ -66,6 +66,7 @@ TexParams texFor(const Triangle &t, const ExteriorFinish &ext)
     case Surface::Deck: return {TexPlanks, 0.14f, 3.66f, 1};
     case Surface::Concrete: return {TexConcrete, 0, 0, 0};
     case Surface::Sheathing: return {TexOsb, 1.22f, 2.44f, 0};
+    case Surface::Ceiling: return {TexCeiling, 0, 0, 0};
     case Surface::Lumber: return {TexPlanks, 0, 0, 0};
     default: return {};
     }
@@ -200,6 +201,7 @@ vec3 textured(vec3 c, vec3 n, vec3 p) {
     }
     if (kind == 10) return c * (0.95 + 0.06 * noise(uv * 25.0) + 0.04 * noise(uv * 2.0));
     if (kind == 11) return c * (0.90 + 0.10 * noise(uv * 2.0) + 0.06 * noise(uv * 30.0));
+    if (kind == 12) return c * 1.55;  // ceilings: no sun reaches them, but rooms bounce light up
     return c;
 }
 void main() {

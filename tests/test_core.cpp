@@ -1,4 +1,5 @@
 #include <QJsonDocument>
+#include "ceiling.h"
 #include "catalog.h"
 #include "schedule.h"
 #include "planset.h"
@@ -2082,6 +2083,57 @@ private slots:
         QString error;
         QVERIFY(!fromJson(QJsonObject{{"format", "something-else"}}, p, &error));
         QVERIFY(!error.isEmpty());
+    }
+
+    void roomCeilings()
+    {
+        Project p;
+        p.roof.enabled = false;
+        const double f = units::feet(1);
+        addLoop(p, {{0, 0}, {16 * f, 0}, {16 * f, 12 * f}, {0, 12 * f}});
+        p.addRoom(p.makeRoom({{0, 0}, {16 * f, 0}, {16 * f, 12 * f}, {0, 12 * f}}, QStringLiteral("Great room")));
+        Room r = p.rooms().front();
+        const double floorArea = r.area();
+
+        CeilingShape flat = roomCeiling(p, r);
+        QVERIFY(std::abs(flat.area - floorArea) < 1);
+        QCOMPARE(flat.low, flat.high);
+        QVERIFY(ceilingNote(p, r).isEmpty());
+
+        r.ceiling = CeilingKind::Tray;
+        r.trayDepth = units::inches(12);
+        r.trayInset = units::inches(18);
+        CeilingShape tray = roomCeiling(p, r);
+        QCOMPARE(tray.trayOutline.size(), size_t(4));
+        QVERIFY(std::abs(tray.high - tray.low - units::inches(12)) < 1);
+        // The step adds its own drywall: the inner ring's perimeter times the depth.
+        const double inner = 2 * (13 * f + 9 * f);
+        QVERIFY(std::abs(tray.area - floorArea - inner * units::inches(12)) < f * f);
+
+        r.ceiling = CeilingKind::Vaulted;
+        r.vaultPitch = 4;
+        CeilingShape vault = roomCeiling(p, r);
+        // 12' wide, 6' to the ridge at 4/12: 2' higher in the middle.
+        QVERIFY(std::abs(vault.high - vault.low - 2 * f) < 1);
+        QVERIFY(vault.area > floorArea * 1.05 && vault.area < floorArea * 1.06);
+        QVERIFY(std::abs(distance(vault.ridgeA, vault.ridgeB) - 16 * f) < 1);
+        QVERIFY(ceilingNote(p, r).startsWith(QStringLiteral("Vaulted ceiling")));
+
+        // Saved and opened again.
+        p.replaceRoom(r);
+        Project back;
+        QVERIFY(fromJson(toJson(p), back));
+        QCOMPARE(back.rooms().front().ceiling, CeilingKind::Vaulted);
+        QCOMPARE(back.rooms().front().vaultPitch, 4.0);
+
+        // Ceilings show in 3D with the roof on, not without.
+        auto count = [](const Mesh &m) {
+            return std::count_if(m.triangles.begin(), m.triangles.end(), [](const Triangle &t) { return t.surface == Surface::Ceiling; });
+        };
+        QVERIFY(count(buildMesh(p)) > 0);
+        MeshOptions noRoof;
+        noRoof.roof = false;
+        QCOMPARE(count(buildMesh(p, 0, noRoof)), 0);
     }
 };
 

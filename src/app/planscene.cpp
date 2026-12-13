@@ -1,4 +1,5 @@
 #include "planscene.h"
+#include "ceiling.h"
 #include "schedule.h"
 #include "trace.h"
 #include <QGraphicsPixmapItem>
@@ -105,7 +106,7 @@ void LabelItem::setLines(const QStringList &lines)
 QRectF LabelItem::boundingRect() const
 {
     const double h = 16.0 * m_lines.size();
-    return QRectF(-90, -h / 2 - 2, 180, h + 4);
+    return QRectF(-130, -h / 2 - 2, 260, h + 4);
 }
 
 void LabelItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidget *)
@@ -117,7 +118,7 @@ void LabelItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidg
     for (int i = 0; i < m_lines.size(); ++i) {
         f.setBold(m_bold && i == 0);
         painter->setFont(f);
-        const QRectF r(-90, -h / 2 + 16.0 * i, 180, 16);
+        const QRectF r(-130, -h / 2 + 16.0 * i, 260, 16);
         painter->drawText(r, Qt::AlignCenter, m_lines.at(i));
     }
 }
@@ -481,6 +482,30 @@ void PlanScene::addRooms(const Project &p)
         QStringList lines{r.name, units::formatArea(r.area(), p.unitSystem)};
         if (const double drop = roomStepDown(p, r); drop > 0)
             lines << QObject::tr("Slab, %1 down").arg(units::formatLength(drop, p.unitSystem));
+        if (r.ceiling != CeilingKind::Flat || r.ceilingHeight > 0) {
+            if (const QString note = ceilingNote(p, r); !note.isEmpty())
+                lines << note;
+            // The tray's step and the vault's ridge, dashed as on a reflected ceiling plan.
+            const CeilingShape c = roomCeiling(p, r);
+            QPainterPath path;
+            if (c.trayOutline.size() >= 3) {
+                Polygon ring = c.trayOutline;
+                ring.push_back(ring.front());
+                path.addPolygon(toScene(ring));
+            }
+            if (r.ceiling == CeilingKind::Vaulted && distance(c.ridgeA, c.ridgeB) > 1) {
+                path.moveTo(::toScene(c.ridgeA));
+                path.lineTo(::toScene(c.ridgeB));
+            }
+            if (!path.isEmpty()) {
+                QPen pen(theme().ink, 1.0, Qt::DashDotLine);
+                pen.setCosmetic(true);
+                auto *item = new QGraphicsPathItem(path);
+                item->setPen(pen);
+                item->setZValue(4);
+                track(item);
+            }
+        }
         auto *label = new LabelItem(lines);
         label->setBold(true);
         label->setPos(::toScene(centroid(r.boundary)));

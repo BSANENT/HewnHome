@@ -1,4 +1,5 @@
 #include "mesh.h"
+#include "ceiling.h"
 
 #include "decks.h"
 #include "finishes.h"
@@ -276,6 +277,7 @@ const SurfaceInfo kSurfaces[] = {
     {Surface::Concrete, "concrete", QT_TRANSLATE_NOOP("Surface", "Concrete"), 0xb8b5ad},
     {Surface::Lumber, "lumber", QT_TRANSLATE_NOOP("Surface", "Framing lumber"), 0xd4b380},
     {Surface::Sheathing, "sheathing", QT_TRANSLATE_NOOP("Surface", "Sheathing"), 0xc2a87a},
+    {Surface::Ceiling, "ceiling", QT_TRANSLATE_NOOP("Surface", "Ceilings"), 0xf4f2ec},
 };
 const SurfaceInfo &info(Surface s)
 {
@@ -634,6 +636,23 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
                 addRoofFramingToMesh(p, buildRoof(p), mesh);
             else
                 addRoofToMesh(buildRoof(p), mesh);
+        }
+    }
+    // Ceilings go with the roof: off, the rooms open to the sky. The level being
+    // looked into keeps its ceiling off too.
+    if (options.roof && !options.framing && p.isLayerVisible(p.roomLayer())) {
+        for (const Room &r : p.rooms()) {
+            if (!shown(r.level) || (upToLevel && r.level == upToLevel && cap && roofLevel(p) != upToLevel))
+                continue;
+            const CeilingShape shape = roomCeiling(p, r);
+            for (const auto &t : shape.triangles) {
+                Vec3 a = t[0], b = t[1], c = t[2];
+                if (cross(b - a, c - a).z > 0)
+                    std::swap(b, c);
+                mesh.triangles.push_back({{a, b, c}, normalize(cross(b - a, c - a)), Surface::Ceiling});
+            }
+            for (const auto &t : shape.ends)
+                mesh.triangles.push_back({t, normalize(cross(t[1] - t[0], t[2] - t[0])), Surface::Wall, r.wallColor});
         }
     }
     if (options.framing)

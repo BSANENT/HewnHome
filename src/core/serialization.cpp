@@ -127,6 +127,16 @@ QJsonObject toJson(const Project &p)
                          {"wallColor", QStringLiteral("#%1").arg(r.wallColor, 6, 16, QLatin1Char('0'))}};
         if (r.floorColor)
             room.insert("floorColor", QStringLiteral("#%1").arg(r.floorColor, 6, 16, QLatin1Char('0')));
+        if (r.ceiling != CeilingKind::Flat || r.ceilingHeight > 0) {
+            QJsonObject c{{"kind", r.ceiling == CeilingKind::Vaulted ? "vaulted" : r.ceiling == CeilingKind::Tray ? "tray" : "flat"}};
+            if (r.ceilingHeight > 0)
+                c.insert("height", r.ceilingHeight);
+            if (r.vaultPitch > 0)
+                c.insert("vaultPitch", r.vaultPitch);
+            c.insert("trayDepth", r.trayDepth);
+            c.insert("trayInset", r.trayInset);
+            room.insert("ceiling", c);
+        }
         if (r.type != RoomType::Unset)
             room.insert("type", QString::fromLatin1(roomTypeKey(r.type)));
         if (r.floorKind != RoomFloor::Auto)
@@ -435,6 +445,14 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
             const unsigned v = c.mid(1).toUInt(&ok, 16);
             if (ok && v <= 0xffffff)
                 r.floorColor = v;
+        }
+        if (const QJsonObject c = o["ceiling"].toObject(); !c.isEmpty()) {
+            const QString k = c["kind"].toString();
+            r.ceiling = k == QLatin1String("vaulted") ? CeilingKind::Vaulted : k == QLatin1String("tray") ? CeilingKind::Tray : CeilingKind::Flat;
+            r.ceilingHeight = std::clamp(c["height"].toDouble(), 0.0, units::feet(40));
+            r.vaultPitch = std::clamp(c["vaultPitch"].toDouble(), 0.0, 24.0);
+            r.trayDepth = std::clamp(c["trayDepth"].toDouble(r.trayDepth), units::inches(2), units::feet(4));
+            r.trayInset = std::clamp(c["trayInset"].toDouble(r.trayInset), units::inches(4), units::feet(6));
         }
         rooms.push_back(r);
     }

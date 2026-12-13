@@ -111,6 +111,10 @@ constexpr RoomType kLastRoomType = RoomType::Other;
 // a concrete slab stepped down from the house, everything else on the house floor.
 enum class RoomFloor { Auto, House, Slab };
 
+// A room's ceiling: flat at the wall top (or a set height), vaulted up from two sides to a
+// ridge along the room's length, or a tray: a raised flat centre with a step around it.
+enum class CeilingKind { Flat, Vaulted, Tray };
+
 struct Room {
     Id id = 0;
     QString name;
@@ -120,6 +124,11 @@ struct Room {
     FloorFinish floor = FloorFinish::VinylPlank;
     unsigned wallColor = 0xefebe3;  // wall paint, 0xRRGGBB
     unsigned floorColor = 0;        // a picked floor colour, or 0 for the finish's own
+    CeilingKind ceiling = CeilingKind::Flat;
+    double ceilingHeight = 0;       // flat ceilings and the low edge of others; 0: the wall top
+    double vaultPitch = 0;          // rise per 12 for a vault; 0: the roof's pitch
+    double trayDepth = units::inches(12);
+    double trayInset = units::inches(18);
     Phase phase = Phase::New;  // Existing keeps the floor and paint as they are
     RoomType type = RoomType::Unset;
     RoomFloor floorKind = RoomFloor::Auto;

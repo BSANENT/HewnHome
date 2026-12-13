@@ -1,4 +1,5 @@
 #include "propertiespanel.h"
+#include "ceiling.h"
 #include "framing.h"
 #include "finishes.h"
 #include "foundation.h"
@@ -543,6 +544,83 @@ void PropertiesPanel::showRoom(const Room &room)
             p.replaceRoom(r);
         });
     });
+
+    // Ceiling: flat, vaulted or tray, with its heights.
+    auto *ceiling = new QComboBox(m_form);
+    for (CeilingKind k : {CeilingKind::Flat, CeilingKind::Vaulted, CeilingKind::Tray}) {
+        ceiling->addItem(ceilingKindName(k), int(k));
+        if (k == room.ceiling)
+            ceiling->setCurrentIndex(ceiling->count() - 1);
+    }
+    ceiling->setToolTip(tr("Vaulted ceilings slope up from two sides to a ridge down the room; a tray ceiling has a raised centre with a step around it."));
+    m_layout->addRow(tr("Ceiling"), ceiling);
+    connect(ceiling, &QComboBox::activated, this, [this, id, ceiling](int index) {
+        const auto kind = CeilingKind(ceiling->itemData(index).toInt());
+        if (kind == m_doc->project().room(id)->ceiling)
+            return;
+        edit(tr("Change ceiling"), [&](Project &p) {
+            Room r = *p.room(id);
+            r.ceiling = kind;
+            p.replaceRoom(r);
+        });
+    });
+    // A length box; empty means `emptyValue`.
+    auto lengthRow = [&](const QString &label, double value, double emptyValue, const QString &placeholder,
+                         const QString &tip, double lo, double hi, double Room::*field) {
+        auto *e = new QLineEdit(value == emptyValue ? QString() : units::formatLength(value, system), m_form);
+        e->setPlaceholderText(placeholder);
+        e->setToolTip(tip);
+        m_layout->addRow(label, e);
+        connect(e, &QLineEdit::editingFinished, this, [this, id, e, system, emptyValue, lo, hi, field, label] {
+            const QString text = e->text().trimmed();
+            double v = emptyValue;
+            if (!text.isEmpty()) {
+                const auto parsed = units::parseLength(text, system);
+                if (!parsed)
+                    return;
+                v = std::clamp(*parsed, lo, hi);
+            }
+            if (std::abs(v - m_doc->project().room(id)->*field) < 0.5)
+                return;
+            edit(tr("Change %1").arg(label.toLower()), [&](Project &p) {
+                Room r = *p.room(id);
+                r.*field = v;
+                p.replaceRoom(r);
+            });
+        });
+    };
+    lengthRow(room.ceiling == CeilingKind::Flat ? tr("Ceiling height") : tr("Ceiling low edge"), room.ceilingHeight, 0,
+              tr("wall top"), tr("Height above the floor, such as 9'. Clear it to follow the top of the walls."),
+              units::feet(6), units::feet(40), &Room::ceilingHeight);
+    if (room.ceiling == CeilingKind::Vaulted) {
+        auto *pitch = new QComboBox(m_form);
+        pitch->addItem(tr("Same as the roof"), 0.0);
+        for (int r = 2; r <= 12; ++r) {
+            pitch->addItem(QStringLiteral("%1/12").arg(r), double(r));
+            if (std::abs(room.vaultPitch - r) < 0.01)
+                pitch->setCurrentIndex(pitch->count() - 1);
+        }
+        pitch->setToolTip(tr("A scissor-truss vault is often 2 less than the roof, such as 4/12 under a 6/12 roof."));
+        m_layout->addRow(tr("Vault pitch"), pitch);
+        connect(pitch, &QComboBox::activated, this, [this, id, pitch](int index) {
+            const double v = pitch->itemData(index).toDouble();
+            if (std::abs(v - m_doc->project().room(id)->vaultPitch) < 0.01)
+                return;
+            edit(tr("Change vault pitch"), [&](Project &p) {
+                Room r = *p.room(id);
+                r.vaultPitch = v;
+                p.replaceRoom(r);
+            });
+        });
+    }
+    if (room.ceiling == CeilingKind::Tray) {
+        lengthRow(tr("Tray depth"), room.trayDepth, -1, QString(), tr("How far the centre rises above the edge, often 8\" to 12\"."),
+                  units::inches(2), units::feet(4), &Room::trayDepth);
+        lengthRow(tr("Tray inset"), room.trayInset, -1, QString(), tr("How wide the lower ring is, from the walls in to the step."),
+                  units::inches(4), units::feet(6), &Room::trayInset);
+    }
+    if (const QString note = ceilingNote(m_doc->project(), room); !note.isEmpty())
+        m_layout->addRow(QString(), new QLabel(note, m_form));
 
     m_layout->addRow(tr("Floor area"), new QLabel(units::formatArea(room.area(), system), m_form));
     double perimeter = 0.0;

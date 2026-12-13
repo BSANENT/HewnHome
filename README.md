@@ -29,6 +29,7 @@ Status: early scaffold (phase 1a). Mac first, Windows later from the same code.
 - Automatic wall dimensions in feet and inches, merged wall outlines at corners.
 - **Copy, paste, duplicate (Cmd+C, Cmd+V, Cmd+D), mirror (Edit menu) and rotate 90° (Cmd+R, Shift+Cmd+R):** a selected room brings its walls, doors and windows. Select all and mirror to flip a whole plan. Arrow keys move the selection 6" (Shift: 1').
 - **Details panel:** select one wall, room, door or window to change it in plain terms. Walls have type, length, thickness and height; a square-cornered room stays square when you change a wall's length. Rooms have a name, area and perimeter. Doors and windows have a style (hinged, double, sliding patio, pocket or bifold doors; fixed, sliding, casement or double-hung windows), flip swing and flip hinge buttons, width, height, sill and distance from the corner.
+- **Ceilings:** each room can have a flat ceiling at the wall top or a set height, a vaulted ceiling (two slopes up to a ridge down the room, at the roof's pitch or its own, kept a foot under the roof) or a tray ceiling (a raised centre with a step, set by depth and inset). They show in 3D, as a note and a dashed outline on the plan, and in the drywall and paint counts.
 - Layers panel (Walls, Doors and windows, Rooms, Dimensions) to show or hide.
 - Undo and redo for every change.
 - Save and open `.hewn` files (readable JSON).
