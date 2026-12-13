@@ -113,6 +113,13 @@ QJsonObject toJson(const Project &p)
             wo.insert("kneeWall", true);
         if (w.hideDimension)
             wo.insert("hideDim", true);
+        if (w.curve) {
+            wo.insert("curve", idStr(w.curve));
+            wo.insert("curveCentre", pointToJson(w.curveCentre));
+            wo.insert("curveRadius", w.curveRadius);
+            if (w.curveSegments > 0)
+                wo.insert("curveSegments", w.curveSegments);
+        }
         if (!w.sides[0].isDefault() || !w.sides[1].isDefault()) {
             QJsonArray sides;
             for (const WallSide &sd : w.sides) {
@@ -631,6 +638,12 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         w.layer = idFrom(o["layer"]);
         w.level = idFrom(o["level"]);
         w.hideDimension = o["hideDim"].toBool();
+        if (o.contains("curve") && o["curveRadius"].toDouble() > 0) {
+            w.curve = track(idFrom(o["curve"]));
+            w.curveCentre = pointFromJson(o["curveCentre"]);
+            w.curveRadius = o["curveRadius"].toDouble();
+            w.curveSegments = std::max(0, o["curveSegments"].toInt());
+        }
         w.phase = phaseFrom(o["phase"]);
         {
             const QString role = o["roofRole"].toString();

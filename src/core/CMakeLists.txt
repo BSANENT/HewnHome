@@ -1,5 +1,6 @@
 add_library(hewn_core STATIC
   geometry.h geometry.cpp
+  curvedwalls.h curvedwalls.cpp
   units.h units.cpp
   model.h model.cpp
   snapping.h snapping.cpp

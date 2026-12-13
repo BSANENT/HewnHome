@@ -1,4 +1,6 @@
 #include "planscene.h"
+
+#include "curvedwalls.h"
 #include "details.h"
 
 #include "cabinets.h"
@@ -3094,6 +3096,8 @@ void PlanScene::addDimensions(const Project &p)
     for (const Wall &w : p.walls()) {
         if (w.length() < 1.0 || !p.onActiveLevel(w) || w.phase == Phase::Demolish || w.hideDimension)
             continue;
+        if (w.curve)
+            continue;  // a curved wall is dimensioned as one (addCurveDimensions)
         if ((placed || !strings.empty()) && w.kind == WallKind::Exterior)
             continue;  // the strings, or the placed dimensions, cover them
         const Vec2 mid = (w.start + w.end) * 0.5;
@@ -3138,5 +3142,104 @@ void PlanScene::addDimensions(const Project &p)
         QGraphicsItemGroup *g = makeDimension(f.a, f.b, offset, units::formatLength(f.length, p.unitSystem));
         makeDimensionSelectable(g, f.a, f.b, offset, QStringLiteral("wall:%1").arg(w.id));
         track(g);
+    }
+    addCurveDimensions(p, placed || !strings.empty());
+}
+
+// Each curved wall: its length along the curve on a dimension arc outside it,
+// with ticks at its ends, and its radius on a leader from the centre.
+// An exterior curve inside the outside dimension strings (a curved bay) gets
+// only the radius leader, with its length along the curve, to stay clear of them.
+void PlanScene::addCurveDimensions(const Project &p, bool outsideStrings)
+{
+    for (Id curve : curvesOn(p, p.activeLevel())) {
+        const auto facets = curveFacets(p, curve);
+        const auto arc = curveArc(p, curve);
+        if (!arc || facets.empty() || facets.front()->phase == Phase::Demolish)
+            continue;
+        const double t = facets.front()->thickness;
+        const double r = arc->radius + t / 2 + units::inches(18);
+        auto onRing = [&](double rr, double frac) {
+            const double a = arc->startAngle + arc->sweep * frac;
+            return arc->centre + Vec2{std::cos(a), std::sin(a)} * rr;
+        };
+        QPen pen(theme().dimension, 1.0);
+        pen.setCosmetic(true);
+        auto *group = new QGraphicsItemGroup;
+        const bool leaderOnly = outsideStrings && facets.front()->kind == WallKind::Exterior;
+        QPainterPath path;
+        // The dimension arc, its extension lines and 45-degree ticks.
+        const int n = std::max(8, int(std::ceil(std::abs(arc->sweep) / (M_PI / 90))));
+        for (int i = 0; i <= n; ++i) {
+            const QPointF q = ::toScene(onRing(r, double(i) / n));
+            if (i == 0)
+                path.moveTo(q);
+            else
+                path.lineTo(q);
+        }
+        for (double frac : {0.0, 1.0}) {
+            path.moveTo(::toScene(onRing(arc->radius + t / 2 + 50, frac)));
+            path.lineTo(::toScene(onRing(r + 75, frac)));
+            const Vec2 e = onRing(r, frac);
+            const Vec2 radial = (e - arc->centre).normalized();
+            const Vec2 tick = (radial + radial.perpendicular()).normalized() * 60.0;
+            path.moveTo(::toScene(e - tick));
+            path.lineTo(::toScene(e + tick));
+        }
+        if (!leaderOnly) {
+            auto *line = new QGraphicsPathItem(path);
+            line->setPen(pen);
+            group->addToGroup(line);
+            // Its length along the centre line, written at the middle, square to the radius.
+            const Vec2 midOut = onRing(r + 120, 0.5);
+            auto *label = new LabelItem({units::formatLength(arc->length(), p.unitSystem)});
+            label->setDimension(true);
+            label->setPos(::toScene(midOut));
+            double angle = std::atan2(-(midOut - arc->centre).perpendicular().y, (midOut - arc->centre).perpendicular().x) * 180.0 / M_PI;
+            if (angle > 90.5)
+                angle -= 180;
+            else if (angle <= -89.5)
+                angle += 180;
+            label->setRotation(angle);
+            group->addToGroup(label);
+        }
+        // The radius: a leader from the centre (marked with a cross) to the curve.
+        QPainterPath leader;
+        const double cross = units::inches(6);
+        leader.moveTo(::toScene(arc->centre + Vec2{-cross, 0}));
+        leader.lineTo(::toScene(arc->centre + Vec2{cross, 0}));
+        leader.moveTo(::toScene(arc->centre + Vec2{0, -cross}));
+        leader.lineTo(::toScene(arc->centre + Vec2{0, cross}));
+        const Vec2 tip = onRing(arc->radius - t / 2, 0.5);
+        leader.moveTo(::toScene(arc->centre));
+        leader.lineTo(::toScene(tip));
+        const Vec2 back = (arc->centre - tip).normalized();
+        for (double turn : {0.35, -0.35}) {
+            const Vec2 head{back.x * std::cos(turn) - back.y * std::sin(turn), back.x * std::sin(turn) + back.y * std::cos(turn)};
+            leader.moveTo(::toScene(tip));
+            leader.lineTo(::toScene(tip + head * units::inches(6)));
+        }
+        QPen dashed = pen;
+        dashed.setStyle(Qt::DashLine);
+        auto *lead = new QGraphicsPathItem(leader);
+        lead->setPen(dashed);
+        group->addToGroup(lead);
+        QStringList rText{QStringLiteral("R %1").arg(units::formatLength(arc->radius, p.unitSystem))};
+        if (leaderOnly)
+            rText << tr("%1 along").arg(units::formatLength(arc->length(), p.unitSystem));
+        auto *rLabel = new LabelItem(rText);
+        rLabel->setDimension(true);
+        const Vec2 at = arc->centre + (tip - arc->centre) * 0.55;
+        rLabel->setPos(::toScene(at));
+        double ra = std::atan2(-(tip - arc->centre).y, (tip - arc->centre).x) * 180.0 / M_PI;
+        if (ra > 90.5)
+            ra -= 180;
+        else if (ra <= -89.5)
+            ra += 180;
+        rLabel->setRotation(ra);
+        group->addToGroup(rLabel);
+        group->setZValue(20);
+        group->setAcceptedMouseButtons(Qt::NoButton);
+        track(group);
     }
 }
