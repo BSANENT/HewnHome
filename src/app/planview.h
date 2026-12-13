@@ -64,6 +64,7 @@ public:
         hewn::WallKind kind;
         double thickness;  // 0: the project's default for the kind
         double height;     // 0: full height
+        bool divider = false;  // a room divider: an invisible wall that only splits rooms
     };
     static const std::vector<WallType> &wallTypes();
     int wallType() const { return m_wallType; }
@@ -192,6 +193,8 @@ private:
     bool isRectTool() const { return m_tool == Tool::Room || m_tool == Tool::Deck; }
     bool isPolygonTool() const { return m_tool == Tool::CustomRoom || m_tool == Tool::RoofPlane || m_tool == Tool::OutdoorShape; }
     hewn::WallKind wallKind() const;
+    // The Wall tool is drawing room dividers (invisible walls).
+    bool drawingDivider() const { return m_tool == Tool::Wall && wallTypes().at(size_t(m_wallType)).divider; }
     bool drawsLines() const;  // tools that lock to angles and take typed lengths
     // The opening the Door or Window tool would place at p, and its wall (null when no wall is near).
     std::optional<hewn::Opening> openingAt(const hewn::Vec2 &p, QString *problem = nullptr);

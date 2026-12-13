@@ -4,6 +4,7 @@
 // opened, everything undone and redone, and the plan set and Layout sheets
 // exported to PDF. Needs a display (on Linux CI, xvfb-run); the 3D view is
 // checked only where OpenGL is available.
+#include "materials.h"
 #include "contractordialogs.h"
 #include "costs.h"
 #include "takeoffdialogs.h"
@@ -413,6 +414,75 @@ private slots:
         doc->undoStack()->redo();
         QCOMPARE(int(doc->project().rooms().size()), 1);
         QCOMPARE(int(doc->project().walls().size()), 4);
+    }
+
+    // The Room divider wall type: drawn across an open room it splits it in two,
+    // shows dashed on the plan, and is selectable and deletable like a wall, but
+    // nothing is built for it.
+    void drawRoomDivider()
+    {
+        view->setTool(Tool::Room);
+        frame({0, 0}, {ft(30), ft(20)});
+        click({0, 0});
+        click({ft(30), ft(14)});
+        QApplication::processEvents();
+        const Project &p = doc->project();
+        QCOMPARE(int(p.rooms().size()), 1);
+        QCOMPARE(int(p.walls().size()), 4);
+        const auto materials = materialsList(p);
+
+        int divider = -1;
+        for (int i = 0; i < int(PlanView::wallTypes().size()); ++i)
+            if (PlanView::wallTypes()[size_t(i)].divider)
+                divider = i;
+        QVERIFY(divider >= 0);
+        view->setWallType(divider);
+        QCOMPARE(view->tool(), Tool::Wall);
+        click({ft(12), 0});
+        click({ft(12), ft(14)});
+        key(Qt::Key_Escape);
+        QApplication::processEvents();
+        QCOMPARE(int(p.walls().size()), 4);
+        QCOMPARE(int(p.allWalls().size()), 5);
+        QCOMPARE(int(p.rooms().size()), 2);
+        // Nothing built changes: no framing, drywall, paint or baseboard along it. Only
+        // what goes by room (each room's flooring, a register each) can differ.
+        for (const MaterialLine &m : materialsList(p)) {
+            if (m.category == QLatin1String("Flooring") || m.category == QLatin1String("Heating and cooling"))
+                continue;
+            const bool same = std::any_of(materials.begin(), materials.end(),
+                                          [&](const MaterialLine &b) { return b.item == m.item && b.quantity == m.quantity; });
+            QVERIFY2(same, qPrintable(QStringLiteral("materials changed: %1 %2").arg(m.item).arg(m.quantity)));
+        }
+        Id id = 0;
+        for (const Wall &w : p.allWalls())
+            if (w.divider)
+                id = w.id;
+        QVERIFY(id);
+        QVERIFY2(idsInPlan().count(id), "the divider is missing from the plan");
+        VERIFY_VALID(p);
+
+        // Hiding its layer takes it off the plan.
+        Project &mp = doc->project();
+        mp.setLayerVisible(mp.dividerLayer(), false);
+        doc->notifyChanged();
+        QApplication::processEvents();
+        QVERIFY(!idsInPlan().count(id));
+        mp.setLayerVisible(mp.dividerLayer(), true);
+        doc->notifyChanged();
+        QApplication::processEvents();
+
+        // Click it to select it, delete it, and undo brings it back.
+        view->setTool(Tool::Select);
+        click({ft(12), ft(7)});
+        QApplication::processEvents();
+        QCOMPARE(scene->selectedIds(), std::vector<Id>{id});
+        key(Qt::Key_Delete);
+        QApplication::processEvents();
+        QVERIFY(!p.wall(id));
+        doc->undoStack()->undo();
+        QApplication::processEvents();
+        QVERIFY(p.wall(id) && p.wall(id)->divider);
     }
 
     // Walls click to click around a box, then a door and a window clicked onto them.

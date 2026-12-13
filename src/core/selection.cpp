@@ -35,7 +35,7 @@ Selection gather(const Project &project, const std::vector<Id> &ids)
     for (const Wall &w : project.walls())
         if (w.curve && chosen.count(w.id))
             curves.insert(w.curve);
-    for (const Wall &w : project.walls()) {
+    for (const Wall &w : project.allWalls()) {
         bool take = chosen.count(w.id) > 0 || (w.curve && curves.count(w.curve));
         for (const Room &r : sel.rooms)
             take = take || (w.level == r.level && onBoundary(r, w.start) && onBoundary(r, w.end));

@@ -178,7 +178,17 @@ void draw(QPainter &p, const QString &n, const QColor &c)
     } else if (n.startsWith(QLatin1String("wall-"))) {
         // Wall types, drawn as a short run of wall in plan.
         const QString k = n.mid(5);
-        if (k == QLatin1String("half")) {
+        if (k == QLatin1String("divider")) {
+            // A room divider: a dashed line between two room corners.
+            QPen dash = pen;
+            dash.setStyle(Qt::CustomDashLine);
+            dash.setDashPattern({2.2, 1.6});
+            p.setPen(dash);
+            p.drawLine(QPointF(12, 3), QPointF(12, 21));
+            p.setPen(pen);
+            p.drawLine(QPointF(3, 3), QPointF(21, 3));
+            p.drawLine(QPointF(3, 21), QPointF(21, 21));
+        } else if (k == QLatin1String("half")) {
             // In elevation: a low wall with a cap, a person-height line dashed above.
             QPainterPath w;
             w.addRect(QRectF(4, 13, 16, 8));

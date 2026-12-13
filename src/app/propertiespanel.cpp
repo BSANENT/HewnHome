@@ -1159,7 +1159,7 @@ void PropertiesPanel::showWall(const Wall &wall)
 {
     const Id id = wall.id;
     const bool curved = wall.curve != 0;
-    QString what = wall.kind == WallKind::Exterior ? tr("Exterior wall") : tr("Interior wall");
+    QString what = wall.divider ? tr("Room divider") : wall.kind == WallKind::Exterior ? tr("Exterior wall") : tr("Interior wall");
     if (curved)
         what = wall.curveSegments > 0 ? tr("%1, curved bay").arg(what) : tr("%1, curved").arg(what);
     auto *title = new QLabel(QStringLiteral("<b>%1</b>").arg(what), m_form);
@@ -1176,19 +1176,55 @@ void PropertiesPanel::showWall(const Wall &wall)
 
     auto *kind = new QComboBox(m_form);
     kind->addItems({tr("Exterior wall"), tr("Interior wall")});
-    kind->setCurrentIndex(wall.kind == WallKind::Exterior ? 0 : 1);
+    if (!curved)
+        kind->addItem(tr("Room divider (invisible)"));
+    kind->setCurrentIndex(wall.divider ? 2 : wall.kind == WallKind::Exterior ? 0 : 1);
+    kind->setToolTip(tr("A room divider is an invisible wall: it splits an open space into rooms for their names, areas and "
+                        "finishes, and is never framed, priced or shown in 3D or elevations."));
     m_layout->addRow(tr("Type"), kind);
     connect(kind, &QComboBox::currentIndexChanged, this, [this, each, id](int index) {
-        edit(tr("Change wall type"), [&](Project &p) {
+        edit(index == 2 ? tr("Make room divider") : tr("Change wall type"), [&](Project &p) {
+            if (index == 2) {
+                // A divider holds no doors or windows.
+                for (const Opening &o : p.openingsOnWall(id))
+                    p.removeOpening(o.id);
+                Wall w = *p.wall(id);
+                w.divider = true;
+                w.kind = WallKind::Interior;
+                w.thickness = 0;
+                w.layer = p.dividerLayer();
+                p.replaceWall(w);
+                return;
+            }
             const double t = index == 0 ? p.defaults.exteriorWallThickness : p.defaults.interiorWallThickness;
-            each(p, [&](Wall &w) { w.kind = index == 0 ? WallKind::Exterior : WallKind::Interior; });
+            const bool wasDivider = p.wall(id)->divider;
+            each(p, [&](Wall &w) {
+                if (w.divider) {
+                    w.divider = false;
+                    w.layer = p.wallLayer();
+                    w.height = p.defaults.wallHeight;
+                }
+                w.kind = index == 0 ? WallKind::Exterior : WallKind::Interior;
+            });
             // The new thickness grows or shrinks away from the face held in place (straight walls).
-            if (p.wall(id)->curve)
+            if (p.wall(id)->curve || wasDivider)
                 each(p, [&](Wall &w) { w.thickness = t; });
             else
                 setWallThickness(p, id, t);
         });
     });
+    if (wall.divider) {
+        lengthField(tr("Length"), wall.length(), tr("Change divider length"), [id](Project &p, double len) {
+            setWallLength(p, id, len);
+        });
+        auto *note = new QLabel(tr("An invisible wall: it splits the rooms on either side for their names, areas and finishes. "
+                                   "It is dashed on the plan and is not framed, priced, or shown in 3D, elevations or sections. "
+                                   "Hide the Room dividers layer to leave it off prints."),
+                                m_form);
+        note->setWordWrap(true);
+        m_layout->addRow(note);
+        return;
+    }
     phaseField(wall.phase, true, [each](Project &p, Phase ph) { each(p, [&](Wall &w) { w.phase = ph; }); });
 
     if (curved) {

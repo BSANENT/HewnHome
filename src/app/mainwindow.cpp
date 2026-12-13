@@ -466,13 +466,15 @@ void MainWindow::createActions()
         const auto &type = PlanView::wallTypes()[size_t(i)];
         const QKeySequence key = i == 0 ? QKeySequence(Qt::Key_W) : i == 2 ? QKeySequence(Qt::Key_I) : QKeySequence();
         QAction *a = option(wallTypes, type.name,
-                            type.kind == WallKind::Exterior ? tr("Exterior wall with sheathing and siding") : tr("Interior wall, drywall both sides"),
+                            type.divider ? tr("An invisible wall that splits an open space, like a kitchen open to the living room, into two rooms. "
+                                              "Dashed on the plan; never built, priced or shown in 3D. Hide the Room dividers layer to leave them off prints.")
+                            : type.kind == WallKind::Exterior ? tr("Exterior wall with sheathing and siding") : tr("Interior wall, drywall both sides"),
                             key, [this, i] { m_view->setWallType(i); });
         a->setChecked(i == 0);
-        static const char *wallIcons[] = {"wall-ext", "wall-ext4", "wall-int", "wall-plumb", "wall-half"};
+        static const char *wallIcons[] = {"wall-ext", "wall-ext4", "wall-int", "wall-plumb", "wall-half", "wall-divider"};
         static const char *wallShort[] = {QT_TR_NOOP("Exterior 2x6"), QT_TR_NOOP("Exterior 2x4"), QT_TR_NOOP("Interior"),
-                                          QT_TR_NOOP("Plumbing 2x6"), QT_TR_NOOP("Half wall")};
-        if (i < 5) {
+                                          QT_TR_NOOP("Plumbing 2x6"), QT_TR_NOOP("Half wall"), QT_TR_NOOP("Divider")};
+        if (i < 6) {
             a->setIcon(toolIcon(QLatin1String(wallIcons[i])));
             a->setIconText(tr(wallShort[i]));
         }

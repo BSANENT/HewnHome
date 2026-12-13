@@ -412,12 +412,18 @@ void PlanView::updatePreview(const Vec2 &p)
         w.end = p;
         w.thickness = wallKind() == WallKind::Interior ? proj.defaults.interiorWallThickness
                                                        : proj.defaults.exteriorWallThickness;
-        Polygon o = w.outline();
-        QPolygonF poly;
-        for (Vec2 v : o)
-            poly << toScene(v);
-        path.addPolygon(poly);
-        path.closeSubpath();
+        if (drawingDivider()) {
+            w.thickness = 0;  // a room divider is a line
+            path.moveTo(toScene(w.start));
+            path.lineTo(toScene(w.end));
+        } else {
+            Polygon o = w.outline();
+            QPolygonF poly;
+            for (Vec2 v : o)
+                poly << toScene(v);
+            path.addPolygon(poly);
+            path.closeSubpath();
+        }
         if (distance(*m_anchor, p) > 1.0) {
             m_previewDim = PlanScene::makeDimension(*m_anchor, p, w.thickness / 2 + units::inches(18),
                                                     units::formatLength(distance(*m_anchor, p), proj.unitSystem));
@@ -733,6 +739,7 @@ const std::vector<PlanView::WallType> &PlanView::wallTypes()
         {tr("Interior wall"), WallKind::Interior, 0.0, 0.0},
         {tr("Plumbing wall, 2x6"), WallKind::Interior, units::inches(6.5), 0.0},
         {tr("Half wall, 42\""), WallKind::Interior, 0.0, units::inches(42)},
+        {tr("Room divider"), WallKind::Interior, 0.0, 0.0, true},
     };
     return types;
 }
@@ -740,6 +747,8 @@ const std::vector<PlanView::WallType> &PlanView::wallTypes()
 void PlanView::setWallType(int index)
 {
     m_wallType = std::clamp(index, 0, int(wallTypes().size()) - 1);
+    if (wallTypes().at(size_t(m_wallType)).divider)
+        m_wallShape = WallShape::Straight;  // dividers are straight lines
     if (m_tool != Tool::Wall)
         setTool(Tool::Wall);
     else
@@ -1141,6 +1150,8 @@ void PlanView::commitPoint(Vec2 point)
             break;
         }
         auto makeWall = [&](Vec2 a, Vec2 b) {
+            if (drawingDivider())
+                return proj.makeDivider(a, b);
             Wall wall = proj.makeWall(a, b, wallKind());
             if (m_tool == Tool::Wall) {
                 const WallType &type = wallTypes().at(size_t(m_wallType));
@@ -1183,14 +1194,17 @@ void PlanView::commitPoint(Vec2 point)
             }
         }
         const Wall wall = makeWall(*m_anchor, point);
-        // A wall drawn clean across a room splits it into two rooms.
+        // A wall drawn clean across a room splits it into two rooms. A divider has no
+        // thickness, so its ends count up to 4" off the room's edge (a wall face).
+        const double splitTolerance = wall.divider ? units::inches(4) : wall.thickness / 2 + 1.0;
         Project trial = proj;
-        if (splitRoomsAlong(trial, wall.start, wall.end, wall.thickness / 2 + 1.0) > 0) {
+        if (splitRoomsAlong(trial, wall.start, wall.end, splitTolerance) > 0) {
             Project before = proj;
             proj.addWall(wall);
-            splitRoomsAlong(proj, wall.start, wall.end, wall.thickness / 2 + 1.0);
+            splitRoomsAlong(proj, wall.start, wall.end, splitTolerance);
             m_doc->notifyChanged();
-            m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Draw wall and split room"), std::move(before), proj));
+            m_doc->undoStack()->push(new SnapshotCommand(m_doc, wall.divider ? tr("Draw room divider and split room") : tr("Draw wall and split room"),
+                                                         std::move(before), proj));
         } else {
             m_doc->undoStack()->push(new AddWallCommand(m_doc, wall));
         }
