@@ -1,6 +1,7 @@
 #include "wizarddialog.h"
 
 #include <QCheckBox>
+#include <algorithm>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -14,10 +15,10 @@
 
 using namespace hewn;
 
-std::optional<HouseBrief> askHouseBrief(QWidget *parent)
+std::optional<HouseBrief> askHouseBrief(QWidget *parent, const std::optional<HouseBrief> &start)
 {
     QSettings settings;
-    HouseBrief b;
+    HouseBrief b = start.value_or(HouseBrief{});
     QDialog dlg(parent);
     dlg.setWindowTitle(QObject::tr("New house from a brief"));
     auto *lay = new QVBoxLayout(&dlg);
@@ -42,10 +43,11 @@ std::optional<HouseBrief> askHouseBrief(QWidget *parent)
         s->setValue(v);
         return s;
     };
-    auto *width = feet(settings.value(QStringLiteral("wizard/width"), b.width).toDouble(), 24, 120);
-    auto *depth = feet(settings.value(QStringLiteral("wizard/depth"), b.depth).toDouble(), 22, 60);
+    auto *width = feet(start ? b.width : settings.value(QStringLiteral("wizard/width"), b.width).toDouble(), 24, 120);
+    auto *depth = feet(start ? b.depth : settings.value(QStringLiteral("wizard/depth"), b.depth).toDouble(), 22, 60);
     auto *stories = new QComboBox;
     stories->addItems({QObject::tr("One story"), QObject::tr("Two story, bedrooms upstairs")});
+    stories->setCurrentIndex(std::clamp(b.stories, 1, 2) - 1);
     auto *beds = count(b.bedrooms, 1, 6);
     auto *baths = count(b.fullBaths, 1, 4);
     auto *halves = count(b.halfBaths, 0, 2);

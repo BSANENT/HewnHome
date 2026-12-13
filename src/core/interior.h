@@ -1,7 +1,8 @@
 #pragma once
-// Interior elevations: each kitchen, bath and laundry wall that has
-// cabinets, appliances or plumbing fixtures against it, drawn flat as seen
-// from inside the room. x runs left to right across the wall face, y up
+// Interior elevations: every wall of every room (porches and small closets
+// aside), drawn flat as seen from inside the room, with its doors, windows and
+// trim, the cabinets, appliances and fixtures against it, the outlets and
+// switches on it, and the ceiling's line (sloped under a vault). x runs left to right across the wall face, y up
 // from the floor, in model millimetres.
 #include "model.h"
 
@@ -33,7 +34,8 @@ struct InteriorElevation {
     Id room = 0;
     QString title;          // "Kitchen, north wall"
     double length = 0;      // the wall face inside the room
-    double height = 0;      // floor to ceiling
+    double height = 0;      // floor to ceiling (at the wall's ends, under a vault)
+    double top = 0;         // the highest the wall goes: the ceiling, or a vault's peak
     std::vector<ElevShape> shapes;
     std::vector<std::pair<Vec2, Vec2>> lines;  // doors, drawers, handles
     std::vector<ElevCircle> circles;           // burners, knobs, washer doors
@@ -43,8 +45,7 @@ struct InteriorElevation {
     QStringList notes;            // finishes for this wall
 };
 
-// Every wall worth an elevation, room by room. Empty if no room has cabinets
-// or fixtures against its walls.
+// Every room's walls, room by room. Empty if no room closes.
 std::vector<InteriorElevation> interiorElevations(const Project &p);
 
 } // namespace hewn

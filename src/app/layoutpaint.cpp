@@ -1,4 +1,5 @@
 #include "layoutpaint.h"
+#include "layersets.h"
 #include "electrical.h"
 
 #include "elevation.h"
@@ -8,6 +9,7 @@
 #include "planset.h"
 #include "schedule.h"
 #include "section.h"
+#include "wallsections.h"
 #include "details.h"
 #include "sectionview.h"
 #include "theme.h"
@@ -131,11 +133,11 @@ QString paintView(QPainter &painter, const QRectF &frame, const LayoutView &v, c
         Project copy = p;
         copy.setActiveLevel(v.level && p.level(v.level) ? v.level : p.levels().front().id);
         const bool electrical = v.kind == LayoutViewKind::Electrical;
-        if (electrical) {
-            for (Id hide : {copy.furnitureLayer(), copy.roofLayer(), copy.roofNoteLayer(), copy.deckLayer()})
-                copy.setLayerVisible(hide, false);
+        // The view's own layer set, or the usual one for its kind; with neither, the layers showing on screen.
+        if (!applyLayerSet(copy, v.layerSet))
+            applyLayerSet(copy, defaultSheetLayerSet(v.kind));
+        if (electrical)
             copy.setLayerVisible(copy.electricalLayer(), true);
-        }
         ctx.scene->setMode(planModeOf(v.kind));
         ctx.scene->setShowWiring(electrical);
         ctx.scene->rebuild(copy);
@@ -200,7 +202,16 @@ QString paintView(QPainter &painter, const QRectF &frame, const LayoutView &v, c
                 return {};
             d = buildingSection(p, cut);
         } else if (v.kind == LayoutViewKind::WallSection) {
-            d = wallSectionDetail(p);
+            // A wall assembly by its key; an empty key is the house's most common one.
+            const std::vector<WallSectionType> types = wallSectionTypes(p);
+            const auto it = std::find_if(types.begin(), types.end(), [&](const WallSectionType &t) { return t.key == v.arg; });
+            if (it != types.end())
+                d = wallSectionDrawing(p, *it);
+            else if (v.arg.isEmpty() && !types.empty())
+                d = wallSectionDrawing(p, types.front());
+            else
+                d = wallSectionDetail(p);
+            addDetailReferences(d, detailRefs(p));
         } else {
             d = buildDetail(p, v.arg);
         }

@@ -542,6 +542,39 @@ void draw(QPainter &p, const QString &n, const QColor &c)
         for (int i = 0; i < count; ++i)
             p.drawEllipse(dots[i], 1.6, 1.6);
         p.setBrush(Qt::NoBrush);
+    } else if (n == QLatin1String("beam") || n == QLatin1String("beam-auto")) {
+        // In plan: a beam (dashed double line) between two posts.
+        QPen dash = pen;
+        dash.setStyle(Qt::DashLine);
+        dash.setWidthF(1.2);
+        p.setPen(dash);
+        p.drawLine(QPointF(5, 10.5), QPointF(19, 10.5));
+        p.drawLine(QPointF(5, 14.5), QPointF(19, 14.5));
+        p.setPen(pen);
+        QPainterPath posts;
+        posts.addRect(QRectF(2, 9.5, 4, 6));
+        posts.addRect(QRectF(18, 9.5, 4, 6));
+        filled(posts);
+        if (n == QLatin1String("beam-auto")) {
+            p.drawLine(QPointF(19, 1.5), QPointF(19, 6.5));
+            p.drawLine(QPointF(16.5, 4), QPointF(21.5, 4));
+        }
+    } else if (n == QLatin1String("beam-dropped")) {
+        // In section: joists sitting on top of the beam.
+        QPainterPath b;
+        b.addRect(QRectF(8, 11, 8, 10));
+        filled(b);
+        p.drawLine(QPointF(2, 7), QPointF(22, 7));
+        p.drawLine(QPointF(2, 11), QPointF(22, 11));
+    } else if (n == QLatin1String("beam-flush")) {
+        // In section: the beam's top level with the joists hung beside it.
+        QPainterPath b;
+        b.addRect(QRectF(8.5, 5, 7, 15));
+        filled(b);
+        p.drawLine(QPointF(2, 5), QPointF(8.5, 5));
+        p.drawLine(QPointF(2, 11), QPointF(8.5, 11));
+        p.drawLine(QPointF(15.5, 5), QPointF(22, 5));
+        p.drawLine(QPointF(15.5, 11), QPointF(22, 11));
     } else if (n == QLatin1String("curvedbay")) {
         // A wall with a stretch bowed out in a curve.
         QPainterPath w;

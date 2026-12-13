@@ -429,12 +429,15 @@ void PoleBarnWorkspace::buildActions()
         m_savedShortcuts.push_back({k});
     };
     QAction *house = new QAction(toolIcon(QStringLiteral("room")), tr("House"), this);
-    house->setToolTip(tr("Back to house plans"));
+    house->setToolTip(tr("Close the pole barn and start a house plan (a window holds one or the other)"));
     connect(house, &QAction::triggered, this, &PoleBarnWorkspace::houseRequested);
-    QAction *newA = new QAction(tr("&New pole barn"), this);
-    shortcut(newA, QKeySequence::New);
+    QAction *newProject = new QAction(tr("&New project…"), this);
+    shortcut(newProject, QKeySequence::New);
+    newProject->setToolTip(tr("Start a house plan or a pole barn: pick a starting point, size and foundation"));
+    connect(newProject, &QAction::triggered, this, &PoleBarnWorkspace::newProjectRequested);
+    QAction *newA = new QAction(tr("New &pole barn"), this);
     connect(newA, &QAction::triggered, this, &PoleBarnWorkspace::newBarn);
-    QAction *openA = new QAction(tr("&Open pole barn…"), this);
+    QAction *openA = new QAction(tr("&Open…"), this);
     shortcut(openA, QKeySequence::Open);
     connect(openA, &QAction::triggered, this, &PoleBarnWorkspace::openDialog);
     QAction *saveA = new QAction(tr("&Save"), this);
@@ -464,6 +467,7 @@ void PoleBarnWorkspace::buildActions()
     });
 
     QMenu *file = new QMenu(tr("&File"), this);
+    file->addAction(newProject);
     file->addAction(newA);
     file->addAction(openA);
     file->addAction(saveA);
@@ -472,7 +476,7 @@ void PoleBarnWorkspace::buildActions()
     file->addAction(tr("Export plan &set (PDF)…"), this, &PoleBarnWorkspace::exportPdfDialog);
     file->addAction(tr("Export &materials (CSV)…"), this, &PoleBarnWorkspace::exportCsv);
     file->addSeparator();
-    file->addAction(tr("Back to &house plans"), this, &PoleBarnWorkspace::houseRequested);
+    file->addAction(tr("New &house plan"), this, &PoleBarnWorkspace::houseRequested);
     QMenu *edit = new QMenu(tr("&Edit"), this);
     edit->addAction(undo);
     edit->addAction(redo);
@@ -579,22 +583,31 @@ void PoleBarnWorkspace::newBarn()
 {
     if (!maybeSave())
         return;
+    clearToNew();
+}
+
+void PoleBarnWorkspace::clearToNew(const PoleBarn &barn)
+{
     m_path.clear();
     m_undo.clear();
     select(-1);
-    setBarn(defaultBarn());
+    setBarn(barn);
     m_view3d->resetCamera();
     emit titleChanged();
 }
 
 void PoleBarnWorkspace::openDialog()
 {
-    if (!maybeSave())
-        return;
-    const QString path = QFileDialog::getOpenFileName(this, tr("Open pole barn"),
+    const QString path = QFileDialog::getOpenFileName(this, tr("Open"),
                                                       QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation),
-                                                      tr("HewnHome pole barn (*.hewnbarn)"));
-    if (!path.isEmpty())
+                                                      tr("HewnHome pole barns and plans (*.hewnbarn *.hewn);;HewnHome pole barn (*.hewnbarn)"));
+    if (path.isEmpty())
+        return;
+    if (!path.endsWith(QLatin1String(".hewnbarn"), Qt::CaseInsensitive)) {
+        emit houseFileRequested(path);  // the window asks about this barn, switches to a house plan and opens it
+        return;
+    }
+    if (maybeSave())
         openFile(path);
 }
 

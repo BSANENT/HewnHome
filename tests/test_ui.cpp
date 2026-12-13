@@ -5,12 +5,15 @@
 // exported to PDF. Needs a display (on Linux CI, xvfb-run); the 3D view is
 // checked only where OpenGL is available.
 #include "contractordialogs.h"
+#include "costs.h"
+#include "takeoffdialogs.h"
 #include "document.h"
 #include "energy.h"
 #include "jobfolder.h"
 #include "drafting.h"
 #include "layouttab.h"
 #include "mainwindow.h"
+#include "newprojectdialog.h"
 #include "pdfexport.h"
 #include "plandims.h"
 #include "planscene.h"
@@ -18,6 +21,8 @@
 #include "polebarn.h"
 #include "polebarnworkspace.h"
 #include "serialization.h"
+#include "layersets.h"
+#include "snappanel.h"
 #include "templates.h"
 #include "units.h"
 #include "validate.h"
@@ -25,6 +30,7 @@
 
 #include <QAbstractButton>
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDoubleSpinBox>
@@ -40,6 +46,8 @@
 #include <QMessageBox>
 #include <QStandardPaths>
 #include <QTabBar>
+#include <QTableWidget>
+#include <QTextBrowser>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QToolButton>
@@ -239,7 +247,7 @@ private slots:
     {
         auto *bar = w->findChild<QToolBar *>(QStringLiteral("optionsBar"));
         QVERIFY(bar);
-        for (Tool t : {Tool::Wall, Tool::Room, Tool::Door, Tool::Window, Tool::Stairs, Tool::Deck, Tool::Dimension, Tool::RoofPlane}) {
+        for (Tool t : {Tool::Wall, Tool::Room, Tool::Door, Tool::Window, Tool::Stairs, Tool::Deck, Tool::Dimension, Tool::RoofPlane, Tool::Beam}) {
             view->setTool(t);
             QApplication::processEvents();
             int buttons = 0;
@@ -256,6 +264,67 @@ private slots:
             QVERIFY2(buttons >= 4, qPrintable(QStringLiteral("tool %1 has %2 buttons").arg(int(t)).arg(buttons)));
             QVERIFY(floorPicker);
         }
+    }
+
+    // The Beam tool: B, click two ends on the floor below the open upstairs; the beam
+    // is sized, drawn, selectable with its Details, deleted and undone.
+    void drawBeamWithMouse()
+    {
+        Project p;
+        const Id first = p.levels().front().id;
+        const Polygon box{{0, 0}, {ft(36), 0}, {ft(36), ft(26)}, {0, ft(26)}};
+        for (Id level : {first, p.addLevelAbove()})
+            for (size_t i = 0; i < box.size(); ++i) {
+                Wall wl = p.makeWall(box[i], box[(i + 1) % box.size()]);
+                wl.level = level;
+                p.addWall(wl);
+            }
+        p.setActiveLevel(first);
+        doc->newProject(p);
+        QApplication::processEvents();
+        frame({0, 0}, {ft(36), ft(26)});
+        QAction *beam = action(QStringLiteral("Beam"));
+        QVERIFY(beam);
+        beam->trigger();
+        QCOMPARE(view->tool(), Tool::Beam);
+        click({0, ft(13)});
+        click({ft(14), ft(13)});
+        QApplication::processEvents();
+        const Project &now = doc->project();
+        QCOMPARE(now.floorBeams.size(), size_t(1));
+        const FloorBeam b = now.floorBeams[0];
+        QCOMPARE(b.level, first);
+        QVERIFY(std::abs(b.b.x - ft(14)) < units::inches(6) && std::abs(b.b.y - ft(13)) < units::inches(6));
+        QCOMPARE(b.posts.size(), size_t(1));  // the free end
+        QCOMPARE(doc->undoStack()->count(), 1);
+        QVERIFY(idsInPlan().count(b.id));
+        // Selected with its Details: the size it was given from its load.
+        QCOMPARE(scene->selectedIds(), std::vector<Id>{b.id});
+        QApplication::processEvents();
+        QComboBox *size = nullptr;
+        for (QComboBox *c : w->findChildren<QComboBox *>())
+            if (c->count() && c->itemText(0).startsWith(QStringLiteral("Sized from its load")))
+                size = c;
+        QVERIFY(size);
+        // Escape the tool, click it with Select, delete it, and bring it back.
+        key(Qt::Key_Escape);
+        view->setTool(Tool::Select);
+        scene->clearSelection();
+        click({ft(7), ft(13)});
+        QCOMPARE(scene->selectedIds(), std::vector<Id>{b.id});
+        key(Qt::Key_Delete);
+        QApplication::processEvents();
+        QVERIFY(doc->project().floorBeams.empty());
+        doc->undoStack()->undo();
+        QCOMPARE(doc->project().floorBeams.size(), size_t(1));
+        // The framing plan draws it too.
+        loadTemplate(StarterTemplate::TwoStory);
+        doc->project().setActiveLevel(doc->project().levels().front().id);
+        scene->setMode(PlanMode::Framing);
+        scene->rebuild(doc->project());
+        QVERIFY(idsInPlan().count(doc->project().floorBeams.at(0).id));
+        scene->setMode(PlanMode::Floor);
+        scene->rebuild(doc->project());
     }
 
     // Curved walls with the Wall tool: by two ends and a point on the curve, and
@@ -663,14 +732,108 @@ private slots:
         QCOMPARE(undo->index(), steps);
     }
 
-    // Pole Barn mode: switch over, place doors, undo, draw every drawing,
-    // export the plan set, and back to the house with it untouched.
+    // Pole Barn mode: a window is a house plan or a pole barn, never both.
+    // Starting a barn closes the house plan; place doors, undo, draw every
+    // drawing, export the plan set; going back closes the barn.
+    // The guided start: the dialog's three steps for a house and a barn, and the
+    // window becoming what was picked.
+    void guidedStart()
+    {
+        {
+            NewProjectDialog dialog(w);
+            dialog.show();  // not modal, so it can be driven here
+            dialog.setType(ProjectType::House);
+            QCOMPARE(dialog.step(), 0);
+            const QString shots = qEnvironmentVariable("HEWN_SHOTS");
+            if (!shots.isEmpty())
+                dialog.grab().save(shots + QStringLiteral("/guided-step1.png"));
+            dialog.next();
+            dialog.setHouseStart(HouseStart::Blank);
+            if (!shots.isEmpty())
+                dialog.grab().save(shots + QStringLiteral("/guided-step2.png"));
+            dialog.next();
+            QCOMPARE(dialog.step(), 2);
+            auto *width = dialog.findChild<LengthEdit *>(QStringLiteral("houseWidth"));
+            auto *depth = dialog.findChild<LengthEdit *>(QStringLiteral("houseDepth"));
+            auto *stories = dialog.findChild<QComboBox *>(QStringLiteral("stories"));
+            auto *kind = dialog.findChild<QComboBox *>(QStringLiteral("foundationKind"));
+            QVERIFY(width && depth && stories && kind);
+            width->setText(QStringLiteral("44'"));  // typed, not yet committed
+            depth->setValue(units::feet(30));
+            stories->setCurrentIndex(1);
+            kind->setCurrentIndex(kind->findData(int(FoundationKind::Crawlspace)));
+            if (!qEnvironmentVariableIsEmpty("HEWN_SHOTS"))
+                dialog.grab().save(qEnvironmentVariable("HEWN_SHOTS") + QStringLiteral("/guided-house.png"));
+            const NewHouseOptions o = dialog.houseOptions();
+            QCOMPARE(o.width, units::feet(44));
+            QCOMPARE(o.depth, units::feet(30));
+            QCOMPARE(o.stories, 2);
+            QCOMPARE(o.foundation.kind, FoundationKind::Crawlspace);
+            QCOMPARE(o.foundation.wallHeight, units::inches(48));
+            QCOMPARE(o.foundation.stemHeight, units::inches(6));
+            // A template brings its own size: the footprint boxes give way to its size.
+            dialog.back();
+            dialog.setHouseStart(HouseStart::Template, StarterTemplate::Ranch);
+            dialog.next();
+            if (!shots.isEmpty())
+                dialog.grab().save(shots + QStringLiteral("/guided-template.png"));
+            QVERIFY(!width->isVisibleTo(&dialog));
+            QCOMPARE(dialog.houseOptions().starter, StarterTemplate::Ranch);
+            dialog.reject();
+            QVERIFY(w->startNewHouse(o));
+        }
+        QApplication::processEvents();
+        QCOMPARE(int(doc->project().levels().size()), 2);
+        QCOMPARE(int(doc->project().walls().size()), 8);
+        QCOMPARE(doc->project().foundation.kind, FoundationKind::Crawlspace);
+        QVERIFY(!doc->isModified());
+
+        // A pole barn: the house plan closes and the barn takes the size picked.
+        {
+            NewProjectDialog dialog(w);
+            dialog.show();
+            dialog.setType(ProjectType::PoleBarn);
+            dialog.next();
+            dialog.setBarnStart(barn::BarnStart::EquipmentShed);
+            dialog.next();
+            dialog.findChild<LengthEdit *>(QStringLiteral("barnWidth"))->setValue(units::feet(36));
+            dialog.findChild<LengthEdit *>(QStringLiteral("barnLength"))->setValue(units::feet(48));
+            if (!qEnvironmentVariableIsEmpty("HEWN_SHOTS"))
+                dialog.grab().save(qEnvironmentVariable("HEWN_SHOTS") + QStringLiteral("/guided-barn.png"));
+            const barn::NewBarnOptions b = dialog.barnOptions();
+            dialog.accept();
+            QCOMPARE(dialog.result(), int(QDialog::Accepted));
+            QVERIFY(w->startNewBarn(b));
+        }
+        QApplication::processEvents();
+        QVERIFY(w->isPoleBarnMode());
+        QVERIFY(doc->project().walls().empty());
+        auto *ws = w->findChild<PoleBarnWorkspace *>();
+        QCOMPARE(ws->barn().width, units::feet(36));
+        QCOMPARE(ws->barn().length, units::feet(48));
+        QCOMPARE(int(ws->barn().addOns.size()), 1);
+        QVERIFY(!ws->isModified());
+        if (!qEnvironmentVariableIsEmpty("HEWN_SHOTS"))
+            w->grab().save(qEnvironmentVariable("HEWN_SHOTS") + QStringLiteral("/guided-barn-window.png"));
+        // And back to a house from the barn.
+        NewHouseOptions ranch;
+        ranch.start = HouseStart::Template;
+        QVERIFY(w->startNewHouse(ranch));
+        QApplication::processEvents();
+        QVERIFY(!w->isPoleBarnMode());
+        QCOMPARE(doc->project().walls().size(), buildTemplate(StarterTemplate::Ranch).walls().size());
+        QCOMPARE(doc->project().foundation.kind, FoundationKind::Crawlspace);
+    }
+
     void poleBarn()
     {
         loadTemplate(StarterTemplate::Garage);
-        const QByteArray house = jsonBytes(doc->project());
-        w->setPoleBarnMode(true);
+        QVERIFY(!doc->project().walls().empty());
+        QVERIFY(w->switchProjectType(true));
         QApplication::processEvents();
+        QVERIFY(w->isPoleBarnMode());
+        QVERIFY(doc->project().walls().empty());  // the house plan was closed
+        QVERIFY(!doc->isModified());
         auto *ws = w->findChild<PoleBarnWorkspace *>();
         QVERIFY(ws && ws->isVisible());
         const size_t openings = ws->barn().openings.size();
@@ -695,17 +858,109 @@ private slots:
         QVERIFY2(PoleBarnWorkspace::exportPdf(ws->barn(), dir.filePath(QStringLiteral("barn.pdf")), &error), qPrintable(error));
         QVERIFY(QFileInfo(dir.filePath(QStringLiteral("barn.pdf"))).size() > 10000);
 
-        w->setPoleBarnMode(false);
+        // Back to a house: the unsaved barn asks first (the guard answers Discard), then is closed.
+        QVERIFY(w->switchProjectType(false));
         QApplication::processEvents();
+        // Matched on the question, not the title: a macOS message box has no window title.
+        QVERIFY(guard->seen.join(QLatin1Char(' ')).contains(QStringLiteral("starting a house plan closes the pole barn")));
+        guard->seen.clear();
+        QVERIFY(!w->isPoleBarnMode());
         QVERIFY(view->isVisible());
-        QCOMPARE(jsonBytes(doc->project()), house);
-        w->setPoleBarnMode(true);
-        QCOMPARE(ws->barn().openings.size(), openings + 1);  // each mode keeps its own work
-        w->setPoleBarnMode(false);
+        QVERIFY(!ws->isModified());
+        QCOMPARE(ws->barn().openings.size(), openings);  // a fresh barn waits for next time
     }
 
     // The 3D view draws the house, not a blank or washed-out picture, and
     // stays the same after many rebuilds. Skipped where there is no OpenGL.
+    // Ortho lock from the keyboard: a wall clicked a little off level comes out level.
+    void orthoLockDrawsSquare()
+    {
+        saveSnapOptions(SnapSettings{});
+        frame({0, 0}, {ft(30), ft(20)});
+        QVERIFY(!view->orthoOn());
+        key(Qt::Key_O, Qt::ShiftModifier);
+        QApplication::processEvents();
+        QVERIFY2(view->orthoOn(), "Shift+O did not turn ortho on");
+        view->setTool(Tool::Wall);
+        click({ft(2), ft(2)});
+        click({ft(20), ft(4)});  // 2' high at the far end
+        key(Qt::Key_Escape);
+        QApplication::processEvents();
+        QCOMPARE(int(doc->project().walls().size()), 1);
+        const Wall level = doc->project().walls().front();
+        QVERIFY2(std::abs(level.start.y - level.end.y) < 0.5, qPrintable(QStringLiteral("%1 vs %2").arg(level.start.y).arg(level.end.y)));
+        // 45° from the Ortho button's menu.
+        QAction *step45 = nullptr;
+        for (QAction *a : w->findChildren<QAction *>())
+            if (a->text() == QStringLiteral("45°"))
+                step45 = a;
+        QVERIFY(step45);
+        step45->trigger();
+        QCOMPARE(view->snapOptions().orthoStepDegrees, 45.0);
+        view->setTool(Tool::Wall);
+        click({ft(2), ft(10)});
+        click({ft(10), ft(17)});
+        key(Qt::Key_Escape);
+        QApplication::processEvents();
+        QCOMPARE(int(doc->project().walls().size()), 2);
+        const Wall d = doc->project().walls().back();
+        QVERIFY(std::abs(std::abs(d.end.x - d.start.x) - std::abs(d.end.y - d.start.y)) < 0.5);
+        key(Qt::Key_O, Qt::ShiftModifier);
+        QVERIFY(!view->orthoOn());
+        saveSnapOptions(SnapSettings{});
+    }
+
+    // Each view on the Show list switches to its own layers, and the floor plan gets its own back.
+    void layerSetsPerView()
+    {
+        loadTemplate(StarterTemplate::Ranch);
+        QComboBox *modes = combo(QStringLiteral("Floor plan"));
+        QVERIFY(modes);
+        Project &p = doc->project();
+        QVERIFY(p.isLayerVisible(p.furnitureLayer()));
+        p.setLayerVisible(p.noteLayer(), false);  // your own choice on the floor plan
+        auto show = [&](const QString &view) {
+            const int i = modes->findData(view);
+            QVERIFY(i >= 0);
+            modes->setCurrentIndex(i);
+            emit modes->activated(i);
+            QApplication::processEvents();
+        };
+        show(QStringLiteral("framing"));
+        QCOMPARE(scene->mode(), PlanMode::Framing);
+        QVERIFY(!p.isLayerVisible(p.furnitureLayer()));
+        QCOMPARE(matchingLayerSet(p), QStringLiteral("*trade:framing"));
+        show(QStringLiteral("electrical"));
+        QCOMPARE(scene->mode(), PlanMode::Floor);
+        QVERIFY(p.isLayerVisible(p.electricalLayer()));
+        QVERIFY(!p.isLayerVisible(p.furnitureLayer()));
+        show(QStringLiteral("client"));
+        QVERIFY(p.isLayerVisible(p.furnitureLayer()));
+        QVERIFY(!p.isLayerVisible(p.electricalLayer()));
+        show(QStringLiteral("floor"));
+        QVERIFY(p.isLayerVisible(p.furnitureLayer()));
+        QVERIFY2(!p.isLayerVisible(p.noteLayer()), "the floor plan lost its own layers");
+
+        // "This view" on the Layers panel: the floor plan now always shows the permit set; undo takes it back.
+        QComboBox *thisView = nullptr;
+        for (QComboBox *c : w->findChildren<QComboBox *>())
+            if (c->toolTip().startsWith(QStringLiteral("The layer set this view switches to")))
+                thisView = c;
+        QVERIFY(thisView);
+        const int permit = thisView->findData(QStringLiteral("*permit"));
+        QVERIFY(permit >= 0);
+        thisView->setCurrentIndex(permit);
+        emit thisView->activated(permit);
+        QApplication::processEvents();
+        QCOMPARE(doc->project().viewLayerSets.at(QStringLiteral("floor")), QStringLiteral("*permit"));
+        QVERIFY(!doc->project().isLayerVisible(doc->project().furnitureLayer()));
+        show(QStringLiteral("client"));
+        show(QStringLiteral("floor"));
+        QVERIFY(!doc->project().isLayerVisible(doc->project().furnitureLayer()));
+        doc->undoStack()->undo();
+        QVERIFY(!doc->project().viewLayerSets.count(QStringLiteral("floor")));
+    }
+
     void view3dIsNotBlank()
     {
         loadTemplate(StarterTemplate::Ranch);
@@ -966,6 +1221,59 @@ private slots:
         const ContractData saved = doc->project().contract;
         QVERIFY(w->openFile(plan));
         QVERIFY(doc->project().contract == saved);
+    }
+
+    // Stud packs, the takeoff by phase and a supplier price sheet, from the File menu and Costs.
+    void orderingDialogs()
+    {
+        loadTemplate(StarterTemplate::Ranch);
+        for (const char *name : {"Stud packs and cut lists", "Takeoff by phase", "Materials and costs"})
+            QVERIFY2(action(QString::fromUtf8(name)), name);
+        {
+            StudPacksDialog d(doc->project(), QStringLiteral("Ranch"));
+            auto *browser = d.findChild<QTextBrowser *>();
+            auto *panel = d.findChild<QDoubleSpinBox *>();
+            QVERIFY(browser && panel);
+            QVERIFY(browser->toPlainText().contains(QStringLiteral("Cutting plan")));
+            panel->setValue(24);
+            QVERIFY(browser->toPlainText().contains(QStringLiteral("up to 24'")));
+            panel->setValue(16);
+        }
+        {
+            PhasedTakeoffDialog d(doc, QStringLiteral("Ranch"));
+            auto *table = d.findChild<QTableWidget *>();
+            QVERIFY(table && table->rowCount() > 20);
+            const int steps = doc->undoStack()->index();
+            auto *phase = qobject_cast<QComboBox *>(table->cellWidget(0, table->columnCount() - 1));
+            QVERIFY(phase);
+            phase->setCurrentIndex((phase->currentIndex() + 1) % phase->count());
+            QApplication::processEvents();
+            d.done(QDialog::Rejected);
+            QCOMPARE(int(doc->project().costs.phases.size()), 1);
+            QCOMPARE(doc->undoStack()->index(), steps + 1);
+            doc->undoStack()->undo();
+            QVERIFY(doc->project().costs.phases.empty());
+        }
+        {
+            const std::vector<MaterialLine> items = materialsList(doc->project());
+            std::map<QString, double> current;
+            for (const CostLine &c : estimateCost(doc->project()).lines)
+                current[c.line.item] = c.unitPrice;
+            PriceSheet sheet = parseDelimited(QStringLiteral("Item #,Description,UOM,Price\n1,2X6X16 #2 SPF,LF,0.81\n"
+                                                             "2,7/16 OSB 4X8 SHEATHING,EA,13.95\n3,Shop broom,EA,19.99\n"));
+            sheet.name = QStringLiteral("test.csv");
+            PriceSheetDialog d(sheet, items, current);
+            auto *table = d.findChild<QTableWidget *>();
+            QVERIFY(table);
+            QCOMPARE(table->rowCount(), 2);  // the broom matches nothing and is hidden
+            QCOMPARE(int(d.prices().size()), 2);
+            table->item(1, 0)->setCheckState(Qt::Unchecked);
+            QApplication::processEvents();
+            QCOMPARE(int(d.prices().size()), 1);
+            d.findChild<QCheckBox *>()->setChecked(true);  // show rows with no match
+            QApplication::processEvents();
+            QCOMPARE(table->rowCount(), 3);
+        }
     }
 
     // Big two-storey plan: redraws, hovering, drawing and dragging stay quick.

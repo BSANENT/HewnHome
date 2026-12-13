@@ -32,6 +32,7 @@ private:
     void showAnnotation(const hewn::Annotation &annotation);
     void showDeck(const hewn::Deck &deck);
     void showFoundationBeam(const hewn::FoundationBeam &beam);
+    void showFloorBeam(const hewn::FloorBeam &beam);
     void showFoundationPost(const hewn::FoundationPost &post);
     void showLandscape(const hewn::LandscapeItem &item);
     void showMessage(const QString &text);

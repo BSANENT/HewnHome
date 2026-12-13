@@ -386,13 +386,22 @@ QJsonObject toJson(const Project &p)
              QJsonObject prices;
              for (const auto &[item, price] : p.costs.prices)
                  prices.insert(item, price);
-             return QJsonObject{{"region", p.costs.region},
+             QJsonObject costs{{"region", p.costs.region},
                                 {"regionFactor", p.costs.regionFactor},
                                 {"includeLabor", p.costs.includeLabor},
                                 {"overheadProfit", p.costs.overheadProfit},
                                 {"contingency", p.costs.contingency},
                                 {"salesTax", p.costs.salesTax},
                                 {"prices", prices}};
+             if (!p.costs.phases.empty()) {
+                 QJsonObject phases;
+                 for (const auto &[item, phase] : p.costs.phases)
+                     phases.insert(item, phase);
+                 costs.insert("phases", phases);
+             }
+             if (!p.costs.priceSource.isEmpty())
+                 costs.insert("priceSource", p.costs.priceSource);
+             return costs;
          }()},
         {"foundation", QJsonObject{{"kind", foundationKindKey(p.foundation.kind)},
                                    {"wallThickness", p.foundation.wallThickness},
@@ -526,6 +535,17 @@ QJsonObject toJson(const Project &p)
                                         {"windowHeight", d.windowHeight}});
              return out;
          }()},
+        {"floorBeams", [&] {
+             QJsonArray out;
+             for (const FloorBeam &b : p.floorBeams) {
+                 QJsonArray posts;
+                 for (double d : b.posts)
+                     posts.append(d);
+                 out.append(QJsonObject{{"level", idStr(b.level)}, {"a", pointToJson(b.a)}, {"b", pointToJson(b.b)},
+                                        {"size", b.size}, {"flush", b.flush}, {"posts", posts}, {"postKind", int(b.postKind)}});
+             }
+             return out;
+         }()},
         {"chimneys", [&] {
              QJsonArray out;
              for (const Chimney &c : p.chimneys)
@@ -561,6 +581,12 @@ QJsonObject toJson(const Project &p)
              }
              return sets;
          }()},
+        {"viewLayerSets", [&] {
+             QJsonObject views;
+             for (const auto &[view, set] : p.viewLayerSets)
+                 views.insert(view, set);
+             return views;
+         }()},
         {"planDims", QJsonObject{{"on", p.planDims.on}, {"openings", p.planDims.openings}, {"walls", p.planDims.walls},
                                  {"overall", p.planDims.overall},
                                  {"face", p.planDims.face == DimensionFace::Finish ? "finish" : "framing"}}},
@@ -592,6 +618,8 @@ QJsonObject toJson(const Project &p)
                          so.insert("scale", sh.scale);
                      if (!sh.title.isEmpty())
                          so.insert("title", sh.title);
+                     if (!sh.layerSet.isEmpty())
+                         so.insert("layerSet", sh.layerSet);
                      sheets.append(so);
                  }
                  o.insert("sheets", sheets);
@@ -1007,6 +1035,11 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         for (auto it = prices.begin(); it != prices.end(); ++it)
             if (it.value().toDouble(-1) >= 0)
                 c.prices[it.key()] = it.value().toDouble();
+        const QJsonObject phases = costs.value("phases").toObject();
+        for (auto it = phases.begin(); it != phases.end(); ++it)
+            if (const int ph = it.value().toInt(-1); ph >= 0 && ph <= 3)
+                c.phases[it.key()] = ph;
+        c.priceSource = costs.value("priceSource").toString();
     }
 
     const QJsonObject ext = json.value("exterior").toObject();
@@ -1124,6 +1157,23 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         c.depth = std::clamp(o["depth"].toDouble(c.depth), units::inches(12), units::feet(12));
         project.chimneys.push_back(c);
     }
+    project.floorBeams.clear();
+    for (const QJsonValue &v : json.value("floorBeams").toArray()) {
+        const QJsonObject o = v.toObject();
+        FloorBeam b;
+        b.id = project.nextId();
+        b.level = idFrom(o["level"]);
+        b.a = pointFromJson(o["a"]), b.b = pointFromJson(o["b"]);
+        b.size = o["size"].toString();
+        b.flush = o["flush"].toBool(false);
+        b.postKind = BeamPostKind(std::clamp(o["postKind"].toInt(0), 0, int(kLastBeamPostKind)));
+        const double len = distance(b.a, b.b);
+        for (const QJsonValue &d : o["posts"].toArray())
+            if (const double at = d.toDouble(-1); at >= 0 && at <= len)
+                b.posts.push_back(at);
+        if (project.level(b.level) && len > 1)
+            project.floorBeams.push_back(b);
+    }
     project.roofPlanes.clear();
     for (const QJsonValue &v : json.value("roofPlanes").toArray()) {
         const QJsonObject o = v.toObject();
@@ -1162,6 +1212,12 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
             hidden.push_back(idFrom(h));
         if (!o["name"].toString().trimmed().isEmpty())
             project.layerSets[o["name"].toString()] = hidden;
+    }
+    project.viewLayerSets.clear();
+    {
+        const QJsonObject views = json.value("viewLayerSets").toObject();
+        for (auto it = views.begin(); it != views.end(); ++it)
+            project.viewLayerSets[it.key()] = it.value().toString();
     }
     project.planDims = PlanDimensionSettings{};
     if (const QJsonObject o = json.value("planDims").toObject(); !o.isEmpty()) {
@@ -1206,6 +1262,7 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
             sh.include = so.value("include").toBool(true);
             sh.scale = so.value("scale").toInt(-1);
             sh.title = so.value("title").toString();
+            sh.layerSet = so.value("layerSet").toString();
             ps.sheets.push_back(sh);
         }
     }
