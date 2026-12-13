@@ -5,6 +5,9 @@
 #include "model.h"
 
 #include <QImage>
+#include <functional>
+#include <utility>
+#include <vector>
 #include <QString>
 
 class QPainter;
@@ -32,6 +35,14 @@ Elevation renderElevation(const hewn::Project &project, Facing facing, double px
 // to the right. Returns the width used, including the markers.
 double paintElevation(QPainter &painter, QPointF origin, double unitsPerMm, const Elevation &e,
                       const hewn::Project &project, double fontPoints);
+
+// A story pole: a vertical dimension line at `x` with a tick at each mark, the
+// distance between marks written along it, and each mark's label to the right
+// (kept apart, with leaders when moved). `yAt` maps a height to the page.
+// Marks must be sorted bottom to top. Returns the width used.
+double paintStoryPole(QPainter &painter, double x, const std::function<double(double)> &yAt,
+                      const std::vector<std::pair<double, QString>> &marks, double fontPoints, hewn::units::System system);
+double storyPoleWidth(const std::vector<std::pair<double, QString>> &marks, double fontPoints);
 
 // All four elevations on one 11x17 sheet at a standard scale, with a title block.
 bool paintElevationsSheet(QPainter &painter, const QRectF &printable, const hewn::Project &project, const QString &title,

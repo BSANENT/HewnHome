@@ -1,4 +1,5 @@
 #include "section.h"
+#include "storypole.h"
 #include "catalog.h"
 
 #include "finishes.h"
@@ -358,9 +359,16 @@ SectionDrawing buildingSection(const Project &p, const SectionCut &cut)
                 if (x1 - x0 > units::feet(4))
                     d.labels.push_back({{(x0 + x1) / 2, l.elevation + df.wallHeight * 0.45}, r.name.toUpper(), x1 - x0});
         }
-        d.marks.push_back({l.elevation, QStringLiteral("%1  %2").arg(l.name.toUpper(), units::formatLength(l.elevation, p.unitSystem))});
+        if (!p.storyPole.show)
+            d.marks.push_back({l.elevation, QStringLiteral("%1  %2").arg(l.name.toUpper(), units::formatLength(l.elevation, p.unitSystem))});
     }
-    if (const Level *top = p.level(topId))
+    if (p.storyPole.show) {
+        // The story pole: every height from the footing to the ridge.
+        for (const StoryMark &m : storyPole(p))
+            d.marks.push_back({m.z, QStringLiteral("%1  %2").arg(m.label, units::formatLength(m.z, p.unitSystem))});
+        d.storyPole = true;
+        d.unitSystem = p.unitSystem;
+    } else if (const Level *top = p.level(topId))
         d.marks.push_back({top->elevation + df.wallHeight,
                            QStringLiteral("TOP PLATE  %1").arg(units::formatLength(top->elevation + df.wallHeight, p.unitSystem))});
     d.fit();

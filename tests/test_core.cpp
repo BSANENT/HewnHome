@@ -16,6 +16,7 @@
 #include "fixtures.h"
 #include "geometry.h"
 #include "materials.h"
+#include "storypole.h"
 #include "mesh.h"
 #include "selection.h"
 #include "model.h"
@@ -964,7 +965,8 @@ private slots:
         QVERIFY(count(s, SectionPart::Roofing) >= 2);   // both slopes
         QVERIFY(count(s, SectionPart::Insulation) >= 3);  // two exterior walls and the attic
         QVERIFY(count(s, SectionPart::Concrete) >= 3);
-        QCOMPARE(s.marks.size(), size_t(3));             // two floors and the top plate
+        QVERIFY(s.storyPole && s.marks.size() >= 5);     // the story pole: grade, two floors, plates, ridge...
+        QVERIFY(std::is_sorted(s.marks.begin(), s.marks.end(), [](const auto &a, const auto &b) { return a.first < b.first; }));
         QVERIFY(!s.labels.empty());
         QVERIFY(s.yMax > p.levels().back().elevation + p.defaults.wallHeight);  // the roof is above the top floor
         QVERIFY(s.yMin < floorSystem(p).grade - p.foundation.frostDepth);
@@ -2248,6 +2250,41 @@ private slots:
         const Vec2 cornerAnchor{40 * f, 10 * f};
         const SnapResult c = snapPoint(p, {40 * f + units::inches(3), 30 * f - units::inches(3)}, s, &cornerAnchor);
         QCOMPARE(c.kind, SnapKind::Endpoint);
+    }
+
+    void storyPoleMarks()
+    {
+        Project p;
+        const double f = units::feet(1);
+        addLoop(p, {{0, 0}, {40 * f, 0}, {40 * f, 30 * f}, {0, 30 * f}});
+        p.foundation.kind = FoundationKind::Crawlspace;
+        p.roof.enabled = true;
+        p.roof.style = RoofStyle::Gable;
+        const Wall &w = p.walls().front();
+        Opening win = p.makeOpening(w.id, OpeningKind::Window, w.length() / 2);
+        p.addOpening(win);
+        auto has = [](const std::vector<StoryMark> &m, StoryMarkKind k) {
+            return std::any_of(m.begin(), m.end(), [k](const StoryMark &x) { return x.kind == k; });
+        };
+        const auto marks = storyPole(p);
+        QVERIFY(std::is_sorted(marks.begin(), marks.end(), [](const StoryMark &a, const StoryMark &b) { return a.z < b.z; }));
+        for (StoryMarkKind k : {StoryMarkKind::Footing, StoryMarkKind::Grade, StoryMarkKind::Foundation, StoryMarkKind::Subfloor,
+                                StoryMarkKind::Floor, StoryMarkKind::Head, StoryMarkKind::Plate, StoryMarkKind::Ridge})
+            QVERIFY(has(marks, k));
+        QCOMPARE(marks.front().kind, StoryMarkKind::Footing);
+        QCOMPARE(marks.back().kind, StoryMarkKind::Ridge);
+        // Each kind can be turned off, and the whole pole too.
+        StoryPoleSettings s;
+        s.heads = false;
+        s.footing = false;
+        const auto fewer = storyPole(p, s);
+        QVERIFY(!has(fewer, StoryMarkKind::Head) && !has(fewer, StoryMarkKind::Footing));
+        s.show = false;
+        QVERIFY(storyPole(p, s).empty());
+        p.storyPole.ridge = false;
+        Project back;
+        QVERIFY(fromJson(toJson(p), back));
+        QVERIFY(!back.storyPole.ridge && back.storyPole.show);
     }
 };
 

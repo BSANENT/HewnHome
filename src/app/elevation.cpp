@@ -6,6 +6,7 @@
 #include "mesh.h"
 #include "pdfexport.h"
 #include "roof.h"
+#include "storypole.h"
 
 #include <QDate>
 #include <QFontMetricsF>
@@ -252,6 +253,84 @@ Elevation renderElevation(const Project &project, Facing facing, double pxPerMm)
     return e;
 }
 
+double storyPoleWidth(const std::vector<std::pair<double, QString>> &marks, double fontPoints)
+{
+    QFont font;
+    font.setPointSizeF(fontPoints);
+    const QFontMetricsF fm(font);
+    double widest = 0;
+    for (const auto &m : marks)
+        widest = std::max(widest, fm.horizontalAdvance(m.second));
+    return fontPoints * 2.9 + widest;
+}
+
+double paintStoryPole(QPainter &painter, double x, const std::function<double(double)> &yAt,
+                      const std::vector<std::pair<double, QString>> &marks, double fontPoints, units::System system)
+{
+    if (marks.empty())
+        return 0;
+    painter.save();
+    QFont font = painter.font();
+    font.setPointSizeF(fontPoints);
+    painter.setFont(font);
+    const QFontMetricsF fm(font);
+    const double poleX = x + fontPoints * 1.5, tick = fontPoints * 0.4;
+    const QPen line(Qt::black, std::max(0.5, fontPoints * 0.07));
+    painter.setPen(line);
+    painter.drawLine(QPointF(poleX, yAt(marks.front().first)), QPointF(poleX, yAt(marks.back().first)));
+    // Ticks and the distance between each pair of marks, written up the pole.
+    QFont small = font;
+    small.setPointSizeF(fontPoints * 0.85);
+    const QFontMetricsF fs(small);
+    for (size_t i = 0; i < marks.size(); ++i) {
+        const double y = yAt(marks[i].first);
+        painter.setPen(line);
+        painter.drawLine(QPointF(poleX - tick, y + tick), QPointF(poleX + tick, y - tick));
+        painter.drawLine(QPointF(poleX - tick * 1.5, y), QPointF(poleX + fontPoints * 0.9, y));
+        if (i == 0)
+            continue;
+        const double y0 = yAt(marks[i - 1].first), gap = y0 - y;
+        const QString text = units::formatLength(marks[i].first - marks[i - 1].first, system);
+        const double tw = fs.horizontalAdvance(text);
+        if (gap < fs.height() * 0.9)
+            continue;  // too close to write: the labels give both heights
+        painter.setFont(small);
+        painter.save();
+        painter.translate(poleX - fontPoints * 0.3, (y + y0) / 2);
+        painter.rotate(-90);
+        if (tw <= gap - 2)
+            painter.drawText(QPointF(-tw / 2, 0), text);
+        else {
+            // Short gap: smaller, still centred.
+            QFont tiny = small;
+            tiny.setPointSizeF(std::max(3.0, small.pointSizeF() * (gap - 2) / tw));
+            painter.setFont(tiny);
+            painter.drawText(QPointF(-QFontMetricsF(tiny).horizontalAdvance(text) / 2, 0), text);
+        }
+        painter.restore();
+        painter.setFont(font);
+    }
+    // Labels to the right, pushed apart so none overlap.
+    const double lx = poleX + fontPoints * 1.2, h = fm.height() * 0.95;
+    std::vector<double> want, at;
+    for (const auto &m : marks)
+        want.push_back(yAt(m.first));
+    at = want;
+    for (size_t i = 1; i < at.size(); ++i)  // bottom to top: each label at least h above the one below
+        at[i] = std::min(at[i], at[i - 1] - h);
+    double widest = 0;
+    for (size_t i = 0; i < marks.size(); ++i) {
+        painter.setPen(QPen(QColor(90, 90, 90), 0.4));
+        if (std::abs(at[i] - want[i]) > 0.5)
+            painter.drawLine(QPointF(poleX + fontPoints * 0.9, want[i]), QPointF(lx - 1, at[i]));
+        painter.setPen(Qt::black);
+        painter.drawText(QPointF(lx, at[i] + fm.ascent() / 2 - 1), marks[i].second);
+        widest = std::max(widest, fm.horizontalAdvance(marks[i].second));
+    }
+    painter.restore();
+    return lx - x + widest;
+}
+
 double paintElevation(QPainter &painter, QPointF origin, double unitsPerMm, const Elevation &e, const Project &project,
                       double fontPoints)
 {
@@ -277,6 +356,18 @@ double paintElevation(QPainter &painter, QPointF origin, double unitsPerMm, cons
     const QFontMetricsF fm(font);
     QPen dashed(QColor(90, 90, 90), 0.6, Qt::DashLine);
     const double x0 = target.right() + over * 0.4, x1 = target.right() + over * 1.2;
+    // The story pole, when it's on: every height from the footing to the ridge.
+    if (const auto pole = storyPole(project); !pole.empty()) {
+        std::vector<std::pair<double, QString>> marks;
+        for (const StoryMark &m : pole)
+            marks.push_back({m.z, QStringLiteral("%1  %2").arg(m.label, units::formatLength(m.z, project.unitSystem))});
+        painter.setPen(dashed);
+        for (const auto &m : marks)
+            painter.drawLine(QPointF(target.right() + 2, yAt(m.first)), QPointF(x0 + fontPoints * 1.5, yAt(m.first)));
+        const double used = paintStoryPole(painter, x0, yAt, marks, fontPoints, project.unitSystem);
+        painter.restore();
+        return x0 - target.left() + used;
+    }
     double widest = 0;
     auto marker = [&](double z, const QString &text) {
         painter.setPen(dashed);
@@ -319,12 +410,22 @@ bool paintElevationsSheet(QPainter &painter, const QRectF &printable, const Proj
     const double notesH = 18;
     const QRectF area = printable.adjusted(0, 0, 0, -kTitleBlockHeight - 12 - notesH);
     const QSizeF cell(area.width() / 2, area.height() / 2);
-    const double captionH = 24, markerRoom = 150, ground = units::feet(3);
+    const double captionH = 24, ground = units::feet(3);
+    // Room for the story pole (or the height marks) to the right, and below grade for the footing.
+    double markerRoom = 150, poleBottom = 0;
+    if (const auto pole = storyPole(project); !pole.empty()) {
+        std::vector<std::pair<double, QString>> marks;
+        for (const StoryMark &m : pole)
+            marks.push_back({m.z, QStringLiteral("%1  %2").arg(m.label, units::formatLength(m.z, project.unitSystem))});
+        markerRoom = storyPoleWidth(marks, 7) + 12;
+        poleBottom = pole.front().z;
+    }
 
     const auto scales = drawingScales(project.unitSystem);
     const DrawingScale *chosen = &scales.back();
     for (const DrawingScale &s : scales)
-        if ((maxW + 2 * ground) * s.ptPerMm + markerRoom <= cell.width() - 12 && maxH * s.ptPerMm + captionH + 16 <= cell.height()) {
+        if ((maxW + 2 * ground) * s.ptPerMm + markerRoom <= cell.width() - 12 &&
+            (maxH + units::feet(6)) * s.ptPerMm + captionH + 16 <= cell.height()) {
             chosen = &s;
             break;
         }
@@ -337,14 +438,15 @@ bool paintElevationsSheet(QPainter &painter, const QRectF &printable, const Proj
         const QPointF cellTop(area.left() + (i % 2) * cell.width(), area.top() + (i / 2) * cell.height());
         const double drawW = (e.width() + 2 * ground) * k + markerRoom;
         const double left = cellTop.x() + std::max(0.0, (cell.width() - drawW) / 2) + ground * k;
-        const double bottom = cellTop.y() + cell.height() - captionH - 6;
+        const double below = std::max(0.0, e.zMin - poleBottom) * k;  // the pole runs down to the footing
+        const double bottom = cellTop.y() + cell.height() - captionH - 6 - below;
         paintElevation(painter, QPointF(left, bottom - e.height() * k), k, e, project, 7);
         QFont f = painter.font();
         f.setPointSizeF(11);
         f.setBold(true);
         painter.setFont(f);
         painter.setPen(Qt::black);
-        painter.drawText(QRectF(cellTop.x(), bottom + 4, cell.width(), captionH), Qt::AlignHCenter | Qt::AlignTop,
+        painter.drawText(QRectF(cellTop.x(), bottom + below + 4, cell.width(), captionH), Qt::AlignHCenter | Qt::AlignTop,
                          QStringLiteral("%1 %2").arg(i + 1).arg(facingName(order[i]).toUpper()));
     }
     // Finish notes across the bottom of the drawings.

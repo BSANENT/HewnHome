@@ -34,15 +34,15 @@ std::vector<StoryMark> storyPole(const Project &p, const StoryPoleSettings &s)
 
     if (!p.walls().empty()) {
         const FloorSystem fs = floorSystem(p);
-        if (s.footing)
+        if (s.footing && fs.footingTop < fs.grade - 1)  // a slab's thickened edge has no footing top of its own
             add(fs.footingTop, QStringLiteral("TOP OF FOOTING"), StoryMarkKind::Footing);
         if (s.grade)
             add(fs.grade, QStringLiteral("GRADE"), StoryMarkKind::Grade);
         if (s.foundation && std::abs(fs.wallTop) > 3)
             add(fs.wallTop, fs.slab && !fs.framed ? QStringLiteral("TOP OF SLAB") : QStringLiteral("TOP OF FOUNDATION"),
                 StoryMarkKind::Foundation);
-        if (s.subfloor && fs.framed && std::abs(fs.joistTop) > 3)
-            add(fs.joistTop, QStringLiteral("TOP OF JOISTS"), StoryMarkKind::Subfloor);
+        if (s.subfloor && fs.framed && fs.wallTop < -units::inches(4))
+            add(fs.wallTop + kSillThickness, QStringLiteral("TOP OF SILL"), StoryMarkKind::Subfloor);
     }
 
     for (const Level &l : p.levels()) {

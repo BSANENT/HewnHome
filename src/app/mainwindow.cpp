@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "storypole.h"
 #include "decks.h"
 #include "catalog.h"
 #include "schedule.h"
@@ -601,6 +602,8 @@ void MainWindow::createActions()
     });
     sections->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E));
     sections->setToolTip(tr("A cut through the house, and a wall from footing to roof"));
+    QAction *pole = view->addAction(tr("Story &pole…"), this, &MainWindow::editStoryPole);
+    pole->setToolTip(tr("Every height on the job, from the footing to the ridge, beside the elevations and sections"));
     view->addAction(tr("&Kitchen and bath elevations…"), this, [this] {
         InteriorElevationsDialog dialog(m_doc->project(), displayName(), this);
         dialog.exec();
@@ -2363,4 +2366,77 @@ void MainWindow::closeEvent(QCloseEvent *event)
         event->accept();
     else
         event->ignore();
+}
+
+void MainWindow::editStoryPole()
+{
+    const StoryPoleSettings now = m_doc->project().storyPole;
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Story pole"));
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *intro = new QLabel(tr("The story pole stacks every height that matters beside the elevations and sections, "
+                                "with the distance between each one, measured from the first floor. Pick what it shows."),
+                             &dialog);
+    intro->setWordWrap(true);
+    layout->addWidget(intro);
+    auto *show = new QCheckBox(tr("Show the story pole"), &dialog);
+    show->setChecked(now.show);
+    layout->addWidget(show);
+    auto *group = new QWidget(&dialog);
+    auto *grid = new QGridLayout(group);
+    grid->setContentsMargins(20, 0, 0, 0);
+    struct Item {
+        QString text;
+        bool StoryPoleSettings::*field;
+    };
+    const std::vector<Item> items = {
+        {tr("Top of footing"), &StoryPoleSettings::footing},     {tr("Grade"), &StoryPoleSettings::grade},
+        {tr("Top of foundation or slab"), &StoryPoleSettings::foundation}, {tr("Top of sill (framed floors)"), &StoryPoleSettings::subfloor},
+        {tr("Finished floors"), &StoryPoleSettings::floors},      {tr("Window and door heads"), &StoryPoleSettings::heads},
+        {tr("Top plates"), &StoryPoleSettings::plates},           {tr("Ceilings, vaults and trays"), &StoryPoleSettings::ceilings},
+        {tr("Ridge"), &StoryPoleSettings::ridge},
+    };
+    std::vector<QCheckBox *> boxes;
+    for (size_t i = 0; i < items.size(); ++i) {
+        auto *b = new QCheckBox(items[i].text, group);
+        b->setChecked(now.*(items[i].field));
+        grid->addWidget(b, int(i / 2), int(i % 2));
+        boxes.push_back(b);
+    }
+    layout->addWidget(group);
+    group->setEnabled(now.show);
+    connect(show, &QCheckBox::toggled, group, &QWidget::setEnabled);
+    auto *preview = new QLabel(&dialog);
+    preview->setWordWrap(true);
+    preview->setStyleSheet(QStringLiteral("color: %1;").arg(theme().mutedText.name()));
+    auto update = [&] {
+        StoryPoleSettings s;
+        s.show = show->isChecked();
+        for (size_t i = 0; i < items.size(); ++i)
+            s.*(items[i].field) = boxes[i]->isChecked();
+        QStringList lines;
+        const auto marks = storyPole(m_doc->project(), s);
+        for (auto it = marks.rbegin(); it != marks.rend(); ++it)
+            lines << QStringLiteral("%1  %2").arg(units::formatLength(it->z, m_doc->project().unitSystem), it->label);
+        preview->setText(lines.isEmpty() ? tr("Nothing to show yet.") : lines.join(QLatin1Char('\n')));
+        return s;
+    };
+    update();
+    connect(show, &QCheckBox::toggled, &dialog, [&] { update(); });
+    for (QCheckBox *b : boxes)
+        connect(b, &QCheckBox::toggled, &dialog, [&] { update(); });
+    layout->addWidget(preview);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    const StoryPoleSettings next = update();
+    if (next == now)
+        return;
+    Project before = m_doc->project();
+    m_doc->project().storyPole = next;
+    m_doc->notifyChanged();
+    m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Change story pole"), std::move(before), m_doc->project()));
 }

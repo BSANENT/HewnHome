@@ -35,7 +35,9 @@ struct SectionDrawing {
     std::vector<std::pair<Vec2, Vec2>> lines;   // grade, vapour barriers, break lines
     std::vector<SectionLabel> labels;           // room names
     std::vector<SectionCallout> callouts;
-    std::vector<std::pair<double, QString>> marks;  // heights to mark at the side ("First floor")
+    std::vector<std::pair<double, QString>> marks;  // heights to mark at the side ("First floor"), bottom to top
+    bool storyPole = false;
+    units::System unitSystem = units::System::Imperial;  // draw the marks as a story pole, with the distances between them
     double xMin = 0, xMax = 0, yMin = 0, yMax = 0;
     bool empty() const { return shapes.empty(); }
     void fit();  // sets the bounds from the shapes and lines

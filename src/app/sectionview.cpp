@@ -1,4 +1,5 @@
 #include "sectionview.h"
+#include "elevation.h"
 
 #include "pdfexport.h"
 
@@ -111,7 +112,7 @@ SectionLayout layoutSection(const SectionDrawing &d, double k, double fontPt)
     const bool anyRight = std::any_of(d.callouts.begin(), d.callouts.end(), [](const SectionCallout &c) { return !c.left; });
     l.leftCol = anyLeft ? colWidth(fontPt, true) : 0;
     l.rightCol = anyRight ? colWidth(fontPt, false) : 0;
-    l.marksCol = d.marks.empty() ? 0 : 104 * fontPt / 7.0;
+    l.marksCol = d.marks.empty() ? 0 : d.storyPole ? storyPoleWidth(d.marks, fontPt) : 104 * fontPt / 7.0;
     l.marksLeft = !anyLeft;
     return l;
 }
@@ -206,7 +207,19 @@ void paintSection(QPainter &painter, QPointF topLeft, const SectionDrawing &d, c
     // Floor heights, to the right of the drawing.
     painter.setFont(sectionFont(l.fontPt));
     const QFontMetricsF fm(painter.font());
-    if (l.marksCol > 0) {
+    if (l.marksCol > 0 && d.storyPole) {
+        const double x0 = topLeft.x() + pl.marksX;
+        painter.setPen(QPen(QColor(0x88, 0x88, 0x88), 0.4, Qt::DashLine));
+        const double poleX = x0 + l.fontPt * 1.5;
+        for (const auto &[h, text] : d.marks) {
+            const double y = map({d.xMax, h}).y();
+            if (l.marksLeft)
+                painter.drawLine(QPointF(x0 + l.marksCol + 2, y), QPointF(topLeft.x() + pl.drawX - 2, y));
+            else
+                painter.drawLine(QPointF(topLeft.x() + pl.drawX + l.drawing.width() + 2, y), QPointF(poleX, y));
+        }
+        paintStoryPole(painter, x0, [&](double z) { return map({d.xMax, z}).y(); }, d.marks, l.fontPt, d.unitSystem);
+    } else if (l.marksCol > 0) {
         const double x0 = topLeft.x() + pl.marksX;
         for (const auto &[h, text] : d.marks) {
             const double y = map({d.xMax, h}).y();

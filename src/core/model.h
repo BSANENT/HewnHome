@@ -411,7 +411,7 @@ struct StoryPoleSettings {
     bool footing = true;     // top of footing
     bool grade = true;
     bool foundation = true;  // top of the stem or basement wall
-    bool subfloor = true;    // top of the floor framing (framed floors)
+    bool subfloor = true;    // top of the sill plate under framed floors
     bool floors = true;      // finished floor of each storey
     bool heads = true;       // window and door heads
     bool plates = true;      // top plate of each storey

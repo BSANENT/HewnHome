@@ -346,6 +346,10 @@ QJsonObject toJson(const Project &p)
              }
              return planes;
          }()},
+        {"storyPole", [&] {
+             const StoryPoleSettings &sp = p.storyPole;
+             return QJsonObject{{"show", sp.show}, {"footing", sp.footing}, {"grade", sp.grade}, {"foundation", sp.foundation}, {"subfloor", sp.subfloor}, {"floors", sp.floors}, {"heads", sp.heads}, {"plates", sp.plates}, {"ceilings", sp.ceilings}, {"ridge", sp.ridge}};
+         }()},
         {"planSet", [&] {
              const PlanSetSettings &ps = p.planSet;
              QJsonObject o{{"paper", paperKey(ps.paper)}};
@@ -723,6 +727,20 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
             c.baseEdge = std::clamp(c.baseEdge, 0, int(c.outline.size()) - 1);
             project.roofPlanes.push_back(c);
         }
+    }
+    project.storyPole = StoryPoleSettings{};
+    if (const QJsonObject o = json.value("storyPole").toObject(); !o.isEmpty()) {
+        StoryPoleSettings &sp = project.storyPole;
+        sp.show = o["show"].toBool(sp.show);
+        sp.footing = o["footing"].toBool(sp.footing);
+        sp.grade = o["grade"].toBool(sp.grade);
+        sp.foundation = o["foundation"].toBool(sp.foundation);
+        sp.subfloor = o["subfloor"].toBool(sp.subfloor);
+        sp.floors = o["floors"].toBool(sp.floors);
+        sp.heads = o["heads"].toBool(sp.heads);
+        sp.plates = o["plates"].toBool(sp.plates);
+        sp.ceilings = o["ceilings"].toBool(sp.ceilings);
+        sp.ridge = o["ridge"].toBool(sp.ridge);
     }
     project.planSet = PlanSetSettings{};
     if (const QJsonObject o = json.value("planSet").toObject(); !o.isEmpty()) {
