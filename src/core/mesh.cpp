@@ -80,6 +80,139 @@ void addSlopedBeam(Mesh &m, Vec3 a, Vec3 b, double halfWidth, double depth, Surf
 
 // Studs, plates, headers, jacks, kings, cripples and rough sills for one wall,
 // from z = 0 (its bottom) to `height`.
+// What fills a door or window opening, shut: jambs, the door slabs or sashes,
+// glass, and knobs. Measured along the wall from its start, like the wall boxes.
+void addOpeningUnit(Mesh &mesh, const Wall &w, const Opening &o)
+{
+    const Vec2 dir = (w.end - w.start).normalized();
+    const Vec2 n = dir.perpendicular();
+    const double half = w.thickness / 2;
+    const double in = units::inches(1);
+    const double a = o.offset - o.width / 2, b = o.offset + o.width / 2;
+    const double bottom = o.kind == OpeningKind::Door ? 0.0 : o.sill;
+    const double top = o.sill + o.height;
+    auto box = [&](double a0, double a1, double z0, double z1, double depth, double halfDepth, Surface s, unsigned color = 0) {
+        const size_t from = mesh.triangles.size();
+        addWallBox(mesh, w.start + n * depth, dir, halfDepth, a0, a1, z0, z1, s);
+        if (color)
+            for (size_t i = from; i < mesh.triangles.size(); ++i)
+                mesh.triangles[i].color = color;
+    };
+    // A frame of four rails around a rectangle.
+    auto frame = [&](double a0, double a1, double z0, double z1, double depth, double halfDepth, double rail, Surface s,
+                     unsigned color = 0) {
+        box(a0, a0 + rail, z0, z1, depth, halfDepth, s, color);
+        box(a1 - rail, a1, z0, z1, depth, halfDepth, s, color);
+        box(a0 + rail, a1 - rail, z0, z0 + rail, depth, halfDepth, s, color);
+        box(a0 + rail, a1 - rail, z1 - rail, z1, depth, halfDepth, s, color);
+    };
+    // Jambs line the opening, wall face to wall face.
+    const double jamb = 0.75 * in;
+    box(a, a + jamb, bottom, top, 0, half, Surface::Trim);
+    box(b - jamb, b, bottom, top, 0, half, Surface::Trim);
+    box(a + jamb, b - jamb, top - jamb, top, 0, half, Surface::Trim);
+    const double a0 = a + jamb, a1 = b - jamb, zTop = top - jamb;
+
+    if (o.kind == OpeningKind::Window) {
+        box(a + jamb, b - jamb, bottom, bottom + jamb, 0, half, Surface::Trim);  // sill
+        const double z0 = bottom + jamb, sashDepth = 0.75 * in, rail = 2.25 * in;
+        const double glassAt = 0;
+        switch (o.windowStyle) {
+        case WindowStyle::Fixed:
+        case WindowStyle::Casement:
+            frame(a0, a1, z0, zTop, 0, sashDepth, o.windowStyle == WindowStyle::Fixed ? 1.5 * in : rail, Surface::Trim);
+            break;
+        case WindowStyle::DoubleHung: {
+            const double mid = (z0 + zTop) / 2;
+            frame(a0, a1, mid - 0.75 * in, zTop, sashDepth, sashDepth, rail, Surface::Trim);   // upper sash, outside
+            frame(a0, a1, z0, mid + 0.75 * in, -sashDepth, sashDepth, rail, Surface::Trim);    // lower sash, inside
+            break;
+        }
+        case WindowStyle::Sliding: {
+            const double mid = (a0 + a1) / 2;
+            frame(a0, mid + 0.75 * in, z0, zTop, sashDepth, sashDepth, rail, Surface::Trim);
+            frame(mid - 0.75 * in, a1, z0, zTop, -sashDepth, sashDepth, rail, Surface::Trim);
+            break;
+        }
+        }
+        box(a0, a1, z0, zTop, glassAt, 3.0, Surface::Glass);
+        return;
+    }
+
+    // Doors sit against the stop on the side they swing to.
+    const double slabHalf = 0.875 * in;
+    const double side = o.swingFlipped ? -1.0 : 1.0;
+    const double stopDepth = side * std::max(0.0, half - slabHalf - 0.5 * in);
+    const unsigned slabColor = w.kind == WallKind::Exterior ? 0x6e4a2f : 0xf3f1eb;  // stained wood out, painted white in
+    const double z0 = bottom + 0.5 * in;
+    auto knobAt = [&](double along) {
+        const double k = 1.25 * in;
+        box(along - k, along + k, units::inches(36) - k, units::inches(36) + k, stopDepth, slabHalf + 2.25 * in, Surface::Appliance,
+            0xb9b4a8);
+    };
+    // A five-panel look: shallow panels standing just proud on both faces.
+    auto panels = [&](double s0, double s1, double depth, unsigned color) {
+        const double stile = 4.5 * in, proud = 0.25 * in;
+        const double h0 = z0 + 9 * in, h1 = zTop - 5 * in;
+        if (s1 - s0 < 2 * stile + 4 * in || h1 - h0 < 20 * in)
+            return;
+        const int count = 3;
+        const double gap = 4 * in, each = (h1 - h0 - gap * (count - 1)) / count;
+        for (int i = 0; i < count; ++i) {
+            const double p0 = h0 + i * (each + gap);
+            for (double f : {-1.0, 1.0})
+                box(s0 + stile, s1 - stile, p0, p0 + each, depth + f * (slabHalf + proud / 2), proud / 2, Surface::Trim, color);
+        }
+    };
+    switch (o.doorStyle) {
+    case DoorStyle::Hinged: {
+        box(a0, a1, z0, zTop - 0.125 * in, stopDepth, slabHalf, Surface::Trim, slabColor);
+        panels(a0, a1, stopDepth, slabColor);
+        knobAt(o.hingeAtEnd ? a0 + 2.5 * in : a1 - 2.5 * in);
+        break;
+    }
+    case DoorStyle::Double: {
+        const double mid = (a0 + a1) / 2;
+        box(a0, mid - 0.0625 * in, z0, zTop - 0.125 * in, stopDepth, slabHalf, Surface::Trim, slabColor);
+        box(mid + 0.0625 * in, a1, z0, zTop - 0.125 * in, stopDepth, slabHalf, Surface::Trim, slabColor);
+        panels(a0, mid, stopDepth, slabColor);
+        panels(mid, a1, stopDepth, slabColor);
+        knobAt(mid - 2.5 * in);
+        knobAt(mid + 2.5 * in);
+        break;
+    }
+    case DoorStyle::Pocket:
+        box(a0, a1, z0, zTop - 0.125 * in, 0, slabHalf, Surface::Trim, 0xf3f1eb);
+        panels(a0, a1, 0, 0xf3f1eb);
+        break;
+    case DoorStyle::Bifold: {
+        const int leaves = o.width > units::inches(48) ? 4 : 2;
+        const double each = (a1 - a0) / leaves;
+        for (int i = 0; i < leaves; ++i)
+            box(a0 + i * each + 0.0625 * in, a0 + (i + 1) * each - 0.0625 * in, z0, zTop - 0.125 * in, 0, 0.6 * in, Surface::Trim,
+                0xf3f1eb);
+        break;
+    }
+    case DoorStyle::Sliding: {
+        // Patio door: two glass panels in white frames, one in front of the other.
+        const double mid = (a0 + a1) / 2, rail = 3.5 * in, d = 1.0 * in;
+        frame(a0, mid + 1.5 * in, bottom, zTop, d, d, rail, Surface::Trim, 0xf3f1eb);
+        frame(mid - 1.5 * in, a1, bottom, zTop, -d, d, rail, Surface::Trim, 0xf3f1eb);
+        box(a0 + rail, mid + 1.5 * in - rail, bottom + rail, zTop - rail, d, 3.0, Surface::Glass);
+        box(mid - 1.5 * in + rail, a1 - rail, bottom + rail, zTop - rail, -d, 3.0, Surface::Glass);
+        break;
+    }
+    case DoorStyle::Garage: {
+        // Sectional door: four panels with a shallow groove between them, on the inside face.
+        const double depth = -side * std::max(0.0, half - in);
+        const double sections = 4, each = (zTop - bottom) / sections;
+        for (int i = 0; i < int(sections); ++i)
+            box(a0, a1, bottom + i * each + (i ? 0.25 * in : 0.0), bottom + (i + 1) * each, depth, in, Surface::Trim, 0xeeede8);
+        break;
+    }
+    }
+}
+
 void addWallFraming(const Project &p, const Wall &w, const std::vector<Opening> &openings, double height, Mesh &mesh)
 {
     const WallFraming f = wallFraming(p, w);
@@ -457,8 +590,7 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
                 addWallBox(mesh, w.start, dir, half, cursor, a, 0, height);           // solid up to the opening
                 addWallBox(mesh, w.start, dir, half, a, b, 0, o.sill);                // below a window
                 addWallBox(mesh, w.start, dir, half, a, b, o.sill + o.height, height);  // above the head
-                if (o.kind == OpeningKind::Window)
-                    addWallBox(mesh, w.start, dir, 6.0, a, b, o.sill, o.sill + o.height, Surface::Glass);
+                addOpeningUnit(mesh, w, o);
                 cursor = b;
             }
             addWallBox(mesh, w.start, dir, half, cursor, len + ext1, 0, height);

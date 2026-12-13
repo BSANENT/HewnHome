@@ -367,11 +367,25 @@ private slots:
         p.addOpening(p.makeOpening(w.id, OpeningKind::Window, units::feet(5)));
         const Mesh m = buildMesh(p);
         // Left piece, below sill, above head, right piece, glass = 5 boxes,
-        // plus casing on the outside: head, two sides and a sill.
+        // plus casing on the outside (head, two sides and a sill), jambs and sashes.
         const auto trim = std::count_if(m.triangles.begin(), m.triangles.end(), [](const Triangle &t) { return t.surface == Surface::Trim; });
         QCOMPARE(m.triangles.size() - size_t(trim), size_t(60));
-        QCOMPARE(trim, 48);
+        QCOMPARE(trim, 48 + 4 * 12 + 8 * 12);  // casing, jambs and sill, two sliding sashes
         QCOMPARE(m.max.z, w.height);
+
+        // A door is shown shut: its slab fills the opening.
+        Project d;
+        const Wall dw = d.makeWall({0, 0}, {units::feet(10), 0}, WallKind::Interior);
+        d.addWall(dw);
+        const Opening door = d.makeOpening(dw.id, OpeningKind::Door, units::feet(5));
+        d.addOpening(door);
+        const Mesh dm = buildMesh(d);
+        double slabTop = 0;
+        for (const Triangle &t : dm.triangles)
+            if (t.color == 0xf3f1eb)
+                for (const Vec3 &v : t.p)
+                    slabTop = std::max(slabTop, v.z);
+        QVERIFY(slabTop > door.height - units::inches(1.5) && slabTop < door.height);
     }
 
     void floorsStackAndSaveAndLoad()
