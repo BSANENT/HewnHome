@@ -33,6 +33,8 @@ SnapPanel::SnapPanel(QWidget *parent) : QWidget(parent)
     m_angles = box(tr("15° angles"), tr("Lines from the last point lock to 15° steps (polar tracking)"));
     m_straight = box(tr("Keep walls straight"),
                      tr("Walls hold square, or in line with walls already drawn, until the mouse is clearly off at an angle"));
+    m_guides = box(tr("Guides from corners"),
+                   tr("A dotted guide shows when the mouse lines up across or down the plan with any wall end or corner, and the point lines up exactly"));
 
     auto *form = new QFormLayout;
     form->setContentsMargins(0, 6, 0, 0);
@@ -66,10 +68,11 @@ SnapPanel::SnapPanel(QWidget *parent) : QWidget(parent)
         m_options.onWall = m_onWall->isChecked();
         m_options.angles = m_angles->isChecked();
         m_options.keepStraight = m_straight->isChecked();
+        m_options.cornerGuides = m_guides->isChecked();
         m_options.orthoStepDegrees = m_orthoStep->currentData().toDouble();
         emit optionsChanged(m_options);
     };
-    for (QCheckBox *c : {m_grid, m_endpoints, m_midpoints, m_faces, m_openings, m_onWall, m_angles, m_straight})
+    for (QCheckBox *c : {m_grid, m_endpoints, m_midpoints, m_faces, m_openings, m_onWall, m_angles, m_straight, m_guides})
         connect(c, &QCheckBox::toggled, this, changed);
     connect(m_orthoStep, &QComboBox::activated, this, changed);
     connect(m_gridSize, &QComboBox::activated, this, [this] {
@@ -78,7 +81,7 @@ SnapPanel::SnapPanel(QWidget *parent) : QWidget(parent)
     });
     connect(all, &QPushButton::clicked, this, [this, changed] {
         m_filling = true;
-        for (QCheckBox *c : {m_grid, m_endpoints, m_midpoints, m_faces, m_openings, m_onWall, m_angles, m_straight})
+        for (QCheckBox *c : {m_grid, m_endpoints, m_midpoints, m_faces, m_openings, m_onWall, m_angles, m_straight, m_guides})
             c->setChecked(true);
         m_filling = false;
         changed();
@@ -104,6 +107,7 @@ void SnapPanel::setOptions(const SnapSettings &options, double gridSpacing, unit
     m_onWall->setChecked(options.onWall);
     m_angles->setChecked(options.angles);
     m_straight->setChecked(options.keepStraight);
+    m_guides->setChecked(options.cornerGuides);
     m_orthoStep->setCurrentIndex(std::max(0, m_orthoStep->findData(options.orthoStepDegrees)));
     m_gridSize->clear();
     const bool metric = system == units::System::Metric;
@@ -138,6 +142,7 @@ SnapSettings loadSnapOptions()
     s.onWall = q.value(QStringLiteral("onWall"), s.onWall).toBool();
     s.angles = q.value(QStringLiteral("angles"), s.angles).toBool();
     s.keepStraight = q.value(QStringLiteral("keepStraight"), s.keepStraight).toBool();
+    s.cornerGuides = q.value(QStringLiteral("cornerGuides"), s.cornerGuides).toBool();
     s.ortho = q.value(QStringLiteral("ortho"), s.ortho).toBool();
     const double step = q.value(QStringLiteral("orthoStep"), s.orthoStepDegrees).toDouble();
     s.orthoStepDegrees = (step == 15.0 || step == 45.0 || step == 90.0) ? step : 90.0;
@@ -157,6 +162,7 @@ void saveSnapOptions(const SnapSettings &s)
     q.setValue(QStringLiteral("onWall"), s.onWall);
     q.setValue(QStringLiteral("angles"), s.angles);
     q.setValue(QStringLiteral("keepStraight"), s.keepStraight);
+    q.setValue(QStringLiteral("cornerGuides"), s.cornerGuides);
     q.setValue(QStringLiteral("ortho"), s.ortho);
     q.setValue(QStringLiteral("orthoStep"), s.orthoStepDegrees);
     q.endGroup();

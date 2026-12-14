@@ -10,6 +10,7 @@ add_library(hewn_ui STATIC
   tutorial.h tutorial.cpp
   mainwindow_drafting.cpp
   mainwindow_planassist.cpp
+  mainwindow_splitjoin.cpp
   mainwindow_library.cpp
   mainwindow_snap.cpp
   mainwindow_layersets.cpp
@@ -19,6 +20,9 @@ add_library(hewn_ui STATIC
   planscene_overlays.cpp
   planscene_ceiling.cpp
   planviewassist.cpp
+  planviewguides.cpp
+  planviewentry.cpp
+  planviewsplit.cpp
   planviewbeams.cpp
   planviewcurves.cpp
   planviewsite.cpp
