@@ -1527,9 +1527,9 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
                 const RoofModel roof = buildRoof(p);
                 addRoofToMesh(roof, mesh);
                 if (p.exterior.roofing == RoofingKind::AsphaltShingle) {
-                    // Cap shingles a shade darker than the field, as their shadowed edges read.
+                    // Cap shingles a touch darker than the field, as the folded pieces read.
                     const unsigned c = surfaceColor(Surface::Roof, p.exterior);
-                    auto dim = [&](int shift) { return unsigned(((c >> shift) & 0xff) * 0.86) << shift; };
+                    auto dim = [&](int shift) { return unsigned(((c >> shift) & 0xff) * 0.93) << shift; };
                     addRidgeCapToMesh(roof, mesh, dim(16) | dim(8) | dim(0));
                 }
             }

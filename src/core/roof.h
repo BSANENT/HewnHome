@@ -201,8 +201,9 @@ struct RidgeCapRun {
     double length() const;  // along the slope
 };
 std::vector<RidgeCapRun> ridgeCapRuns(const RoofModel &roof);
-// Hip and ridge cap shingles over those runs: a folded strip 12" wide,
-// lying on both faces, crowned over the peak (Surface::Roof).
+// Hip and ridge cap shingles over those runs: 12" pieces folded over the
+// peak and lapped at their exposure (Surface::Roof, finish kRidgeCapFinish).
+constexpr int kRidgeCapFinish = 1;
 void addRidgeCapToMesh(const RoofModel &roof, Mesh &mesh, unsigned color = 0);
 // Lineal feet of ridge cap one bundle covers (about 25' for the common
 // pre-cut hip and ridge shingles; it varies by product).

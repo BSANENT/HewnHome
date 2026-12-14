@@ -2860,10 +2860,12 @@ std::vector<RidgeCapRun> ridgeCapRuns(const RoofModel &roof)
 
 void addRidgeCapToMesh(const RoofModel &roof, Mesh &mesh, unsigned color)
 {
-    // Cap shingles 12" wide, folded over the peak: 6" down each face. They
-    // lie on the field shingles (a 3/8" step at their edges) and stand a
-    // little proud of the peak where the two layers bend over it.
-    const double half = units::inches(6), edge = units::inches(0.375), crown = units::inches(0.875);
+    // Pre-cut cap shingles 12" wide, folded over the peak (6" down each
+    // face) and laid one over the next at a 6 5/8" exposure: each piece's
+    // butt stands proud of the one under it, and its corners are clipped.
+    // Hips are capped from the eave up so the butts face down the slope.
+    const double half = units::inches(6), exposure = units::inches(6.625), clip = units::inches(1.5);
+    const double lo = units::inches(0.3), hi = units::inches(0.75), fold = units::inches(0.2);
     auto add = [&](Vec3 p0, Vec3 p1, Vec3 p2, Vec3 want) {
         Vec3 nrm = normalize(cross(p1 - p0, p2 - p0));
         if (nrm.x * want.x + nrm.y * want.y + nrm.z * want.z < 0) {
@@ -2872,41 +2874,66 @@ void addRidgeCapToMesh(const RoofModel &roof, Mesh &mesh, unsigned color)
         }
         Triangle t{{p0, p1, p2}, nrm, Surface::Roof};
         t.color = color;
+        t.finish = kRidgeCapFinish;
         mesh.triangles.push_back(t);
     };
     auto quad = [&](Vec3 p0, Vec3 p1, Vec3 p2, Vec3 p3, Vec3 want) {
         add(p0, p1, p2, want);
         add(p0, p2, p3, want);
     };
-    for (const RidgeCapRun &r : ridgeCapRuns(roof)) {
+    for (RidgeCapRun r : ridgeCapRuns(roof)) {
+        if (r.kind == RoofLineKind::Hip && r.b.z < r.a.z) {
+            std::swap(r.a, r.b);
+            std::swap(r.left, r.right);
+        }
         const Vec2 a{r.a.x, r.a.y}, b{r.b.x, r.b.y};
+        const double run = distance(a, b);
         const Vec2 d = (b - a).normalized(), n = d.perpendicular();
-        // Plan offset to a point 6" down the slope of a face, across the line.
-        auto across = [&](const RoofPlane &pl, Vec2 u) {
+        const double rise = (r.b.z - r.a.z) / run;  // along the line, per mm of plan
+        const double alongK = std::sqrt(1 + rise * rise);
+        // Plan offset per mm measured down a face's slope, across the line.
+        auto acrossK = [](const RoofPlane &pl, Vec2 u) {
             const double k = pl.a * u.x + pl.b * u.y;
-            return u * (half / std::sqrt(1 + k * k));
+            return 1 / std::sqrt(1 + k * k);
         };
-        const Vec2 offL = across(r.left, n), offR = across(r.right, n * -1.0);
-        struct Section {
-            Vec3 c, l, l0, r, r0, base;
+        const double kl = acrossK(r.left, n), kr = acrossK(r.right, n * -1.0);
+        // Across the cap: from the left edge over the crown to the right edge
+        // (mm along the slope, + to the left), and how far back each point's
+        // butt sits (the clipped corners).
+        const double across[5] = {half, half - clip, 0, -(half - clip), -half};
+        const double back[5] = {clip, 0, 0, 0, clip};
+        // A point on the cap: `s` mm (plan) along the line, `w` across, `lift` above the roof.
+        auto at = [&](double s, double w, double lift) {
+            const Vec2 q = a + d * s;
+            if (std::abs(w) < 1e-6)
+                return Vec3{q.x, q.y, r.a.z + rise * s + lift + fold};
+            const Vec2 p = w > 0 ? q + n * (w * kl) : q - n * (-w * kr);
+            return Vec3{p.x, p.y, (w > 0 ? r.left : r.right).at(p) + lift};
         };
-        auto section = [&](Vec3 p) {
-            const Vec2 q{p.x, p.y}, ql = q + offL, qr = q + offR;
-            const double zl = r.left.at(ql), zr = r.right.at(qr);
-            return Section{{p.x, p.y, p.z + crown}, {ql.x, ql.y, zl + edge}, {ql.x, ql.y, zl},
-                           {qr.x, qr.y, zr + edge}, {qr.x, qr.y, zr}, p};
-        };
-        const Section sa = section(r.a), sb = section(r.b);
-        const Vec3 up{0, 0, 1}, left{n.x, n.y, 0}, right{-n.x, -n.y, 0}, fwd{d.x, d.y, 0};
-        quad(sa.c, sb.c, sb.l, sa.l, up);
-        quad(sa.c, sa.r, sb.r, sb.c, up);
-        quad(sa.l, sb.l, sb.l0, sa.l0, left);
-        quad(sa.r, sa.r0, sb.r0, sb.r, right);
-        for (const auto &[s, out] : {std::pair{sa, fwd * -1.0}, std::pair{sb, fwd}}) {
-            add(s.base, s.l0, s.l, out);
-            add(s.base, s.l, s.c, out);
-            add(s.base, s.c, s.r, out);
-            add(s.base, s.r, s.r0, out);
+        const double step = exposure / alongK;
+        const Vec3 up{0, 0, 1}, fwd{d.x, d.y, rise}, toLeft{n.x, n.y, 0};
+        for (double s0 = 0; s0 < run - 1.0; s0 += step) {
+            const double s1 = std::min(run, s0 + step);
+            const bool first = s0 < 1.0;
+            const double under = first ? 0 : lo;  // what the butt stands on
+            Vec3 top0[5], top1[5], foot[5];
+            for (int k = 0; k < 5; ++k) {
+                const double sb = std::min(s1, s0 + back[k] / alongK);
+                const double t = (sb - s0) / (s1 - s0 > 1 ? s1 - s0 : 1);
+                top0[k] = at(sb, across[k], hi + (lo - hi) * t);
+                top1[k] = at(s1, across[k], s1 >= run ? hi + (lo - hi) * (s1 - s0) / step : lo);
+                foot[k] = at(sb, across[k], under);
+            }
+            for (int k = 0; k < 4; ++k) {
+                quad(top0[k], top0[k + 1], top1[k + 1], top1[k], up);
+                quad(foot[k], foot[k + 1], top0[k + 1], top0[k], fwd * -1.0);  // the butt
+            }
+            // Sides down to the field shingles, and the top end of the run.
+            quad(at(s0 + back[0] / alongK, across[0], 0), at(s1, across[0], 0), top1[0], top0[0], toLeft);
+            quad(at(s0 + back[4] / alongK, across[4], 0), top0[4], top1[4], at(s1, across[4], 0), toLeft * -1.0);
+            if (s1 >= run)
+                for (int k = 0; k < 4; ++k)
+                    quad(at(run, across[k], 0), top1[k], top1[k + 1], at(run, across[k + 1], 0), fwd);
         }
     }
 }
