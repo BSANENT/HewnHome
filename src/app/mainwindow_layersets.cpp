@@ -35,6 +35,8 @@ PlanMode modeOfView(const QString &view)
         return PlanMode::Plumbing;
     if (view == QLatin1String("hvac"))
         return PlanMode::Hvac;
+    if (view == QLatin1String("ceiling"))
+        return PlanMode::Ceiling;
     return PlanMode::Floor;  // floor, electrical and client are all the floor plan
 }
 
@@ -46,6 +48,7 @@ QString viewOfMode(PlanMode mode)
     case PlanMode::Framing: return QStringLiteral("framing");
     case PlanMode::Plumbing: return QStringLiteral("plumbing");
     case PlanMode::Hvac: return QStringLiteral("hvac");
+    case PlanMode::Ceiling: return QStringLiteral("ceiling");
     case PlanMode::Floor: break;
     }
     return QStringLiteral("floor");

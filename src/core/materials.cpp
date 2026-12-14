@@ -1,6 +1,7 @@
 #include "materials.h"
 
 #include "beams.h"
+#include "builtins.h"
 #include "landscape.h"
 #include "trussorder.h"
 #include "bonusroom.h"
@@ -115,6 +116,7 @@ std::vector<MaterialLine> materialsList(const Project &p)
     addFlatworkMaterials(p, out);
     addBeamMaterials(p, out);
     addPorchMaterials(p, out);
+    addBuiltInMaterials(p, out);
     addLandscapeMaterials(p, out);
 
     // ---- Walls
@@ -254,7 +256,7 @@ std::vector<MaterialLine> materialsList(const Project &p)
         if (isNew(r.phase))
             baseboard += walledPerimeter(p, r);  // none along room dividers
     for (const Opening &o : p.openings())
-        if (o.kind == OpeningKind::Door && isNew(o.phase)) {
+        if (o.kind == OpeningKind::Door && openingBottom(o) <= 0 && isNew(o.phase)) {
             const Wall *w = p.wall(o.wallId);
             baseboard -= o.width * (w && w->kind == WallKind::Interior ? 2 : 1);
         }
@@ -267,6 +269,8 @@ std::vector<MaterialLine> materialsList(const Project &p)
         const Wall *w = p.wall(o.wallId);
         if (!isNew(o.phase) || (w && w->phase == Phase::Demolish))
             continue;
+        if (o.kind == OpeningKind::Door && o.doorStyle == DoorStyle::Niche)
+            continue;  // drywall returns, no casing
         if (o.kind == OpeningKind::Door)
             doorCasings += w && w->kind == WallKind::Interior ? 2 : 1;
         else
@@ -360,24 +364,34 @@ std::vector<MaterialLine> materialsList(const Project &p)
             QStringLiteral("Two coats over %1 sq ft").arg(formatQuantity(std::round(sqftWall))));
 
     // ---- Doors and windows, grouped by style and size
-    std::map<QString, int> openingCounts;
+    std::map<QString, int> openingCounts, doorless;
     for (const Opening &o : p.openings()) {
         const Wall *host = p.wall(o.wallId);
         if (!isNew(o.phase) || (host && host->phase == Phase::Demolish))
             continue;
         const QString size = QStringLiteral("%1 x %2").arg(bareInches(o.width), bareInches(o.height));
+        if (o.kind == OpeningKind::Door && isDoorless(o.doorStyle)) {
+            ++doorless[QStringLiteral("%1, %2").arg(o.doorStyle == DoorStyle::Niche ? QStringLiteral("Wall niche") : doorStyleName(o.doorStyle), size)];
+            continue;
+        }
         const QString name = o.kind == OpeningKind::Door ? QStringLiteral("%1 door, %2").arg(doorStyleName(o.doorStyle), size)
                                                          : QStringLiteral("%1 window, %2").arg(windowStyleName(o.windowStyle), size);
         ++openingCounts[name];
     }
     for (const auto &[name, n] : openingCounts)
         add(QStringLiteral("Doors and windows"), name, n, QStringLiteral("pcs"));
+    // Openings with no door: jambs (and a stool for a pass-through), or a niche's framing and drywall returns.
+    for (const auto &[name, n] : doorless)
+        add(trim, name, n, QStringLiteral("pcs"),
+            name.startsWith(QLatin1String("Wall niche")) ? QStringLiteral("Blocking, drywall returns and corner bead")
+            : name.startsWith(QLatin1String("Pass-through")) ? QStringLiteral("Jamb kit and a stool; casing counted above")
+                                                             : QStringLiteral("Jamb kit; casing counted above"));
 
     // ---- Cabinets, appliances and fixtures, grouped by kind and width
     std::map<std::pair<int, QString>, int> fixtureCounts;
     for (const Fixture &f : p.fixtures()) {
-        if (isElectrical(f.kind) || isFurniture(f.kind) || !isNew(f.phase))
-            continue;
+        if (isElectrical(f.kind) || isFurniture(f.kind) || !isNew(f.phase) || isClosetFitting(f.kind) || isFireplace(f.kind) || isBuiltIn(f.kind))
+            continue;  // closets, fireplaces and built-ins: see addBuiltInMaterials
         const FixtureSpec &spec = fixtureSpec(f.kind);
         const QString name = f.kind == FixtureKind::Toilet || f.kind == FixtureKind::WallHungToilet || f.kind == FixtureKind::Bidet || f.kind == FixtureKind::PaperHolder ? spec.name
                                                              : QStringLiteral("%1, %2 wide").arg(spec.name, bareInches(f.width));

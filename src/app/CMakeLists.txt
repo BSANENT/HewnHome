@@ -17,6 +17,7 @@ add_library(hewn_ui STATIC
   snappanel.h snappanel.cpp
   layouttab_presets.cpp
   planscene_overlays.cpp
+  planscene_ceiling.cpp
   planviewassist.cpp
   planviewbeams.cpp
   planviewcurves.cpp
@@ -56,6 +57,7 @@ add_library(hewn_ui STATIC
   electricaldialog.h electricaldialog.cpp
   contractordialogs.h contractordialogs.cpp
   wizarddialog.h wizarddialog.cpp
+  floorcopydialog.h floorcopydialog.cpp
   newprojectdialog.h newprojectdialog.cpp
 )
 target_include_directories(hewn_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

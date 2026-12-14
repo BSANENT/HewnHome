@@ -63,7 +63,128 @@ void fill(CeilingShape &shape, const Polygon &poly, Height z)
     }
 }
 
+// The stretches of the line through `origin` along `dir` that lie inside `poly`, as
+// distances along it (even-odd).
+std::vector<std::pair<double, double>> insideSpans(const Polygon &poly, Vec2 origin, Vec2 dir)
+{
+    std::vector<double> ts;
+    const Vec2 n = dir.perpendicular();
+    const size_t k = poly.size();
+    for (size_t i = 0; i < k; ++i) {
+        const Vec2 a = poly[i], b = poly[(i + 1) % k];
+        const double da = dot(a - origin, n), db = dot(b - origin, n);
+        if ((da > 0) == (db > 0) || std::abs(da - db) < 1e-9)
+            continue;
+        const Vec2 x = a + (b - a) * (da / (da - db));
+        ts.push_back(dot(x - origin, dir));
+    }
+    std::sort(ts.begin(), ts.end());
+    std::vector<std::pair<double, double>> out;
+    for (size_t i = 0; i + 1 < ts.size(); i += 2)
+        if (ts[i + 1] - ts[i] > 1)
+            out.push_back({ts[i], ts[i + 1]});
+    return out;
+}
+
+// The room's own frame: `along` its longest side (or the given way) and `across` it,
+// with its extent each way.
+struct Frame {
+    Vec2 along, across;
+    double alo = 1e18, ahi = -1e18, lo = 1e18, hi = -1e18;
+};
+Frame frameOf(const Polygon &poly, Vec2 given)
+{
+    Frame f;
+    size_t longest = 0;
+    double best = 0;
+    for (size_t i = 0; i < poly.size(); ++i) {
+        const double len = distance(poly[i], poly[(i + 1) % poly.size()]);
+        if (len > best) {
+            best = len;
+            longest = i;
+        }
+    }
+    f.along = given.length() > 0.5 ? given.normalized() : (poly[(longest + 1) % poly.size()] - poly[longest]).normalized();
+    f.across = f.along.perpendicular();
+    for (Vec2 v : poly) {
+        f.alo = std::min(f.alo, dot(v, f.along));
+        f.ahi = std::max(f.ahi, dot(v, f.along));
+        f.lo = std::min(f.lo, dot(v, f.across));
+        f.hi = std::max(f.hi, dot(v, f.across));
+    }
+    return f;
+}
+
+// Positions evenly between `from` and `to`, about `spacing` apart, not counting the ends.
+std::vector<double> evenly(double from, double to, double spacing)
+{
+    std::vector<double> out;
+    const int bays = std::max(1, int(std::lround((to - from) / std::max(spacing, units::inches(12)))));
+    for (int i = 1; i < bays; ++i)
+        out.push_back(from + (to - from) * i / bays);
+    return out;
+}
+
+// Straight beams across `poly` at each position, all at one height (or following `z`).
+template <typename Height>
+void lines(CeilingShape &shape, const Room &r, const Polygon &poly, Vec2 dir, Vec2 normal, const std::vector<double> &at, Height z,
+           bool coffer)
+{
+    for (double c : at) {
+        const Vec2 origin = normal * c;
+        for (const auto &[t0, t1] : insideSpans(poly, origin, dir)) {
+            const Vec2 a = origin + dir * t0, b = origin + dir * t1;
+            shape.beams.push_back({{a.x, a.y, z(a)}, {b.x, b.y, z(b)}, r.beamWidth, r.beamDepth, coffer});
+        }
+    }
+}
+
+// Beams on a level ceiling at height `z`: a coffer grid (with a beam round the edge), or beams one way.
+void levelBeams(CeilingShape &shape, const Room &r, const Polygon &poly, double z, bool coffered)
+{
+    if (poly.size() < 3)
+        return;
+    const Frame f = frameOf(poly, r.vaultAlong);
+    auto flat = [z](Vec2) { return z; };
+    const double w = std::max(units::inches(2), r.beamWidth);
+    if (coffered) {
+        lines(shape, r, poly, f.along, f.across, evenly(f.lo, f.hi, r.beamSpacing), flat, true);
+        lines(shape, r, poly, f.across, f.along, evenly(f.alo, f.ahi, r.beamSpacing), flat, true);
+        // The perimeter beam against the walls.
+        const Polygon ring = offsetPolygon(poly, -w / 2);
+        if (ring.size() == poly.size())
+            for (size_t i = 0; i < ring.size(); ++i) {
+                const Vec2 a = ring[i], b = ring[(i + 1) % ring.size()];
+                shape.beams.push_back({{a.x, a.y, z}, {b.x, b.y, z}, r.beamWidth, r.beamDepth, true});
+            }
+        return;
+    }
+    if (r.beams == CeilingBeams::Across)
+        lines(shape, r, poly, f.across, f.along, evenly(f.alo, f.ahi, r.beamSpacing), flat, false);
+    else if (r.beams == CeilingBeams::Along)
+        lines(shape, r, poly, f.along, f.across, evenly(f.lo, f.hi, r.beamSpacing), flat, false);
+}
+
 } // namespace
+
+QString ceilingBeamsName(CeilingBeams beams)
+{
+    switch (beams) {
+    case CeilingBeams::None: return QStringLiteral("None");
+    case CeilingBeams::Across: return QStringLiteral("Across the room");
+    case CeilingBeams::Along: return QStringLiteral("Along the room");
+    }
+    return {};
+}
+
+double ceilingBeamLength(const CeilingShape &shape, bool coffers)
+{
+    double total = 0;
+    for (const CeilingBeam &b : shape.beams)
+        if (b.coffer == coffers)
+            total += std::hypot(b.b.x - b.a.x, b.b.y - b.a.y, b.b.z - b.a.z);
+    return total;
+}
 
 QString ceilingKindName(CeilingKind kind)
 {
@@ -71,6 +192,7 @@ QString ceilingKindName(CeilingKind kind)
     case CeilingKind::Flat: return QStringLiteral("Flat");
     case CeilingKind::Vaulted: return QStringLiteral("Vaulted");
     case CeilingKind::Tray: return QStringLiteral("Tray");
+    case CeilingKind::Coffered: return QStringLiteral("Coffered");
     }
     return {};
 }
@@ -117,6 +239,8 @@ CeilingShape roomCeiling(const Project &p, const Room &r)
                 shape.area += triArea(s1) + triArea(s2);
             }
             fill(shape, inner, [&](Vec2) { return z1; });
+            if (r.beams != CeilingBeams::None)
+                levelBeams(shape, r, inner, z1, false);  // beams across the raised centre
             return shape;
         }
         // Too small for a tray: flat.
@@ -189,24 +313,65 @@ CeilingShape roomCeiling(const Project &p, const Room &r)
         shape.high = std::min(base + half * pitch, std::max(base, cap - floorZ));
         shape.ridgeA = along * alo + across * mid;
         shape.ridgeB = along * ahi + across * mid;
+        if (r.beams != CeilingBeams::None) {
+            // A ridge beam, then rafter-style beams down both slopes, or purlins along them.
+            const Polygon &poly = r.boundary;
+            lines(shape, r, poly, along, across, {mid}, height, false);
+            if (r.beams == CeilingBeams::Across) {
+                // Each runs up one slope to the ridge and down the other: two pieces.
+                const size_t from = shape.beams.size();
+                lines(shape, r, poly, across, along, evenly(alo, ahi, r.beamSpacing), height, false);
+                const size_t to = shape.beams.size();
+                for (size_t i = from; i < to; ++i) {
+                    CeilingBeam &bm = shape.beams[i];
+                    const Vec2 a{bm.a.x, bm.a.y}, b{bm.b.x, bm.b.y};
+                    const double da = dot(a, across) - mid, db = dot(b, across) - mid;
+                    if ((da > 0) == (db > 0) || std::abs(da - db) < 1e-6)
+                        continue;
+                    const Vec2 m = a + (b - a) * (da / (da - db));
+                    CeilingBeam second = bm;
+                    second.a = {m.x, m.y, height(m)};
+                    bm.b = second.a;
+                    shape.beams.push_back(second);
+                }
+            } else
+                for (double side : {-1.0, 1.0})
+                    for (double off = r.beamSpacing; off < half - r.beamWidth; off += r.beamSpacing)
+                        lines(shape, r, poly, along, across, {mid + side * off}, height, false);
+        }
         return shape;
     }
     fill(shape, r.boundary, [&](Vec2) { return z0; });
+    if (r.ceiling == CeilingKind::Coffered || r.beams != CeilingBeams::None)
+        levelBeams(shape, r, r.boundary, z0, r.ceiling == CeilingKind::Coffered);
+    // Coffers are drywalled or wrapped: their sides and bottoms add to the ceiling.
+    for (const CeilingBeam &b : shape.beams)
+        if (b.coffer)
+            shape.area += std::hypot(b.b.x - b.a.x, b.b.y - b.a.y) * (2 * b.depth + b.width);
     return shape;
 }
 
 QString ceilingNote(const Project &p, const Room &r)
 {
+    const QString beams = r.beams == CeilingBeams::None || r.ceiling == CeilingKind::Coffered
+                              ? QString()
+                              : QStringLiteral(", beams %1 apart").arg(units::formatLength(r.beamSpacing, p.unitSystem));
+    if (r.ceiling == CeilingKind::Coffered)
+        return QStringLiteral("Coffered ceiling, %1, %2 beams %3 apart")
+            .arg(units::formatLength(wallTop(p, r), p.unitSystem), units::formatLength(r.beamDepth, p.unitSystem),
+                 units::formatLength(r.beamSpacing, p.unitSystem));
     if (r.ceiling == CeilingKind::Flat) {
         if (r.ceilingHeight > 0)
-            return QStringLiteral("%1 ceiling").arg(units::formatLength(r.ceilingHeight, p.unitSystem));
+            return QStringLiteral("%1 ceiling%2").arg(units::formatLength(r.ceilingHeight, p.unitSystem), beams);
+        if (!beams.isEmpty())
+            return QStringLiteral("%1 ceiling%2").arg(units::formatLength(wallTop(p, r), p.unitSystem), beams);
         return {};
     }
     const CeilingShape c = roomCeiling(p, r);
     if (c.triangles.empty())
         return {};
-    return QStringLiteral("%1 ceiling, %2 to %3")
-        .arg(ceilingKindName(r.ceiling), units::formatLength(c.low, p.unitSystem), units::formatLength(c.high, p.unitSystem));
+    return QStringLiteral("%1 ceiling, %2 to %3%4")
+        .arg(ceilingKindName(r.ceiling), units::formatLength(c.low, p.unitSystem), units::formatLength(c.high, p.unitSystem), beams);
 }
 
 } // namespace hewn

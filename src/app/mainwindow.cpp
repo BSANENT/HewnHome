@@ -24,6 +24,7 @@
 #include "planset.h"
 #include "plansetdialog.h"
 #include "finishesdialog.h"
+#include "floorcopydialog.h"
 
 #include "autosave.h"
 #include "commands.h"
@@ -525,6 +526,11 @@ void MainWindow::createActions()
                                       m_presetList->setCurrentRow(1);
                                   m_view->setRoomPreset(m_presetList->currentItem()->data(Qt::UserRole).toInt());
                               });
+    QAction *closetRoom = option(roomKinds, tr("Closet"),
+                                 tr("Click two corners for a closet with walls, a door, and a shelf and rod sized to the space: a reach-in under 4' 6\" deep, a walk-in deeper"),
+                                 QKeySequence(), [this] { m_view->startClosetTool(); });
+    closetRoom->setObjectName(QStringLiteral("closetTool"));
+    closetRoom->setIcon(toolIcon(QStringLiteral("room-closet")));
     rectRoom->setChecked(true);
     rectRoom->setIcon(toolIcon(QStringLiteral("room-rect")));
     anyRoom->setIcon(toolIcon(QStringLiteral("room-any")));
@@ -537,15 +543,15 @@ void MainWindow::createActions()
     buildWalls->setIcon(toolIcon(QStringLiteral("room-walls")));
     buildWalls->setIconText(tr("Build walls"));
     connect(buildWalls, &QAction::toggled, m_view, &PlanView::setBuildWallsForRooms);
-    for (QAction *a : {rectRoom, anyRoom, presets})
+    for (QAction *a : {rectRoom, anyRoom, presets, closetRoom})
         roomMenu->addAction(a);
     roomMenu->addSeparator();
     roomMenu->addAction(buildWalls);
-    m_options[Tool::Room] = {rectRoom, anyRoom, presets, nullptr, buildWalls};
+    m_options[Tool::Room] = {rectRoom, anyRoom, presets, closetRoom, nullptr, buildWalls};
     m_options[Tool::CustomRoom] = m_options[Tool::Room];
     m_options[Tool::Preset] = m_options[Tool::Room];
-    connect(m_view, &PlanView::toolChanged, this, [rectRoom, anyRoom, presets](Tool now) {
-        if (now == Tool::Room) rectRoom->setChecked(true);
+    connect(m_view, &PlanView::toolChanged, this, [this, rectRoom, anyRoom, presets, closetRoom](Tool now) {
+        if (now == Tool::Room) (m_view->closetTool() ? closetRoom : rectRoom)->setChecked(true);
         if (now == Tool::CustomRoom) anyRoom->setChecked(true);
         if (now == Tool::Preset) presets->setChecked(true);
     });
@@ -562,12 +568,16 @@ void MainWindow::createActions()
     for (int i = 0; i <= int(kLastDoorStyle); ++i) {
         const DoorStyle st = DoorStyle(i);
         QAction *a = option(doorStyles, doorStyleName(st),
-                            tr("%1 door, %2 wide").arg(doorStyleName(st), units::formatLength(typicalWidth(st), units::System::Imperial)),
+                            isDoorless(st) ? tr("%1, %2 wide: one click in a wall").arg(doorStyleName(st), units::formatLength(typicalWidth(st), units::System::Imperial))
+                                           : tr("%1 door, %2 wide").arg(doorStyleName(st), units::formatLength(typicalWidth(st), units::System::Imperial)),
                             i == 0 ? QKeySequence(Qt::Key_D) : QKeySequence(), [this, st] { m_view->setDoorStyle(st); });
         a->setChecked(i == 0);
-        static const char *doorIcons[] = {"door-hinged", "door-double", "door-sliding", "door-pocket", "door-bifold", "door-garage"};
+        static const char *doorIcons[] = {"door-hinged", "door-double", "door-sliding", "door-pocket", "door-bifold", "door-garage",
+                                          "door-cased", "door-passthrough", "door-niche"};
         static const char *doorShort[] = {QT_TR_NOOP("Hinged"), QT_TR_NOOP("Double"), QT_TR_NOOP("Sliding"),
-                                          QT_TR_NOOP("Pocket"), QT_TR_NOOP("Bifold"), QT_TR_NOOP("Garage")};
+                                          QT_TR_NOOP("Pocket"), QT_TR_NOOP("Bifold"), QT_TR_NOOP("Garage"),
+                                          QT_TR_NOOP("Cased"), QT_TR_NOOP("Pass-through"), QT_TR_NOOP("Niche")};
+        static_assert(std::size(doorIcons) == size_t(kLastDoorStyle) + 1 && std::size(doorShort) == std::size(doorIcons));
         a->setIcon(toolIcon(QLatin1String(doorIcons[i])));
         a->setIconText(tr(doorShort[i]));
         doorMenu->addAction(a);
@@ -2937,6 +2947,10 @@ void MainWindow::createFloorControls()
         });
     });
     above->setToolTip(tr("Starts the new floor with the exterior walls of the top floor"));
+    menu->addAction(tr("Copy this floor up…"), this, [this] {
+        if (copyFloorUpDialog(m_doc, this))
+            m_view->zoomToFit();
+    })->setToolTip(tr("A new floor above, started from this one: its outline, windows, and if you like its walls, rooms and baths"));
     menu->addAction(tr("Add empty floor above"), this, [this] {
         floorEdit(tr("Add floor"), [](Project &p) { p.setActiveLevel(p.addLevelAbove()); });
     });

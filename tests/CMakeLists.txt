@@ -54,6 +54,10 @@ qt_add_executable(test_contractor test_contractor.cpp)
 target_link_libraries(test_contractor PRIVATE hewn_core Qt6::Gui Qt6::Test)
 add_test(NAME test_contractor COMMAND test_contractor)
 
+qt_add_executable(test_interiors test_interiors.cpp)
+target_link_libraries(test_interiors PRIVATE hewn_core Qt6::Test)
+add_test(NAME test_interiors COMMAND test_interiors)
+
 qt_add_executable(test_takeoff test_takeoff.cpp)
 target_link_libraries(test_takeoff PRIVATE hewn_core Qt6::Test)
 add_test(NAME test_takeoff COMMAND test_takeoff)

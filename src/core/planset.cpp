@@ -29,6 +29,7 @@ const std::map<SheetKind, const char *> kKinds = {
     {SheetKind::Plumbing, "plumbing"},     {SheetKind::Hvac, "hvac"},           {SheetKind::Picture3D, "3d"},
     {SheetKind::Materials, "materials"},   {SheetKind::Details, "details"},     {SheetKind::WallFraming, "wall-framing"},
     {SheetKind::DeckFraming, "deck-framing"},
+    {SheetKind::Ceiling, "ceiling"},
 };
 constexpr int kInteriorsPerSheet = 6;
 constexpr int kWallFramingSheet = 6;
@@ -73,6 +74,8 @@ std::vector<PlanSheet> defaultPlanSheets(const Project &p)
     add(SheetKind::Site);
     for (const Level &l : p.levels())
         add(SheetKind::Floor, l.id);
+    for (const Level &l : p.levels())
+        add(SheetKind::Ceiling, l.id);  // only floors with a ceiling worth drawing, see sheetHasContent
     add(SheetKind::Elevations);
     add(SheetKind::Sections);
     add(SheetKind::Interiors);
@@ -107,7 +110,7 @@ std::vector<PlanSheet> planSheets(const Project &p)
     std::vector<PlanSheet> out;
     for (const PlanSheet &s : p.planSet.sheets) {
         const bool needsLevel = s.kind == SheetKind::Floor || s.kind == SheetKind::Framing || s.kind == SheetKind::Plumbing ||
-                                s.kind == SheetKind::Hvac;
+                                s.kind == SheetKind::Hvac || s.kind == SheetKind::Ceiling;
         if (needsLevel && !p.level(s.level))
             continue;
         out.push_back(s);
@@ -175,6 +178,7 @@ QString sheetName(const Project &p, const PlanSheet &s)
     case SheetKind::Details: return QStringLiteral("Construction details");
     case SheetKind::WallFraming: return QStringLiteral("Wall framing elevations");
     case SheetKind::DeckFraming: return QStringLiteral("Deck framing plan");
+    case SheetKind::Ceiling: return floor + QStringLiteral(" reflected ceiling plan");
     }
     return {};
 }
@@ -196,6 +200,11 @@ bool sheetHasContent(const Project &p, const PlanSheet &s)
     case SheetKind::Foundation: return !foundationPlan(p).empty();
     case SheetKind::WallFraming: return !p.walls().empty();
     case SheetKind::DeckFraming: return !framedDecks(p).empty();
+    case SheetKind::Ceiling:
+        // Worth a sheet once a room on the floor has more than a plain flat ceiling.
+        return levelHasWalls(p, s.level) && std::any_of(p.rooms().begin(), p.rooms().end(), [&](const Room &r) {
+                   return r.level == s.level && (r.ceiling != CeilingKind::Flat || r.beams != CeilingBeams::None || r.ceilingHeight > 0);
+               });
     case SheetKind::Plumbing: return p.level(s.level) && !plumbingPlan(p, s.level).empty();
     case SheetKind::Hvac: return p.level(s.level) && !hvacPlan(p, s.level).empty();
     }

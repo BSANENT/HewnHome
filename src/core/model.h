@@ -134,8 +134,13 @@ struct Wall {
 };
 
 enum class OpeningKind { Door, Window };
-enum class DoorStyle { Hinged, Double, Sliding, Pocket, Bifold, Garage };
-constexpr DoorStyle kLastDoorStyle = DoorStyle::Garage;
+// The last three are openings with no door in them: a cased opening (trimmed, full
+// height), a pass-through (counter height up to head height) and a niche (a
+// recess into one face of the wall, not through it). New styles go at the end:
+// files store the number.
+enum class DoorStyle { Hinged, Double, Sliding, Pocket, Bifold, Garage, Cased, PassThrough, Niche };
+constexpr DoorStyle kLastDoorStyle = DoorStyle::Niche;
+inline bool isDoorless(DoorStyle s) { return s == DoorStyle::Cased || s == DoorStyle::PassThrough || s == DoorStyle::Niche; }
 enum class WindowStyle { Fixed, Sliding, Casement, DoubleHung };
 
 QString doorStyleName(DoorStyle s);
@@ -167,6 +172,19 @@ struct Opening {
     QString model;              // the supplier's product or series name
 };
 
+// Where an opening starts above the floor: doors at the floor, windows,
+// pass-throughs and niches at their sill.
+inline double openingBottom(const Opening &o)
+{
+    return o.kind == OpeningKind::Door && o.doorStyle != DoorStyle::PassThrough && o.doorStyle != DoorStyle::Niche ? 0.0 : o.sill;
+}
+// Switches a door's style. The width follows if it was the old style's usual one;
+// pass-throughs (36" up to 80") and niches (14 1/2" x 24" at 48") take their
+// usual sill and height, and doors coming back from them start at the floor again.
+void setDoorStyle(Opening &o, DoorStyle style, const Defaults &defaults);
+// A niche's depth into the wall from its open face: a stud bay, less 1/2" for the back.
+double nicheDepth(const Wall &w);
+
 enum class FloorFinish { VinylPlank, Hardwood, Laminate, Carpet, Tile, Concrete };
 
 // What a room is used for. Unset rooms go by their name ("Garage", "Bath 2").
@@ -178,8 +196,12 @@ constexpr RoomType kLastRoomType = RoomType::Other;
 enum class RoomFloor { Auto, House, Slab };
 
 // A room's ceiling: flat at the wall top (or a set height), vaulted up from two sides to a
-// ridge along the room's length, or a tray: a raised flat centre with a step around it.
-enum class CeilingKind { Flat, Vaulted, Tray };
+// ridge along the room's length, a tray: a raised flat centre with a step around it, or
+// coffered: a grid of beams dropped below a flat ceiling. New kinds go at the end.
+enum class CeilingKind { Flat, Vaulted, Tray, Coffered };
+// Exposed beams under a ceiling: none, across the room's length (across a vault's
+// ridge, like rafters, with a ridge beam), or along it (a ridge beam and purlins).
+enum class CeilingBeams { None, Across, Along };
 
 struct Room {
     Id id = 0;
@@ -197,6 +219,10 @@ struct Room {
     Vec2 vaultAlong{0, 0};          // vaults: the way the ridge runs; zero: along the longest side
     double trayDepth = units::inches(12);
     double trayInset = units::inches(18);
+    CeilingBeams beams = CeilingBeams::None;
+    double beamSpacing = units::inches(48);  // centre to centre, for beams and coffers
+    double beamDepth = units::inches(6);     // below the ceiling, for beams and coffers
+    double beamWidth = units::inches(6);
     Phase phase = Phase::New;  // Existing keeps the floor and paint as they are
     RoomType type = RoomType::Unset;
     RoomFloor floorKind = RoomFloor::Auto;
@@ -241,8 +267,14 @@ enum class FixtureKind {
     // More of the bath.
     FreestandingTub, TubShower, WalkInShower, NeoAngleShower, PedestalSink, WallSink, WallHungToilet, Bidet,
     MedicineCabinet, TowelBar, GrabBar, PaperHolder,
+    // Closets (see builtins.h): a shelf with a hanging rod under it, two rods for
+    // shirts and pants with a shelf on top, and a tower of shelves.
+    ClosetShelfRod, ClosetDoubleRod, ClosetShelves,
+    // Fireplaces and built-ins. A chase fireplace sits in a framed box outside an
+    // exterior wall that runs up past the roof; its front is flush with the wall.
+    Fireplace, FireplaceChase, BuiltInBookcase, BuiltInBench,
 };
-constexpr FixtureKind kLastFixtureKind = FixtureKind::PaperHolder;
+constexpr FixtureKind kLastFixtureKind = FixtureKind::BuiltInBench;
 
 // What a plumbing fixture is plumbed as: a wall-hung toilet as a toilet, a
 // pedestal sink as a vanity, and so on. Other kinds are returned as they are.
@@ -655,8 +687,8 @@ struct SiteSettings {
 
 // The plan set: paper, title block and which sheets go in it, in order.
 enum class PaperSize { Tabloid, ArchC, ArchD, Letter, A3, A1 };
-enum class SheetKind { Cover, Site, Floor, Elevations, Sections, Interiors, Schedules, Foundation, Framing, Plumbing, Hvac, Picture3D, Materials, Details, WallFraming, DeckFraming };
-constexpr SheetKind kLastSheetKind = SheetKind::DeckFraming;
+enum class SheetKind { Cover, Site, Floor, Elevations, Sections, Interiors, Schedules, Foundation, Framing, Plumbing, Hvac, Picture3D, Materials, Details, WallFraming, DeckFraming, Ceiling };
+constexpr SheetKind kLastSheetKind = SheetKind::Ceiling;  // Ceiling: a floor's reflected ceiling plan
 struct PlanSheet {
     SheetKind kind = SheetKind::Floor;
     Id level = 0;       // floor, framing, plumbing and heating sheets: which floor

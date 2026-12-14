@@ -153,6 +153,7 @@ const std::vector<PlanViewInfo> &planViews()
         {QStringLiteral("framing"), tr("Framing plan")},
         {QStringLiteral("plumbing"), tr("Plumbing plan")},
         {QStringLiteral("hvac"), tr("Heating and cooling plan")},
+        {QStringLiteral("ceiling"), tr("Ceiling plan")},
     };
     return views;
 }

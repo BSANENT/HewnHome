@@ -19,7 +19,7 @@ WalkPose walkStart(const Project &p)
     const Opening *best = nullptr;
     Vec2 bestMid, bestOut;
     for (const Opening &o : p.openings()) {
-        if (o.kind != OpeningKind::Door || o.doorStyle == DoorStyle::Garage || o.phase == Phase::Demolish)
+        if (o.kind != OpeningKind::Door || o.doorStyle == DoorStyle::Garage || openingBottom(o) > 0 || o.phase == Phase::Demolish)
             continue;
         const Wall *w = p.wall(o.wallId);
         if (!w || w->phase == Phase::Demolish || w->level != ground || w->kind != WallKind::Exterior)
@@ -68,7 +68,7 @@ bool walkBlocked(const Project &p, Id level, Vec2 at, double radius)
         // A doorway lets you through if you are within its width.
         bool doorway = false;
         for (const Opening &o : p.openings())
-            if (o.wallId == w.id && o.kind == OpeningKind::Door && o.phase != Phase::Demolish && std::abs(along - o.offset) < o.width / 2 - radius * 0.4) {
+            if (o.wallId == w.id && o.kind == OpeningKind::Door && openingBottom(o) <= 0 && o.phase != Phase::Demolish && std::abs(along - o.offset) < o.width / 2 - radius * 0.4) {
                 doorway = true;
                 break;
             }
