@@ -1373,13 +1373,33 @@ private slots:
     // The 3D view draws the house, not a blank or washed-out picture, and
     // stays the same after many rebuilds. Skipped where there is no OpenGL.
     // Ortho lock from the keyboard: a wall clicked a little off level comes out level.
+    // Shift+O is a window shortcut, so it only fires while this window is the
+    // active one. On a Mac in use, macOS can refuse to bring the test window
+    // forward (another app keeps focus); then the key is checked by its binding
+    // and the action is triggered directly, so the rest still runs.
     void orthoLockDrawsSquare()
     {
         saveSnapOptions(SnapSettings{});
         frame({0, 0}, {ft(30), ft(20)});
         QVERIFY(!view->orthoOn());
-        key(Qt::Key_O, Qt::ShiftModifier);
-        QApplication::processEvents();
+        auto *ortho = w->findChild<QAction *>(QStringLiteral("orthoLock"));
+        QVERIFY(ortho);
+        QVERIFY(ortho->shortcuts().contains(QKeySequence(Qt::SHIFT | Qt::Key_O)));
+        QCOMPARE(ortho->shortcutContext(), Qt::WindowShortcut);
+        w->raise();
+        w->activateWindow();
+        const bool active = QTest::qWaitForWindowActive(w, 5000);
+        if (!active)
+            qWarning("The test window is not the active window (another app has focus), so Shift+O can't reach it; "
+                     "triggering the Ortho action instead. Keep the test window in front to check the key itself.");
+        auto shiftO = [&] {
+            if (active)
+                key(Qt::Key_O, Qt::ShiftModifier);
+            else
+                ortho->trigger();
+            QApplication::processEvents();
+        };
+        shiftO();
         QVERIFY2(view->orthoOn(), "Shift+O did not turn ortho on");
         view->setTool(Tool::Wall);
         click({ft(2), ft(2)});
@@ -1405,8 +1425,8 @@ private slots:
         QCOMPARE(int(doc->project().walls().size()), 2);
         const Wall d = doc->project().walls().back();
         QVERIFY(std::abs(std::abs(d.end.x - d.start.x) - std::abs(d.end.y - d.start.y)) < 0.5);
-        key(Qt::Key_O, Qt::ShiftModifier);
-        QVERIFY(!view->orthoOn());
+        shiftO();
+        QVERIFY2(!view->orthoOn(), "Shift+O did not turn ortho off");
         saveSnapOptions(SnapSettings{});
     }
 
