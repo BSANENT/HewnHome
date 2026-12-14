@@ -3222,6 +3222,44 @@ private slots:
         QVERIFY(back.roof.eaveReturn == EaveReturn::BirdBox);
     }
 
+    // A gable's siding and its painted back used to share a plane, and with no
+    // face culling they fought for the depth buffer: the wall colour flashed
+    // white through the siding as the camera turned. The siding faces out and
+    // the back sits behind it.
+    void gableEndsFaceOutWithBackBehind()
+    {
+        const double f = units::feet(1);
+        for (RoofStyle style : {RoofStyle::Gable, RoofStyle::DutchHip, RoofStyle::Gambrel}) {
+            Project p;
+            addLoop(p, {{0, 0}, {40 * f, 0}, {40 * f, 30 * f}, {0, 30 * f}});
+            p.roof.enabled = true;
+            p.roof.style = style;
+            const RoofModel r = buildRoof(p);
+            QVERIFY(!r.gableEnds.empty());
+            for (const auto &t : r.gableEnds) {
+                const Vec3 n = cross(t[1] - t[0], t[2] - t[0]);
+                const Vec3 c = (t[0] + t[1] + t[2]) * (1.0 / 3);
+                QVERIFY2(n.x * (c.x - 20 * f) + n.y * (c.y - 15 * f) > 0, qPrintable(roofStyleName(style)));
+            }
+            Mesh m;
+            addRoofToMesh(r, m);
+            size_t sided = 0;
+            for (size_t i = 0; i + 1 < m.triangles.size(); ++i) {
+                const Triangle &a = m.triangles[i], &b = m.triangles[i + 1];
+                if (a.surface != Surface::Siding || b.surface != Surface::Wall)
+                    continue;
+                ++sided;
+                const Vec3 n = normalize(a.normal);
+                for (const Vec3 &v : b.p) {
+                    const Vec3 d = v - a.p[0];
+                    const double behind = -(d.x * n.x + d.y * n.y + d.z * n.z);
+                    QVERIFY2(behind > 5.0 && behind < 30.0, qPrintable(QString::number(behind)));
+                }
+            }
+            QCOMPARE(sided, r.gableEnds.size());
+        }
+    }
+
     void gableDirectionAndStraightWalls()
     {
         Project p;
