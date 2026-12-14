@@ -6,6 +6,7 @@
 #include <map>
 #include "planview.h"
 #include "model.h"
+#include "newproject.h"
 
 #include <QMainWindow>
 #include <functional>
@@ -22,6 +23,7 @@ class QDockWidget;
 class QActionGroup;
 class QComboBox;
 class QToolBar;
+class QWidgetAction;
 class QToolButton;
 class QVBoxLayout;
 
@@ -31,10 +33,19 @@ public:
     explicit MainWindow(QWidget *parent = nullptr);
     bool openFile(const QString &path);
     // Offers to recover plans left unsaved by a crash. Call once the window is showing.
-    void offerRecovery();
+    // Offers to recover unsaved work after a crash; true if a plan was recovered.
+    bool offerRecovery();
+    // The guided start (File > New project…): house or pole barn, how it starts, size,
+    // floors and foundation. False if cancelled. `atStartup` words it for the first window.
+    bool newProject(bool atStartup = false);
+    // What the guided start does once it has the answers (also for tests): closes
+    // the project showing, asking to save it first, and opens the new one.
+    bool startNewHouse(const hewn::NewHouseOptions &options, const hewn::HouseBrief &brief = {});
+    bool startNewBarn(const hewn::barn::NewBarnOptions &options);
 
 protected:
     void closeEvent(QCloseEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 
 public:
     // A window holds one project at a time, a house plan or a pole barn.
@@ -96,6 +107,9 @@ private:
     void createSketchMenu();
     void createRemodelMenu();
     void updateOptionsBar(Tool tool);
+    // In a narrow window the tool bars drop their labels (icons only, names on the hover cards) rather than run off the edge.
+    void fitToolbars();
+    int m_toolsFullWidth = 0;
     void setDarkPlanColours(bool dark);
     void markSelection(hewn::Phase phase);
     void importSketch();
@@ -191,6 +205,7 @@ private:
     QLabel *m_totals = nullptr;
     QComboBox *m_floors = nullptr;
     QComboBox *m_planMode = nullptr;
+    QWidgetAction *m_viewControls = nullptr;  // Floor and Show, at the right of the options bar
     bool m_updatingLayers = false;
     // Pole Barn mode
     class PoleBarnWorkspace *m_barn = nullptr;

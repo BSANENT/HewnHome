@@ -4,6 +4,7 @@
 #include "commands.h"
 #include "document.h"
 #include "pdfexport.h"
+#include "takeoffdialogs.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -105,12 +106,32 @@ MaterialsDialog::MaterialsDialog(Document *doc, const QString &planName, QWidget
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
     QPushButton *reset = buttons->addButton(tr("Reset prices"), QDialogButtonBox::ResetRole);
     reset->setToolTip(tr("Go back to the typical prices for every item"));
+    QPushButton *import = buttons->addButton(tr("Import price sheet…"), QDialogButtonBox::ActionRole);
+    import->setToolTip(tr("Update the prices from a supplier's price sheet (Excel or CSV), with a preview before anything changes"));
+    import->setEnabled(!m_lines.empty());
     QPushButton *csv = buttons->addButton(tr("Save as spreadsheet (CSV)…"), QDialogButtonBox::ActionRole);
     QPushButton *pdf = buttons->addButton(tr("Save as PDF…"), QDialogButtonBox::ActionRole);
+    connect(import, &QPushButton::clicked, this, [this] {
+        std::vector<MaterialLine> items;
+        std::map<QString, double> current;
+        for (const CostLine &c : m_estimate.lines) {
+            items.push_back(c.line);
+            current[c.line.item] = c.unitPrice;
+        }
+        std::map<QString, double> prices;
+        QString source;
+        if (!PriceSheetDialog::importInto(this, items, current, &prices, &source))
+            return;
+        for (const auto &[item, price] : prices)
+            m_project.costs.prices[item] = price;
+        m_project.costs.priceSource = source;
+        rebuild();
+    });
     csv->setEnabled(!m_lines.empty());
     pdf->setEnabled(!m_lines.empty());
     connect(reset, &QPushButton::clicked, this, [this] {
         m_project.costs.prices.clear();
+        m_project.costs.priceSource.clear();
         rebuild();
     });
     connect(csv, &QPushButton::clicked, this, &MaterialsDialog::saveCsv);
@@ -214,6 +235,8 @@ void MaterialsDialog::rebuild()
                 .arg(tr("Estimated total"), theme().accent.name(), formatMoney(e.total));
     if (sqft > 1)
         text += tr(" &nbsp; about %1 a sq ft over %2 sq ft").arg(formatMoney(e.perSquareFoot()), formatQuantity(std::round(sqft)));
+    if (!m_project.costs.priceSource.isEmpty())
+        text += tr("<br><span style='color:%1'>Supplier prices from %2.</span>").arg(theme().mutedText.name(), m_project.costs.priceSource.toHtmlEscaped());
     if (e.unpriced > 0)
         text += tr("<br><span style='color:%1'>%n item(s) have no price yet.</span>", nullptr, e.unpriced).arg(theme().mutedText.name());
     m_totals->setText(text);

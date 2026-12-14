@@ -92,7 +92,7 @@ QJsonObject toJson(const Project &p)
 
     QJsonArray walls;
     auto colorStr = [](unsigned c) { return QStringLiteral("#%1").arg(c, 6, 16, QLatin1Char('0')); };
-    for (const Wall &w : p.walls()) {
+    for (const Wall &w : p.allWalls()) {
         QJsonObject wo = withPhase(QJsonObject{{"id", idStr(w.id)},
                                  {"start", pointToJson(w.start)},
                                  {"end", pointToJson(w.end)},
@@ -111,8 +111,12 @@ QJsonObject toJson(const Project &p)
             wo.insert("roofPitch", w.roofPitch);
         if (w.kneeWall)
             wo.insert("kneeWall", true);
+        if (w.divider)
+            wo.insert("divider", true);
         if (w.hideDimension)
             wo.insert("hideDim", true);
+        if (w.hold != WallFace::Centre)
+            wo.insert("hold", w.hold == WallFace::Left ? "left" : "right");
         if (w.curve) {
             wo.insert("curve", idStr(w.curve));
             wo.insert("curveCentre", pointToJson(w.curveCentre));
@@ -386,13 +390,22 @@ QJsonObject toJson(const Project &p)
              QJsonObject prices;
              for (const auto &[item, price] : p.costs.prices)
                  prices.insert(item, price);
-             return QJsonObject{{"region", p.costs.region},
+             QJsonObject costs{{"region", p.costs.region},
                                 {"regionFactor", p.costs.regionFactor},
                                 {"includeLabor", p.costs.includeLabor},
                                 {"overheadProfit", p.costs.overheadProfit},
                                 {"contingency", p.costs.contingency},
                                 {"salesTax", p.costs.salesTax},
                                 {"prices", prices}};
+             if (!p.costs.phases.empty()) {
+                 QJsonObject phases;
+                 for (const auto &[item, phase] : p.costs.phases)
+                     phases.insert(item, phase);
+                 costs.insert("phases", phases);
+             }
+             if (!p.costs.priceSource.isEmpty())
+                 costs.insert("priceSource", p.costs.priceSource);
+             return costs;
          }()},
         {"foundation", QJsonObject{{"kind", foundationKindKey(p.foundation.kind)},
                                    {"wallThickness", p.foundation.wallThickness},
@@ -675,6 +688,10 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         }
         w.roofPitch = std::max(0.0, o["roofPitch"].toDouble());
         w.kneeWall = o["kneeWall"].toBool();
+        w.divider = o["divider"].toBool();
+        w.hold = o["hold"].toString() == QLatin1String("left")    ? WallFace::Left
+                 : o["hold"].toString() == QLatin1String("right") ? WallFace::Right
+                                                                  : WallFace::Centre;
         const QJsonArray sides = o["sides"].toArray();
         auto readColor = [](const QJsonValue &v) -> unsigned {
             const QString c = v.toString();
@@ -1026,6 +1043,11 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         for (auto it = prices.begin(); it != prices.end(); ++it)
             if (it.value().toDouble(-1) >= 0)
                 c.prices[it.key()] = it.value().toDouble();
+        const QJsonObject phases = costs.value("phases").toObject();
+        for (auto it = phases.begin(); it != phases.end(); ++it)
+            if (const int ph = it.value().toInt(-1); ph >= 0 && ph <= 3)
+                c.phases[it.key()] = ph;
+        c.priceSource = costs.value("priceSource").toString();
     }
 
     const QJsonObject ext = json.value("exterior").toObject();

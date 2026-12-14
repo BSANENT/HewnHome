@@ -13,7 +13,7 @@ const std::vector<LayerSetInfo> &builtInLayerSets()
 {
     static const std::vector<LayerSetInfo> sets = {
         {QStringLiteral("*all"), tr("Everything"), tr("Every layer"), QStringLiteral("floor")},
-        {QStringLiteral("*permit"), tr("Permit plan (no furniture)"), tr("Everything the building department wants: no furniture"),
+        {QStringLiteral("*permit"), tr("Permit plan (no furniture)"), tr("Everything the building department wants: no furniture or room dividers"),
          QStringLiteral("floor")},
         {QStringLiteral("*client"), tr("Client copy"),
          tr("Rooms, furniture, doors, windows, cabinets and fixtures with the main dimensions; no wiring, notes, roof notes or section marks"),
@@ -65,14 +65,14 @@ std::optional<std::vector<Id>> layerSetHidden(const Project &p, const QString &k
             return std::nullopt;
         return it->second;
     }
-    if (!isBuiltInLayerSet(key) || p.layers().size() < 14)
+    if (!isBuiltInLayerSet(key) || p.layers().size() < 15)
         return std::nullopt;
     const QString which = key.mid(1);
     std::vector<Id> hidden;
     if (which == QLatin1String("all"))
         ;
     else if (which == QLatin1String("permit"))
-        hidden = {p.furnitureLayer()};
+        hidden = {p.furnitureLayer(), p.dividerLayer()};
     else if (which == QLatin1String("client"))
         hidden = {p.electricalLayer(), p.noteLayer(), p.roofNoteLayer(), p.sectionMarkLayer()};
     else if (which == QLatin1String("electrical"))
@@ -84,9 +84,9 @@ std::optional<std::vector<Id>> layerSetHidden(const Project &p, const QString &k
             if (l.id != p.wallLayer() && l.id != p.openingLayer() && l.id != p.dimensionLayer())
                 hidden.push_back(l.id);
     } else if (which == QLatin1String("trade:framing"))
-        hidden = {p.furnitureLayer(), p.electricalLayer(), p.plumbingLayer(), p.fixtureLayer(), p.roomLayer()};
+        hidden = {p.furnitureLayer(), p.electricalLayer(), p.plumbingLayer(), p.fixtureLayer(), p.roomLayer(), p.dividerLayer()};
     else if (which == QLatin1String("trade:foundation"))
-        hidden = {p.furnitureLayer(), p.electricalLayer(), p.fixtureLayer(), p.roomLayer()};
+        hidden = {p.furnitureLayer(), p.electricalLayer(), p.fixtureLayer(), p.roomLayer(), p.dividerLayer()};
     else if (which == QLatin1String("trade:plumbing"))
         hidden = {p.furnitureLayer(), p.electricalLayer(), p.deckLayer()};
     else if (which == QLatin1String("trade:hvac"))
@@ -94,7 +94,7 @@ std::optional<std::vector<Id>> layerSetHidden(const Project &p, const QString &k
     else if (which == QLatin1String("trade:electrical"))
         hidden = {p.furnitureLayer(), p.plumbingLayer(), p.deckLayer(), p.roofLayer(), p.roofNoteLayer()};
     else if (which == QLatin1String("trade:site"))
-        hidden = {p.furnitureLayer(), p.electricalLayer(), p.plumbingLayer(), p.fixtureLayer()};
+        hidden = {p.furnitureLayer(), p.electricalLayer(), p.plumbingLayer(), p.fixtureLayer(), p.dividerLayer()};
     return hidden;
 }
 

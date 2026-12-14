@@ -154,7 +154,7 @@ void PlanView::placeQuickTools()
 {
     if (!m_quick)
         return;
-    if (m_drag) {
+    if (m_drag && m_drag->active) {  // only while something is being dragged, not on the press that selects
         m_quick->hide();
         return;
     }

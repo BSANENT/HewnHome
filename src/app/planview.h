@@ -23,7 +23,8 @@ class QFrame;
 enum class Tool { Select, Wall, InsideWall, Room, CustomRoom, Door, Window, Stairs, Fixture, Note, Dimension, Deck, Preset, TraceScale, TraceMove, RoofPlane, OutdoorShape, Point, MovePoints, ElevationCamera,
                   SplitRoom, ConnectRooms,  // see planviewdrafting.cpp
                   BumpOut,                  // see planviewassist.cpp
-                  Beam };                   // see planviewbeams.cpp
+                  Beam,                     // see planviewbeams.cpp
+                  MatchProperties };        // click what to copy from, then what to copy onto
 
 // The 2D plan canvas: grid, zoom and pan, and the drawing tools.
 class PlanView : public QGraphicsView {
@@ -63,6 +64,7 @@ public:
         hewn::WallKind kind;
         double thickness;  // 0: the project's default for the kind
         double height;     // 0: full height
+        bool divider = false;  // a room divider: an invisible wall that only splits rooms
     };
     static const std::vector<WallType> &wallTypes();
     int wallType() const { return m_wallType; }
@@ -120,6 +122,8 @@ public:
     void distributeSelection(bool acrossX);
     void spaceSelection(bool acrossX);
     void offsetSelectedWall();
+    // Two parallel walls selected: moves the thinner so a face is flush with the other's.
+    void lineUpWallFaces();
     // Next click on the plan is what the bubble points at, the one after that where the bubble goes.
     void startDetailCallout(const QString &detailId);
     // "north", "southeast" and so on, for a direction on the plan.
@@ -168,6 +172,7 @@ protected:
 private:
     QPoint m_lastPressPos;
     const hewn::Vec2 *angleAnchor() const;
+    bool keepsStraight() const;  // the keep-straight snap applies to the current tool
     hewn::SnapResult snap(QPointF viewPos, const hewn::Vec2 *anchor = nullptr) const;
     hewn::SnapResult snapUnlocked(QPointF viewPos, const hewn::Vec2 *anchor) const;  // snap() before the ortho lock
     void updatePreview(const hewn::Vec2 &p);
@@ -188,6 +193,8 @@ private:
     bool isRectTool() const { return m_tool == Tool::Room || m_tool == Tool::Deck; }
     bool isPolygonTool() const { return m_tool == Tool::CustomRoom || m_tool == Tool::RoofPlane || m_tool == Tool::OutdoorShape; }
     hewn::WallKind wallKind() const;
+    // The Wall tool is drawing room dividers (invisible walls).
+    bool drawingDivider() const { return m_tool == Tool::Wall && wallTypes().at(size_t(m_wallType)).divider; }
     bool drawsLines() const;  // tools that lock to angles and take typed lengths
     // The opening the Door or Window tool would place at p, and its wall (null when no wall is near).
     std::optional<hewn::Opening> openingAt(const hewn::Vec2 &p, QString *problem = nullptr);
@@ -214,6 +221,7 @@ private:
     void endDrag();
     void selectOnly(hewn::Id id);
     void selectIds(const std::vector<hewn::Id> &ids);
+    bool shiftClickSelect(QMouseEvent *event);
     void updateHoverCursor(QPointF viewPos);
     QString hintForTool() const;
     // Drafting helpers (planviewdrafting.cpp).
@@ -264,6 +272,8 @@ private:
     double m_arcSweep = 0, m_arcLastAngle = 0;   // from its centre: the turn so far, followed as the mouse goes round
     int m_bumpCurve = 0;
     hewn::Id m_bumpWall = 0;
+    hewn::Id m_matchSource = 0;  // Match properties: what is being copied
+    void matchClick(QMouseEvent *event);
     double m_bumpCentre = 0, m_bumpWidth = 2438.4, m_bumpDepth = 0;  // 8' wide by default
     bool m_autoPlumbingWalls = true;
 
@@ -336,7 +346,12 @@ private:
         hewn::Project before;
         bool active = false;
         int roomEdge = -1;  // dragging a side of room hit.id (no wall on it needed)
+        std::vector<hewn::Id> walls;  // the selected walls that move together (hit.id among them)
+        int wallEnd = -1;   // dragging the end handle of wall hit.id: 0 its start, 1 its end
     };
+    // End handles of a selected straight wall: which end (0 start, 1 end) is under p, or -1.
+    int wallEndHandleAt(hewn::Id wall, hewn::Vec2 p) const;
+    void wallEndDrag(const Drag &d, hewn::Project &proj, hewn::Vec2 raw);
     std::optional<Drag> m_drag;
     int m_foundationTool = 0;
     std::optional<hewn::Vec2> m_beamStart;

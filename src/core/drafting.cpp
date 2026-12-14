@@ -430,6 +430,23 @@ bool cleanupPass(Project &p, Id level, double gap, std::vector<JoinEvent> *log, 
         ends.push_back({w, true, w->start});
         ends.push_back({w, false, w->end});
     }
+    // A thinner wall carrying straight on from a thicker one, stepped sideways
+    // so one face runs flush (a 2x4 flush with the inside of a 2x6): its end
+    // and the corner it steps from are meant to be apart.
+    auto flushStep = [&](const End &e, const End &f) {
+        if (e.w == f.w || std::abs(e.w->thickness - f.w->thickness) < kSame)
+            return false;
+        const Vec2 de = (e.w->end - e.w->start).normalized(), df = (f.w->end - f.w->start).normalized();
+        if (std::abs(cross(de, df)) > 1e-4 || std::abs(dot(f.at - e.at, de)) > kSame)
+            return false;
+        return std::abs(std::abs(dot(f.at - e.at, de.perpendicular())) - std::abs(e.w->thickness - f.w->thickness) / 2) <= kSame;
+    };
+    auto stepped = [&](const End &a, const End &b) {
+        for (const End &f : ends)
+            if (flushStep(a, f) && (f.w == b.w || distance(f.at, b.at) <= kSame))
+                return true;
+        return false;
+    };
     for (size_t i = 0; i < ends.size(); ++i)
         for (size_t j = i + 1; j < ends.size(); ++j) {
             const End &a = ends[i], &b = ends[j];
@@ -437,6 +454,8 @@ bool cleanupPass(Project &p, Id level, double gap, std::vector<JoinEvent> *log, 
                 continue;
             const double d = distance(a.at, b.at);
             if (d <= kSame || d >= gap)
+                continue;
+            if (stepped(a, b) || stepped(b, a))
                 continue;
             // Already joined to each other through a third end at one of them? Only join free pairs.
             Vec2 target = (a.at + b.at) * 0.5;

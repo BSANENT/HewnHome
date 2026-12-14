@@ -203,8 +203,11 @@ void PoleBarnWorkspace::buildActions()
     QAction *house = new QAction(toolIcon(QStringLiteral("room")), tr("House"), this);
     house->setToolTip(tr("Close the pole barn and start a house plan (a window holds one or the other)"));
     connect(house, &QAction::triggered, this, &PoleBarnWorkspace::houseRequested);
-    QAction *newA = new QAction(tr("&New pole barn"), this);
-    shortcut(newA, QKeySequence::New);
+    QAction *newProject = new QAction(tr("&New project…"), this);
+    shortcut(newProject, QKeySequence::New);
+    newProject->setToolTip(tr("Start a house plan or a pole barn: pick a starting point, size and foundation"));
+    connect(newProject, &QAction::triggered, this, &PoleBarnWorkspace::newProjectRequested);
+    QAction *newA = new QAction(tr("New &pole barn"), this);
     connect(newA, &QAction::triggered, this, &PoleBarnWorkspace::newBarn);
     QAction *openA = new QAction(tr("&Open…"), this);
     shortcut(openA, QKeySequence::Open);
@@ -230,6 +233,7 @@ void PoleBarnWorkspace::buildActions()
     connect(del, &QAction::triggered, this, &PoleBarnWorkspace::removeSelection);
 
     QMenu *file = new QMenu(tr("&File"), this);
+    file->addAction(newProject);
     file->addAction(newA);
     file->addAction(openA);
     file->addAction(saveA);
@@ -333,12 +337,12 @@ void PoleBarnWorkspace::newBarn()
     clearToNew();
 }
 
-void PoleBarnWorkspace::clearToNew()
+void PoleBarnWorkspace::clearToNew(const PoleBarn &barn)
 {
     m_path.clear();
     m_undo.clear();
     setSelection({});
-    setBarn(defaultBarn());
+    setBarn(barn);
     m_view3d->resetCamera();
     emit titleChanged();
 }

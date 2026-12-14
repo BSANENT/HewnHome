@@ -1,6 +1,7 @@
 // Developer tool: renders roofs of test footprints to PNGs with a small
 // software rasteriser (no OpenGL needed), for checking the roof engine.
 //   roofshot <outdir> [case-name-filter]
+// SURF=1 draws siding red and bare wall blue; CULL=1 hides back faces.
 #include "mesh.h"
 #include "roof.h"
 #include "model.h"
@@ -75,10 +76,12 @@ QImage render(const Mesh &m, double yawDeg, double pitchDeg, int W, int H, const
         }
         Vec3 n = normalize(cross(t.p[1] - t.p[0], t.p[2] - t.p[0]));
         const double facing = n.x * fwd.x + n.y * fwd.y + n.z * fwd.z;
+        if (facing > 0 && std::getenv("CULL") && t.normal.x * fwd.x + t.normal.y * fwd.y + t.normal.z * fwd.z > 0.01)
+            continue;
         if (facing > 0)
             n = n * -1.0;  // two-sided
         double lum = 0.45 + 0.55 * std::max(0.0, n.x * light.x + n.y * light.y + n.z * light.z);
-        const unsigned c = t.color ? t.color : colorOf(t.surface);
+        const unsigned c = std::getenv("SURF") ? (t.surface == Surface::Siding ? 0xc04040u : t.surface == Surface::Wall ? 0x4040c0u : colorOf(t.surface)) : t.color ? t.color : colorOf(t.surface);
         const QRgb rgb = qRgb(int(((c >> 16) & 255) * lum), int(((c >> 8) & 255) * lum), int((c & 255) * lum));
         const int x0 = std::max(0, int(std::floor(std::min({sx[0], sx[1], sx[2]})))), x1 = std::min(W - 1, int(std::ceil(std::max({sx[0], sx[1], sx[2]}))));
         const int y0 = std::max(0, int(std::floor(std::min({sy[0], sy[1], sy[2]})))), y1 = std::min(H - 1, int(std::ceil(std::max({sy[0], sy[1], sy[2]}))));

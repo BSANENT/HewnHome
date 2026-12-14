@@ -179,7 +179,7 @@ public:
     void newBarn();
     // A fresh barn with no file and nothing to undo, without asking (the window
     // has already asked about unsaved changes).
-    void clearToNew();
+    void clearToNew(const hewn::barn::PoleBarn &barn = hewn::barn::defaultBarn());
     void openDialog();
     bool openFile(const QString &path);
 
@@ -187,6 +187,7 @@ public:
     static bool exportPdf(const hewn::barn::PoleBarn &barn, const QString &path, QString *error);
 
 signals:
+    void newProjectRequested();  // File > New project…: the guided start
     void houseRequested();     // close the barn and start a house plan
     void houseFileRequested(const QString &path);  // a .hewn picked in Open: open it as a house plan
     void titleChanged();       // name or modified state changed

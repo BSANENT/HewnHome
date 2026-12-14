@@ -54,6 +54,8 @@ double wrapPi(double a)
 
 void PlanView::setWallShape(WallShape shape)
 {
+    if (shape != WallShape::Straight && wallTypes().at(size_t(m_wallType)).divider)
+        m_wallType = 2;  // room dividers are straight: a curve is an interior wall
     m_wallShape = shape;
     m_arcSecond.reset();
     if (!isWallTool())
