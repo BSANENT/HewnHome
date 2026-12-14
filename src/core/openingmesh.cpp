@@ -631,7 +631,7 @@ void barnDoor(Builder &B, const Opening &o, double a, double b, double bottom, d
 
 } // namespace
 
-void addOpeningUnit(Mesh &mesh, const Wall &w, const Opening &o)
+void addOpeningUnit(Mesh &mesh, const Wall &w, const Opening &o, bool open)
 {
     Builder B(mesh, w);
     const double half = w.thickness / 2;
@@ -677,6 +677,51 @@ void addOpeningUnit(Mesh &mesh, const Wall &w, const Opening &o)
         B.box(along - k, along + k, units::inches(36) - k, units::inches(36) + k, depth, slabHalf + 2.25 * kIn, Surface::Appliance,
               0xb9b4a8);
     };
+    // An open leaf: swung back square to the wall about its hinge, into the side it swings to.
+    auto openLeaf = [&](double hinge, double width, bool hingeAtEnd) {
+        const double at = hinge + (hingeAtEnd ? -slabHalf : slabHalf);
+        B.box(at - slabHalf, at + slabHalf, z0, zt, stopDepth + side * (slabHalf + width) / 2, (width - slabHalf) / 2,
+              Surface::Trim, leafColor);
+        // Its knob, on the far edge, both faces.
+        const double k = 1.25 * kIn;
+        B.box(at - slabHalf - 2.25 * kIn, at + slabHalf + 2.25 * kIn, units::inches(36) - k, units::inches(36) + k,
+              stopDepth + side * (width - 2.5 * kIn), k, Surface::Appliance, 0xb9b4a8);
+    };
+    if (open) {
+        switch (o.doorStyle) {
+        case DoorStyle::Hinged:
+        case DoorStyle::Dutch:
+            openLeaf(o.hingeAtEnd ? a1 : a0, a1 - a0, o.hingeAtEnd);
+            return;
+        case DoorStyle::Double:
+            openLeaf(a0, (a1 - a0) / 2, false);
+            openLeaf(a1, (a1 - a0) / 2, true);
+            return;
+        case DoorStyle::Pocket:        // slid into the wall
+        case DoorStyle::DoublePocket:
+        case DoorStyle::Garage:        // rolled up out of sight
+            return;
+        case DoorStyle::Bifold: {
+            // Folded flat against the jambs: a stack of leaves at each side, standing out from the wall.
+            const int leaves = o.width > units::inches(48) ? 4 : 2;
+            const double each = (a1 - a0) / leaves, stack = 1.2 * kIn * (leaves / 2);
+            const double depth = side * (each / 2);
+            B.box(a0, a0 + stack, z0, zt, depth, each / 2, Surface::Trim, kPaintedWhite);
+            if (leaves > 2 || o.width > units::inches(36))
+                B.box(a1 - stack, a1, z0, zt, depth, each / 2, Surface::Trim, kPaintedWhite);
+            return;
+        }
+        case DoorStyle::Sliding: {
+            // The inside panel slid across behind the fixed one.
+            const double mid = (a0 + a1) / 2, rail = 3.5 * kIn, d = 1.0 * kIn;
+            glassPanel(B, o, a0, mid + 1.5 * kIn, bottom, zTop, d, d, rail, kPaintedWhite);
+            glassPanel(B, o, a0 + 2 * kIn, mid + 3.5 * kIn, bottom, zTop, -d, d, rail, kPaintedWhite);
+            return;
+        }
+        default:
+            break;
+        }
+    }
     switch (o.doorStyle) {
     case DoorStyle::Cased:
     case DoorStyle::PassThrough:

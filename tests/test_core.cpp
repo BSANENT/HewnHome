@@ -1102,6 +1102,83 @@ private slots:
         QVERIFY(distance(stopped, beside) > 1000.0);  // got right up to the wall
     }
 
+    void walkUpAndDownStairs()
+    {
+        const Project p = buildTemplate(StarterTemplate::TwoStory);
+        QVERIFY(!p.stairs().empty());
+        const Stair &s = p.stairs().front();
+        const Id ground = s.level;
+        const Level *above = levelAbove(p, ground);
+        QVERIFY(above);
+        // A step back from the bottom tread, walking up the flight.
+        Vec2 at = s.start - s.direction * 600.0;
+        Id level = ground;
+        QVERIFY(!walkBlocked(p, level, at));
+        double highest = 0;
+        for (int i = 0; i < 400 && level == ground; ++i) {
+            at = walkMove(p, level, at, at + s.direction * 50.0);
+            if (level == ground)
+                highest = std::max(highest, walkStairHeight(p, level, at));
+        }
+        QCOMPARE(level, above->id);  // off the top onto the floor above
+        QVERIFY(highest > above->elevation - p.level(ground)->elevation - units::inches(16));
+        QVERIFY(!walkOverStairHole(p, level, at));
+        // Turn round and walk back down: into the hole, onto the stair, down to the bottom.
+        bool wentDown = false;
+        for (int i = 0; i < 400; ++i) {
+            at = walkMove(p, level, at, at - s.direction * 50.0);
+            if (level == ground) {
+                wentDown = true;
+                if (walkStairHeight(p, level, at) <= 0)
+                    break;
+            }
+        }
+        QVERIFY(wentDown);
+        QCOMPARE(walkStairHeight(p, level, at), 0.0);
+        // Page Down from somewhere upstairs lands in a room on the ground floor.
+        const Vec2 landed = walkLanding(p, ground, Vec2{-1e5, -1e5});
+        QVERIFY(std::any_of(p.rooms().begin(), p.rooms().end(),
+                            [&](const Room &r) { return r.level == ground && containsPoint(r.boundary, landed); }));
+    }
+
+    void walkingOpensDoorsAndTrimsRooms()
+    {
+        const Project p = buildTemplate(StarterTemplate::Ranch);
+        MeshOptions open;
+        open.openDoors = true;
+        const Mesh shut = buildMesh(p, 0, {}), walking = buildMesh(p, 0, open);
+        auto count = [](const Mesh &m, Surface s) {
+            return std::count_if(m.triangles.begin(), m.triangles.end(), [&](const Triangle &t) { return t.surface == s; });
+        };
+        QVERIFY(count(shut, Surface::Glass) > 0);
+        QCOMPARE(count(walking, Surface::Glass), count(shut, Surface::Glass));
+        // A hinged door shut lies along its wall; open, a slab stands square to it.
+        for (const Opening &o : p.openings()) {
+            if (o.kind != OpeningKind::Door || o.doorStyle != DoorStyle::Hinged)
+                continue;
+            const Wall *w = p.wall(o.wallId);
+            const Vec2 dir = (w->end - w->start).normalized();
+            const Vec2 mid = w->start + dir * o.offset;
+            auto across = [&](const Mesh &m) {
+                // The biggest stretch, across the wall, of door-slab corners near this doorway.
+                double most = 0;
+                for (const Triangle &t : m.triangles)
+                    if (t.surface == Surface::Trim && t.color == (w->kind == WallKind::Exterior ? 0x6e4a2fu : 0xf3f1ebu))
+                        for (const Vec3 &v : t.p)
+                            if (distance(Vec2{v.x, v.y}, mid) < o.width * 1.5)
+                                most = std::max(most, std::abs(dot(Vec2{v.x, v.y} - mid, dir.perpendicular())));
+                return most;
+            };
+            QVERIFY(across(walking) > across(shut) + o.width * 0.5);
+            break;
+        }
+        // Baseboard and casings inside: painted trim boards low on the inside faces.
+        const auto low = std::count_if(shut.triangles.begin(), shut.triangles.end(), [](const Triangle &t) {
+            return t.surface == Surface::Trim && t.color == 0xf4f2ecu && t.p[0].z < units::inches(4) + 1;
+        });
+        QVERIFY(low > 100);
+    }
+
     void remodelPhases()
     {
         Project p = buildTemplate(StarterTemplate::Ranch);
