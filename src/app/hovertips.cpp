@@ -293,6 +293,8 @@ void HoverTips::install(QToolBar *bar)
 {
     auto *tips = new HoverTips(bar);
     tips->hook();
+    // Bars that are rebuilt (the options bar, at every tool change) get their new buttons hooked too.
+    bar->installEventFilter(tips);
     connect(bar, &QToolBar::actionTriggered, tips, [tips] {
         if (tips->m_card)
             tips->m_card->hide();
@@ -336,6 +338,19 @@ QString HoverTips::demoFor(const QString &actionText)
 
 bool HoverTips::eventFilter(QObject *watched, QEvent *event)
 {
+    if (watched == m_bar) {
+        if (event->type() == QEvent::ActionAdded && !m_hookQueued) {
+            m_hookQueued = true;
+            QTimer::singleShot(0, this, [this] {
+                m_hookQueued = false;
+                if (m_bar)
+                    hook();
+            });
+        } else if (event->type() == QEvent::ActionRemoved && m_card) {
+            m_card->hide();
+        }
+        return false;
+    }
     auto *button = qobject_cast<QToolButton *>(watched);
     if (!button)
         return false;
@@ -346,15 +361,21 @@ bool HoverTips::eventFilter(QObject *watched, QEvent *event)
             return false;
         if (!m_card)
             m_card = new HoverTipCard(button->window());
-        // The hotkey: the action's own, or the one written in its tip "(W, ...)".
+        // The hotkey: the action's own, one set for it ("hotkey"), or the one written in its tip "(W, ...)".
         QString key = a->shortcut().toString(QKeySequence::NativeText);
+        if (key.isEmpty())
+            key = a->property("hotkey").toString();
         QString text = a->toolTip();
         if (key.isEmpty()) {
             static const QRegularExpression paren(QStringLiteral("\\(([A-Z])(?:[,) ]| or)"));
             if (const auto m = paren.match(text); m.hasMatch())
                 key = m.captured(1);
         }
-        m_card->showFor(button, a->text().remove(QLatin1Char('&')), key, text, demoFor(a->text()));
+        QString title = a->text().remove(QLatin1Char('&'));
+        if (title.endsWith(QStringLiteral("…")))
+            title.chop(1);
+        const QString demo = a->property("hoverDemo").isValid() ? a->property("hoverDemo").toString() : demoFor(a->text());
+        m_card->showFor(button, title, key, text, demo);
         return true;
     }
     case QEvent::Leave:

@@ -11,10 +11,15 @@ add_library(hewn_ui STATIC
   mainwindow_drafting.cpp
   mainwindow_planassist.cpp
   mainwindow_library.cpp
+  mainwindow_snap.cpp
+  mainwindow_layersets.cpp
+  layersetui.h layersetui.cpp
+  snappanel.h snappanel.cpp
   layouttab_presets.cpp
   planscene_overlays.cpp
   planscene_ceiling.cpp
   planviewassist.cpp
+  planviewbeams.cpp
   planviewcurves.cpp
   planviewsite.cpp
   planviewquick.cpp
@@ -38,6 +43,7 @@ add_library(hewn_ui STATIC
   wallframingview.h wallframingview.cpp
   deckframingview.h deckframingview.cpp
   trussorderdialog.h trussorderdialog.cpp
+  takeoffdialogs.h takeoffdialogs.cpp
   dxfexport.h dxfexport.cpp
   plansetdialog.h plansetdialog.cpp
   polebarndraw.h polebarndraw.cpp
@@ -51,6 +57,7 @@ add_library(hewn_ui STATIC
   contractordialogs.h contractordialogs.cpp
   wizarddialog.h wizarddialog.cpp
   floorcopydialog.h floorcopydialog.cpp
+  newprojectdialog.h newprojectdialog.cpp
 )
 target_include_directories(hewn_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(hewn_ui PUBLIC hewn_core Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Network)

@@ -86,6 +86,10 @@ struct WallSide {
     bool isDefault() const { return color == 0 && finish == WallFinish::Paint; }
 };
 
+// Which line of a wall stays put when its thickness changes: its centre line,
+// or the face to the left or right going from start to end.
+enum class WallFace { Centre, Left, Right };
+
 struct Wall {
     Id id = 0;
     Vec2 start;
@@ -107,6 +111,13 @@ struct Wall {
     double roofPitch = 0;
     bool kneeWall = false;  // a bonus room's knee wall, rebuilt with the room
     bool hideDimension = false;  // its automatic length dimension was deleted from the plan
+    // A room divider ("invisible wall"): a line that splits an open space, like a
+    // kitchen open to the living room, into two rooms for names, areas and finishes.
+    // It is drawn dashed on the plan and is not built: no framing, materials, 3D,
+    // elevations, sections, roof or dimensions. Project::walls() leaves dividers
+    // out; Project::allWalls() has them.
+    bool divider = false;
+    WallFace hold = WallFace::Centre;  // stays put when the thickness or type changes
     // Curved walls (curvedwalls.h) are built of short straight walls, "facets",
     // whose ends lie on one arc, so the roof, framing, 3D and materials see
     // ordinary walls. Each facet carries its curve's id and the arc's centre and
@@ -487,6 +498,24 @@ struct Chimney {
     bool operator==(const Chimney &) const = default;
 };
 
+// A beam in the floor (or ceiling) over a storey: it carries the joists
+// where they would otherwise span too far, and stands on walls or posts on
+// that storey. Posts take its load down through the floors below to a footing
+// (see beams.h). Dropped: the joists sit on top of it and it shows below the
+// ceiling. Flush: its top is level with the joists', which hang on it in hangers.
+enum class BeamPostKind { Post6x6, BuiltUp2x6, SteelColumn };
+constexpr BeamPostKind kLastBeamPostKind = BeamPostKind::SteelColumn;
+struct FloorBeam {
+    Id id = 0;
+    Id level = 0;                 // the storey it is over: its posts stand on this floor
+    Vec2 a, b;                    // ends, on the plan
+    QString size;                 // a BeamSize key (foundation.h); empty: sized from its load
+    bool flush = false;
+    std::vector<double> posts;    // posts along it, as distances from end a (ends over no wall get one too)
+    BeamPostKind postKind = BeamPostKind::Post6x6;
+    bool operator==(const FloorBeam &) const = default;
+};
+
 // The automatic roof. It is built from the exterior walls of the top floor,
 // so it follows the plan as walls change. Pitch is rise in inches per 12" run.
 // Where a gable's rake overhang meets the level eave: the eave soffit runs out
@@ -666,6 +695,7 @@ struct PlanSheet {
     bool include = true;
     int scale = -1;     // plan sheets: an index into the standard scales, or -1 for the largest that fits
     QString title;      // empty: the usual name
+    QString layerSet;   // plan sheets: the layer set it shows (layersets.h); empty: the layers showing on screen
     bool operator==(const PlanSheet &) const = default;
 };
 struct PlanSetSettings {
@@ -715,6 +745,7 @@ struct LayoutView {
     double panX = 0, panY = 0;  // the drawing moved within its frame, paper inches (cropping)
     QString title;       // empty: the usual name
     bool showTitle = true;
+    QString layerSet;    // plans: the layer set it shows (layersets.h); empty: the layers showing on screen
     bool operator==(const LayoutView &) const = default;
 };
 struct LayoutSheet {
@@ -765,6 +796,10 @@ struct CostSettings {
     double contingency = 10.0;     // percent, for surprises
     double salesTax = 0.0;         // percent of materials
     std::map<QString, double> prices;
+    // Build phase for an item, where it was moved from the phase it would
+    // otherwise go in (by material item name; see phases.h).
+    std::map<QString, int> phases;
+    QString priceSource;  // the last supplier price sheet imported: "Smith Lumber.xlsx, Dec 13, 2026"
     bool operator==(const CostSettings &) const = default;
 };
 
@@ -836,6 +871,7 @@ public:
     std::vector<CustomRoofPlane> roofPlanes;  // at most one per floor
     std::vector<Dormer> dormers;               // on the automatic roof
     std::vector<Chimney> chimneys;             // through the automatic roof
+    std::vector<FloorBeam> floorBeams;         // beams in the floors and ceilings (beams.h)
     PlanSetSettings planSet;
     ProjectInfo info;
     ContractData contract;  // energy, bid, contract plan and job folder (contractdata.h)
@@ -844,6 +880,9 @@ public:
     PlanDimensionSettings planDims;
     // Saved layer sets: a name and the layers it hides (layers added later show).
     std::map<QString, std::vector<Id>> layerSets;
+    // The layer set each plan view switches to ("framing" -> "*trade:framing",
+    // see layersets.h). A view not listed uses its usual set; "" keeps your own layers.
+    std::map<QString, QString> viewLayerSets;
     // The building section's cut line when moved by hand (otherwise worked out from the house).
     bool sectionCutSet = false;
     Vec2 sectionCutA, sectionCutB;
@@ -853,7 +892,12 @@ public:
     QString detailNote;
 
     const std::vector<Layer> &layers() const { return m_layers; }
-    const std::vector<Wall> &walls() const { return m_walls; }
+    // The walls that are built. Room dividers (Wall::divider) are left out, so
+    // everything that frames, prices, draws in 3D or dimensions walls skips them.
+    const std::vector<Wall> &walls() const { return m_builtWalls; }
+    // Every wall including room dividers: for the plan, selecting and editing,
+    // snapping, splitting rooms and saving.
+    const std::vector<Wall> &allWalls() const { return m_walls; }
     const std::vector<Opening> &openings() const { return m_openings; }
     const std::vector<Room> &rooms() const { return m_rooms; }
     const std::vector<Level> &levels() const { return m_levels; }  // sorted bottom to top
@@ -946,6 +990,7 @@ public:
     Id plumbingLayer() const { return m_layers.at(11).id; }   // toilets, tubs, showers, sinks, washer, water heater
     Id sectionMarkLayer() const { return m_layers.at(12).id; }
     Id roofNoteLayer() const { return m_layers.at(13).id; }   // the roof's style and pitch notes on the plan
+    Id dividerLayer() const { return m_layers.at(14).id; }    // room dividers (invisible walls)
     // The layer a new fixture of this kind goes on.
     Id layerForFixture(FixtureKind k) const
     {
@@ -954,6 +999,8 @@ public:
 
     // Factories that apply the defaults. They do not add the object.
     Wall makeWall(Vec2 start, Vec2 end, WallKind kind = WallKind::Exterior);
+    // A room divider: an invisible wall on the Room dividers layer.
+    Wall makeDivider(Vec2 start, Vec2 end);
     Room makeRoom(const Polygon &boundary, const QString &name = {});
     Opening makeOpening(Id wallId, OpeningKind kind, double offset);
 
@@ -997,9 +1044,11 @@ private:
     void createDefaultLayers();
     void createDefaultLevel();
     void renumberLevels();
+    void rebuildBuiltWalls();
 
     std::vector<Layer> m_layers;
-    std::vector<Wall> m_walls;
+    std::vector<Wall> m_walls;       // every wall, room dividers too
+    std::vector<Wall> m_builtWalls;  // m_walls without the dividers, in the same order
     std::vector<Opening> m_openings;
     std::vector<Room> m_rooms;
     std::vector<Level> m_levels;
@@ -1010,6 +1059,10 @@ private:
     Id m_activeLevel = 0;
     Id m_nextId = 1;
 };
+
+// The length of a room's outline that has a wall along it: its perimeter less
+// the stretches that run along a room divider (no baseboard or paint there).
+double walledPerimeter(const Project &p, const Room &r);
 
 // The house once demolition is done: demolished walls (with their doors and
 // windows), openings and fixtures removed. Used for 3D, elevations, sections,

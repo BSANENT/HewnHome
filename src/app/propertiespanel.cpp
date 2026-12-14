@@ -1,6 +1,7 @@
 #include "propertiespanel.h"
 
 #include "builtins.h"
+#include "beams.h"
 #include "curvedwalls.h"
 #include "deckframingview.h"
 #include "landscape.h"
@@ -98,6 +99,8 @@ void PropertiesPanel::refresh()
         showDeck(*d);
     else if (const FoundationBeam *b = foundationBeam(p, ids.front()))
         showFoundationBeam(*b);
+    else if (const FloorBeam *fb = floorBeam(p, ids.front()))
+        showFloorBeam(*fb);
     else if (const FoundationPost *q = foundationPost(p, ids.front()))
         showFoundationPost(*q);
     else if (const LandscapeItem *it = landscapeItem(p, ids.front()))
@@ -237,6 +240,125 @@ void PropertiesPanel::showFoundationBeam(const FoundationBeam &beam)
     m_layout->addRow(all);
     auto *remove = new QPushButton(tr("Delete girder"), m_form);
     connect(remove, &QPushButton::clicked, this, [this, id] { edit(tr("Delete girder"), [&](Project &p) { removeFoundationSupport(p, id); }); });
+    m_layout->addRow(remove);
+}
+
+void PropertiesPanel::showFloorBeam(const FloorBeam &beam)
+{
+    const Id id = beam.id;
+    const Project &proj = m_doc->project();
+    const auto system = proj.unitSystem;
+    const BeamDesign d = designBeam(proj, beam);
+    m_layout->addRow(new QLabel(QStringLiteral("<b>%1</b>").arg(tr("Beam %1").arg(d.mark)), m_form));
+
+    auto *size = new QComboBox(m_form);
+    size->addItem(tr("Sized from its load (%1)").arg(beam.size.isEmpty() ? d.sizeName : beamSize(autoBeamSize(proj, beam)).name), QString());
+    for (const BeamSize &b : beamSizes())
+        size->addItem(b.name, b.key);
+    size->setCurrentIndex(beam.size.isEmpty() ? 0 : std::max(0, size->findData(beamSize(beam.size).key)));
+    size->setToolTip(tr("Built-up lumber, LVL, glulam or a steel W-shape. Sized from its load, it picks the smallest that carries it."));
+    m_layout->addRow(tr("Size"), size);
+    connect(size, &QComboBox::activated, this, [this, id, size] {
+        const QString key = size->currentData().toString();
+        edit(tr("Change beam size"), [&](Project &p) {
+            if (FloorBeam *b = floorBeam(p, id))
+                b->size = key;
+        });
+    });
+    auto *sits = new QComboBox(m_form);
+    sits->addItem(tr("Dropped: joists sit on top"), false);
+    sits->addItem(tr("Flush: joists in hangers"), true);
+    sits->setCurrentIndex(beam.flush ? 1 : 0);
+    sits->setToolTip(tr("A dropped beam shows below the ceiling. A flush beam's top is level with the joists', so the ceiling stays flat "
+                        "where it is no deeper than they are."));
+    m_layout->addRow(tr("Sits"), sits);
+    connect(sits, &QComboBox::activated, this, [this, id, sits] {
+        const bool flush = sits->currentData().toBool();
+        edit(tr("Change beam"), [&](Project &p) {
+            if (FloorBeam *b = floorBeam(p, id))
+                b->flush = flush;
+        });
+    });
+    lengthField(tr("Length"), d.length, tr("Change beam length"), [id](Project &p, double v) {
+        if (FloorBeam *b = floorBeam(p, id); b && distance(b->a, b->b) > 1) {
+            const double was = distance(b->a, b->b);
+            b->b = b->a + (b->b - b->a).normalized() * v;
+            for (double &x : b->posts)
+                x = x > was - 1.0 ? v : std::min(x, v);
+        }
+    }, units::inches(12));
+    auto *post = new QComboBox(m_form);
+    for (int k = 0; k <= int(kLastBeamPostKind); ++k)
+        post->addItem(beamPostKindName(BeamPostKind(k)), k);
+    post->setCurrentIndex(int(beam.postKind));
+    m_layout->addRow(tr("Posts"), post);
+    connect(post, &QComboBox::activated, this, [this, id, post] {
+        const auto k = BeamPostKind(post->currentData().toInt());
+        edit(tr("Change beam posts"), [&](Project &p) {
+            if (FloorBeam *b = floorBeam(p, id))
+                b->postKind = k;
+        });
+    });
+
+    // The check.
+    auto *check = new QLabel(m_form);
+    check->setWordWrap(true);
+    check->setTextFormat(Qt::RichText);
+    const QString verdict = d.ok() ? tr("<span style='color:#2e7d32'>Spans %1 of %2 allowed</span>")
+                                         .arg(units::formatLength(d.longestSpan, system), units::formatLength(d.allowed, system))
+                                   : tr("<span style='color:#c0392b'>Spans %1, only %2 allowed: needs %3</span>")
+                                         .arg(units::formatLength(d.longestSpan, system), units::formatLength(d.allowed, system), d.needs);
+    check->setText(QStringLiteral("%1<br><span style='color:gray'>%2. %3.</span>").arg(verdict, d.basis.toHtmlEscaped(), d.joists));
+    m_layout->addRow(tr("Check"), check);
+    QStringList lines;
+    for (const BeamSupport &s : d.supports) {
+        QString line = QStringLiteral("%1: %2, %3 lb; %4")
+                           .arg(units::formatLength(s.along, system), s.text.toHtmlEscaped())
+                           .arg(std::round(s.reaction / 10) * 10)
+                           .arg(s.below.toHtmlEscaped());
+        if (!s.belowOk)
+            line = QStringLiteral("<span style='color:#c0392b'>%1</span>").arg(line);
+        lines << line;
+    }
+    for (const QString &problem : d.problems)
+        if (problem != d.undersized)
+            lines << QStringLiteral("<span style='color:#c0392b'>%1</span>").arg(problem.toHtmlEscaped());
+    auto *bearings = new QLabel(lines.join(QStringLiteral("<br>")), m_form);
+    bearings->setWordWrap(true);
+    bearings->setTextFormat(Qt::RichText);
+    m_layout->addRow(tr("Bears on"), bearings);
+
+    auto *toWalls = new QPushButton(tr("Run it to the walls"), m_form);
+    toWalls->setToolTip(tr("Stretch both free ends along its line to the nearest wall, where it bears"));
+    connect(toWalls, &QPushButton::clicked, this, [this, id] { edit(tr("Run beam to walls"), [&](Project &p) { extendFloorBeamToWalls(p, id); }); });
+    auto *posts = new QPushButton(tr("Posts to fit"), m_form);
+    posts->setToolTip(tr("Add posts so no span is longer than its size carries"));
+    connect(posts, &QPushButton::clicked, this, [this, id] { edit(tr("Add posts under beam"), [&](Project &p) { addPostsToSpan(p, id); }); });
+    auto *row = new QHBoxLayout;
+    row->addWidget(toWalls);
+    row->addWidget(posts);
+    m_layout->addRow(row);
+    auto *mid = new QPushButton(tr("Add a post in the middle"), m_form);
+    connect(mid, &QPushButton::clicked, this, [this, id] {
+        edit(tr("Add post"), [&](Project &p) {
+            if (const FloorBeam *b = floorBeam(p, id))
+                addBeamPost(p, id, distance(b->a, b->b) / 2);
+        });
+    });
+    auto *clear = new QPushButton(tr("Remove the posts"), m_form);
+    clear->setToolTip(tr("Take out every post; ends on walls still bear on them"));
+    connect(clear, &QPushButton::clicked, this, [this, id] {
+        edit(tr("Remove posts"), [&](Project &p) {
+            if (FloorBeam *b = floorBeam(p, id))
+                b->posts.clear();
+        });
+    });
+    auto *row2 = new QHBoxLayout;
+    row2->addWidget(mid);
+    row2->addWidget(clear);
+    m_layout->addRow(row2);
+    auto *remove = new QPushButton(tr("Delete beam"), m_form);
+    connect(remove, &QPushButton::clicked, this, [this, id] { edit(tr("Delete beam"), [&](Project &p) { removeFloorBeam(p, id); }); });
     m_layout->addRow(remove);
 }
 
@@ -1038,7 +1160,7 @@ void PropertiesPanel::showWall(const Wall &wall)
 {
     const Id id = wall.id;
     const bool curved = wall.curve != 0;
-    QString what = wall.kind == WallKind::Exterior ? tr("Exterior wall") : tr("Interior wall");
+    QString what = wall.divider ? tr("Room divider") : wall.kind == WallKind::Exterior ? tr("Exterior wall") : tr("Interior wall");
     if (curved)
         what = wall.curveSegments > 0 ? tr("%1, curved bay").arg(what) : tr("%1, curved").arg(what);
     auto *title = new QLabel(QStringLiteral("<b>%1</b>").arg(what), m_form);
@@ -1055,16 +1177,55 @@ void PropertiesPanel::showWall(const Wall &wall)
 
     auto *kind = new QComboBox(m_form);
     kind->addItems({tr("Exterior wall"), tr("Interior wall")});
-    kind->setCurrentIndex(wall.kind == WallKind::Exterior ? 0 : 1);
+    if (!curved)
+        kind->addItem(tr("Room divider (invisible)"));
+    kind->setCurrentIndex(wall.divider ? 2 : wall.kind == WallKind::Exterior ? 0 : 1);
+    kind->setToolTip(tr("A room divider is an invisible wall: it splits an open space into rooms for their names, areas and "
+                        "finishes, and is never framed, priced or shown in 3D or elevations."));
     m_layout->addRow(tr("Type"), kind);
-    connect(kind, &QComboBox::currentIndexChanged, this, [this, each](int index) {
-        edit(tr("Change wall type"), [&](Project &p) {
+    connect(kind, &QComboBox::currentIndexChanged, this, [this, each, id](int index) {
+        edit(index == 2 ? tr("Make room divider") : tr("Change wall type"), [&](Project &p) {
+            if (index == 2) {
+                // A divider holds no doors or windows.
+                for (const Opening &o : p.openingsOnWall(id))
+                    p.removeOpening(o.id);
+                Wall w = *p.wall(id);
+                w.divider = true;
+                w.kind = WallKind::Interior;
+                w.thickness = 0;
+                w.layer = p.dividerLayer();
+                p.replaceWall(w);
+                return;
+            }
+            const double t = index == 0 ? p.defaults.exteriorWallThickness : p.defaults.interiorWallThickness;
+            const bool wasDivider = p.wall(id)->divider;
             each(p, [&](Wall &w) {
+                if (w.divider) {
+                    w.divider = false;
+                    w.layer = p.wallLayer();
+                    w.height = p.defaults.wallHeight;
+                }
                 w.kind = index == 0 ? WallKind::Exterior : WallKind::Interior;
-                w.thickness = index == 0 ? p.defaults.exteriorWallThickness : p.defaults.interiorWallThickness;
             });
+            // The new thickness grows or shrinks away from the face held in place (straight walls).
+            if (p.wall(id)->curve || wasDivider)
+                each(p, [&](Wall &w) { w.thickness = t; });
+            else
+                setWallThickness(p, id, t);
         });
     });
+    if (wall.divider) {
+        lengthField(tr("Length"), wall.length(), tr("Change divider length"), [id](Project &p, double len) {
+            setWallLength(p, id, len);
+        });
+        auto *note = new QLabel(tr("An invisible wall: it splits the rooms on either side for their names, areas and finishes. "
+                                   "It is dashed on the plan and is not framed, priced, or shown in 3D, elevations or sections. "
+                                   "Hide the Room dividers layer to leave it off prints."),
+                                m_form);
+        note->setWordWrap(true);
+        m_layout->addRow(note);
+        return;
+    }
     phaseField(wall.phase, true, [each](Project &p, Phase ph) { each(p, [&](Wall &w) { w.phase = ph; }); });
 
     if (curved) {
@@ -1089,9 +1250,56 @@ void PropertiesPanel::showWall(const Wall &wall)
             edit(tr("Turn wall to %1°").arg(angle->value()), [&](Project &p) { setWallAngle(p, id, angle->value()); });
         });
     }
-    lengthField(tr("Thickness"), wall.thickness, tr("Change wall thickness"), [each](Project &p, double t) {
-        each(p, [&](Wall &w) { w.thickness = t; });
+    lengthField(tr("Thickness"), wall.thickness, tr("Change wall thickness"), [each, id](Project &p, double t) {
+        if (p.wall(id)->curve)
+            each(p, [&](Wall &w) { w.thickness = t; });
+        else
+            setWallThickness(p, id, t);
     });
+    {
+        // Which face stays put when the thickness or type changes, named by
+        // what is on that side: a room, or inside and outside.
+        const Project &proj = m_doc->project();
+        QString names[2];
+        const double len = wall.length();
+        for (int k = 0; k < 2 && len >= 1; ++k) {
+            const Vec2 n = ((wall.end - wall.start) * (1.0 / len)).perpendicular() * (k == 0 ? 1.0 : -1.0);
+            const Vec2 at = (wall.start + wall.end) * 0.5 + n * (wall.thickness / 2 + 100);
+            const Room *room = nullptr;
+            for (const Room &r : proj.rooms())
+                if (r.level == wall.level && containsPoint(r.boundary, at)) {
+                    room = &r;
+                    break;
+                }
+            if (wall.kind == WallKind::Exterior)
+                names[k] = room ? tr("Inside face") : tr("Outside face");
+            else if (room)
+                names[k] = tr("%1 side face").arg(room->name.isEmpty() ? tr("Room") : room->name);
+            else
+                names[k] = std::abs(n.x) > std::abs(n.y) ? (n.x > 0 ? tr("Right face") : tr("Left face"))
+                                                          : (n.y > 0 ? tr("Top face") : tr("Bottom face"));
+        }
+        if (names[0] == names[1] && !names[0].isEmpty()) {
+            names[0] += tr(" (left)");
+            names[1] += tr(" (right)");
+        }
+        auto *hold = new QComboBox(m_form);
+        hold->addItem(tr("Centre line"), int(WallFace::Centre));
+        hold->addItem(names[0], int(WallFace::Left));
+        hold->addItem(names[1], int(WallFace::Right));
+        hold->setCurrentIndex(hold->findData(int(wall.hold)));
+        hold->setToolTip(tr("The line that stays where it is when the thickness or wall type changes: the centre, or one face. "
+                            "Hold the inside face of an exterior wall to keep room sizes when going from 2x4 to 2x6."));
+        m_layout->addRow(tr("Keep in place"), hold);
+        connect(hold, &QComboBox::activated, this, [this, id, hold](int index) {
+            const WallFace f = WallFace(hold->itemData(index).toInt());
+            edit(tr("Keep wall face in place"), [&](Project &p) {
+                Wall w = *p.wall(id);
+                w.hold = f;
+                p.replaceWall(w);
+            });
+        });
+    }
     lengthField(tr("Height"), wall.height, tr("Change wall height"), [each](Project &p, double h) {
         each(p, [&](Wall &w) { w.height = h; });
     });

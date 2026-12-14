@@ -2,6 +2,7 @@
 
 #include "builtins.h"
 #include "landscape.h"
+#include "beams.h"
 #include "bonusroom.h"
 
 #include "cabinets.h"
@@ -984,6 +985,19 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
             // A wall beside a garage or porch slab comes down to that slab.
             double drop = 0.0;
             bool houseBeyond = false;  // the other side is the house floor, not outside
+            // How far the floor beside the wall is stepped down at a point along it
+            // (a garage slab on either side).
+            auto dropBeside = [&](double along) {
+                double most = 0.0;
+                if (w.level != foundation)
+                    return most;
+                const Vec2 at = w.start + dir * std::clamp(along, 1.0, len - 1.0), side = dir.perpendicular() * (half + 200.0);
+                for (double sgn : {1.0, -1.0})
+                    for (const Room &r : p.rooms())
+                        if (r.level == w.level && containsPoint(r.boundary, at + side * sgn))
+                            most = std::max(most, roomStepDown(p, r));
+                return most;
+            };
             if (w.level == foundation) {
                 const Vec2 mid = (w.start + w.end) * 0.5, side = dir.perpendicular() * (half + 200.0);
                 for (double sgn : {1.0, -1.0}) {
@@ -1048,15 +1062,46 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
                         v.z += base;
                 continue;
             }
+            // Where another wall meets this one part way along (a garage wall teed into
+            // the house), the wall is built in pieces: a piece past the tee can be
+            // outside while the rest is between the house and the garage, and only
+            // the piece beside a lower slab comes down to it.
+            std::vector<double> cuts;
+            for (const Wall &o : p.walls()) {
+                if (o.id == w.id || o.level != w.level)
+                    continue;
+                for (Vec2 e : {o.start, o.end}) {
+                    const double t = dot(e - w.start, dir);
+                    const double off = std::abs(dot(e - w.start, dir.perpendicular()));
+                    if (t > 1.0 && t < len - 1.0 && off < half + o.thickness / 2 + 1.0)
+                        cuts.push_back(t);
+                }
+            }
+            std::sort(cuts.begin(), cuts.end());
+            auto wallBox = [&](double a, double b, double z0, double z1) {
+                double from = a;
+                auto piece = [&](double to) {
+                    if (to - from < 0.5)
+                        return;
+                    // The bottom of the wall stands on the house floor except beside the slab.
+                    const double bottom = z0 <= 0.0 && drop > 0.0 ? drop - dropBeside((from + to) / 2) : z0;
+                    addWallBox(mesh, w.start, dir, half, from, to, std::min(bottom, z1), z1);
+                    from = to;
+                };
+                for (double c : cuts)
+                    if (c > from + 0.5 && c < b - 0.5)
+                        piece(c);
+                piece(b);
+            };
             double cursor = -ext0;
             for (const Opening &o : openings) {
                 const double a = std::max(o.offset - o.width / 2, cursor);
                 const double b = std::min(o.offset + o.width / 2, len);
                 if (b <= a)
                     continue;
-                addWallBox(mesh, w.start, dir, half, cursor, a, 0, height);           // solid up to the opening
-                addWallBox(mesh, w.start, dir, half, a, b, 0, o.sill);                // below a window
-                addWallBox(mesh, w.start, dir, half, a, b, o.sill + o.height, height);  // above the head
+                wallBox(cursor, a, 0, height);                    // solid up to the opening
+                wallBox(a, b, 0, o.sill);                         // below a window
+                wallBox(a, b, o.sill + o.height, height);         // above the head
                 if (o.kind == OpeningKind::Door && o.doorStyle == DoorStyle::Niche) {
                     // The back of a niche: what is left of the wall behind the recess.
                     const double left = w.thickness - nicheDepth(w), s = o.swingFlipped ? 1.0 : -1.0;
@@ -1065,7 +1110,7 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
                 addOpeningUnit(mesh, w, o);
                 cursor = b;
             }
-            addWallBox(mesh, w.start, dir, half, cursor, len + ext1, 0, height);
+            wallBox(cursor, len + ext1, 0, height);
 
             if (w.kind == WallKind::Exterior) {
                 // Which side is outside: the side away from the inside of the floor's outline.
@@ -1076,7 +1121,11 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
                 const Vec2 mid = (w.start + w.end) * 0.5;
                 const bool leftInside = outline->second.size() >= 3 && containsPoint(outline->second, mid + left * (half + 50));
                 const Vec2 out = leftInside ? left * -1.0 : left;
-                // The outside face and the exposed ends take the siding.
+                // The outside face and the exposed ends take the siding. Each piece of a
+                // face looks for itself whether it is outside the floor's outline: a wall
+                // shared with a garage that runs on past the garage's front is outside
+                // there on the side where the rest of it faces the garage.
+                const bool haveOutline = outline->second.size() >= 3;
                 for (size_t i = first; i < mesh.triangles.size(); ++i) {
                     Triangle &t = mesh.triangles[i];
                     if (t.surface != Surface::Wall || std::abs(t.normal.z) > 0.1)
@@ -1085,7 +1134,12 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
                     const Vec2 c{(t.p[0].x + t.p[1].x + t.p[2].x) / 3, (t.p[0].y + t.p[1].y + t.p[2].y) / 3};
                     const double along = dot(c - w.start, dir);
                     const bool wallEnd = along < -ext0 + 1 || along > len + ext1 - 1;  // not the sides of an opening
-                    if (facing > 0.9 || (std::abs(facing) < 0.1 && wallEnd))
+                    const bool face = std::abs(facing) > 0.9;
+                    if (!face && !(std::abs(facing) < 0.1 && wallEnd))
+                        continue;
+                    const bool outside = haveOutline ? !containsPoint(outline->second, c + Vec2{t.normal.x, t.normal.y} * 50.0)
+                                                     : facing > 0.9 || !face;
+                    if (outside)
                         t.surface = Surface::Siding;
                 }
                 // Casings around doors and windows, standing 1" proud of the siding.
@@ -1497,6 +1551,29 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
         for (size_t i = 1; i < p.levels().size(); ++i)
             if (shown(p.levels()[i].id))
                 addFloorJoists(p, p.levels()[i - 1].id, p.levels()[i], mesh);
+    // Beams over each floor and the posts under them: lumber in the framing
+    // view; in the finished house a dropped beam is cased in drywall where it
+    // comes down through the ceiling, and its posts are cased too.
+    if (p.isLayerVisible(p.wallLayer()))
+        for (const FloorBeam &b : p.floorBeams) {
+            if (!shown(b.level))
+                continue;
+            const BeamDesign d = designBeam(p, b);
+            if (!d.valid)
+                continue;
+            const double hw = d.width / 2, wrap = options.framing ? 0.0 : units::inches(0.5);
+            if (options.framing)
+                addBeam(mesh, b.a, b.b, hw, d.bottom, d.top, Surface::Lumber);
+            else if (d.bottom < d.ceiling - 1.0)
+                addBeam(mesh, b.a, b.b, hw + wrap, d.bottom - wrap, d.ceiling, Surface::Ceiling);
+            for (const BeamSupport &s : d.supports) {
+                if (s.wall || s.postHeight < 1.0)
+                    continue;
+                const double half = b.postKind == BeamPostKind::SteelColumn ? units::inches(1.75) : units::inches(2.75);
+                addBeam(mesh, s.at - d.direction * half, s.at + d.direction * half, half + wrap, d.floorZ, d.bottom - wrap,
+                        options.framing ? Surface::Lumber : Surface::Wall);
+            }
+        }
     if (!options.siding)
         for (Triangle &t : mesh.triangles)
             if (t.surface == Surface::Siding || t.surface == Surface::Trim)

@@ -105,7 +105,7 @@ void PlanView::showDragReadouts()
     case HitKind::Corner: {
         std::vector<Id> ignore;
         Vec2 at = hit.point;
-        for (const Wall &w : p.walls())
+        for (const Wall &w : p.allWalls())
             if (w.id == hit.id)
                 at = distance(w.start, hit.point) < distance(w.end, hit.point) ? w.start : w.end;
         for (const WallEnd &we : wallEndsAt(p, at, 1.0))

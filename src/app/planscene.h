@@ -83,10 +83,14 @@ private:
     void addMep(const hewn::Project &p, bool plumbing);
     void addCeilingPlan(const hewn::Project &p);  // planscene_ceiling.cpp
     void addWalls(const hewn::Project &p);
+    void addDividers(const hewn::Project &p);  // room dividers: dashed lines
+    // Beams over this floor and their posts: dashed overhead on the floor plan, solid on the framing plan.
+    void addFloorBeams(const hewn::Project &p, bool framing);
     void addOpenings(const hewn::Project &p);
     void addFloorBelow(const hewn::Project &p);
     void addTrace(const hewn::Project &p);
     void addSectionMark(const hewn::Project &p);
+    void addWallSectionMarks(const hewn::Project &p);
     void addStairs(const hewn::Project &p);
     void addRoof(const hewn::Project &p);
     void addFixtures(const hewn::Project &p);

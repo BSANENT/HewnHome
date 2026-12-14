@@ -6,6 +6,7 @@
 #include <map>
 #include "planview.h"
 #include "model.h"
+#include "newproject.h"
 
 #include <QMainWindow>
 #include <functional>
@@ -22,6 +23,9 @@ class QDockWidget;
 class QActionGroup;
 class QComboBox;
 class QToolBar;
+class QWidgetAction;
+class QToolButton;
+class QVBoxLayout;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -29,13 +33,27 @@ public:
     explicit MainWindow(QWidget *parent = nullptr);
     bool openFile(const QString &path);
     // Offers to recover plans left unsaved by a crash. Call once the window is showing.
-    void offerRecovery();
+    // Offers to recover unsaved work after a crash; true if a plan was recovered.
+    bool offerRecovery();
+    // The guided start (File > New project…): house or pole barn, how it starts, size,
+    // floors and foundation. False if cancelled. `atStartup` words it for the first window.
+    bool newProject(bool atStartup = false);
+    // What the guided start does once it has the answers (also for tests): closes
+    // the project showing, asking to save it first, and opens the new one.
+    bool startNewHouse(const hewn::NewHouseOptions &options, const hewn::HouseBrief &brief = {});
+    bool startNewBarn(const hewn::barn::NewBarnOptions &options);
 
 protected:
     void closeEvent(QCloseEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 
 public:
-    // Pole Barn mode: the window shows the Pole Barn workspace instead of the house.
+    // A window holds one project at a time, a house plan or a pole barn.
+    // switchProjectType closes the one showing (asking to save unsaved changes;
+    // false if cancelled) and starts a fresh one of the other kind.
+    bool switchProjectType(bool poleBarn);
+    // Pole Barn mode: the window shows the Pole Barn workspace instead of the house
+    // (the low-level switch; switchProjectType is the one that closes the other).
     void setPoleBarnMode(bool on);
     bool isPoleBarnMode() const { return m_barnMode; }
 
@@ -89,10 +107,33 @@ private:
     void createSketchMenu();
     void createRemodelMenu();
     void updateOptionsBar(Tool tool);
+    // In a narrow window the tool bars drop their labels (icons only, names on the hover cards) rather than run off the edge.
+    void fitToolbars();
+    int m_toolsFullWidth = 0;
     void setDarkPlanColours(bool dark);
     void markSelection(hewn::Phase phase);
     void importSketch();
-    void setPlanMode(PlanMode mode);
+    void setPlanMode(PlanMode mode);  // goes to that mode's view, unless the current view already shows it
+    void applyPlanMode(PlanMode mode);
+    // Snap panel and ortho lock (mainwindow_snap.cpp).
+    void createSnapControls();
+    void setSnapOptions(const hewn::SnapSettings &options);
+    void setOrthoStep(double degrees);
+    // Plan views and their layer sets (mainwindow_layersets.cpp): floor,
+    // electrical, client, site, foundation, framing, plumbing, hvac.
+    void showView(const QString &view);
+    void useLayerSet(const QString &key);
+    void createViewLayerRow(QWidget *box, QVBoxLayout *column);
+    void refreshLayerSetControls();
+    QString m_viewKey = QStringLiteral("floor");
+    std::map<QString, std::vector<hewn::Id>> m_viewHidden;  // the layers each view last had, this session
+    QComboBox *m_viewSet = nullptr;
+    QLabel *m_viewSetLabel = nullptr;
+    QAction *m_orthoAction = nullptr;
+    class QWidgetAction *m_snapControls = nullptr;  // the Snap and Ortho buttons, on the tool options bar
+    QToolButton *m_snapButton = nullptr, *m_orthoButton = nullptr;
+    class SnapPanel *m_snapPanel = nullptr;
+    QList<QAction *> m_orthoSteps;
     void floorEdit(const QString &undoText, const std::function<void(hewn::Project &)> &change);
     void refresh();
     void updateTitle();
@@ -164,6 +205,7 @@ private:
     QLabel *m_totals = nullptr;
     QComboBox *m_floors = nullptr;
     QComboBox *m_planMode = nullptr;
+    QWidgetAction *m_viewControls = nullptr;  // Floor and Show, at the right of the options bar
     bool m_updatingLayers = false;
     // Pole Barn mode
     class PoleBarnWorkspace *m_barn = nullptr;

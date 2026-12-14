@@ -1,4 +1,5 @@
 #include "planscene.h"
+#include "wallsections.h"
 
 #include "builtins.h"
 #include "curvedwalls.h"
@@ -13,6 +14,7 @@
 #include <QGraphicsPixmapItem>
 
 #include "annotations.h"
+#include "beams.h"
 #include "decks.h"
 #include "theme.h"
 
@@ -75,6 +77,29 @@ Polygon jointedOutline(const Wall &w, const Project &p)
         extended.end = w.end + dir * (w.thickness / 2.0);
     return extended.outline();
 }
+
+// A room divider: a dashed line, picked by clicking near it.
+class DividerLine : public QGraphicsPathItem {
+public:
+    DividerLine(const QPainterPath &path, QPen pen, QColor selected) : QGraphicsPathItem(path), m_selected(selected)
+    {
+        setFlag(ItemIsSelectable);
+        setPen(pen);
+        setBrush(Qt::NoBrush);
+    }
+    QPainterPath shape() const override
+    {
+        QPainterPathStroker stroker;
+        stroker.setWidth(hewn::units::inches(8));  // easy to click: 4" either side
+        return stroker.createStroke(path());
+    }
+    QRectF boundingRect() const override { return shape().boundingRect(); }
+    void paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidget *) override;
+    static inline bool printMode = false;
+
+private:
+    QColor m_selected;
+};
 
 class SelectablePolygon : public QGraphicsPolygonItem {
 public:
@@ -218,6 +243,7 @@ void PlanScene::addWiring(const Project &p)
 void PlanScene::setPrintMode(bool on)
 {
     SelectablePolygon::printMode = on;
+    DividerLine::printMode = on;
     if (m_traceItem)
         m_traceItem->setVisible(!on);  // a traced sketch is never printed
     for (QGraphicsItem *item : m_modelItems)
@@ -268,6 +294,10 @@ void PlanScene::rebuild(const Project &project)
     addRooms(project);
     layer("A-WALL");
     addWalls(project);
+    layer("A-AREA-BNDY");
+    addDividers(project);
+    layer("S-BEAM");
+    addFloorBeams(project, false);
     layer("A-DOOR");
     addOpenings(project);
     addFixtures(project);
@@ -283,6 +313,7 @@ void PlanScene::rebuild(const Project &project)
     addAnnotations(project);
     layer("A-ANNO-SYMB");
     addSectionMark(project);
+    addWallSectionMarks(project);
     m_cadLayer.clear();
 
     const std::unordered_set<Id> keep(previous.begin(), previous.end());
@@ -370,6 +401,61 @@ void PlanScene::addSectionMark(const Project &p)
                  QObject::tr("Section A cut: drag to move it across the house, Delete to hide section marks (Section marks layer)"));
     group->setFlag(QGraphicsItem::ItemIsMovable);
     track(group);
+}
+
+void PlanScene::addWallSectionMarks(const Project &p)
+{
+    // Where each wall section (Sections sheets, B, C, ...) is cut: a short heavy line across
+    // one wall of that assembly, and a bubble outside with its letter over its sheet.
+    if (!p.isLayerVisible(p.sectionMarkLayer()))
+        return;
+    const std::vector<WallSectionType> types = wallSectionTypes(p);
+    if (types.empty() || std::none_of(types.begin(), types.end(), [&](const WallSectionType &t) { return t.markLevel == p.activeLevel(); }))
+        return;
+    const std::map<QString, QString> sheets = wallSectionSheets(p);
+    const double r = units::inches(12);
+    QPen heavy(theme().ink, 2.0);
+    heavy.setCosmetic(true);
+    QPen thin(theme().ink, 1.0);
+    thin.setCosmetic(true);
+    for (size_t i = 0; i < types.size(); ++i) {
+        const WallSectionType &t = types[i];
+        if (t.markLevel != p.activeLevel() || t.look.length() < 0.5)
+            continue;
+        const Vec2 look = t.look.normalized(), along = look.perpendicular();
+        const double half = t.markWallThickness / 2;
+        const Vec2 outEnd = t.markAt - look * (half + units::inches(14)), inEnd = t.markAt + look * (half + units::inches(6));
+        QPainterPath line, bubble, fill;
+        line.moveTo(::toScene(outEnd));
+        line.lineTo(::toScene(inEnd));
+        const Vec2 c = outEnd - look * r;
+        bubble.addEllipse(::toScene(c), r, r);
+        bubble.moveTo(::toScene(c - along * r));
+        bubble.lineTo(::toScene(c + along * r));
+        // The arrow on the bubble points the way the section looks: into the house.
+        QPolygonF tri;
+        tri << ::toScene(c + look * (r * 1.9)) << ::toScene(c + along * (r * 0.75)) << ::toScene(c - along * (r * 0.75));
+        fill.addPolygon(tri);
+        fill.closeSubpath();
+        const QString letter = wallSectionLetter(int(i));
+        const auto sheet = sheets.find(t.key);
+        fill.addPath(modelText({letter}, ::toScene(c) - QPointF(r * 0.22 * letter.size(), r * 0.95), r * 0.8, true));
+        if (sheet != sheets.end())
+            fill.addPath(modelText({sheet->second}, ::toScene(c) - QPointF(r * 0.17 * sheet->second.size(), -r * 0.12), r * 0.6));
+        auto *group = new QGraphicsItemGroup;
+        for (auto [path, pen, brush] : {std::tuple{line, heavy, QBrush(Qt::NoBrush)}, std::tuple{bubble, thin, QBrush(theme().paper)},
+                                        std::tuple{fill, QPen(Qt::NoPen), QBrush(theme().ink)}}) {
+            auto *item = new QGraphicsPathItem(path);
+            item->setPen(pen);
+            item->setBrush(brush);
+            item->setData(kKindRole, QStringLiteral("sectionmark"));
+            group->addToGroup(item);
+        }
+        group->setZValue(40);
+        group->setData(kKindRole, QStringLiteral("sectionmark"));
+        group->setToolTip(QObject::tr("Wall section %1: %2").arg(letter, t.title));
+        track(group);
+    }
 }
 
 void PlanScene::addFloorBelow(const Project &p)
@@ -725,6 +811,42 @@ void PlanScene::addWalls(const Project &p)
         track(outline);
     }
     m_cadLayer = QStringLiteral("A-WALL");
+}
+
+void DividerLine::paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidget *)
+{
+    QPen p = pen();
+    if (isSelected() && !printMode) {
+        p.setColor(m_selected);
+        p.setWidthF(p.widthF() * 1.6);
+    }
+    painter->setPen(p);
+    painter->setBrush(Qt::NoBrush);
+    painter->drawPath(path());
+}
+
+void PlanScene::addDividers(const Project &p)
+{
+    // Room dividers split an open space into rooms; they are drawn as a long
+    // dash, lighter than a wall, so nobody frames them. Hide the Room dividers
+    // layer to leave them off the plan and prints.
+    if (!p.isLayerVisible(p.dividerLayer()))
+        return;
+    QPen pen(theme().ink, 1.0, Qt::CustomDashLine);
+    pen.setDashPattern({8, 5});
+    pen.setCosmetic(true);
+    for (const Wall &w : p.allWalls()) {
+        if (!w.divider || !p.onActiveLevel(w) || w.length() < 1.0)
+            continue;
+        QPainterPath path;
+        path.moveTo(::toScene(w.start));
+        path.lineTo(::toScene(w.end));
+        auto *item = new DividerLine(path, pen, theme().selection);
+        item->setZValue(12);
+        item->setToolTip(QObject::tr("Room divider, %1 long (an invisible wall: splits rooms, never built)")
+                             .arg(units::formatLength(w.length(), p.unitSystem)));
+        track(item, w.id);
+    }
 }
 
 namespace {
@@ -2184,6 +2306,77 @@ void PlanScene::addSite(const Project &p)
                  (theme().darkPlan ? QColor(0xf0, 0x7a, 0x6a) : QColor(0xa3, 0x2a, 0x1e)), 8);
 }
 
+void PlanScene::addFloorBeams(const Project &p, bool framing)
+{
+    const Id level = p.activeLevel();
+    if (!p.isLayerVisible(p.wallLayer()))
+        return;
+    QPen edge(theme().ink, framing ? 1.6 : 1.1, framing ? Qt::SolidLine : Qt::DashLine);
+    edge.setCosmetic(true);
+    QPen postPen(theme().ink, 1.2);
+    postPen.setCosmetic(true);
+    for (const FloorBeam &b : p.floorBeams) {
+        if (b.level != level || distance(b.a, b.b) < 1)
+            continue;
+        const BeamDesign d = designBeam(p, b);
+        const Vec2 u = d.direction, n = u.perpendicular();
+        const double hw = d.width / 2;
+        const QPolygonF poly{::toScene(b.a + n * hw), ::toScene(b.b + n * hw), ::toScene(b.b - n * hw), ::toScene(b.a - n * hw)};
+        auto *item = new SelectablePolygon(poly, framing ? QBrush(theme().wallFill) : QBrush(Qt::transparent), theme().selectionFill);
+        item->setPen(edge);
+        item->setZValue(framing ? 5 : 22);  // overhead: over the rooms and fixtures
+        item->setToolTip(QObject::tr("Beam %1: %2, %3").arg(d.mark, d.sizeName, b.flush ? QObject::tr("flush") : QObject::tr("dropped")));
+        track(item, b.id);
+        // Posts: a square with a cross, solid (they stand on this floor).
+        QPainterPath posts;
+        for (const BeamSupport &s : d.supports) {
+            if (s.wall)
+                continue;
+            const double h = b.postKind == BeamPostKind::SteelColumn ? units::inches(2) : units::inches(2.75);
+            const Vec2 c = s.at;
+            const QPolygonF sq{::toScene(c + (u + n) * h), ::toScene(c + (u - n) * h), ::toScene(c - (u + n) * h), ::toScene(c - (u - n) * h)};
+            if (b.postKind == BeamPostKind::SteelColumn) {
+                posts.addEllipse(::toScene(c), h, h);
+            } else {
+                posts.addPolygon(sq);
+                posts.closeSubpath();
+            }
+            posts.moveTo(sq[0]);
+            posts.lineTo(sq[2]);
+            posts.moveTo(sq[1]);
+            posts.lineTo(sq[3]);
+        }
+        if (!posts.isEmpty()) {
+            auto *pi = new QGraphicsPathItem(posts);
+            pi->setPen(postPen);
+            pi->setBrush(theme().wallFill);
+            pi->setZValue(23);
+            pi->setAcceptedMouseButtons(Qt::NoButton);
+            track(pi);
+        }
+        // The mark and size along it, on one side, reading left to right.
+        Vec2 along = u;
+        if (along.x < -1e-6 || (std::abs(along.x) < 1e-6 && along.y < 0))
+            along = along * -1.0;
+        QPainterPath text = modelText({QStringLiteral("%1  %2%3").arg(d.mark, d.sizeName, b.flush ? QObject::tr(" FLUSH") : QObject::tr(" DROPPED"))},
+                                      QPointF(0, 0), units::inches(7));
+        const QRectF r = text.boundingRect();
+        text.translate(-r.center().x(), -r.bottom() - units::inches(3));
+        QTransform tr;
+        const Vec2 mid = (b.a + b.b) * 0.5;
+        tr.translate(::toScene(mid).x(), ::toScene(mid).y());
+        const QPointF dirScene = ::toScene(mid + along) - ::toScene(mid);
+        tr.rotateRadians(std::atan2(dirScene.y(), dirScene.x()));
+        tr.translate(0, -hw);
+        auto *ti = new QGraphicsPathItem(tr.map(text));
+        ti->setPen(Qt::NoPen);
+        ti->setBrush(theme().ink);
+        ti->setZValue(23);
+        ti->setAcceptedMouseButtons(Qt::NoButton);
+        track(ti);
+    }
+}
+
 void PlanScene::addFraming(const Project &p)
 {
     const Id level = p.activeLevel();
@@ -2328,6 +2521,7 @@ void PlanScene::addFraming(const Project &p)
         arrowPen.setCosmetic(true);
         pathItem(arrow, arrowPen, Qt::NoBrush, 6);
     }
+    addFloorBeams(p, true);
     // Stair openings in this floor: doubled headers and trimmers around them.
     QPainterPath wells, wellText;
     for (const StairOpening &o : floorOpenings(p, level))
@@ -2354,6 +2548,8 @@ void PlanScene::addFraming(const Project &p)
         notes << (roofShown ? QObject::tr("•  Overhead: %1") : QObject::tr("•  Overhead (arrow): %1")).arg(over.text);
     if (!floorOpenings(p, level).empty())
         notes << QObject::tr("•  Stair opening framed with doubled headers and trimmers");
+    for (const QString &n : beamNotes(p, level))
+        notes << QStringLiteral("•  ") + n;
     for (const QString &n : framingNotes(p, level))
         notes << QStringLiteral("•  ") + n;
     notes << QObject::tr("•  Black: studs and king studs.  Brown: jack studs under headers.  Dashed: headers");
@@ -2930,9 +3126,25 @@ void PlanScene::addRoof(const Project &p)
         maxX = std::max(maxX, v.x);
         minY = std::min(minY, v.y);
     }
-    const Vec2 low{minX + 0.25 * (maxX - minX), minY};
+    Vec2 at{minX + 0.25 * (maxX - minX), minY - units::inches(30)};
+    // With dimension strings round the house, the note would land among them
+    // (and push the printed plan down a scale below them): it goes out past the
+    // strings on the left, halfway up, where the sheet has room across.
+    double left = minX, maxY = minY;
+    for (Vec2 v : roof.eaves)
+        maxY = std::max(maxY, v.y);
+    bool strings = false;
+    for (const ExteriorDimension &d : exteriorDimensions(p, p.activeLevel())) {
+        const Vec2 dir = (d.end - d.start).normalized();
+        if (std::abs(dir.x) > 0.01)
+            continue;
+        strings = true;
+        left = std::min(left, d.start.x + dir.perpendicular().x * d.offset);
+    }
+    if (strings)
+        at = {left - units::feet(8), (minY + maxY) / 2};
     auto *label = new LabelItem({QObject::tr("%1 roof, %2 in 12").arg(roofStyleName(p.roof.style)).arg(p.roof.pitch)});
-    label->setPos(::toScene(low + Vec2{0, -units::inches(30)}));
+    label->setPos(::toScene(at));
     label->setZValue(25);
     makeHideable(label, QStringLiteral("roofnote"),
                  QObject::tr("Roof note: select and press Delete to hide roof notes (Roof notes layer)"));

@@ -198,6 +198,7 @@ bool Project::removeLevel(Id id)
     std::erase_if(m_fixtures, [id](const Fixture &f) { return f.level == id; });
     std::erase_if(m_annotations, [id](const Annotation &a) { return a.level == id; });
     std::erase_if(m_decks, [id](const Deck &d) { return d.level == id; });
+    std::erase_if(floorBeams, [id](const FloorBeam &b) { return b.level == id; });
     std::erase_if(m_levels, [id](const Level &l) { return l.id == id; });
     if (m_activeLevel == id)
         m_activeLevel = m_levels.front().id;
@@ -416,7 +417,7 @@ double Project::roomAreaOnLevel(Id levelId) const
 void Project::createDefaultLayers()
 {
     m_layers.clear();
-    for (const char *name : {"Walls", "Doors and windows", "Rooms", "Dimensions", "Stairs", "Roof", "Cabinets and fixtures", "Notes", "Electrical", "Decks and porches", "Furniture", "Plumbing", "Section marks", "Roof notes"})
+    for (const char *name : {"Walls", "Doors and windows", "Rooms", "Dimensions", "Stairs", "Roof", "Cabinets and fixtures", "Notes", "Electrical", "Decks and porches", "Furniture", "Plumbing", "Section marks", "Roof notes", "Room dividers"})
         m_layers.push_back(Layer{nextId(), QString::fromLatin1(name)});
 }
 
@@ -431,6 +432,15 @@ Wall Project::makeWall(Vec2 start, Vec2 end, WallKind kind)
     w.height = defaults.wallHeight;
     w.layer = wallLayer();
     w.level = m_activeLevel;
+    return w;
+}
+
+Wall Project::makeDivider(Vec2 start, Vec2 end)
+{
+    Wall w = makeWall(start, end, WallKind::Interior);
+    w.divider = true;
+    w.thickness = 0;
+    w.layer = dividerLayer();
     return w;
 }
 
@@ -467,7 +477,21 @@ Opening Project::makeOpening(Id wallId, OpeningKind kind, double offset)
     return o;
 }
 
-void Project::addWall(const Wall &w) { reserveId(w.id); m_walls.push_back(w); }
+void Project::addWall(const Wall &w)
+{
+    reserveId(w.id);
+    m_walls.push_back(w);
+    if (!w.divider)
+        m_builtWalls.push_back(w);
+}
+
+void Project::rebuildBuiltWalls()
+{
+    m_builtWalls.clear();
+    for (const Wall &w : m_walls)
+        if (!w.divider)
+            m_builtWalls.push_back(w);
+}
 void Project::addOpening(const Opening &o) { reserveId(o.id); m_openings.push_back(o); }
 void Project::addRoom(const Room &r) { reserveId(r.id); m_rooms.push_back(r); }
 void Project::addLayer(const Layer &l) { reserveId(l.id); m_layers.push_back(l); }
@@ -478,6 +502,8 @@ bool Project::removeWall(Id id)
     if (it == m_walls.end())
         return false;
     m_walls.erase(it);
+    if (auto b = findById(m_builtWalls, id); b != m_builtWalls.end())
+        m_builtWalls.erase(b);
     std::erase_if(m_openings, [id](const Opening &o) { return o.wallId == id; });
     return true;
 }
@@ -505,7 +531,15 @@ bool Project::replaceWall(const Wall &w)
     auto it = findById(m_walls, w.id);
     if (it == m_walls.end())
         return false;
+    const bool wasDivider = it->divider;
     *it = w;
+    if (wasDivider != w.divider) {
+        rebuildBuiltWalls();
+    } else if (!w.divider) {
+        // Changed in place, so pointers into walls() stay good, as they do for allWalls().
+        if (auto b = findById(m_builtWalls, w.id); b != m_builtWalls.end())
+            *b = w;
+    }
     return true;
 }
 
@@ -607,6 +641,41 @@ bool Project::isRemodel() const
     return false;
 }
 
+double walledPerimeter(const Project &p, const Room &r)
+{
+    const double tol = units::inches(4);  // a divider ends on a wall's centre line or face
+    double total = 0;
+    const size_t n = r.boundary.size();
+    for (size_t i = 0; i < n; ++i) {
+        const Vec2 a = r.boundary[i], b = r.boundary[(i + 1) % n];
+        const double len = distance(a, b);
+        total += len;
+        if (len < 1.0)
+            continue;
+        const Vec2 u = (b - a) * (1.0 / len), nrm = u.perpendicular();
+        // The parts of this side covered by dividers, merged so overlaps count once.
+        std::vector<std::pair<double, double>> covered;
+        for (const Wall &w : p.allWalls()) {
+            if (!w.divider || w.level != r.level || std::abs(dot(w.start - a, nrm)) > tol || std::abs(dot(w.end - a, nrm)) > tol)
+                continue;
+            double s0 = dot(w.start - a, u), s1 = dot(w.end - a, u);
+            if (s0 > s1)
+                std::swap(s0, s1);
+            s0 = std::max(s0, 0.0), s1 = std::min(s1, len);
+            if (s1 > s0)
+                covered.push_back({s0, s1});
+        }
+        std::sort(covered.begin(), covered.end());
+        double reach = 0;
+        for (const auto &[s0, s1] : covered) {
+            if (s1 > reach)
+                total -= s1 - std::max(s0, reach);
+            reach = std::max(reach, s1);
+        }
+    }
+    return total;
+}
+
 Project asBuilt(const Project &p)
 {
     Project out = p;
@@ -635,6 +704,7 @@ double Project::totalRoomArea() const
 void Project::clear()
 {
     m_walls.clear();
+    m_builtWalls.clear();
     m_openings.clear();
     m_rooms.clear();
     m_stairs.clear();
@@ -663,6 +733,10 @@ void Project::setContents(std::vector<Layer> layers, std::vector<Wall> walls, st
     m_layers = std::move(layers);
     m_walls = std::move(walls);
     m_openings = std::move(openings);
+    std::erase_if(m_openings, [this](const Opening &o) {
+        const Wall *w = wall(o.wallId);
+        return w && w->divider;
+    });
     m_rooms = std::move(rooms);
     m_nextId = nextId;
     if (m_layers.size() < 4)
@@ -692,6 +766,11 @@ void Project::setContents(std::vector<Layer> layers, std::vector<Wall> walls, st
         m_layers.push_back(Layer{this->nextId(), QStringLiteral("Section marks")});
     if (m_layers.size() == 13)
         m_layers.push_back(Layer{this->nextId(), QStringLiteral("Roof notes")});
+    if (m_layers.size() == 14)
+        m_layers.push_back(Layer{this->nextId(), QStringLiteral("Room dividers")});
+    for (Wall &w : m_walls)
+        if (w.divider)
+            w.layer = dividerLayer();
     m_levels = std::move(levels);
     if (m_levels.empty()) {
         // Files from before storeys existed: everything is on the first floor.
@@ -704,6 +783,7 @@ void Project::setContents(std::vector<Layer> layers, std::vector<Wall> walls, st
         renumberLevels();
         m_activeLevel = level(activeLevel) ? activeLevel : m_levels.front().id;
     }
+    rebuildBuiltWalls();
 }
 
 void setDoorStyle(Opening &o, DoorStyle style, const Defaults &d)
