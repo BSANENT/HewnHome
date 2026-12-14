@@ -138,10 +138,50 @@ enum class OpeningKind { Door, Window };
 // height), a pass-through (counter height up to head height) and a niche (a
 // recess into one face of the wall, not through it). New styles go at the end:
 // files store the number.
-enum class DoorStyle { Hinged, Double, Sliding, Pocket, Bifold, Garage, Cased, PassThrough, Niche };
-constexpr DoorStyle kLastDoorStyle = DoorStyle::Niche;
+enum class DoorStyle { Hinged, Double, Sliding, Pocket, Bifold, Garage, Cased, PassThrough, Niche,
+                       Barn, DoubleBarn, Dutch, EntrySidelights, MultiSlide, FoldingPatio, DoublePocket };
+constexpr DoorStyle kLastDoorStyle = DoorStyle::DoublePocket;
 inline bool isDoorless(DoorStyle s) { return s == DoorStyle::Cased || s == DoorStyle::PassThrough || s == DoorStyle::Niche; }
-enum class WindowStyle { Fixed, Sliding, Casement, DoubleHung };
+// Doors with a leaf that swings on hinges: they get a swing arc, handing and a knob.
+inline bool isSwingDoor(DoorStyle s)
+{
+    return s == DoorStyle::Hinged || s == DoorStyle::Double || s == DoorStyle::Dutch || s == DoorStyle::EntrySidelights;
+}
+// Doors that slide on a track on the face of the wall (barn doors).
+inline bool isBarnDoor(DoorStyle s) { return s == DoorStyle::Barn || s == DoorStyle::DoubleBarn; }
+// Doors that are mostly glass in their own frames: patio sliders and folding glass walls.
+inline bool isPatioDoor(DoorStyle s) { return s == DoorStyle::Sliding || s == DoorStyle::MultiSlide || s == DoorStyle::FoldingPatio; }
+// The order styles are offered in pickers: alike styles together, doorless openings last.
+const std::vector<DoorStyle> &doorStyleOrder();
+
+// New styles go at the end: files store the number.
+enum class WindowStyle { Fixed, Sliding, Casement, DoubleHung, Awning, Hopper, SingleHung, ArchTop, Round };
+constexpr WindowStyle kLastWindowStyle = WindowStyle::Round;
+const std::vector<WindowStyle> &windowStyleOrder();
+
+// How a door leaf looks (hinged, pocket, barn, bifold and Dutch doors).
+enum class DoorDesign { Panel, Flush, SixPanel, Shaker, Craftsman, HalfGlass, FullGlass, Louvered, BarnZ, BarnX };
+constexpr DoorDesign kLastDoorDesign = DoorDesign::BarnX;
+QString doorDesignName(DoorDesign d);
+// How an overhead garage door looks.
+enum class GarageDesign { RaisedPanel, Flush, CarriageHouse, WindowsTop, FullView };
+constexpr GarageDesign kLastGarageDesign = GarageDesign::FullView;
+QString garageDesignName(GarageDesign d);
+// The pattern of grilles when a window or glass door has grids.
+enum class GridPattern { Colonial, Prairie, TopOnly, Craftsman, Diamond };
+constexpr GridPattern kLastGridPattern = GridPattern::Diamond;
+QString gridPatternName(GridPattern g);
+// Outside trim around a door or window.
+enum class CasingStyle { Standard, Narrow, Wide, Craftsman, None };
+constexpr CasingStyle kLastCasingStyle = CasingStyle::None;
+QString casingStyleName(CasingStyle c);
+// Width of the side casings, and of the head casing (which can be taller).
+double casingWidth(CasingStyle c);
+double casingHeadHeight(CasingStyle c);
+// Shutters beside a window, on the outside.
+enum class ShutterStyle { None, Louvered, Panel, BoardAndBatten };
+constexpr ShutterStyle kLastShutterStyle = ShutterStyle::BoardAndBatten;
+QString shutterStyleName(ShutterStyle s);
 
 QString doorStyleName(DoorStyle s);
 QString windowStyleName(WindowStyle s);
@@ -167,7 +207,12 @@ struct Opening {
     bool swingFlipped = false;  // hinged doors: swing to the other side of the wall
     bool hingeAtEnd = false;    // hinged doors: hinge on the other jamb
     QString header;             // header over the opening (see headerOptions); empty: sized from the span table
-    bool grids = false;         // windows: grilles (muntins) dividing the glass
+    bool grids = false;         // windows and glass doors: grilles (muntins) dividing the glass
+    GridPattern gridPattern = GridPattern::Colonial;
+    DoorDesign doorDesign = DoorDesign::Panel;
+    GarageDesign garageDesign = GarageDesign::RaisedPanel;
+    CasingStyle casing = CasingStyle::Standard;
+    ShutterStyle shutters = ShutterStyle::None;  // windows only
     QString supplier;           // who it's ordered from; empty: the project's window or door supplier
     QString model;              // the supplier's product or series name
 };
@@ -184,6 +229,14 @@ inline double openingBottom(const Opening &o)
 void setDoorStyle(Opening &o, DoorStyle style, const Defaults &defaults);
 // A niche's depth into the wall from its open face: a stud bay, less 1/2" for the back.
 double nicheDepth(const Wall &w);
+// An entry door with sidelights: the width of each glass sidelight (the door
+// leaf is the rest, in the middle). 0 for other styles.
+double sidelightWidth(const Opening &o);
+// The swinging or sliding leaf's span along the wall, from the opening's centre:
+// the whole width for most doors, less the sidelights for an entry.
+inline double doorLeafWidth(const Opening &o) { return o.width - 2 * sidelightWidth(o); }
+// Whether a door has glass you can see through: patio doors, and leaves with a glass design.
+bool doorHasGlass(const Opening &o);
 
 enum class FloorFinish { VinylPlank, Hardwood, Laminate, Carpet, Tile, Concrete };
 

@@ -40,6 +40,112 @@ QString doorStyleName(DoorStyle s)
     case DoorStyle::Cased: return QStringLiteral("Cased opening");
     case DoorStyle::PassThrough: return QStringLiteral("Pass-through");
     case DoorStyle::Niche: return QStringLiteral("Niche");
+    case DoorStyle::Barn: return QStringLiteral("Barn (sliding on the wall)");
+    case DoorStyle::DoubleBarn: return QStringLiteral("Double barn");
+    case DoorStyle::Dutch: return QStringLiteral("Dutch (split)");
+    case DoorStyle::EntrySidelights: return QStringLiteral("Entry with sidelights");
+    case DoorStyle::MultiSlide: return QStringLiteral("Multi-slide patio");
+    case DoorStyle::FoldingPatio: return QStringLiteral("Folding glass wall");
+    case DoorStyle::DoublePocket: return QStringLiteral("Double pocket");
+    }
+    return {};
+}
+
+const std::vector<DoorStyle> &doorStyleOrder()
+{
+    static const std::vector<DoorStyle> order{
+        DoorStyle::Hinged,     DoorStyle::Double,       DoorStyle::EntrySidelights, DoorStyle::Dutch,
+        DoorStyle::Sliding,    DoorStyle::MultiSlide,   DoorStyle::FoldingPatio,    DoorStyle::Pocket,
+        DoorStyle::DoublePocket, DoorStyle::Barn,       DoorStyle::DoubleBarn,      DoorStyle::Bifold,
+        DoorStyle::Garage,     DoorStyle::Cased,        DoorStyle::PassThrough,     DoorStyle::Niche};
+    return order;
+}
+
+const std::vector<WindowStyle> &windowStyleOrder()
+{
+    static const std::vector<WindowStyle> order{WindowStyle::Fixed,  WindowStyle::Sliding,    WindowStyle::Casement,
+                                                WindowStyle::DoubleHung, WindowStyle::SingleHung, WindowStyle::Awning,
+                                                WindowStyle::Hopper, WindowStyle::ArchTop,    WindowStyle::Round};
+    return order;
+}
+
+QString doorDesignName(DoorDesign d)
+{
+    switch (d) {
+    case DoorDesign::Panel: return QStringLiteral("Three panel");
+    case DoorDesign::Flush: return QStringLiteral("Flush (slab)");
+    case DoorDesign::SixPanel: return QStringLiteral("Six panel colonial");
+    case DoorDesign::Shaker: return QStringLiteral("Shaker (two panel)");
+    case DoorDesign::Craftsman: return QStringLiteral("Craftsman (lites over panels)");
+    case DoorDesign::HalfGlass: return QStringLiteral("Half glass");
+    case DoorDesign::FullGlass: return QStringLiteral("Full glass (French)");
+    case DoorDesign::Louvered: return QStringLiteral("Louvered");
+    case DoorDesign::BarnZ: return QStringLiteral("Plank with Z brace");
+    case DoorDesign::BarnX: return QStringLiteral("Plank with X brace");
+    }
+    return {};
+}
+
+QString garageDesignName(GarageDesign d)
+{
+    switch (d) {
+    case GarageDesign::RaisedPanel: return QStringLiteral("Raised panel");
+    case GarageDesign::Flush: return QStringLiteral("Flush (modern)");
+    case GarageDesign::CarriageHouse: return QStringLiteral("Carriage house");
+    case GarageDesign::WindowsTop: return QStringLiteral("Panel with windows on top");
+    case GarageDesign::FullView: return QStringLiteral("Full view glass");
+    }
+    return {};
+}
+
+QString gridPatternName(GridPattern g)
+{
+    switch (g) {
+    case GridPattern::Colonial: return QStringLiteral("Colonial (even lites)");
+    case GridPattern::Prairie: return QStringLiteral("Prairie (border lites)");
+    case GridPattern::TopOnly: return QStringLiteral("Top sash only");
+    case GridPattern::Craftsman: return QStringLiteral("Craftsman (bars at the top)");
+    case GridPattern::Diamond: return QStringLiteral("Diamond");
+    }
+    return {};
+}
+
+QString casingStyleName(CasingStyle c)
+{
+    switch (c) {
+    case CasingStyle::Standard: return QStringLiteral("Standard 3 1/2\"");
+    case CasingStyle::Narrow: return QStringLiteral("Brick mould 2\"");
+    case CasingStyle::Wide: return QStringLiteral("Wide 5 1/2\"");
+    case CasingStyle::Craftsman: return QStringLiteral("Craftsman (wide head and cap)");
+    case CasingStyle::None: return QStringLiteral("None");
+    }
+    return {};
+}
+
+double casingWidth(CasingStyle c)
+{
+    switch (c) {
+    case CasingStyle::Standard: return units::inches(3.5);
+    case CasingStyle::Narrow: return units::inches(2);
+    case CasingStyle::Wide: return units::inches(5.5);
+    case CasingStyle::Craftsman: return units::inches(4.5);
+    case CasingStyle::None: return 0;
+    }
+    return units::inches(3.5);
+}
+
+double casingHeadHeight(CasingStyle c)
+{
+    return c == CasingStyle::Craftsman ? units::inches(7.25) : casingWidth(c);
+}
+
+QString shutterStyleName(ShutterStyle s)
+{
+    switch (s) {
+    case ShutterStyle::None: return QStringLiteral("None");
+    case ShutterStyle::Louvered: return QStringLiteral("Louvered");
+    case ShutterStyle::Panel: return QStringLiteral("Raised panel");
+    case ShutterStyle::BoardAndBatten: return QStringLiteral("Board and batten");
     }
     return {};
 }
@@ -51,6 +157,11 @@ QString windowStyleName(WindowStyle s)
     case WindowStyle::Sliding: return QStringLiteral("Sliding");
     case WindowStyle::Casement: return QStringLiteral("Casement (crank-out)");
     case WindowStyle::DoubleHung: return QStringLiteral("Double hung");
+    case WindowStyle::Awning: return QStringLiteral("Awning (hinged at top)");
+    case WindowStyle::Hopper: return QStringLiteral("Hopper (hinged at bottom)");
+    case WindowStyle::SingleHung: return QStringLiteral("Single hung");
+    case WindowStyle::ArchTop: return QStringLiteral("Arch top");
+    case WindowStyle::Round: return QStringLiteral("Round (bull's-eye)");
     }
     return {};
 }
@@ -67,6 +178,13 @@ double typicalWidth(DoorStyle s)
     case DoorStyle::Cased: return units::inches(48);
     case DoorStyle::PassThrough: return units::inches(36);
     case DoorStyle::Niche: return units::inches(14.5);
+    case DoorStyle::Barn: return units::inches(36);
+    case DoorStyle::DoubleBarn: return units::inches(60);
+    case DoorStyle::Dutch: return units::inches(36);
+    case DoorStyle::EntrySidelights: return units::inches(64);
+    case DoorStyle::MultiSlide: return units::inches(144);
+    case DoorStyle::FoldingPatio: return units::inches(144);
+    case DoorStyle::DoublePocket: return units::inches(60);
     }
     return units::inches(32);
 }
@@ -78,6 +196,11 @@ double typicalWidth(WindowStyle s)
     case WindowStyle::Sliding: return units::inches(36);
     case WindowStyle::Casement: return units::inches(24);
     case WindowStyle::DoubleHung: return units::inches(32);
+    case WindowStyle::Awning: return units::inches(36);
+    case WindowStyle::Hopper: return units::inches(32);
+    case WindowStyle::SingleHung: return units::inches(32);
+    case WindowStyle::ArchTop: return units::inches(36);
+    case WindowStyle::Round: return units::inches(24);
     }
     return units::inches(36);
 }
@@ -809,6 +932,33 @@ void setDoorStyle(Opening &o, DoorStyle style, const Defaults &d)
             o.height = std::max(o.height, units::feet(7));
         break;
     }
+    // Barn doors look like barn doors: planks with a brace, unless a look was picked.
+    if (isBarnDoor(style) && o.doorDesign == DoorDesign::Panel)
+        o.doorDesign = DoorDesign::BarnZ;
+    else if (!isBarnDoor(style) && (o.doorDesign == DoorDesign::BarnZ || o.doorDesign == DoorDesign::BarnX))
+        o.doorDesign = DoorDesign::Panel;
+}
+
+double sidelightWidth(const Opening &o)
+{
+    if (o.kind != OpeningKind::Door || o.doorStyle != DoorStyle::EntrySidelights)
+        return 0;
+    return std::clamp((o.width - units::inches(36)) / 2, units::inches(8), units::inches(18));
+}
+
+bool doorHasGlass(const Opening &o)
+{
+    if (o.kind != OpeningKind::Door)
+        return false;
+    if (isPatioDoor(o.doorStyle))
+        return true;
+    if (o.doorStyle == DoorStyle::Garage)
+        return o.garageDesign == GarageDesign::FullView || o.garageDesign == GarageDesign::WindowsTop ||
+               o.garageDesign == GarageDesign::CarriageHouse;
+    if (isDoorless(o.doorStyle))
+        return false;
+    return o.doorDesign == DoorDesign::HalfGlass || o.doorDesign == DoorDesign::FullGlass || o.doorDesign == DoorDesign::Craftsman ||
+           o.doorStyle == DoorStyle::EntrySidelights;
 }
 
 double nicheDepth(const Wall &w)

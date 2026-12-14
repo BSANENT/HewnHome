@@ -1841,29 +1841,65 @@ void PropertiesPanel::showOpening(const Opening &opening)
 
     auto *style = new QComboBox(m_form);
     if (door) {
-        for (int i = 0; i <= int(kLastDoorStyle); ++i)
-            style->addItem(doorStyleName(DoorStyle(i)));
-        style->setCurrentIndex(int(opening.doorStyle));
+        for (DoorStyle st : doorStyleOrder())
+            style->addItem(doorStyleName(st), int(st));
+        style->setCurrentIndex(style->findData(int(opening.doorStyle)));
     } else {
-        for (int i = 0; i <= int(WindowStyle::DoubleHung); ++i)
-            style->addItem(windowStyleName(WindowStyle(i)));
-        style->setCurrentIndex(int(opening.windowStyle));
+        for (WindowStyle st : windowStyleOrder())
+            style->addItem(windowStyleName(st), int(st));
+        style->setCurrentIndex(style->findData(int(opening.windowStyle)));
     }
     m_layout->addRow(tr("Style"), style);
-    connect(style, &QComboBox::currentIndexChanged, this, [this, id, door](int index) {
+    connect(style, &QComboBox::currentIndexChanged, this, [this, id, door, style](int index) {
+        const int value = style->itemData(index).toInt();
         edit(door ? tr("Change door style") : tr("Change window style"), [&](Project &p) {
             Opening o = *p.opening(id);
             // If the width was the usual one for the old style, switch to the usual one for the new style.
             if (door) {
-                hewn::setDoorStyle(o, DoorStyle(index), p.defaults);
+                hewn::setDoorStyle(o, DoorStyle(value), p.defaults);
             } else {
                 if (std::abs(o.width - typicalWidth(o.windowStyle)) < 1.0)
-                    o.width = typicalWidth(WindowStyle(index));
-                o.windowStyle = WindowStyle(index);
+                    o.width = typicalWidth(WindowStyle(value));
+                o.windowStyle = WindowStyle(value);
+                // A round window starts out round.
+                if (o.windowStyle == WindowStyle::Round && std::abs(o.height - o.width) > 1.0) {
+                    const double head = o.sill + o.height;
+                    o.height = o.width;
+                    o.sill = std::max(0.0, head - o.height);
+                }
             }
             p.replaceOpening(o);
         });
     });
+
+    // How it looks: the leaf's design, or the garage door's.
+    auto enumCombo = [this, id](const QString &label, int count, int current, auto nameOf, const QString &undo, auto apply,
+                                const QString &tip = {}) {
+        auto *box = new QComboBox(m_form);
+        for (int i = 0; i < count; ++i)
+            box->addItem(nameOf(i));
+        box->setCurrentIndex(current);
+        if (!tip.isEmpty())
+            box->setToolTip(tip);
+        m_layout->addRow(label, box);
+        connect(box, &QComboBox::currentIndexChanged, this, [this, id, undo, apply](int index) {
+            edit(undo, [&](Project &p) {
+                Opening o = *p.opening(id);
+                apply(o, index);
+                p.replaceOpening(o);
+            });
+        });
+        return box;
+    };
+    if (door && opening.doorStyle == DoorStyle::Garage) {
+        enumCombo(tr("Look"), int(kLastGarageDesign) + 1, int(opening.garageDesign),
+                  [](int i) { return garageDesignName(GarageDesign(i)); }, tr("Change garage door look"),
+                  [](Opening &o, int i) { o.garageDesign = GarageDesign(i); }, tr("Panels, glass and trim on the outside of the door"));
+    } else if (door && !isDoorless(opening.doorStyle) && !isPatioDoor(opening.doorStyle)) {
+        enumCombo(tr("Design"), int(kLastDoorDesign) + 1, int(opening.doorDesign),
+                  [](int i) { return doorDesignName(DoorDesign(i)); }, tr("Change door design"),
+                  [](Opening &o, int i) { o.doorDesign = DoorDesign(i); }, tr("Panels, glass, louvers or planks on the door leaf"));
+    }
 
     if (door && opening.doorStyle == DoorStyle::Niche) {
         auto *flip = new QPushButton(tr("Open to the other side"), m_form);
@@ -1877,13 +1913,17 @@ void PropertiesPanel::showOpening(const Opening &opening)
             });
         });
     }
-    if (door && (opening.doorStyle == DoorStyle::Hinged || opening.doorStyle == DoorStyle::Double ||
-                 opening.doorStyle == DoorStyle::Bifold)) {
+    const bool handed = door && (opening.doorStyle == DoorStyle::Hinged || opening.doorStyle == DoorStyle::Dutch ||
+                                 opening.doorStyle == DoorStyle::EntrySidelights || opening.doorStyle == DoorStyle::Barn ||
+                                 opening.doorStyle == DoorStyle::FoldingPatio);
+    if (door && (isSwingDoor(opening.doorStyle) || opening.doorStyle == DoorStyle::Bifold || isBarnDoor(opening.doorStyle) ||
+                 opening.doorStyle == DoorStyle::FoldingPatio)) {
         auto *flips = new QWidget(m_form);
         auto *row = new QHBoxLayout(flips);
         row->setContentsMargins(0, 0, 0, 0);
-        auto *swingButton = new QPushButton(tr("Flip swing"), flips);
-        swingButton->setToolTip(tr("Open into the other room"));
+        const bool slides = isBarnDoor(opening.doorStyle);
+        auto *swingButton = new QPushButton(slides ? tr("Other face") : tr("Flip swing"), flips);
+        swingButton->setToolTip(slides ? tr("Hang it on the other face of the wall") : tr("Open into the other room"));
         row->addWidget(swingButton);
         connect(swingButton, &QPushButton::clicked, this, [this, id] {
             edit(tr("Flip door swing"), [&](Project &p) {
@@ -1892,9 +1932,10 @@ void PropertiesPanel::showOpening(const Opening &opening)
                 p.replaceOpening(o);
             });
         });
-        if (opening.doorStyle == DoorStyle::Hinged) {
-            auto *hingeButton = new QPushButton(tr("Flip hinge"), flips);
-            hingeButton->setToolTip(tr("Put the hinges on the other side of the door"));
+        if (handed) {
+            auto *hingeButton = new QPushButton(slides ? tr("Slide other way") : tr("Flip hinge"), flips);
+            hingeButton->setToolTip(slides ? tr("Roll the door open toward the other end of the wall")
+                                           : tr("Put the hinges on the other side of the door"));
             row->addWidget(hingeButton);
             connect(hingeButton, &QPushButton::clicked, this, [this, id] {
                 edit(tr("Flip door hinge"), [&](Project &p) {
@@ -1966,17 +2007,32 @@ void PropertiesPanel::showOpening(const Opening &opening)
                         p.replaceOpening(o);
                     },
                     0.0);
-    if (!door) {
+    if (!door || (doorHasGlass(opening) && opening.doorStyle != DoorStyle::Garage)) {
         auto *grids = new QCheckBox(tr("Grilles dividing the glass"), m_form);
         grids->setChecked(opening.grids);
         m_layout->addRow(tr("Grids"), grids);
-        connect(grids, &QCheckBox::toggled, this, [this, id](bool on) {
-            edit(on ? tr("Add window grids") : tr("Remove window grids"), [&](Project &p) {
-                Opening o = *p.opening(id);
-                o.grids = on;
-                p.replaceOpening(o);
-            });
+        connect(grids, &QCheckBox::toggled, this, [this, id, door](bool on) {
+            edit(on ? (door ? tr("Add door grids") : tr("Add window grids")) : (door ? tr("Remove door grids") : tr("Remove window grids")),
+                 [&](Project &p) {
+                     Opening o = *p.opening(id);
+                     o.grids = on;
+                     p.replaceOpening(o);
+                 });
         });
+        if (opening.grids)
+            enumCombo(tr("Grid pattern"), int(kLastGridPattern) + 1, int(opening.gridPattern),
+                      [](int i) { return gridPatternName(GridPattern(i)); }, tr("Change grid pattern"),
+                      [](Opening &o, int i) { o.gridPattern = GridPattern(i); });
+    }
+    if (!(door && opening.doorStyle == DoorStyle::Niche))
+        enumCombo(tr("Outside trim"), int(kLastCasingStyle) + 1, int(opening.casing),
+                  [](int i) { return casingStyleName(CasingStyle(i)); }, tr("Change outside trim"),
+                  [](Opening &o, int i) { o.casing = CasingStyle(i); }, tr("The casing around it on the outside of an exterior wall"));
+    if (!door && opening.windowStyle != WindowStyle::ArchTop && opening.windowStyle != WindowStyle::Round)
+        enumCombo(tr("Shutters"), int(kLastShutterStyle) + 1, int(opening.shutters),
+                  [](int i) { return shutterStyleName(ShutterStyle(i)); }, tr("Change shutters"),
+                  [](Opening &o, int i) { o.shutters = ShutterStyle(i); }, tr("Shutters each side, on the outside of an exterior wall"));
+    if (!door) {
         // The same style and size on every window on this side of the house.
         for (HouseSide side : {HouseSide::Front, HouseSide::Back, HouseSide::Left, HouseSide::Right}) {
             const auto ids = windowsOnSide(m_doc->project(), side);

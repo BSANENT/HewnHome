@@ -410,12 +410,12 @@ void PlanView::spaceOpeningsOnSelectedWall()
     auto fillStyles = [&] {
         style->clear();
         if (kind->currentData().toInt() == int(OpeningKind::Window)) {
-            for (WindowStyle s : {WindowStyle::DoubleHung, WindowStyle::Sliding, WindowStyle::Casement, WindowStyle::Fixed})
+            for (WindowStyle s : windowStyleOrder())
                 style->addItem(windowStyleName(s), int(s));
             style->setCurrentIndex(std::max(0, style->findData(int(like.windowStyle))));
         } else {
-            for (int s = 0; s <= int(kLastDoorStyle); ++s)
-                style->addItem(doorStyleName(DoorStyle(s)), s);
+            for (DoorStyle s : doorStyleOrder())
+                style->addItem(doorStyleName(s), int(s));
         }
     };
     fillStyles();

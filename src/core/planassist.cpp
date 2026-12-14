@@ -494,6 +494,9 @@ int applyWindowsToSide(Project &project, HouseSide side, const Opening &like, bo
         const double head = o.sill + o.height;
         o.windowStyle = like.windowStyle;
         o.grids = like.grids;
+        o.gridPattern = like.gridPattern;
+        o.casing = like.casing;
+        o.shutters = like.shutters;
         if (resize) {
             o.width = std::min(like.width, w->length());
             o.height = like.height;
@@ -629,11 +632,12 @@ std::vector<HeaderTag> headerTags(const Project &project, Id level)
 
 Polygon doorSwing(const Wall &w, const Opening &o)
 {
-    if (o.kind != OpeningKind::Door || (o.doorStyle != DoorStyle::Hinged && o.doorStyle != DoorStyle::Double))
+    if (o.kind != OpeningKind::Door || !isSwingDoor(o.doorStyle))
         return {};
     const Vec2 dir = (w.end - w.start).normalized(), n = dir.perpendicular();
     const Vec2 out = o.swingFlipped ? n * -1.0 : n;
     const Vec2 c = w.start + dir * o.offset;
+    const double leafW = doorLeafWidth(o);
     Polygon fan;
     auto leaf = [&](Vec2 hinge, Vec2 along, double r) {
         const Vec2 h = hinge + out * (w.thickness / 2);
@@ -656,9 +660,9 @@ Polygon doorSwing(const Wall &w, const Opening &o)
         return both;
     }
     if (o.hingeAtEnd)
-        leaf(c + dir * (o.width / 2), dir * -1.0, o.width);
+        leaf(c + dir * (leafW / 2), dir * -1.0, leafW);
     else
-        leaf(c - dir * (o.width / 2), dir, o.width);
+        leaf(c - dir * (leafW / 2), dir, leafW);
     return fan;
 }
 
@@ -1407,7 +1411,13 @@ double egressOpening(const Opening &w)
     switch (w.windowStyle) {
     case WindowStyle::Fixed: return 0;
     case WindowStyle::Casement: return std::max(0.0, fw) * std::max(0.0, fh);
-    case WindowStyle::DoubleHung: return std::max(0.0, fw) * std::max(0.0, (w.height - in(6)) / 2);
+    case WindowStyle::DoubleHung:
+    case WindowStyle::SingleHung: return std::max(0.0, fw) * std::max(0.0, (w.height - in(6)) / 2);
+    // Awnings and hoppers open only as far as their arms let them: about a third.
+    case WindowStyle::Awning:
+    case WindowStyle::Hopper: return std::max(0.0, fw) * std::max(0.0, fh) / 3;
+    case WindowStyle::ArchTop:
+    case WindowStyle::Round: return 0;
     case WindowStyle::Sliding: return std::max(0.0, (w.width - in(6)) / 2) * std::max(0.0, fh);
     }
     return 0;
@@ -1415,10 +1425,13 @@ double egressOpening(const Opening &w)
 
 bool meetsEgress(const Opening &w)
 {
-    if (w.kind != OpeningKind::Window || w.windowStyle == WindowStyle::Fixed || w.sill > in(44) + kSame)
+    if (w.kind != OpeningKind::Window || egressOpening(w) <= 0 || w.sill > in(44) + kSame)
+        return false;
+    // Awnings and hoppers don't open wide enough to climb out of.
+    if (w.windowStyle == WindowStyle::Awning || w.windowStyle == WindowStyle::Hopper)
         return false;
     double cw = w.width - in(4), ch = w.height - in(4);
-    if (w.windowStyle == WindowStyle::DoubleHung)
+    if (w.windowStyle == WindowStyle::DoubleHung || w.windowStyle == WindowStyle::SingleHung)
         ch = (w.height - in(6)) / 2;
     if (w.windowStyle == WindowStyle::Sliding)
         cw = (w.width - in(6)) / 2;

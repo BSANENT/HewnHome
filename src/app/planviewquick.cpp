@@ -65,10 +65,10 @@ void PlanView::updateQuickTools()
     };
     if (const Opening *o = proj.opening(id)) {
         const bool door = o->kind == OpeningKind::Door;
-        if (door && (o->doorStyle == DoorStyle::Hinged || o->doorStyle == DoorStyle::Double || o->doorStyle == DoorStyle::Bifold))
+        if (door && (isSwingDoor(o->doorStyle) || o->doorStyle == DoorStyle::Bifold || isBarnDoor(o->doorStyle)))
             actions.push_back({tr("Flip in/out"), tr("Swing the door into the other side of the wall"), QStringLiteral("quickSwing"),
                                [editOpening] { editOpening(tr("Flip door swing"), [](Opening &x) { x.swingFlipped = !x.swingFlipped; }); }});
-        if (door && o->doorStyle == DoorStyle::Hinged)
+        if (door && (o->doorStyle == DoorStyle::Hinged || o->doorStyle == DoorStyle::Dutch || o->doorStyle == DoorStyle::EntrySidelights))
             actions.push_back({tr("Flip hinge"), tr("Put the hinges on the other jamb"), QStringLiteral("quickHinge"),
                                [editOpening] { editOpening(tr("Flip door hinge"), [](Opening &x) { x.hingeAtEnd = !x.hingeAtEnd; }); }});
         if (!door)
