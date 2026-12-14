@@ -5,11 +5,15 @@
 #include "finishes.h"
 #include "foundation.h"
 #include "roof.h"
+#include "serialization.h"
 
+#include <QCryptographicHash>
+#include <QJsonDocument>
 #include <QLocale>
 #include <QObject>
 #include <QRegularExpression>
 #include <algorithm>
+#include <deque>
 #include <cmath>
 #include <map>
 
@@ -104,7 +108,28 @@ DesignConditions designConditions(const Project &p)
     return d;
 }
 
+namespace {
+LoadReport computeManualJ(const Project &p);
+}
+
+// Cached by the saved plan: the HVAC plan, its sheet and the plan set ask often.
 LoadReport manualJ(const Project &p)
+{
+    const QByteArray key =
+        QCryptographicHash::hash(QJsonDocument(toJson(p)).toJson(QJsonDocument::Compact), QCryptographicHash::Sha1);
+    thread_local std::deque<std::pair<QByteArray, LoadReport>> cache;
+    for (const auto &[k, rep] : cache)
+        if (k == key)
+            return rep;
+    LoadReport rep = computeManualJ(p);
+    cache.emplace_front(key, rep);
+    if (cache.size() > 3)
+        cache.pop_back();
+    return rep;
+}
+
+namespace {
+LoadReport computeManualJ(const Project &p)
 {
     LoadReport rep;
     const DesignConditions d = designConditions(p);
@@ -354,6 +379,7 @@ LoadReport manualJ(const Project &p)
               << QObject::tr("An estimate in the manner of ACCA Manual J; the HVAC contractor's Manual J, S and D govern");
     return rep;
 }
+} // namespace
 
 QString loadReportHtml(const Project &p, const LoadReport &r)
 {

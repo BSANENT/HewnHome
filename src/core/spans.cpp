@@ -7,10 +7,13 @@
 #include "roof.h"
 
 #include <QCryptographicHash>
+#include <QDataStream>
+#include <QIODevice>
 #include <QJsonDocument>
 #include <QObject>
 #include <QRegularExpression>
 #include <algorithm>
+#include <tuple>
 #include <cmath>
 #include <deque>
 #include <map>
@@ -429,7 +432,77 @@ ClearSpan longestClearSpan(const Project &p, Id level)
 
 // ------------------------------------------------------------ headers
 
+namespace {
+// Per storey, shared by every opening while the plan is unchanged.
+struct StoreyCache {
+    std::map<Id, Frame> frames;
+    std::map<Id, double> layoutSpan;
+    const Frame &frame(const Project &p, Id level)
+    {
+        auto it = frames.find(level);
+        if (it == frames.end())
+            it = frames.emplace(level, frameFor(p, level)).first;
+        return it->second;
+    }
+    double span(const Project &p, Id level)
+    {
+        auto it = layoutSpan.find(level);
+        if (it == layoutSpan.end())
+            it = layoutSpan.emplace(level, overheadLayout(p, level).span).first;
+        return it->second;
+    }
+};
+HeaderLoad computeHeaderLoad(const Project &p, const Opening &o, StoreyCache &storeys);
+
+// What a header's load depends on, cheap to build: the plan redraws, the 3D
+// view and the framing all ask for every opening's header after each edit.
+QByteArray headerFingerprint(const Project &p)
+{
+    QByteArray b;
+    QDataStream ds(&b, QIODevice::WriteOnly);
+    for (const Level &l : p.levels())
+        ds << quint64(l.id) << l.elevation << l.height << l.attic;
+    for (const Wall &w : p.walls())
+        ds << quint64(w.id) << quint64(w.level) << w.start.x << w.start.y << w.end.x << w.end.y << w.thickness << w.height << int(w.kind)
+           << int(w.roofRole) << w.roofPitch;
+    for (const Room &r : p.rooms()) {
+        ds << quint64(r.id) << quint64(r.level) << qint32(r.boundary.size());
+        for (Vec2 v : r.boundary)
+            ds << v.x << v.y;
+    }
+    ds << p.roof.enabled << int(p.roof.style) << p.roof.pitch << p.roof.overhang << int(p.roof.framing) << p.roof.turnRidge
+       << qint32(p.roofPlanes.size()) << int(p.exterior.roofing) << p.info.snowLoad << p.info.lumber
+       << p.defaults.exteriorWallThickness;
+    return QCryptographicHash::hash(b, QCryptographicHash::Sha1);
+}
+} // namespace
+
 HeaderLoad headerLoad(const Project &p, const Opening &o)
+{
+    struct Entry {
+        QByteArray key;
+        std::map<std::tuple<Id, Id, double, double>, HeaderLoad> loads;
+        StoreyCache storeys;
+    };
+    thread_local std::deque<Entry> cache;
+    const QByteArray key = headerFingerprint(p);
+    auto it = std::find_if(cache.begin(), cache.end(), [&](const Entry &e) { return e.key == key; });
+    if (it == cache.end()) {
+        cache.push_front({key, {}, {}});
+        if (cache.size() > 3)
+            cache.pop_back();
+        it = cache.begin();
+    }
+    const auto at = std::make_tuple(o.id, o.wallId, o.offset, o.width);
+    if (auto f = it->loads.find(at); f != it->loads.end())
+        return f->second;
+    HeaderLoad h = computeHeaderLoad(p, o, it->storeys);
+    it->loads.emplace(at, h);
+    return h;
+}
+
+namespace {
+HeaderLoad computeHeaderLoad(const Project &p, const Opening &o, StoreyCache &storeys)
 {
     HeaderLoad h;
     const Wall *w = p.wall(o.wallId);
@@ -462,7 +535,7 @@ HeaderLoad headerLoad(const Project &p, const Opening &o)
                 break;
             wallAbove += over->height;
         }
-        const Frame f = frameFor(p, lvl);
+        const Frame &f = storeys.frame(p, lvl);
         const bool square = f.valid && std::abs(dot(dir, f.d)) < 0.26;
         if (!isTop(p, lvl)) {
             if (square)
@@ -471,7 +544,7 @@ HeaderLoad headerLoad(const Project &p, const Opening &o)
         }
         // The top floor: the roof over it, and ceiling joists under rafters or with no roof.
         if (hasRoof(p) && outside && (square || hipLike(p.roof.style)))
-            roofTrib += overheadLayout(p, lvl).span / 2 + p.roof.overhang;
+            roofTrib += storeys.span(p, lvl) / 2 + p.roof.overhang;
         if (square && (!hasRoof(p) || p.roof.framing == RoofFraming::Rafters)) {
             const double t = tributary(f, at, w->thickness);
             h.total += t / kFt * (d.atticLive + d.atticDead);
@@ -496,6 +569,7 @@ HeaderLoad headerLoad(const Project &p, const Opening &o)
     h.deflection = floorFt > 0 ? 360 : 240;
     return h;
 }
+} // namespace
 
 namespace {
 double headerClearSpan(const Opening &o) { return o.width + in(1); }  // the rough opening
