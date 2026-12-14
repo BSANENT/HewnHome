@@ -3,6 +3,7 @@
 // Print presets live in the plan set dialog and the Layout tab. The model work
 // is in core/library.
 #include "mainwindow.h"
+#include "icons.h"
 
 #include "cabinets.h"
 #include "commands.h"
@@ -126,6 +127,7 @@ void MainWindow::createLibraryTools()
     auto *finishes = new QAction(tr("Kitchen finishes…"), this);
     finishes->setToolTip(tr("Cabinet door style, countertop, edge, backsplash, crown and light rail for every cabinet in the kitchen at once"));
     connect(finishes, &QAction::triggered, this, &MainWindow::kitchenFinishes);
+    finishes->setIcon(toolIcon(QStringLiteral("finishes")));
     m_options[Tool::Fixture].push_back(finishes);
     if (QMenu *draw = menuNamed(menuBar(), tr("&Draw")))
         for (QAction *a : draw->actions())

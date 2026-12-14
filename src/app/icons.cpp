@@ -7,7 +7,8 @@
 
 namespace {
 
-// Each icon is drawn on a 24 x 24 grid.
+// Each icon is drawn on a 24 x 24 grid. Sub-tool icons (wall types, door and
+// window styles, stair shapes, ...) are named "<kind>-<version>".
 void draw(QPainter &p, const QString &n, const QColor &c)
 {
     QPen pen(c, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
@@ -174,6 +175,464 @@ void draw(QPainter &p, const QString &n, const QColor &c)
         p.drawLine(QPointF(18, 6), QPointF(21, 9));
         p.drawLine(QPointF(6, 18), QPointF(5, 22));
         p.drawLine(QPointF(5, 22), QPointF(9, 21));
+    } else if (n.startsWith(QLatin1String("wall-"))) {
+        // Wall types, drawn as a short run of wall in plan.
+        const QString k = n.mid(5);
+        if (k == QLatin1String("divider")) {
+            // A room divider: a dashed line between two room corners.
+            QPen dash = pen;
+            dash.setStyle(Qt::CustomDashLine);
+            dash.setDashPattern({2.2, 1.6});
+            p.setPen(dash);
+            p.drawLine(QPointF(12, 3), QPointF(12, 21));
+            p.setPen(pen);
+            p.drawLine(QPointF(3, 3), QPointF(21, 3));
+            p.drawLine(QPointF(3, 21), QPointF(21, 21));
+        } else if (k == QLatin1String("half")) {
+            // In elevation: a low wall with a cap, a person-height line dashed above.
+            QPainterPath w;
+            w.addRect(QRectF(4, 13, 16, 8));
+            filled(w);
+            p.drawLine(QPointF(3, 13), QPointF(21, 13));
+            QPen dash = pen;
+            dash.setStyle(Qt::DashLine);
+            dash.setWidthF(1.1);
+            p.setPen(dash);
+            p.drawLine(QPointF(4, 5), QPointF(20, 5));
+            p.setPen(pen);
+        } else {
+            const double t = k == QLatin1String("ext") ? 10 : k == QLatin1String("ext4") ? 7 : k == QLatin1String("plumb") ? 10 : 5;
+            const double y = 13 - t / 2;
+            QPainterPath w;
+            w.addRect(QRectF(2.5, y, 19, t));
+            if (k.startsWith(QLatin1String("ext"))) {
+                filled(w);
+                // Siding on the outside face.
+                for (double x = 3.5; x < 21; x += 4.5)
+                    p.drawLine(QPointF(x, y - 3), QPointF(x + 2.5, y - 3));
+            } else {
+                p.drawPath(w);
+            }
+            if (k == QLatin1String("plumb")) {
+                p.setBrush(c);
+                p.drawEllipse(QPointF(8, 13), 2.2, 2.2);
+                p.drawEllipse(QPointF(16, 13), 2.2, 2.2);
+                p.setBrush(Qt::NoBrush);
+            }
+        }
+    } else if (n == QLatin1String("room-rect")) {
+        p.drawRect(QRectF(3.5, 5, 17, 14));
+        p.setBrush(c);
+        for (QPointF q : {QPointF(3.5, 5), QPointF(20.5, 19)})
+            p.drawEllipse(q, 2, 2);
+    } else if (n == QLatin1String("room-any")) {
+        QPainterPath r;
+        r.moveTo(3.5, 4); r.lineTo(13, 4); r.lineTo(13, 11); r.lineTo(20.5, 11); r.lineTo(20.5, 20); r.lineTo(3.5, 20); r.closeSubpath();
+        filled(r);
+        p.setBrush(c);
+        for (QPointF q : {QPointF(3.5, 4), QPointF(13, 4), QPointF(13, 11), QPointF(20.5, 11), QPointF(20.5, 20), QPointF(3.5, 20)})
+            p.drawEllipse(q, 1.5, 1.5);
+    } else if (n == QLatin1String("room-preset")) {
+        // A room with a bed in it.
+        p.drawRect(QRectF(3, 3, 18, 18));
+        QPainterPath bed;
+        bed.addRoundedRect(QRectF(7, 7, 10, 12), 1.5, 1.5);
+        filled(bed);
+        p.drawLine(QPointF(7, 10.5), QPointF(17, 10.5));
+    } else if (n == QLatin1String("room-walls")) {
+        // A room ringed by thick walls.
+        QPainterPath w;
+        w.addRect(QRectF(3, 4, 18, 16));
+        w.addRect(QRectF(6, 7, 12, 10));
+        w.setFillRule(Qt::OddEvenFill);
+        filled(w);
+    } else if (n.startsWith(QLatin1String("door-"))) {
+        const QString k = n.mid(5);
+        auto stubs = [&](double a, double b) {
+            QPainterPath s;
+            s.addRect(QRectF(1.5, 17, a - 1.5, 4));
+            s.addRect(QRectF(b, 17, 22.5 - b, 4));
+            filled(s);
+        };
+        if (k == QLatin1String("hinged")) {
+            stubs(5, 20);
+            p.drawLine(QPointF(5, 19), QPointF(5, 4));
+            p.drawArc(QRectF(-10, 4, 30, 30), 0 * 16, 90 * 16);
+        } else if (k == QLatin1String("double")) {
+            stubs(3.5, 20.5);
+            p.drawLine(QPointF(3.5, 19), QPointF(3.5, 11));
+            p.drawLine(QPointF(20.5, 19), QPointF(20.5, 11));
+            p.drawArc(QRectF(-4.5, 11, 16, 16), 0 * 16, 90 * 16);
+            p.drawArc(QRectF(12.5, 11, 16, 16), 90 * 16, 90 * 16);
+        } else if (k == QLatin1String("sliding")) {
+            stubs(3.5, 20.5);
+            p.drawRect(QRectF(3.5, 16, 10, 2));
+            p.drawRect(QRectF(10.5, 19, 10, 2));
+            p.drawLine(QPointF(8, 9), QPointF(17, 9));
+            p.drawLine(QPointF(17, 9), QPointF(14.5, 7));
+            p.drawLine(QPointF(17, 9), QPointF(14.5, 11));
+        } else if (k == QLatin1String("pocket")) {
+            stubs(12, 20.5);
+            QPen dash = pen;
+            dash.setStyle(Qt::DotLine);
+            p.setPen(dash);
+            p.drawLine(QPointF(2, 19), QPointF(11, 19));
+            p.setPen(pen);
+            p.drawRect(QRectF(9, 18, 7, 2));
+            p.drawLine(QPointF(16, 10), QPointF(8, 10));
+            p.drawLine(QPointF(8, 10), QPointF(10.5, 8));
+            p.drawLine(QPointF(8, 10), QPointF(10.5, 12));
+        } else if (k == QLatin1String("bifold")) {
+            stubs(3.5, 20.5);
+            QPainterPath z;
+            z.moveTo(3.5, 19); z.lineTo(7.75, 12); z.lineTo(12, 19); z.lineTo(16.25, 12); z.lineTo(20.5, 19);
+            p.drawPath(z);
+        } else if (k == QLatin1String("garage")) {
+            // In elevation: a sectional door under a header.
+            p.drawLine(QPointF(2, 5), QPointF(22, 5));
+            p.drawRect(QRectF(4, 7, 16, 14));
+            for (double y : {10.5, 14.0, 17.5})
+                p.drawLine(QPointF(4, y), QPointF(20, y));
+        }
+    } else if (n.startsWith(QLatin1String("window-"))) {
+        // Windows in elevation.
+        const QString k = n.mid(7);
+        p.drawRect(QRectF(4, 3, 16, 18));
+        if (k == QLatin1String("fixed")) {
+            QPainterPath g;
+            g.addRect(QRectF(6.5, 5.5, 11, 13));
+            filled(g);
+        } else if (k == QLatin1String("sliding")) {
+            p.drawLine(QPointF(12, 3), QPointF(12, 21));
+            p.drawLine(QPointF(14, 12), QPointF(18.5, 12));
+            p.drawLine(QPointF(18.5, 12), QPointF(16.5, 10));
+            p.drawLine(QPointF(18.5, 12), QPointF(16.5, 14));
+        } else if (k == QLatin1String("casement")) {
+            // The hinge-side triangle, as on elevations.
+            QPen dash = pen;
+            dash.setStyle(Qt::DashLine);
+            dash.setWidthF(1.1);
+            p.setPen(dash);
+            p.drawLine(QPointF(20, 3), QPointF(4, 12));
+            p.drawLine(QPointF(4, 12), QPointF(20, 21));
+            p.setPen(pen);
+        } else if (k == QLatin1String("doublehung")) {
+            p.drawLine(QPointF(4, 12), QPointF(20, 12));
+            p.drawLine(QPointF(12, 19), QPointF(12, 14.5));
+            p.drawLine(QPointF(12, 14.5), QPointF(10, 16.5));
+            p.drawLine(QPointF(12, 14.5), QPointF(14, 16.5));
+        }
+    } else if (n.startsWith(QLatin1String("stair-"))) {
+        // Stair shapes in plan, with the up arrow; "-r" versions turn right.
+        QString k = n.mid(6);
+        const bool right = k.endsWith(QLatin1String("-r"));
+        if (right) {
+            k.chop(2);
+            p.translate(24, 0);
+            p.scale(-1, 1);
+        }
+        auto treads = [&](QRectF r, bool vertical, int count) {
+            p.drawRect(r);
+            for (int i = 1; i < count; ++i) {
+                if (vertical) {
+                    const double y = r.bottom() - r.height() * i / count;
+                    p.drawLine(QPointF(r.left(), y), QPointF(r.right(), y));
+                } else {
+                    const double x = r.left() + r.width() * i / count;
+                    p.drawLine(QPointF(x, r.top()), QPointF(x, r.bottom()));
+                }
+            }
+        };
+        auto arrowHead = [&](QPointF tip, QPointF dir) {
+            const QPointF side(-dir.y(), dir.x());
+            p.drawLine(tip, tip - dir * 2.5 + side * 2);
+            p.drawLine(tip, tip - dir * 2.5 - side * 2);
+        };
+        if (k == QLatin1String("straight")) {
+            treads(QRectF(6.5, 2.5, 11, 19), true, 6);
+        } else if (k == QLatin1String("landing")) {
+            treads(QRectF(6.5, 14, 11, 7.5), true, 3);
+            p.drawRect(QRectF(6.5, 9.5, 11, 4.5));
+            treads(QRectF(6.5, 2.5, 11, 7), true, 2);
+        } else if (k == QLatin1String("l")) {
+            treads(QRectF(14, 9, 7, 12.5), true, 4);
+            p.drawRect(QRectF(14, 2.5, 7, 6.5));
+            treads(QRectF(3, 2.5, 11, 6.5), false, 3);
+            arrowHead(QPointF(4, 5.75), QPointF(-1, 0));
+        } else if (k == QLatin1String("winder")) {
+            treads(QRectF(14, 9, 7, 12.5), true, 4);
+            p.drawRect(QRectF(14, 2.5, 7, 6.5));
+            p.drawLine(QPointF(14, 9), QPointF(21, 2.5));
+            p.drawLine(QPointF(14, 9), QPointF(17.5, 2.5));
+            treads(QRectF(3, 2.5, 11, 6.5), false, 3);
+            arrowHead(QPointF(4, 5.75), QPointF(-1, 0));
+        } else if (k == QLatin1String("u")) {
+            treads(QRectF(13, 8, 8, 13.5), true, 4);
+            p.drawRect(QRectF(3, 2.5, 18, 5.5));
+            treads(QRectF(3, 8, 8, 13.5), false, 1);
+            for (int i = 1; i < 4; ++i)
+                p.drawLine(QPointF(3, 8 + 13.5 * i / 4), QPointF(11, 8 + 13.5 * i / 4));
+            arrowHead(QPointF(7, 20), QPointF(0, 1));
+        }
+        if (k == QLatin1String("straight") || k == QLatin1String("landing"))
+            arrowHead(QPointF(12, 3.5), QPointF(0, -1));
+    } else if (n.startsWith(QLatin1String("outdoor-"))) {
+        const QString k = n.mid(8);
+        if (k == QLatin1String("deck")) {
+            // Deck boards with a railing on three sides.
+            QPainterPath d;
+            d.addRect(QRectF(3, 6, 18, 15));
+            filled(d);
+            for (double y = 9; y < 21; y += 3)
+                p.drawLine(QPointF(3, y), QPointF(21, y));
+            p.drawLine(QPointF(2, 3), QPointF(22, 3));  // house wall
+        } else if (k == QLatin1String("patio")) {
+            QPainterPath d;
+            d.addRect(QRectF(3, 4, 18, 16));
+            filled(d);
+            p.drawLine(QPointF(12, 4), QPointF(12, 20));
+            p.drawLine(QPointF(3, 12), QPointF(21, 12));
+        } else if (k == QLatin1String("pavers")) {
+            p.drawRect(QRectF(3, 4, 18, 16));
+            for (double y : {8.0, 12.0, 16.0})
+                p.drawLine(QPointF(3, y), QPointF(21, y));
+            for (int row = 0; row < 4; ++row)
+                for (double x = (row % 2 ? 6.0 : 9.0); x < 21; x += 6)
+                    p.drawLine(QPointF(x, 4 + row * 4), QPointF(x, 8 + row * 4));
+        } else if (k == QLatin1String("walk")) {
+            QPainterPath w;
+            w.moveTo(4, 22); w.lineTo(4, 12); w.cubicTo(4, 6, 8, 4, 14, 4); w.lineTo(21, 4);
+            w.lineTo(21, 10); w.lineTo(14, 10); w.cubicTo(11, 10, 10, 11, 10, 14); w.lineTo(10, 22);
+            filled(w);
+            p.drawLine(QPointF(4, 16), QPointF(10, 16));
+            p.drawLine(QPointF(16, 4), QPointF(16, 10));
+        } else if (k == QLatin1String("driveway")) {
+            QPainterPath d;
+            d.addRect(QRectF(5, 2.5, 14, 19));
+            filled(d);
+            // A car seen from above.
+            p.drawRoundedRect(QRectF(8.5, 7, 7, 11), 2, 2);
+            p.drawLine(QPointF(8.5, 10), QPointF(15.5, 10));
+        } else if (k == QLatin1String("shed")) {
+            QPainterPath r;
+            r.moveTo(3, 11); r.lineTo(12, 4); r.lineTo(21, 11);
+            p.drawPath(r);
+            p.drawRect(QRectF(5, 10, 14, 11));
+            p.drawRect(QRectF(9, 14, 6, 7));
+        }
+    } else if (n == QLatin1String("shape-rect")) {
+        QPen dash = pen;
+        dash.setStyle(Qt::DashLine);
+        p.setPen(dash);
+        p.drawRect(QRectF(4, 6, 16, 12));
+        p.setPen(pen);
+        p.setBrush(c);
+        p.drawEllipse(QPointF(4, 6), 2, 2);
+        p.drawEllipse(QPointF(20, 18), 2, 2);
+    } else if (n == QLatin1String("shape-any")) {
+        QPainterPath s;
+        s.moveTo(4, 18); s.lineTo(6, 6); s.lineTo(14, 4); s.cubicTo(22, 6, 22, 14, 19, 19); s.closeSubpath();
+        p.drawPath(s);
+        p.setBrush(c);
+        for (QPointF q : {QPointF(4, 18), QPointF(6, 6), QPointF(14, 4), QPointF(19, 19)})
+            p.drawEllipse(q, 1.5, 1.5);
+    } else if (n.startsWith(QLatin1String("pitch-"))) {
+        // A roof slope drawn to its rise over a 12 run, with a small run and rise mark.
+        const double rise = n.mid(6).toDouble();
+        const double run = 18, h = std::max(1.5, run * rise / 12.0 * 0.85);
+        const double base = 20, top = base - std::min(h, 16.0);
+        QPainterPath t;
+        t.moveTo(3, base); t.lineTo(21, base); t.lineTo(21, top); t.closeSubpath();
+        filled(t);
+    } else if (n == QLatin1String("dimension")) {
+        p.drawLine(QPointF(3, 12), QPointF(21, 12));
+        p.drawLine(QPointF(3, 7), QPointF(3, 17));
+        p.drawLine(QPointF(21, 7), QPointF(21, 17));
+        p.drawLine(QPointF(1.5, 13.5), QPointF(4.5, 10.5));
+        p.drawLine(QPointF(19.5, 13.5), QPointF(22.5, 10.5));
+    } else if (n == QLatin1String("note")) {
+        QFont f = p.font();
+        f.setPixelSize(15);
+        f.setBold(true);
+        p.setFont(f);
+        p.drawText(QRectF(2, 1, 11, 14), Qt::AlignCenter, QStringLiteral("T"));
+        p.drawLine(QPointF(14, 7), QPointF(21, 7));
+        p.drawLine(QPointF(14, 11), QPointF(21, 11));
+        p.drawLine(QPointF(4, 16), QPointF(21, 16));
+        p.drawLine(QPointF(4, 20), QPointF(16, 20));
+    } else if (n == QLatin1String("leader")) {
+        p.drawLine(QPointF(12, 5), QPointF(21, 5));
+        p.drawLine(QPointF(12, 9), QPointF(18, 9));
+        p.drawLine(QPointF(11, 7), QPointF(4, 19));
+        QPainterPath head;
+        head.moveTo(3, 21); head.lineTo(3.6, 16.4); head.lineTo(6.8, 18.3); head.closeSubpath();
+        p.fillPath(head, c);
+    } else if (n == QLatin1String("refpoint")) {
+        p.drawEllipse(QPointF(12, 12), 5, 5);
+        p.drawLine(QPointF(12, 2), QPointF(12, 22));
+        p.drawLine(QPointF(2, 12), QPointF(22, 12));
+    } else if (n == QLatin1String("autodims")) {
+        // A house outline with dimension strings on two sides.
+        QPainterPath h;
+        h.moveTo(8, 8); h.lineTo(21, 8); h.lineTo(21, 21); h.lineTo(8, 21); h.closeSubpath();
+        filled(h);
+        p.drawLine(QPointF(8, 3.5), QPointF(21, 3.5));
+        p.drawLine(QPointF(8, 2), QPointF(8, 5));
+        p.drawLine(QPointF(21, 2), QPointF(21, 5));
+        p.drawLine(QPointF(3.5, 8), QPointF(3.5, 21));
+        p.drawLine(QPointF(2, 8), QPointF(5, 8));
+        p.drawLine(QPointF(2, 21), QPointF(5, 21));
+    } else if (n == QLatin1String("callout")) {
+        // A detail bubble: number over sheet, with its leader.
+        p.drawEllipse(QPointF(14, 10), 7, 7);
+        p.drawLine(QPointF(7, 10), QPointF(21, 10));
+        p.drawLine(QPointF(9, 15), QPointF(3, 21));
+    } else if (n == QLatin1String("snap")) {
+        // A magnet.
+        QPainterPath m;
+        m.moveTo(5, 4); m.lineTo(5, 13); m.cubicTo(5, 22, 19, 22, 19, 13); m.lineTo(19, 4);
+        m.lineTo(15, 4); m.lineTo(15, 13); m.cubicTo(15, 17, 9, 17, 9, 13); m.lineTo(9, 4); m.closeSubpath();
+        p.drawPath(m);
+        p.fillRect(QRectF(5, 4, 4, 4), c);
+        p.fillRect(QRectF(15, 4, 4, 4), c);
+    } else if (n == QLatin1String("metric")) {
+        // A ruler.
+        QPainterPath r;
+        r.addRect(QRectF(2.5, 8, 19, 8));
+        filled(r);
+        for (int i = 1; i < 6; ++i)
+            p.drawLine(QPointF(2.5 + i * 19 / 6.0, 8), QPointF(2.5 + i * 19 / 6.0, i % 2 ? 11 : 13));
+    } else if (n == QLatin1String("darkplan")) {
+        // A crescent moon.
+        QPainterPath moon;
+        moon.addEllipse(QPointF(12, 12), 8, 8);
+        QPainterPath bite;
+        bite.addEllipse(QPointF(16.5, 8.5), 7, 7);
+        filled(moon.subtracted(bite));
+    } else if (n == QLatin1String("bumpout")) {
+        // A wall with a stretch pulled out, and the arrow it moved by.
+        QPainterPath w;
+        w.moveTo(2, 18); w.lineTo(7, 18); w.lineTo(7, 9); w.lineTo(17, 9); w.lineTo(17, 18); w.lineTo(22, 18);
+        p.drawPath(w);
+        QPen dash = pen;
+        dash.setStyle(Qt::DotLine);
+        p.setPen(dash);
+        p.drawLine(QPointF(7, 18), QPointF(17, 18));
+        p.setPen(pen);
+        p.drawLine(QPointF(12, 16.5), QPointF(12, 11.5));
+        p.drawLine(QPointF(12, 11.5), QPointF(10, 13.5));
+        p.drawLine(QPointF(12, 11.5), QPointF(14, 13.5));
+    } else if (n.startsWith(QLatin1String("wallshape-"))) {
+        // How a wall is drawn: click to click, three points on a curve, or from a centre.
+        const QString k = n.mid(10);
+        QPointF dots[3];
+        int count = 0;
+        if (k == QLatin1String("straight")) {
+            p.drawLine(QPointF(4, 19), QPointF(20, 5));
+            dots[count++] = QPointF(4, 19);
+            dots[count++] = QPointF(20, 5);
+        } else if (k == QLatin1String("arc")) {
+            QPainterPath a;
+            a.moveTo(3, 19); a.quadTo(12, 1, 21, 19);
+            p.drawPath(a);
+            dots[count++] = QPointF(3, 19);
+            dots[count++] = QPointF(12, 10);
+            dots[count++] = QPointF(21, 19);
+        } else {
+            p.drawArc(QRectF(4, 4, 32, 32), 90 * 16, 90 * 16);
+            QPen dash = pen;
+            dash.setStyle(Qt::DotLine);
+            p.setPen(dash);
+            p.drawLine(QPointF(20, 20), QPointF(20, 4));
+            p.drawLine(QPointF(20, 20), QPointF(4, 20));
+            p.setPen(pen);
+            dots[count++] = QPointF(20, 20);
+        }
+        p.setBrush(c);
+        for (int i = 0; i < count; ++i)
+            p.drawEllipse(dots[i], 1.6, 1.6);
+        p.setBrush(Qt::NoBrush);
+    } else if (n == QLatin1String("beam") || n == QLatin1String("beam-auto")) {
+        // In plan: a beam (dashed double line) between two posts.
+        QPen dash = pen;
+        dash.setStyle(Qt::DashLine);
+        dash.setWidthF(1.2);
+        p.setPen(dash);
+        p.drawLine(QPointF(5, 10.5), QPointF(19, 10.5));
+        p.drawLine(QPointF(5, 14.5), QPointF(19, 14.5));
+        p.setPen(pen);
+        QPainterPath posts;
+        posts.addRect(QRectF(2, 9.5, 4, 6));
+        posts.addRect(QRectF(18, 9.5, 4, 6));
+        filled(posts);
+        if (n == QLatin1String("beam-auto")) {
+            p.drawLine(QPointF(19, 1.5), QPointF(19, 6.5));
+            p.drawLine(QPointF(16.5, 4), QPointF(21.5, 4));
+        }
+    } else if (n == QLatin1String("beam-dropped")) {
+        // In section: joists sitting on top of the beam.
+        QPainterPath b;
+        b.addRect(QRectF(8, 11, 8, 10));
+        filled(b);
+        p.drawLine(QPointF(2, 7), QPointF(22, 7));
+        p.drawLine(QPointF(2, 11), QPointF(22, 11));
+    } else if (n == QLatin1String("beam-flush")) {
+        // In section: the beam's top level with the joists hung beside it.
+        QPainterPath b;
+        b.addRect(QRectF(8.5, 5, 7, 15));
+        filled(b);
+        p.drawLine(QPointF(2, 5), QPointF(8.5, 5));
+        p.drawLine(QPointF(2, 11), QPointF(8.5, 11));
+        p.drawLine(QPointF(15.5, 5), QPointF(22, 5));
+        p.drawLine(QPointF(15.5, 11), QPointF(22, 11));
+    } else if (n == QLatin1String("curvedbay")) {
+        // A wall with a stretch bowed out in a curve.
+        QPainterPath w;
+        w.moveTo(2, 18); w.lineTo(6, 18); w.cubicTo(6, 6, 18, 6, 18, 18); w.lineTo(22, 18);
+        p.drawPath(w);
+        QPen dash = pen;
+        dash.setStyle(Qt::DotLine);
+        p.setPen(dash);
+        p.drawLine(QPointF(6, 18), QPointF(18, 18));
+        p.setPen(pen);
+    } else if (n == QLatin1String("room-split")) {
+        p.drawRect(QRectF(3, 4, 18, 16));
+        QPainterPath w;
+        w.addRect(QRectF(11, 4, 2.5, 16));
+        filled(w);
+    } else if (n == QLatin1String("room-connect")) {
+        // Two rooms with a door between them.
+        p.drawRect(QRectF(2, 5, 10, 14));
+        p.drawRect(QRectF(12, 5, 10, 14));
+        p.setCompositionMode(QPainter::CompositionMode_Clear);
+        p.fillRect(QRectF(10.8, 9, 2.4, 6), Qt::transparent);
+        p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+        p.drawArc(QRectF(6, 9, 12, 12), 90 * 16, 90 * 16);
+        p.drawLine(QPointF(12, 9), QPointF(12, 15));
+    } else if (n == QLatin1String("layout-kitchen")) {
+        // An L of base cabinets with a sink and range, and an island.
+        QPainterPath l;
+        l.moveTo(3, 3); l.lineTo(21, 3); l.lineTo(21, 8); l.lineTo(8, 8); l.lineTo(8, 21); l.lineTo(3, 21); l.closeSubpath();
+        filled(l);
+        p.drawRoundedRect(QRectF(12, 4.3, 5, 2.4), 1, 1);
+        p.drawRect(QRectF(12, 13, 9, 5));
+    } else if (n == QLatin1String("layout-bath")) {
+        // Tub along one wall, toilet and vanity.
+        p.drawRect(QRectF(3, 3, 18, 18));
+        p.drawRoundedRect(QRectF(4.5, 4.5, 6, 15), 2.5, 2.5);
+        p.drawEllipse(QRectF(14, 13, 5, 6));
+        p.drawRect(QRectF(14.5, 19, 4, 2));
+        p.drawRect(QRectF(13, 4.5, 7, 4));
+    } else if (n == QLatin1String("annotate-plan")) {
+        // A room tag and a dimension, with a spark for "all at once".
+        p.drawRect(QRectF(3, 8, 14, 9));
+        p.drawLine(QPointF(6, 11), QPointF(14, 11));
+        p.drawLine(QPointF(7, 14), QPointF(13, 14));
+        p.drawLine(QPointF(3, 20.5), QPointF(17, 20.5));
+        p.drawLine(QPointF(3, 19), QPointF(3, 22));
+        p.drawLine(QPointF(17, 19), QPointF(17, 22));
+        p.drawLine(QPointF(19.5, 2), QPointF(19.5, 7));
+        p.drawLine(QPointF(17, 4.5), QPointF(22, 4.5));
     } else if (n == QLatin1String("view3d")) {
         QPainterPath c;
         c.moveTo(12, 2.5); c.lineTo(20.5, 7); c.lineTo(20.5, 17); c.lineTo(12, 21.5); c.lineTo(3.5, 17); c.lineTo(3.5, 7); c.closeSubpath();

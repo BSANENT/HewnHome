@@ -4,6 +4,7 @@
 // opened, everything undone and redone, and the plan set and Layout sheets
 // exported to PDF. Needs a display (on Linux CI, xvfb-run); the 3D view is
 // checked only where OpenGL is available.
+#include "materials.h"
 #include "contractordialogs.h"
 #include "costs.h"
 #include "takeoffdialogs.h"
@@ -57,6 +58,8 @@
 #include <QToolButton>
 #include <QUndoStack>
 #include <QtTest>
+#include <QToolBar>
+#include <QWidgetAction>
 
 #include <set>
 
@@ -252,6 +255,30 @@ private slots:
         checkNoDialogs();
     }
 
+    // Every version on the options bar has an icon, and the Floor picker is on that bar at any tool.
+    void optionsBarHasIcons()
+    {
+        auto *bar = w->findChild<QToolBar *>(QStringLiteral("optionsBar"));
+        QVERIFY(bar);
+        for (Tool t : {Tool::Wall, Tool::Room, Tool::Door, Tool::Window, Tool::Stairs, Tool::Deck, Tool::Dimension, Tool::RoofPlane, Tool::Beam}) {
+            view->setTool(t);
+            QApplication::processEvents();
+            int buttons = 0;
+            bool floorPicker = false;
+            for (QAction *a : bar->actions()) {
+                if (auto *wa = qobject_cast<QWidgetAction *>(a))
+                    if (QWidget *box = bar->widgetForAction(wa))
+                        floorPicker = floorPicker || box->findChild<QComboBox *>() != nullptr;
+                if (a->isSeparator() || qobject_cast<QWidgetAction *>(a))
+                    continue;
+                ++buttons;
+                QVERIFY2(!a->icon().isNull(), qPrintable(QStringLiteral("no icon for \"%1\" (tool %2)").arg(a->text()).arg(int(t))));
+            }
+            QVERIFY2(buttons >= 4, qPrintable(QStringLiteral("tool %1 has %2 buttons").arg(int(t)).arg(buttons)));
+            QVERIFY(floorPicker);
+        }
+    }
+
     // The Beam tool: B, click two ends on the floor below the open upstairs; the beam
     // is sized, drawn, selectable with its Details, deleted and undone.
     void drawBeamWithMouse()
@@ -401,6 +428,75 @@ private slots:
         QCOMPARE(int(doc->project().walls().size()), 4);
     }
 
+    // The Room divider wall type: drawn across an open room it splits it in two,
+    // shows dashed on the plan, and is selectable and deletable like a wall, but
+    // nothing is built for it.
+    void drawRoomDivider()
+    {
+        view->setTool(Tool::Room);
+        frame({0, 0}, {ft(30), ft(20)});
+        click({0, 0});
+        click({ft(30), ft(14)});
+        QApplication::processEvents();
+        const Project &p = doc->project();
+        QCOMPARE(int(p.rooms().size()), 1);
+        QCOMPARE(int(p.walls().size()), 4);
+        const auto materials = materialsList(p);
+
+        int divider = -1;
+        for (int i = 0; i < int(PlanView::wallTypes().size()); ++i)
+            if (PlanView::wallTypes()[size_t(i)].divider)
+                divider = i;
+        QVERIFY(divider >= 0);
+        view->setWallType(divider);
+        QCOMPARE(view->tool(), Tool::Wall);
+        click({ft(12), 0});
+        click({ft(12), ft(14)});
+        key(Qt::Key_Escape);
+        QApplication::processEvents();
+        QCOMPARE(int(p.walls().size()), 4);
+        QCOMPARE(int(p.allWalls().size()), 5);
+        QCOMPARE(int(p.rooms().size()), 2);
+        // Nothing built changes: no framing, drywall, paint or baseboard along it. Only
+        // what goes by room (each room's flooring, a register each) can differ.
+        for (const MaterialLine &m : materialsList(p)) {
+            if (m.category == QLatin1String("Flooring") || m.category == QLatin1String("Heating and cooling"))
+                continue;
+            const bool same = std::any_of(materials.begin(), materials.end(),
+                                          [&](const MaterialLine &b) { return b.item == m.item && b.quantity == m.quantity; });
+            QVERIFY2(same, qPrintable(QStringLiteral("materials changed: %1 %2").arg(m.item).arg(m.quantity)));
+        }
+        Id id = 0;
+        for (const Wall &w : p.allWalls())
+            if (w.divider)
+                id = w.id;
+        QVERIFY(id);
+        QVERIFY2(idsInPlan().count(id), "the divider is missing from the plan");
+        VERIFY_VALID(p);
+
+        // Hiding its layer takes it off the plan.
+        Project &mp = doc->project();
+        mp.setLayerVisible(mp.dividerLayer(), false);
+        doc->notifyChanged();
+        QApplication::processEvents();
+        QVERIFY(!idsInPlan().count(id));
+        mp.setLayerVisible(mp.dividerLayer(), true);
+        doc->notifyChanged();
+        QApplication::processEvents();
+
+        // Click it to select it, delete it, and undo brings it back.
+        view->setTool(Tool::Select);
+        click({ft(12), ft(7)});
+        QApplication::processEvents();
+        QCOMPARE(scene->selectedIds(), std::vector<Id>{id});
+        key(Qt::Key_Delete);
+        QApplication::processEvents();
+        QVERIFY(!p.wall(id));
+        doc->undoStack()->undo();
+        QApplication::processEvents();
+        QVERIFY(p.wall(id) && p.wall(id)->divider);
+    }
+
     // Walls click to click around a box, then a door and a window clicked onto them.
     void drawWallsDoorsAndWindows()
     {
@@ -449,6 +545,77 @@ private slots:
         VERIFY_VALID(doc->project());
     }
 
+    // Click one wall, shift-click another, drag them both; then centre them in the space.
+    void dragTwoWallsTogether()
+    {
+        Project p;
+        const Polygon box{{0, 0}, {ft(30), 0}, {ft(30), ft(12)}, {0, ft(12)}};
+        for (size_t i = 0; i < 4; ++i)
+            p.addWall(p.makeWall(box[i], box[(i + 1) % 4]));
+        const Wall a = p.makeWall({ft(10), 0}, {ft(10), ft(12)}, WallKind::Interior);
+        const Wall b = p.makeWall({ft(13), 0}, {ft(13), ft(12)}, WallKind::Interior);
+        p.addWall(a);
+        p.addWall(b);
+        doc->newProject(p);
+        QApplication::processEvents();
+        frame({0, 0}, {ft(30), ft(12)});
+        view->setTool(Tool::Select);
+        click({ft(10), ft(6)});
+        moveTo({ft(13), ft(6)});
+        QTest::mouseClick(view->viewport(), Qt::LeftButton, Qt::ShiftModifier, px({ft(13), ft(6)}));
+        QApplication::processEvents();
+        QCOMPARE(int(scene->selectedIds().size()), 2);
+
+        const Vec2 from{ft(10), ft(6)}, to{ft(12), ft(6)};
+        moveTo(from);
+        QTest::mousePress(view->viewport(), Qt::LeftButton, {}, px(from));
+        for (int k = 1; k <= 4; ++k) {
+            const Vec2 at = from + (to - from) * (k / 4.0);
+            QMouseEvent move(QEvent::MouseMove, px(at), view->viewport()->mapToGlobal(px(at)), Qt::NoButton, Qt::LeftButton, {});
+            QApplication::sendEvent(view->viewport(), &move);
+            QApplication::processEvents();
+        }
+        QTest::mouseRelease(view->viewport(), Qt::LeftButton, {}, px(to));
+        QApplication::processEvents();
+        const double movedA = doc->project().wall(a.id)->start.x - ft(10), movedB = doc->project().wall(b.id)->start.x - ft(13);
+        QVERIFY2(movedA > ft(1) && std::abs(movedA - movedB) < 0.01, "both walls should move the same");
+        QCOMPARE(doc->undoStack()->count(), 1);
+        VERIFY_VALID(doc->project());
+
+        action(QStringLiteral("Center between walls"))->trigger();
+        QApplication::processEvents();
+        const double mid = (doc->project().wall(a.id)->start.x + doc->project().wall(b.id)->start.x) / 2;
+        QVERIFY(std::abs(mid - ft(15)) < 0.01);
+        VERIFY_VALID(doc->project());
+    }
+
+    // Match properties: click a window to copy, click another to match it; one undo step each.
+    void matchPropertiesEyedropper()
+    {
+        Project p;
+        const Wall wl = p.makeWall({0, 0}, {ft(30), 0});
+        p.addWall(wl);
+        Opening a = p.makeOpening(wl.id, OpeningKind::Window, ft(5));
+        a.windowStyle = WindowStyle::Casement;
+        a.width = units::inches(30);
+        p.addOpening(a);
+        const Opening b = p.makeOpening(wl.id, OpeningKind::Window, ft(20));
+        p.addOpening(b);
+        doc->newProject(p);
+        QApplication::processEvents();
+        frame({0, ft(-5)}, {ft(30), ft(5)});
+        action(QStringLiteral("Match properties"))->trigger();
+        QCOMPARE(view->tool(), Tool::MatchProperties);
+        click({ft(5), 0});
+        click({ft(20), 0});
+        QApplication::processEvents();
+        QCOMPARE(doc->project().opening(b.id)->windowStyle, WindowStyle::Casement);
+        QCOMPARE(doc->project().opening(b.id)->width, units::inches(30));
+        QCOMPARE(doc->undoStack()->count(), 1);
+        key(Qt::Key_Escape);
+        VERIFY_VALID(doc->project());
+    }
+
     // A selected door shows its distances to the wall faces and a bar of quick
     // tools beside it: type a distance to move the door, flip it with one click.
     void doorMovesByTypedDimensionAndQuickTools()
@@ -466,8 +633,12 @@ private slots:
         view->setTool(Tool::Select);
         const Wall *wall = doc->project().wall(door.wallId);
         const Vec2 at = wall->start + (wall->end - wall->start).normalized() * door.offset;
-        click(at);
-        QApplication::processEvents();
+        // Press, let the event loop run as it does between a real press and release, then release:
+        // the quick tools must show without a zoom or pan to repaint the plan.
+        moveTo(at);
+        QTest::mousePress(view->viewport(), Qt::LeftButton, {}, px(at));
+        QTest::qWait(20);
+        QTest::mouseRelease(view->viewport(), Qt::LeftButton, {}, px(at));
         QApplication::processEvents();
         QCOMPARE(scene->selectedIds(), std::vector<Id>{door.id});
 
@@ -502,6 +673,26 @@ private slots:
         const double now = isBefore ? after.roStart - after.before : after.after - after.roEnd;
         QVERIFY2(std::abs(now - (was + ft(1))) < 1.0, qPrintable(QStringLiteral("%1 mm, expected %2").arg(now).arg(was + ft(1))));
         VERIFY_VALID(doc->project());
+
+        // Placing a door a little to one side of the north wall swings it into that side.
+        view->setTool(Tool::Door);
+        const double northY = doc->project().wall(door.wallId)->start.y < ft(10) ? ft(20) : 0;  // the wall across from the first door
+        const Wall *north = nullptr;
+        for (const Wall &x : doc->project().walls())
+            if (std::abs(x.start.y - x.end.y) < 1 && std::abs(x.start.y - northY) < units::inches(6))
+                north = &x;
+        QVERIFY(north);
+        const double y = north->start.y;
+        click({ft(8), y - units::inches(3)});
+        click({ft(22), y + units::inches(3)});
+        QApplication::processEvents();
+        std::vector<bool> flips;
+        for (const Opening &x : doc->project().openings())
+            if (x.wallId == north->id)
+                flips.push_back(x.swingFlipped);
+        QCOMPARE(int(flips.size()), 2);
+        QVERIFY2(flips[0] != flips[1], "doors placed on either side of the wall swing the same way");
+        view->setTool(Tool::Select);
     }
 
     // Stairs drawn with two clicks on a two-storey plan: on the plan of their
@@ -1027,6 +1218,100 @@ private slots:
         QVERIFY(std::abs(std::abs(d.end.x - d.start.x) - std::abs(d.end.y - d.start.y)) < 0.5);
         key(Qt::Key_O, Qt::ShiftModifier);
         QVERIFY(!view->orthoOn());
+        saveSnapOptions(SnapSettings{});
+    }
+
+    // Walls drawn a little off square come out square; a clear angle stays an angle.
+    void wallsKeepStraight()
+    {
+        saveSnapOptions(SnapSettings{});
+        frame({0, 0}, {ft(30), ft(20)});
+        view->setTool(Tool::Wall);
+        click({ft(2), ft(2)});
+        click({ft(20), ft(2) + ft(18) * std::tan(4 * M_PI / 180)});  // 4 degrees off level
+        key(Qt::Key_Escape);
+        QApplication::processEvents();
+        QCOMPARE(int(doc->project().walls().size()), 1);
+        const Wall level = doc->project().walls().front();
+        QVERIFY2(std::abs(level.start.y - level.end.y) < 0.5, qPrintable(QStringLiteral("%1 vs %2").arg(level.start.y).arg(level.end.y)));
+        view->setTool(Tool::Wall);
+        click({ft(2), ft(8)});
+        click({ft(14), ft(8) + ft(12) * std::tan(45 * M_PI / 180)});
+        key(Qt::Key_Escape);
+        QApplication::processEvents();
+        const Wall angled = doc->project().walls().back();
+        const double deg = std::atan2(angled.end.y - angled.start.y, angled.end.x - angled.start.x) * 180 / M_PI;
+        QVERIFY2(std::abs(std::abs(deg) - 45) < 0.5, qPrintable(QString::number(deg)));
+        saveSnapOptions(SnapSettings{});
+    }
+
+    // A selected wall shows handles on its ends: drag one to stretch the wall
+    // along its line (a joined square wall slides with it), or clearly off it to angle it.
+    void wallEndHandles()
+    {
+        saveSnapOptions(SnapSettings{});
+        Project p;
+        const std::vector<Vec2> c{{0, 0}, {ft(20), 0}, {ft(20), ft(12)}, {0, ft(12)}};
+        for (size_t i = 0; i < 4; ++i)
+            p.addWall(p.makeWall(c[i], c[(i + 1) % 4], WallKind::Exterior));
+        p.addWall(p.makeWall({ft(30), ft(4)}, {ft(40), ft(4)}, WallKind::Interior));  // on its own
+        doc->newProject(p);
+        QApplication::processEvents();
+        frame({0, 0}, {ft(45), ft(16)});
+        view->setTool(Tool::Select);
+        const Id bottom = doc->project().walls().front().id, lone = doc->project().walls().back().id;
+        auto drag = [&](Vec2 a, Vec2 b) {
+            moveTo(a);
+            QTest::mousePress(view->viewport(), Qt::LeftButton, {}, px(a));
+            for (int k = 1; k <= 6; ++k) {
+                const Vec2 at = a + (b - a) * (k / 6.0);
+                QMouseEvent move(QEvent::MouseMove, px(at), view->viewport()->mapToGlobal(px(at)), Qt::NoButton, Qt::LeftButton, {});
+                QApplication::sendEvent(view->viewport(), &move);
+                QApplication::processEvents();
+            }
+            QTest::mouseRelease(view->viewport(), Qt::LeftButton, {}, px(b));
+            QApplication::processEvents();
+        };
+        auto handles = [&] {
+            int n = 0;
+            for (QGraphicsItem *item : scene->items())
+                n += item->data(kKindRole).toString() == QStringLiteral("wallHandle");
+            return n;
+        };
+        // Select the bottom wall: two handles.
+        click({ft(10), 0});
+        QApplication::processEvents();
+        QCOMPARE(scene->selectedIds(), std::vector<Id>{bottom});
+        QCOMPARE(handles(), 2);
+        // Drag its right end 4' further, a little off the line: 24' long, still level, the right wall moved with it.
+        drag({ft(20), 0}, {ft(24), ft(0.4)});
+        const Wall *b = doc->project().wall(bottom);
+        QVERIFY2(std::abs(b->length() - ft(24)) < 1.0, qPrintable(QString::number(b->length() / 304.8)));
+        QVERIFY(std::abs(b->end.y) < 0.5);
+        int movedRight = 0;
+        for (const Wall &w : doc->project().walls())
+            movedRight += std::abs(w.start.x - ft(24)) < 1.0 && std::abs(w.end.x - ft(24)) < 1.0;
+        QCOMPARE(movedRight, 1);
+        QCOMPARE(doc->undoStack()->undoText(), QStringLiteral("Stretch wall"));
+        // Undo puts it back.
+        doc->undoStack()->undo();
+        QApplication::processEvents();
+        QVERIFY(std::abs(doc->project().wall(bottom)->length() - ft(20)) < 1.0);
+        // The lone wall: shorten it from its start, then swing its end clearly off to 30 degrees.
+        click({ft(35), ft(4)});
+        QApplication::processEvents();
+        QCOMPARE(scene->selectedIds(), std::vector<Id>{lone});
+        drag({ft(30), ft(4)}, {ft(33), ft(4) + ft(0.2)});
+        const Wall *l = doc->project().wall(lone);
+        QVERIFY2(std::abs(l->start.x - ft(33)) < 1.0 && std::abs(l->start.y - ft(4)) < 0.5,
+                 qPrintable(QStringLiteral("%1, %2").arg(l->start.x / 304.8).arg(l->start.y / 304.8)));
+        click({ft(36), ft(4)});
+        QApplication::processEvents();
+        const Vec2 swing = Vec2{ft(33), ft(4)} + Vec2{std::cos(M_PI / 6), std::sin(M_PI / 6)} * ft(7);
+        drag({ft(40), ft(4)}, swing);
+        l = doc->project().wall(lone);
+        const double deg = std::atan2(l->end.y - l->start.y, l->end.x - l->start.x) * 180 / M_PI;
+        QVERIFY2(std::abs(deg - 30) < 0.5, qPrintable(QString::number(deg)));
         saveSnapOptions(SnapSettings{});
     }
 

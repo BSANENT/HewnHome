@@ -19,7 +19,8 @@ namespace {
 QString layerForId(const Project &p, Id id, bool isPolygon)
 {
     if (const Wall *w = p.wall(id))
-        return w->phase == Phase::Demolish ? QStringLiteral("A-WALL-DEMO")
+        return w->divider ? QStringLiteral("A-AREA-BNDY")
+               : w->phase == Phase::Demolish ? QStringLiteral("A-WALL-DEMO")
                : w->phase == Phase::Existing ? QStringLiteral("A-WALL-EXST")
                                              : QStringLiteral("A-WALL");
     if (const Opening *o = p.opening(id))
