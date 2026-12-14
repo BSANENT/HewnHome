@@ -1,4 +1,5 @@
 #include "polebarn.h"
+#include "openingsizes.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -254,6 +255,97 @@ QString frameRoleName(FrameRole r)
     case FrameRole::Jamb: return tr("Jamb");
     }
     return {};
+}
+
+QString partitionFinishName(PartitionFinish f)
+{
+    switch (f) {
+    case PartitionFinish::None: return tr("Studs only");
+    case PartitionFinish::Osb: return tr("OSB both sides");
+    case PartitionFinish::Drywall: return tr("Drywall both sides");
+    case PartitionFinish::SteelLiner: return tr("Steel liner both sides");
+    }
+    return {};
+}
+
+double partitionHeight(const PoleBarn &b, const Partition &p)
+{
+    return p.height > 1 ? std::min(p.height, b.eaveHeight) : b.eaveHeight;
+}
+
+double partitionThickness(const Partition &p)
+{
+    const double studs = p.twoBySix ? inches(5.5) : inches(3.5);
+    double face = 0;
+    switch (p.finish) {
+    case PartitionFinish::None: face = 0; break;
+    case PartitionFinish::Osb: face = inches(7.0 / 16); break;
+    case PartitionFinish::Drywall: face = inches(0.5); break;
+    case PartitionFinish::SteelLiner: face = inches(0.25); break;
+    }
+    return studs + 2 * face;
+}
+
+std::vector<SteelColor> steelColors()
+{
+    return {{tr("Polar White"), 0xf4f4f1}, {tr("Light Stone"), 0xe8e4d8}, {tr("Ash Gray"), 0xb8b8b2},
+            {tr("Tan"), 0xc9b48f},         {tr("Clay"), 0xa8957a},        {tr("Brown"), 0x5a3e2b},
+            {tr("Burnished Slate"), 0x4a4239}, {tr("Charcoal"), 0x2b2b2b}, {tr("Black"), 0x161616},
+            {tr("Barn Red"), 0x7a1f1f},    {tr("Brite Red"), 0xb3202a},   {tr("Hunter Green"), 0x2f4f3a},
+            {tr("Gallery Blue"), 0x2f5d8a}, {tr("Copper Metallic"), 0xb06c3a}, {tr("Galvalume"), 0xc0c4c6}};
+}
+
+QString steelColorName(unsigned rgb)
+{
+    for (const SteelColor &c : steelColors())
+        if (c.rgb == (rgb & 0xffffff))
+            return c.name;
+    return {};
+}
+
+void resizeBarn(PoleBarn &b, Wall moved, double size)
+{
+    const PoleBarn old = b;
+    Vec2 shift{0, 0};
+    switch (moved) {
+    case Wall::Front: shift = {0, size - b.width}; b.width = size; break;
+    case Wall::Back: b.width = size; break;
+    case Wall::Left: shift = {size - b.length, 0}; b.length = size; break;
+    case Wall::Right: b.length = size; break;
+    }
+    // Where a point on the ground lands along a wall of the resized building.
+    auto alongNew = [&](Wall w, Vec2 p) {
+        const Vec2 a = wallPoint(b, w, 0), z = wallPoint(b, w, wallLength(b, w));
+        return dot(p - a, (z - a).normalized());
+    };
+    for (Opening &o : b.openings) {
+        const Vec2 c = wallPoint(old, o.wall, o.offset + o.width / 2) + shift;
+        const double wl = wallLength(b, o.wall);
+        o.width = std::min(o.width, wl);
+        o.offset = std::clamp(alongNew(o.wall, c) - o.width / 2, 0.0, wl - o.width);
+    }
+    for (AddOn &a : b.addOns) {
+        if (a.to <= a.from + 1)
+            continue;  // the whole wall
+        const double wl = wallLength(b, a.wall);
+        double f = alongNew(a.wall, wallPoint(old, a.wall, a.from) + shift);
+        double t = alongNew(a.wall, wallPoint(old, a.wall, a.to) + shift);
+        if (f > t)
+            std::swap(f, t);
+        a.from = std::clamp(f, 0.0, wl);
+        a.to = std::clamp(t, 0.0, wl);
+        if (a.to - a.from < feet(2) || (a.from < 1 && a.to > wl - 1)) {
+            a.from = 0;
+            a.to = 0;
+        }
+    }
+    for (Partition &p : b.partitions) {
+        for (Vec2 *v : {&p.a, &p.b}) {
+            *v = *v + shift;
+            v->x = std::clamp(v->x, 0.0, b.length);
+            v->y = std::clamp(v->y, 0.0, b.width);
+        }
+    }
 }
 
 QString openingKindName(OpeningKind k)
@@ -1002,6 +1094,65 @@ std::vector<MaterialLine> materials(const PoleBarn &b)
         }
     }
 
+    // ---- Inside walls
+    if (!b.partitions.empty()) {
+        const QString inside = tr("Inside walls");
+        const double oc = inches(16), plate = inches(1.5), doorH = inches(80);
+        std::map<std::pair<bool, int>, int> studs;  // (2x6, feet) -> count
+        double bottom[2] = {0, 0}, top[2] = {0, 0}, face = 0;
+        std::map<PartitionFinish, double> faces;    // finish -> area of one face, summed
+        std::map<PartitionFinish, int> linerPanels;
+        std::map<QString, int> doorsBySize;
+        std::map<std::pair<bool, int>, int> headers;  // (2x6, feet) -> pieces
+        for (const Partition &p : b.partitions) {
+            const double L = distance(p.a, p.b);
+            if (L < inches(6))
+                continue;
+            const double H = partitionHeight(b, p);
+            const int k = p.twoBySix ? 1 : 0;
+            const double door = std::clamp(p.doorWidth, 0.0, L);
+            int n = int(std::ceil(L / oc)) + 1;
+            if (door > 0)
+                n += 4 - int(std::floor(door / oc));  // king and jack studs each side, less the ones in the doorway
+            studs[{p.twoBySix, roundUpEvenFeet(H - 3 * plate)}] += std::max(n, 2);
+            bottom[k] += L - door;
+            top[k] += 2 * L;
+            if (door > 0) {
+                headers[{p.twoBySix, std::max(4, roundUpEvenFeet(door + inches(3)))}] += 2;
+                ++doorsBySize[sizeName(door, doorH)];
+            }
+            face = L * H - door * doorH;
+            if (p.finish == PartitionFinish::SteelLiner)
+                linerPanels[p.finish] += 2 * int(std::ceil(L / kPanelCoverage - 1e-6));
+            else if (p.finish != PartitionFinish::None)
+                faces[p.finish] += 2 * face;
+        }
+        for (auto [key, n] : studs)
+            t.add(inside, tr("Studs, %1 x %2' at 16\" o.c.").arg(key.first ? QStringLiteral("2x6") : QStringLiteral("2x4")).arg(key.second), n, tr("ea"));
+        for (int k : {0, 1}) {
+            const QString sz = k ? QStringLiteral("2x6") : QStringLiteral("2x4");
+            t.add(inside, tr("Bottom plate, %1 treated, 16'").arg(sz), std::ceil(bottom[k] / feet(16) * 1.1), tr("ea"));
+            t.add(inside, tr("Top plates (doubled), %1, 16'").arg(sz), std::ceil(top[k] / feet(16) * 1.1), tr("ea"));
+        }
+        for (auto [key, n] : headers)
+            t.add(inside, tr("Door headers, %1 x %2'").arg(key.first ? QStringLiteral("2x10") : QStringLiteral("2x8")).arg(key.second), n, tr("ea"),
+                  tr("doubled, on edge"));
+        const double sheet = 32 * std::pow(units::kMmPerFoot, 2);
+        for (auto [f, area] : faces) {
+            if (f == PartitionFinish::Osb)
+                t.add(inside, tr("OSB 7/16\" 4x8, both faces"), std::ceil(area / sheet * 1.1), tr("sheets"));
+            else if (f == PartitionFinish::Drywall) {
+                t.add(inside, tr("Drywall 1/2\" 4x8, both faces"), std::ceil(area / sheet * 1.1), tr("sheets"));
+                t.add(inside, tr("Joint compound and tape"), std::ceil(area / std::pow(units::kMmPerFoot, 2) / 500.0), tr("buckets"),
+                      tr("about 500 sq ft each"));
+            }
+        }
+        for (auto [f, n] : linerPanels)
+            t.add(inside, tr("Liner panels, 29 ga white, 36\" coverage"), n, tr("ea"), tr("both faces"));
+        for (auto [size, n] : doorsBySize)
+            t.add(inside, tr("Interior door, prehung, %1").arg(size), n, tr("ea"));
+    }
+
     // ---- Hardware
     {
         int side = 0;
@@ -1050,6 +1201,7 @@ template <typename E> E enumValue(const QJsonValue &v, std::initializer_list<con
 #define CONDENSATION {"none", "dripstop", "blanket"}
 #define WALLS {"front", "back", "left", "right"}
 #define OPENINGS {"overhead", "sliding", "walk", "window"}
+#define PARTITION_FINISHES {"none", "osb", "drywall", "liner"}
 
 QString hex(unsigned c) { return QStringLiteral("#%1").arg(c, 6, 16, QLatin1Char('0')); }
 unsigned unhex(const QJsonValue &v, unsigned fallback)
@@ -1115,6 +1267,13 @@ QByteArray toJson(const PoleBarn &b)
                                 {"highHeight", a.highHeight}, {"pitch", a.pitch}, {"overhang", a.overhang},
                                 {"enclosed", a.enclosed}, {"slab", a.slab}});
     o["addOns"] = adds;
+    QJsonArray parts;
+    for (const Partition &p : b.partitions)
+        parts.append(QJsonObject{{"ax", p.a.x}, {"ay", p.a.y}, {"bx", p.b.x}, {"by", p.b.y}, {"height", p.height},
+                                 {"studs", p.twoBySix ? QStringLiteral("2x6") : QStringLiteral("2x4")},
+                                 {"finish", enumName(p.finish, PARTITION_FINISHES)}, {"doorWidth", p.doorWidth}, {"doorAt", p.doorAt}});
+    if (!parts.isEmpty())
+        o["partitions"] = parts;
     o["wallInsulation"] = enumName(b.wallInsulation, {"none", "batts", "foam"});
     o["ceilingInsulation"] = enumName(b.ceilingInsulation, {"none", "blown", "batts"});
     o["wallLiner"] = b.wallLiner;
@@ -1212,6 +1371,18 @@ bool fromJson(const QByteArray &data, PoleBarn *out, QString *error)
         x.enclosed = a["enclosed"].toBool();
         x.slab = a["slab"].toBool(true);
         b.addOns.push_back(x);
+    }
+    for (const QJsonValue &v : o["partitions"].toArray()) {
+        const QJsonObject q = v.toObject();
+        Partition x;
+        x.a = {q["ax"].toDouble(), q["ay"].toDouble()};
+        x.b = {q["bx"].toDouble(), q["by"].toDouble()};
+        x.height = q["height"].toDouble();
+        x.twoBySix = q["studs"].toString() == QLatin1String("2x6");
+        x.finish = enumValue(q["finish"], PARTITION_FINISHES, x.finish);
+        x.doorWidth = q["doorWidth"].toDouble();
+        x.doorAt = q["doorAt"].toDouble();
+        b.partitions.push_back(x);
     }
     b.wallInsulation = enumValue(o["wallInsulation"], {"none", "batts", "foam"}, b.wallInsulation);
     b.ceilingInsulation = enumValue(o["ceilingInsulation"], {"none", "blown", "batts"}, b.ceilingInsulation);

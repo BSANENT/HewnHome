@@ -1,4 +1,5 @@
 #include "propertiespanel.h"
+#include "openingsizes.h"
 
 #include "beams.h"
 #include "curvedwalls.h"
@@ -1840,6 +1841,45 @@ void PropertiesPanel::showOpening(const Opening &opening)
         m_layout->addRow(tr("Opens"), flips);
     }
 
+    {
+        // Standard sizes for this style, or a typed one (3050, 3068, 16x7, 36 x 80).
+        auto *size = new QComboBox(m_form);
+        size->setObjectName(QStringLiteral("openingSize"));
+        size->setToolTip(tr("Pick a standard size or type one (3050, 3068, 16x7, 36 x 80) and press Return. "
+                            "The centre stays put; a window keeps its head height."));
+        size->setEditable(true);
+        size->setInsertPolicy(QComboBox::NoInsert);
+        const auto sizes = standardSizes(sizeFamily(opening));
+        int at = -1;
+        for (size_t k = 0; k < sizes.size(); ++k) {
+            size->addItem(sizes[k].label);
+            if (std::abs(sizes[k].width - opening.width) < 1 && std::abs(sizes[k].height - opening.height) < 1)
+                at = int(k);
+        }
+        size->setCurrentIndex(at);
+        if (at < 0)
+            size->setEditText(sizeName(opening.width, opening.height, usesSizeCode(sizeFamily(opening))));
+        m_layout->addRow(tr("Size"), size);
+        auto apply = [this, id, door](double w, double h) {
+            // Later: the change rebuilds this panel, and with it this box.
+            QMetaObject::invokeMethod(this, [this, id, door, w, h] {
+                edit(door ? tr("Change door size") : tr("Change window size"), [&](Project &p) {
+                    Opening o = *p.opening(id);
+                    setOpeningSize(o, w, h);
+                    p.replaceOpening(o);
+                });
+            }, Qt::QueuedConnection);
+        };
+        connect(size, &QComboBox::activated, this, [sizes, apply](int k) {
+            if (k >= 0 && k < int(sizes.size()))
+                apply(sizes[size_t(k)].width, sizes[size_t(k)].height);
+        });
+        const units::System system = m_doc->project().unitSystem;
+        connect(size->lineEdit(), &QLineEdit::returnPressed, this, [size, apply, system] {
+            if (const auto s = parseOpeningSize(size->currentText(), system))
+                apply(s->first, s->second);
+        });
+    }
     lengthField(tr("Width"), opening.width, door ? tr("Change door width") : tr("Change window width"),
                 [id](Project &p, double v) {
                     Opening o = *p.opening(id);

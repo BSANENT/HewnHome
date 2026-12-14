@@ -1,4 +1,5 @@
 #include "polebarnworkspace.h"
+#include "polebarnhelpers.h"
 #include "document.h"
 #include "icons.h"
 #include "polebarnmesh.h"
@@ -46,6 +47,7 @@
 #include <QWheelEvent>
 
 #include <cmath>
+#include <memory>
 
 using hewn::Mesh;
 using hewn::MeshOptions;
@@ -56,45 +58,8 @@ using namespace hewn::barn;
 using hewn::units::feet;
 using hewn::units::inches;
 
-namespace {
-Opening defaultOpening(OpeningKind kind, double eave)
-{
-    Opening o;
-    o.kind = kind;
-    switch (kind) {
-    case OpeningKind::Overhead: o.width = feet(10); o.height = std::min(feet(10), eave - feet(2)); break;
-    case OpeningKind::Sliding: o.width = feet(12); o.height = std::min(feet(10), eave - feet(2)); break;
-    case OpeningKind::WalkDoor: o.width = inches(36); o.height = inches(80); break;
-    case OpeningKind::Window: o.width = inches(36); o.height = inches(36); o.sill = inches(48); break;
-    }
-    return o;
-}
-OpeningKind kindFor(BarnTool t)
-{
-    switch (t) {
-    case BarnTool::Overhead: return OpeningKind::Overhead;
-    case BarnTool::Sliding: return OpeningKind::Sliding;
-    case BarnTool::WalkDoor: return OpeningKind::WalkDoor;
-    default: return OpeningKind::Window;
-    }
-}
-double snapInch(double mm) { return std::round(mm / units::kMmPerInch) * units::kMmPerInch; }
+using namespace barnhelp;
 
-// Walk doors and windows on a sidewall snap to the middle of a bay when near it,
-// so they sit between posts.
-double snapToBay(const PoleBarn &b, const Opening &o, double offset)
-{
-    if (isEndwall(o.wall) || o.kind == OpeningKind::Overhead || o.kind == OpeningKind::Sliding)
-        return offset;
-    const BarnLayout l = hewn::barn::layout(b);
-    const double bay = l.sidewallPostSpacing;
-    if (o.width > bay - inches(8))
-        return offset;
-    const double centre = offset + o.width / 2;
-    const double mid = (std::floor(centre / bay) + 0.5) * bay;
-    return std::abs(centre - mid) < inches(10) ? mid - o.width / 2 : offset;
-}
-} // namespace
 
 // ---------------------------------------------------------------- LengthEdit
 
@@ -121,209 +86,6 @@ void LengthEdit::setValue(double mm)
 {
     m_value = mm;
     setText(units::formatLength(mm));
-}
-
-// ---------------------------------------------------------------- BarnCanvas
-
-BarnCanvas::BarnCanvas(PoleBarnWorkspace *ws, QWidget *parent) : QWidget(parent), m_ws(ws)
-{
-    setMinimumSize(300, 240);
-    setMouseTracking(true);
-    setFocusPolicy(Qt::StrongFocus);
-}
-
-void BarnCanvas::setDrawing(barnview::Drawing d)
-{
-    m_drawing = d;
-    m_preview.reset();
-    resetView();
-}
-
-void BarnCanvas::resetView()
-{
-    m_zoom = 1;
-    m_pan = {};
-    update();
-}
-
-QPointF BarnCanvas::toModel(QPointF pos) const
-{
-    const QPointF c = QRectF(rect()).center();
-    const QPointF painter = (pos - c - m_pan) / m_zoom + c;
-    return m_map.toModel(painter);
-}
-
-std::optional<Opening> BarnCanvas::placing(QPointF pos) const
-{
-    if (m_ws->tool() == BarnTool::Select || !barnview::isEditable(m_drawing))
-        return std::nullopt;
-    const PoleBarn &b = m_ws->barn();
-    const barnview::WallSpot spot = barnview::wallSpotAt(m_drawing, b, toModel(pos));
-    if (!spot.valid || (m_drawing == barnview::Drawing::Plan && spot.distance > feet(5)))
-        return std::nullopt;
-    Opening o = defaultOpening(kindFor(m_ws->tool()), b.eaveHeight);
-    o.wall = spot.wall;
-    const double wl = wallLength(b, o.wall);
-    o.width = std::min(o.width, wl);
-    o.offset = snapToBay(b, o, snapInch(std::clamp(spot.along - o.width / 2, 0.0, wl - o.width)));
-    if (o.kind == OpeningKind::Window && m_drawing != barnview::Drawing::Plan)
-        o.sill = snapInch(std::clamp(spot.height - o.height / 2, inches(12), std::max(inches(12), b.eaveHeight - o.height - inches(12))));
-    return o;
-}
-
-void BarnCanvas::paintEvent(QPaintEvent *)
-{
-    QPainter p(this);
-    const barnview::Style st = barnview::Style::screen();
-    p.fillRect(rect(), st.paper);
-    p.translate(QRectF(rect()).center() + m_pan);
-    p.scale(m_zoom, m_zoom);
-    p.translate(-QRectF(rect()).center());
-    PoleBarn b = m_ws->barn();
-    int sel = m_ws->selected();
-    if (m_preview) {
-        b.openings.push_back(*m_preview);
-        sel = int(b.openings.size()) - 1;
-    }
-    m_map = barnview::paintDrawing(p, QRectF(rect()).adjusted(16, 16, -16, -16), m_drawing, b, st, 0, sel);
-    if (barnview::isEditable(m_drawing)) {
-        p.resetTransform();
-        p.setPen(st.faint);
-        QFont f = p.font();
-        f.setPointSizeF(9);
-        p.setFont(f);
-        const QString hint = m_ws->tool() == BarnTool::Select
-                                 ? tr("Click a door or window to select it; drag it along the wall or onto another; drag its ends to resize. Delete removes it.")
-                                 : tr("Click a wall to place it. Esc to stop.");
-        p.drawText(QRectF(rect()).adjusted(12, 0, -12, -8), Qt::AlignBottom | Qt::AlignLeft, hint);
-    }
-}
-
-void BarnCanvas::wheelEvent(QWheelEvent *e)
-{
-    const double f = std::pow(1.0015, e->angleDelta().y());
-    const QPointF c = QRectF(rect()).center();
-    const QPointF at = e->position();
-    const QPointF model = (at - c - m_pan) / m_zoom;
-    m_zoom = std::clamp(m_zoom * f, 0.2, 40.0);
-    m_pan = at - c - model * m_zoom;
-    update();
-}
-
-void BarnCanvas::mousePressEvent(QMouseEvent *e)
-{
-    m_last = e->position();
-    if (e->button() != Qt::LeftButton || !barnview::isEditable(m_drawing)) {
-        m_panning = true;
-        return;
-    }
-    if (auto o = placing(e->position())) {
-        const Opening add = *o;
-        m_ws->change(tr("Add %1").arg(openingKindName(add.kind).toLower()), [add](PoleBarn &b) { b.openings.push_back(add); });
-        m_ws->select(int(m_ws->barn().openings.size()) - 1);
-        m_preview.reset();
-        return;
-    }
-    const double tol = 8 / (m_map.s * m_zoom);
-    const barnview::OpeningHit hit = barnview::openingAt(m_drawing, m_ws->barn(), toModel(e->position()), tol);
-    if (hit.index < 0) {
-        m_ws->select(-1);
-        m_panning = true;
-        return;
-    }
-    m_ws->select(hit.index);
-    m_drag = hit.index;
-    m_grip = hit.grip;
-    m_before = m_ws->barn();
-    const Opening &o = m_before.openings[size_t(hit.index)];
-    const barnview::WallSpot spot = barnview::wallSpotAt(m_drawing, m_before, toModel(e->position()));
-    m_grabOffset = spot.along - o.offset;
-    m_grabHeight = spot.height - o.sill;
-}
-
-void BarnCanvas::mouseMoveEvent(QMouseEvent *e)
-{
-    if (m_panning) {
-        m_pan += e->position() - m_last;
-        m_last = e->position();
-        update();
-        return;
-    }
-    if (m_drag >= 0) {
-        const barnview::WallSpot spot = barnview::wallSpotAt(m_drawing, m_before, toModel(e->position()));
-        if (!spot.valid)
-            return;
-        PoleBarn next = m_before;
-        Opening &o = next.openings[size_t(m_drag)];
-        const double minW = inches(12);
-        switch (m_grip) {
-        case barnview::Grip::Body: {
-            if (spot.wall != o.wall)
-                o.wall = spot.wall;
-            const double wl = wallLength(next, o.wall);
-            o.width = std::min(o.width, wl);
-            o.offset = snapToBay(next, o, snapInch(std::clamp(spot.along - (spot.wall == m_before.openings[size_t(m_drag)].wall ? m_grabOffset : o.width / 2), 0.0, wl - o.width)));
-            if (o.kind == OpeningKind::Window && m_drawing != barnview::Drawing::Plan)
-                o.sill = snapInch(std::clamp(spot.height - m_grabHeight, 0.0, std::max(0.0, next.eaveHeight - o.height)));
-            break;
-        }
-        case barnview::Grip::Left: {
-            if (spot.wall != o.wall)
-                break;
-            const double right = o.offset + o.width;
-            o.offset = snapInch(std::clamp(spot.along, 0.0, right - minW));
-            o.width = right - o.offset;
-            break;
-        }
-        case barnview::Grip::Right:
-            if (spot.wall != o.wall)
-                break;
-            o.width = snapInch(std::clamp(spot.along - o.offset, minW, wallLength(next, o.wall) - o.offset));
-            break;
-        case barnview::Grip::None: break;
-        }
-        m_ws->preview(next);
-        return;
-    }
-    // Hover: a preview of what a click would place, or a cursor that says what a drag does.
-    const auto pv = placing(e->position());
-    if (pv.has_value() != m_preview.has_value() || (pv && (pv->offset != m_preview->offset || pv->wall != m_preview->wall || pv->sill != m_preview->sill))) {
-        m_preview = pv;
-        update();
-    }
-    if (m_ws->tool() == BarnTool::Select && barnview::isEditable(m_drawing)) {
-        const barnview::OpeningHit hit = barnview::openingAt(m_drawing, m_ws->barn(), toModel(e->position()), 8 / (m_map.s * m_zoom));
-        setCursor(hit.grip == barnview::Grip::Left || hit.grip == barnview::Grip::Right ? Qt::SizeHorCursor
-                  : hit.grip == barnview::Grip::Body                                    ? Qt::SizeAllCursor
-                                                                                         : Qt::ArrowCursor);
-    } else {
-        setCursor(m_ws->tool() == BarnTool::Select ? Qt::ArrowCursor : Qt::CrossCursor);
-    }
-}
-
-void BarnCanvas::mouseReleaseEvent(QMouseEvent *)
-{
-    m_panning = false;
-    if (m_drag >= 0) {
-        const int i = m_drag;
-        m_drag = -1;
-        m_ws->commit(m_before, m_grip == barnview::Grip::Body ? tr("Move %1").arg(openingKindName(m_before.openings[size_t(i)].kind).toLower())
-                                                              : tr("Resize %1").arg(openingKindName(m_before.openings[size_t(i)].kind).toLower()));
-    }
-}
-
-void BarnCanvas::mouseDoubleClickEvent(QMouseEvent *e)
-{
-    if (barnview::openingAt(m_drawing, m_ws->barn(), toModel(e->position()), 8 / (m_map.s * m_zoom)).index < 0)
-        resetView();
-}
-
-void BarnCanvas::leaveEvent(QEvent *)
-{
-    if (m_preview) {
-        m_preview.reset();
-        update();
-    }
 }
 
 // ---------------------------------------------------------------- Undo
@@ -361,6 +123,7 @@ PoleBarnWorkspace::PoleBarnWorkspace(QWidget *parent) : QWidget(parent), m_barn(
 
     auto *split = new QSplitter(Qt::Horizontal);
     auto *scroll = new QScrollArea;
+    m_scroll = scroll;
     scroll->setWidget(buildSettings());
     scroll->setWidgetResizable(true);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -395,6 +158,15 @@ PoleBarnWorkspace::PoleBarnWorkspace(QWidget *parent) : QWidget(parent), m_barn(
     m_view3d = new View3D(m_doc3d);
     m_view3d->setToolTip(tr("Drag to turn the barn, right-drag to move, scroll to zoom, double-click to reset"));
     m_view3d->setMeshSource([this](const MeshOptions &o) { return barnMesh(m_barn, o); });
+    m_view3d->setToolTip(tr("Click a wall, door, window, lean-to or the roof to select it; right-click to change it. "
+                            "Drag to turn the barn, right-drag to move, scroll to zoom, double-click to reset."));
+    connect(m_view3d, &View3D::clicked, this, [this](const View3D::Pick &pick, QPoint) {
+        setSelection(pick.hit ? pick3d(pick.point, pick.surface == hewn::Surface::Roof) : barnview::Selection{});
+    });
+    connect(m_view3d, &View3D::surfaceClicked, this, [this](const View3D::Pick &pick, QPoint global, bool menu) {
+        if (menu)
+            show3dMenu(pick.point, pick.surface == hewn::Surface::Roof, global);
+    });
     split->addWidget(m_view3d);
     split->setStretchFactor(1, 3);
     split->setStretchFactor(2, 2);
@@ -458,13 +230,7 @@ void PoleBarnWorkspace::buildActions()
     QAction *redo = m_undo.createRedoAction(this, tr("&Redo"));
     shortcut(redo, QKeySequence::Redo);
     QAction *del = new QAction(tr("&Delete"), this);
-    connect(del, &QAction::triggered, this, [this] {
-        if (m_selected >= 0) {
-            const int i = m_selected;
-            select(-1);
-            change(tr("Remove opening"), [i](PoleBarn &b) { b.openings.erase(b.openings.begin() + i); });
-        }
-    });
+    connect(del, &QAction::triggered, this, &PoleBarnWorkspace::removeSelection);
 
     QMenu *file = new QMenu(tr("&File"), this);
     file->addAction(newProject);
@@ -487,11 +253,14 @@ void PoleBarnWorkspace::buildActions()
     // Tools
     m_toolGroup = new QActionGroup(this);
     struct T { BarnTool tool; QString name, icon, tip; Qt::Key key; };
-    const T tools[] = {{BarnTool::Select, tr("Select"), QStringLiteral("select"), tr("Select, drag and resize doors and windows (V)"), Qt::Key_V},
+    const T tools[] = {{BarnTool::Select, tr("Select"), QStringLiteral("select"), tr("Select, drag and resize anything: walls, posts, trusses, roof edges, lean-tos, inside walls, doors and windows (V)"), Qt::Key_V},
                        {BarnTool::Overhead, tr("Overhead"), QStringLiteral("door"), tr("Place an overhead door: click a wall"), Qt::Key_O},
                        {BarnTool::Sliding, tr("Slider"), QStringLiteral("door"), tr("Place a sliding door: click a wall"), Qt::Key_L},
                        {BarnTool::WalkDoor, tr("Walk door"), QStringLiteral("door"), tr("Place a walk door: click a wall (D)"), Qt::Key_D},
-                       {BarnTool::Window, tr("Window"), QStringLiteral("window"), tr("Place a window: click a wall (N)"), Qt::Key_N}};
+                       {BarnTool::Window, tr("Window"), QStringLiteral("window"), tr("Place a window: click a wall (N)"), Qt::Key_N},
+                       {BarnTool::Partition, tr("Inside wall"), QStringLiteral("wall"), tr("Draw an inside wall (stud partition): click its ends (I)"), Qt::Key_I},
+                       {BarnTool::LeanTo, tr("Lean-to"), QStringLiteral("roofplane"), tr("Add a lean-to: click a wall (E)"), Qt::Key_E},
+                       {BarnTool::Porch, tr("Porch"), QStringLiteral("roof"), tr("Add a gable porch: click an endwall (P)"), Qt::Key_P}};
     m_bar->addAction(house);
     m_bar->addSeparator();
     for (const T &t : tools) {
@@ -546,34 +315,16 @@ void PoleBarnWorkspace::setTool(BarnTool t)
     m_canvas->update();
 }
 
-void PoleBarnWorkspace::select(int opening)
-{
-    if (opening >= int(m_barn.openings.size()))
-        opening = -1;
-    m_selected = opening;
-    refreshDetails();
-    if (m_openings) {
-        m_openings->clearSelection();
-        if (opening >= 0) {
-            m_openings->setSelectionMode(QAbstractItemView::SingleSelection);
-            m_openings->selectRow(opening);
-        }
-    }
-    m_canvas->update();
-}
-
 void PoleBarnWorkspace::keyPressEvent(QKeyEvent *e)
 {
-    if ((e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace) && m_selected >= 0) {
-        const int i = m_selected;
-        select(-1);
-        change(tr("Remove opening"), [i](PoleBarn &b) { b.openings.erase(b.openings.begin() + i); });
+    if ((e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace) && m_sel.part != barnview::Part::None) {
+        removeSelection();
         return;
     }
     if (e->key() == Qt::Key_Escape || e->key() == Qt::Key_Space) {
         setTool(BarnTool::Select);
         if (e->key() == Qt::Key_Escape)
-            select(-1);
+            setSelection({});
         return;
     }
     QWidget::keyPressEvent(e);
@@ -590,7 +341,7 @@ void PoleBarnWorkspace::clearToNew(const PoleBarn &barn)
 {
     m_path.clear();
     m_undo.clear();
-    select(-1);
+    setSelection({});
     setBarn(barn);
     m_view3d->resetCamera();
     emit titleChanged();
@@ -630,9 +381,9 @@ QWidget *PoleBarnWorkspace::buildSettings()
         m_details = new QGroupBox;
         auto *f = new QFormLayout(m_details);
         f->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
-        auto cur = [this]() -> Opening & { return m_barn.openings[size_t(m_selected)]; };
+        auto cur = [this]() -> Opening & { return m_barn.openings[size_t(selected())]; };
         auto edit = [this](const QString &what, std::function<void(Opening &)> fn) {
-            const int i = m_selected;
+            const int i = selected();
             if (i < 0)
                 return;
             change(what, [&](PoleBarn &b) { fn(b.openings[size_t(i)]); });
@@ -654,6 +405,43 @@ QWidget *PoleBarnWorkspace::buildSettings()
                 o.offset = std::clamp(o.offset, 0.0, std::max(0.0, wallLength(m_barn, o.wall) - o.width));
             });
         });
+        {
+            auto *size = new QComboBox;
+            size->setEditable(true);
+            size->setInsertPolicy(QComboBox::NoInsert);
+            size->setMinimumContentsLength(14);
+            size->setObjectName(QStringLiteral("barnSizeCombo"));
+            size->setToolTip(tr("Pick a standard size or type one (3050, 3068, 9x7, 12' x 14', 36x80) and press Return. The centre stays put."));
+            f->addRow(tr("Size"), size);
+            auto sizes = std::make_shared<std::vector<hewn::StandardSize>>();
+            m_detailRefreshers.push_back([size, cur, sizes] {
+                const Opening &o = cur();
+                *sizes = hewn::standardSizes(sizeFamily(o.kind));
+                size->clear();
+                int at = -1;
+                for (size_t k = 0; k < sizes->size(); ++k) {
+                    size->addItem((*sizes)[k].label);
+                    if (std::abs((*sizes)[k].width - o.width) < 1 && std::abs((*sizes)[k].height - o.height) < 1)
+                        at = int(k);
+                }
+                size->setCurrentIndex(at);
+                if (at < 0)
+                    size->setEditText(hewn::sizeName(o.width, o.height, hewn::usesSizeCode(sizeFamily(o.kind))));
+            });
+            auto apply = [this, edit](double w, double h) {
+                edit(tr("Resize opening"), [this, w, h](Opening &o) { resizeOpening(m_barn, o, w, h); });
+            };
+            connect(size, &QComboBox::activated, this, [this, sizes, apply](int k) {
+                if (!m_refreshing && k >= 0 && k < int(sizes->size()))
+                    apply((*sizes)[size_t(k)].width, (*sizes)[size_t(k)].height);
+            });
+            connect(size->lineEdit(), &QLineEdit::returnPressed, this, [this, size, apply] {
+                if (const auto s = hewn::parseOpeningSize(size->currentText()))
+                    apply(s->first, s->second);
+                else
+                    refreshDetails();
+            });
+        }
         const std::pair<QString, double Opening::*> fields[] = {{tr("From left corner"), &Opening::offset},
                                                                 {tr("Width"), &Opening::width},
                                                                 {tr("Height"), &Opening::height},
@@ -681,17 +469,80 @@ QWidget *PoleBarnWorkspace::buildSettings()
         connect(centre, &QPushButton::clicked, this, [this, edit] {
             edit(tr("Center opening"), [this](Opening &o) { o.offset = std::max(0.0, (wallLength(m_barn, o.wall) - o.width) / 2); });
         });
-        connect(del, &QPushButton::clicked, this, [this] {
-            const int i = m_selected;
-            select(-1);
-            change(tr("Remove opening"), [i](PoleBarn &b) { b.openings.erase(b.openings.begin() + i); });
-        });
+        connect(del, &QPushButton::clicked, this, &PoleBarnWorkspace::removeSelection);
         m_details->hide();
         v->addWidget(m_details);
     }
 
+    // ---- The selected inside wall
+    {
+        m_partDetails = new QGroupBox(tr("Selected: Inside wall"));
+        auto *f = new QFormLayout(m_partDetails);
+        f->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
+        auto cur = [this]() -> const Partition & { return m_barn.partitions[size_t(m_sel.index)]; };
+        auto edit = [this](const QString &what, std::function<void(Partition &)> fn) {
+            if (m_sel.part != barnview::Part::Partition)
+                return;
+            const int i = m_sel.index;
+            change(what, [&](PoleBarn &b) {
+                if (i < int(b.partitions.size()))
+                    fn(b.partitions[size_t(i)]);
+            });
+        };
+        auto *length = new LengthEdit;
+        f->addRow(tr("Length"), length);
+        m_partRefreshers.push_back([length, cur] { length->setValue(distance(cur().a, cur().b)); });
+        connect(length, &LengthEdit::committed, this, [edit](double mm) {
+            edit(tr("Change inside wall length"), [mm](Partition &p) { p.b = p.a + (p.b - p.a).normalized() * std::max(mm, inches(12)); });
+        });
+        auto *height = new LengthEdit;
+        height->setToolTip(tr("Slab to the top plate; 0 to run up to the trusses"));
+        f->addRow(tr("Height"), height);
+        m_partRefreshers.push_back([height, cur] { height->setValue(cur().height); });
+        connect(height, &LengthEdit::committed, this, [edit](double mm) { edit(tr("Change inside wall height"), [mm](Partition &p) { p.height = mm; }); });
+        auto *studs = new QComboBox;
+        studs->addItems({tr("2x4 at 16\" o.c."), tr("2x6 at 16\" o.c.")});
+        f->addRow(tr("Studs"), studs);
+        m_partRefreshers.push_back([studs, cur] { studs->setCurrentIndex(cur().twoBySix ? 1 : 0); });
+        connect(studs, &QComboBox::activated, this, [edit](int i) { edit(tr("Change inside wall studs"), [i](Partition &p) { p.twoBySix = i == 1; }); });
+        auto *finish = new QComboBox;
+        for (int i = 0; i <= int(kLastPartitionFinish); ++i)
+            finish->addItem(partitionFinishName(PartitionFinish(i)));
+        f->addRow(tr("Faces"), finish);
+        m_partRefreshers.push_back([finish, cur] { finish->setCurrentIndex(int(cur().finish)); });
+        connect(finish, &QComboBox::activated, this, [edit](int i) { edit(tr("Change inside wall finish"), [i](Partition &p) { p.finish = PartitionFinish(i); }); });
+        auto *door = new LengthEdit;
+        door->setToolTip(tr("0 for no door"));
+        f->addRow(tr("Door width"), door);
+        m_partRefreshers.push_back([door, cur] { door->setValue(cur().doorWidth); });
+        connect(door, &LengthEdit::committed, this, [edit](double mm) {
+            edit(tr("Change door"), [mm](Partition &p) {
+                const double L = distance(p.a, p.b);
+                p.doorWidth = std::clamp(mm, 0.0, L);
+                p.doorAt = std::clamp(p.doorAt, 0.0, std::max(0.0, L - p.doorWidth));
+            });
+        });
+        auto *doorAt = new LengthEdit;
+        doorAt->setToolTip(tr("From the wall's first end to the door's edge"));
+        f->addRow(tr("Door from end"), doorAt);
+        m_partRefreshers.push_back([doorAt, cur, f] {
+            doorAt->setValue(cur().doorAt);
+            f->setRowVisible(doorAt, cur().doorWidth > 1);
+        });
+        connect(doorAt, &LengthEdit::committed, this, [edit](double mm) {
+            edit(tr("Move door"), [mm](Partition &p) { p.doorAt = std::clamp(mm, 0.0, std::max(0.0, distance(p.a, p.b) - p.doorWidth)); });
+        });
+        auto *del = new QPushButton(tr("Delete"));
+        f->addRow(QString(), del);
+        connect(del, &QPushButton::clicked, this, &PoleBarnWorkspace::removeSelection);
+        m_partDetails->hide();
+        v->addWidget(m_partDetails);
+    }
+
+    QGroupBox *lastGroup = nullptr;
     auto group = [&](const QString &title) {
         auto *g = new QGroupBox(title);
+        lastGroup = g;
         auto *f = new QFormLayout(g);
         f->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
         v->addWidget(g);
@@ -742,6 +593,7 @@ QWidget *PoleBarnWorkspace::buildSettings()
 
     // ---- Building
     QFormLayout *f = group(tr("Building"));
+    m_buildingGroup = lastGroup;
     text(f, tr("Name"), &PoleBarn::name);
     length(f, tr("Width (truss span)"), &PoleBarn::width, tr("Outside of post to outside of post, across the trusses"));
     length(f, tr("Length"), &PoleBarn::length, tr("Along the eaves, outside of posts"));
@@ -764,6 +616,7 @@ QWidget *PoleBarnWorkspace::buildSettings()
 
     // ---- Posts
     f = group(tr("Posts and footings"));
+    m_postsGroup = lastGroup;
     length(f, tr("Sidewall post spacing"), &PoleBarn::baySpacing, tr("Bay width, on centre"));
     length(f, tr("Endwall post spacing"), &PoleBarn::endwallPostSpacing, tr("At most; posts are spread evenly"));
     QStringList sizes;
@@ -782,6 +635,7 @@ QWidget *PoleBarnWorkspace::buildSettings()
 
     // ---- Walls
     f = group(tr("Walls"));
+    m_wallsGroup = lastGroup;
     combo(f, tr("Girts"), {QStringLiteral("2x4"), QStringLiteral("2x6")}, [](const PoleBarn &b) { return int(b.girtSize); },
           [](PoleBarn &b, int i) { b.girtSize = GirtSize(i); });
     combo(f, tr("Girts set"), {tr("Flat, outside the posts"), tr("Bookshelf, on edge between")},
@@ -793,6 +647,7 @@ QWidget *PoleBarnWorkspace::buildSettings()
 
     // ---- Roof
     f = group(tr("Roof framing"));
+    m_roofGroup = lastGroup;
     {
         auto *row = new QWidget;
         auto *h = new QHBoxLayout(row);
@@ -821,6 +676,7 @@ QWidget *PoleBarnWorkspace::buildSettings()
     // ---- Lean-tos and porches
     {
         auto *g = new QGroupBox(tr("Lean-tos and porches"));
+        m_addOnsGroup = g;
         auto *gv = new QVBoxLayout(g);
         m_addOnsLayout = new QVBoxLayout;
         m_addOnsLayout->setContentsMargins(0, 0, 0, 0);
@@ -881,17 +737,36 @@ QWidget *PoleBarnWorkspace::buildSettings()
 
     // ---- Colours
     f = group(tr("Steel colours"));
+    m_colorsGroup = lastGroup;
     auto colour = [&](const QString &label, unsigned Colors::*field) {
         auto *b = new QPushButton;
         b->setFixedSize(64, 22);
         f->addRow(label, b);
         m_refreshers.push_back([this, b, field] {
             b->setStyleSheet(QStringLiteral("background:#%1;border:1px solid #555;").arg(m_barn.colors.*field, 6, 16, QLatin1Char('0')));
+            const QString name = steelColorName(m_barn.colors.*field);
+            b->setToolTip(name.isEmpty() ? tr("Custom colour") : name);
         });
-        connect(b, &QPushButton::clicked, this, [this, field, label] {
-            const QColor c = QColorDialog::getColor(QColor(QRgb(m_barn.colors.*field)), this, label);
-            if (c.isValid())
-                change(tr("Change %1 colour").arg(label.toLower()), [&](PoleBarn &b) { b.colors.*field = c.rgb() & 0xffffff; });
+        connect(b, &QPushButton::clicked, this, [this, b, field, label] {
+            QMenu menu(this);
+            for (const SteelColor &sc : steelColors()) {
+                QPixmap px(14, 14);
+                px.fill(QColor(QRgb(0xff000000u | sc.rgb)));
+                QAction *a = menu.addAction(QIcon(px), sc.name);
+                a->setCheckable(true);
+                a->setChecked(sc.rgb == (m_barn.colors.*field & 0xffffff));
+                const unsigned rgb = sc.rgb;
+                connect(a, &QAction::triggered, this, [this, field, label, rgb] {
+                    change(tr("Change %1 colour").arg(label.toLower()), [&](PoleBarn &x) { x.colors.*field = rgb; });
+                });
+            }
+            menu.addSeparator();
+            connect(menu.addAction(tr("Custom…")), &QAction::triggered, this, [this, field, label] {
+                const QColor c = QColorDialog::getColor(QColor(QRgb(m_barn.colors.*field)), this, label);
+                if (c.isValid())
+                    change(tr("Change %1 colour").arg(label.toLower()), [&](PoleBarn &x) { x.colors.*field = c.rgb() & 0xffffff; });
+            });
+            menu.exec(b->mapToGlobal(QPoint(0, b->height())));
         });
     };
     colour(tr("Roof"), &Colors::roof);
@@ -950,6 +825,7 @@ void PoleBarnWorkspace::refreshAddOns()
     }
     m_addOnsShape = shape;
     m_addOnRefreshers.clear();
+    m_addOnBoxes.clear();
     if (m_addOnsList) {
         m_addOnsList->hide();
         m_addOnsList->deleteLater();
@@ -966,6 +842,7 @@ void PoleBarnWorkspace::refreshAddOns()
     for (int i = 0; i < int(m_barn.addOns.size()); ++i) {
         const bool lean = m_barn.addOns[size_t(i)].kind == AddOnKind::LeanTo;
         auto *box = new QGroupBox(QStringLiteral("%1 %2").arg(addOnKindName(m_barn.addOns[size_t(i)].kind)).arg(i + 1));
+        m_addOnBoxes.push_back(box);
         box->setFlat(true);
         auto *f = new QFormLayout(box);
         f->setContentsMargins(0, 6, 0, 0);
@@ -1044,6 +921,7 @@ void PoleBarnWorkspace::refreshAddOns()
         v->addWidget(box);
     }
     m_addOnsLayout->addWidget(m_addOnsList);
+    showSelectedSettings();
     m_refreshing = true;
     for (auto &r : m_addOnRefreshers)
         r();
@@ -1129,12 +1007,21 @@ void PoleBarnWorkspace::refreshMaterials()
 
 void PoleBarnWorkspace::refreshDetails()
 {
-    const bool on = m_selected >= 0 && m_selected < int(m_barn.openings.size());
+    const bool part = m_sel.part == barnview::Part::Partition && m_sel.index < int(m_barn.partitions.size());
+    m_partDetails->setVisible(part);
+    if (part) {
+        m_refreshing = true;
+        for (auto &r : m_partRefreshers)
+            r();
+        m_refreshing = false;
+    }
+    const int sel = selected();
+    const bool on = sel >= 0 && sel < int(m_barn.openings.size());
     m_details->setVisible(on);
     if (!on)
         return;
     m_refreshing = true;
-    m_details->setTitle(tr("Selected: %1").arg(openingKindName(m_barn.openings[size_t(m_selected)].kind)));
+    m_details->setTitle(tr("Selected: %1").arg(openingKindName(m_barn.openings[size_t(sel)].kind)));
     for (auto &r : m_detailRefreshers)
         r();
     m_refreshing = false;
@@ -1142,8 +1029,14 @@ void PoleBarnWorkspace::refreshDetails()
 
 void PoleBarnWorkspace::refresh()
 {
-    if (m_selected >= int(m_barn.openings.size()))
-        m_selected = -1;
+    {
+        const auto &sel = m_sel;
+        const bool gone = (sel.part == barnview::Part::Opening && sel.index >= int(m_barn.openings.size())) ||
+                          (sel.part == barnview::Part::AddOn && sel.index >= int(m_barn.addOns.size())) ||
+                          (sel.part == barnview::Part::Partition && sel.index >= int(m_barn.partitions.size()));
+        if (gone)
+            m_sel = {};
+    }
     m_refreshing = true;
     for (auto &r : m_refreshers)
         r();
@@ -1152,7 +1045,7 @@ void PoleBarnWorkspace::refresh()
     refreshAddOns();
     refreshDetails();
     refreshMaterials();
-    m_canvas->update();
+    m_canvas->selectionChanged();
     m_view3d->markDirty();
     const BarnLayout l = hewn::barn::layout(m_barn);
     m_summary->setText(tr("%1 x %2 x %3 eave · %4 sq ft · %5 posts · %6 trusses")
@@ -1248,7 +1141,7 @@ bool PoleBarnWorkspace::openFile(const QString &path)
     }
     m_path = path;
     m_undo.clear();
-    m_selected = -1;
+    m_sel = {};
     setBarn(b);
     m_view3d->resetCamera();
     return true;

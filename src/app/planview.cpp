@@ -1,4 +1,5 @@
 #include "planview.h"
+#include "openingsizes.h"
 
 #include "beams.h"
 #include "landscape.h"
@@ -1594,6 +1595,26 @@ void PlanView::updateDrag(QMouseEvent *event)
             }
             break;
         }
+        if (d.hit.edge >= 0 && d.before.opening(d.hit.id)) {
+            // Dragging a jamb: the other jamb stays put. Whole inches, and a standard width when within 1".
+            const Opening &was = *d.before.opening(d.hit.id);
+            const Vec2 dir = (w->end - w->start).normalized();
+            const double u = std::clamp(dot(raw - w->start, dir), 0.0, w->length());
+            const double fixed = d.hit.edge == 0 ? was.offset + was.width / 2 : was.offset - was.width / 2;
+            double width = std::round(std::abs(fixed - u) / units::kMmPerInch) * units::kMmPerInch;
+            for (const StandardSize &s : standardSizes(sizeFamily(was)))
+                if (std::abs(s.width - width) <= units::inches(1)) {
+                    width = s.width;
+                    break;
+                }
+            width = std::max(width, units::inches(12));
+            o.width = width;
+            o.offset = d.hit.edge == 0 ? fixed - width / 2 : fixed + width / 2;
+            proj.replaceOpening(o);
+            emit cursorInfo(tr("%1 wide (%2)").arg(units::formatLength(o.width, system),
+                                                    sizeName(o.width, o.height, usesSizeCode(sizeFamily(o)))));
+            break;
+        }
         // Keep the spot you grabbed under the pointer instead of jumping to the centre.
         const Vec2 dir = (w->end - w->start).normalized();
         const double grab = o.offset - dot(d.pressModel - w->start, dir);
@@ -1867,7 +1888,9 @@ void PlanView::endDrag()
         }
         break;
     case HitKind::Fixture: text = tr("Move %1").arg(fixtureSpec(m_doc->project().fixture(d.hit.id)->kind).name.toLower()); break;
-    case HitKind::Opening: text = tr("Slide %1").arg(m_doc->project().opening(d.hit.id)->kind == OpeningKind::Door ? tr("door") : tr("window")); break;
+    case HitKind::Opening:
+        text = (d.hit.edge >= 0 ? tr("Resize %1") : tr("Slide %1")).arg(m_doc->project().opening(d.hit.id)->kind == OpeningKind::Door ? tr("door") : tr("window"));
+        break;
     case HitKind::FoundationPost: text = tr("Move post"); break;
     case HitKind::FoundationBeam: text = tr("Move girder"); break;
     case HitKind::FoundationBeamEnd: text = tr("Stretch girder"); break;
@@ -2060,8 +2083,19 @@ void PlanView::updateHoverCursor(QPointF viewPos)
     case HitKind::Wall:
     case HitKind::Stair:
     case HitKind::Fixture:
-    case HitKind::Annotation:
-    case HitKind::Opening: viewport()->setCursor(Qt::OpenHandCursor); break;
+    case HitKind::Annotation: viewport()->setCursor(Qt::OpenHandCursor); break;
+    case HitKind::Opening: {
+        if (hit.edge < 0) {
+            viewport()->setCursor(Qt::OpenHandCursor);
+            break;
+        }
+        // A jamb: drag it to make the door or window wider or narrower.
+        const Opening *o = m_doc->project().opening(hit.id);
+        const Wall *w = o ? m_doc->project().wall(o->wallId) : nullptr;
+        const Vec2 e = w ? w->end - w->start : Vec2{1, 0};
+        viewport()->setCursor(std::abs(e.x) >= std::abs(e.y) ? Qt::SizeHorCursor : Qt::SizeVerCursor);
+        break;
+    }
     case HitKind::FoundationPost:
     case HitKind::FoundationBeam:
     case HitKind::FoundationBeamEnd: viewport()->setCursor(Qt::ArrowCursor); break;
