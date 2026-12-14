@@ -16,6 +16,7 @@ add_library(hewn_ui STATIC
   layersetui.h layersetui.cpp
   snappanel.h snappanel.cpp
   layouttab_presets.cpp
+  layouttab_sheets.cpp
   planscene_overlays.cpp
   planscene_ceiling.cpp
   planviewassist.cpp
@@ -53,6 +54,7 @@ add_library(hewn_ui STATIC
   polebarncanvas.cpp polebarnedit.cpp polebarnhelpers.h
   drawingtab.h drawingtab.cpp
   layoutpaint.h layoutpaint.cpp
+  pdflinks.h pdflinks.cpp
   layouttab.h layouttab.cpp
   plansetlayout.h plansetlayout.cpp
   projectinfodialog.h projectinfodialog.cpp

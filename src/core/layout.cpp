@@ -70,6 +70,7 @@ const KindInfo kKinds[] = {
     {LayoutViewKind::JobTitle, "jobTitle", "Job name and address"},
     {LayoutViewKind::ProjectData, "projectData", "Project data"},
     {LayoutViewKind::PlumbingRiser, "plumbingRiser", "Plumbing riser diagram"},
+    {LayoutViewKind::RoomSizes, "roomSizes", "Room sizes"},
 };
 } // namespace
 
@@ -456,31 +457,58 @@ LayoutTemplate layoutTemplateFromJson(const QJsonObject &o, QString *paper, bool
     return t;
 }
 
+QJsonObject layoutSheetToJson(const LayoutSheet &sh)
+{
+    QJsonArray views;
+    for (const LayoutView &v : sh.views)
+        views.append(viewToJson(v));
+    QJsonObject o{{"number", sh.number}, {"title", sh.title}, {"views", views}};
+    if (!sh.autoKey.isEmpty())
+        o.insert("autoKey", sh.autoKey);
+    return o;
+}
+
+LayoutSheet layoutSheetFromJson(const QJsonObject &so)
+{
+    LayoutSheet sh;
+    sh.number = so["number"].toString();
+    sh.title = so["title"].toString();
+    sh.autoKey = so["autoKey"].toString();
+    for (const QJsonValue &vv : so["views"].toArray())
+        sh.views.push_back(viewFromJson(vv.toObject()));
+    return sh;
+}
+
 QJsonObject layoutToJson(const LayoutSettings &s)
 {
     QJsonArray sheets;
-    for (const LayoutSheet &sh : s.sheets) {
-        QJsonArray views;
-        for (const LayoutView &v : sh.views)
-            views.append(viewToJson(v));
-        sheets.append(QJsonObject{{"number", sh.number}, {"title", sh.title}, {"views", views}});
+    for (const LayoutSheet &sh : s.sheets)
+        sheets.append(layoutSheetToJson(sh));
+    QJsonObject o{{"template", layoutTemplateToJson(s.tmpl, s.paper, s.landscape)}, {"sheets", sheets}};
+    if (!s.name.isEmpty())
+        o.insert("name", s.name);
+    if (!s.autoBase.sheets.empty()) {
+        QJsonArray base;
+        for (const LayoutSheet &sh : s.autoBase.sheets)
+            base.append(layoutSheetToJson(sh));
+        o.insert("autoBase", QJsonObject{{"sheets", base}, {"area", QJsonArray{s.autoBase.x, s.autoBase.y, s.autoBase.w, s.autoBase.h}}});
     }
-    return QJsonObject{{"template", layoutTemplateToJson(s.tmpl, s.paper, s.landscape)}, {"sheets", sheets}};
+    return o;
 }
 
 LayoutSettings layoutFromJson(const QJsonObject &o)
 {
     LayoutSettings s;
     s.tmpl = layoutTemplateFromJson(o["template"].toObject(), &s.paper, &s.landscape);
-    for (const QJsonValue &sv : o["sheets"].toArray()) {
-        const QJsonObject so = sv.toObject();
-        LayoutSheet sh;
-        sh.number = so["number"].toString();
-        sh.title = so["title"].toString();
-        for (const QJsonValue &vv : so["views"].toArray())
-            sh.views.push_back(viewFromJson(vv.toObject()));
-        s.sheets.push_back(std::move(sh));
-    }
+    for (const QJsonValue &sv : o["sheets"].toArray())
+        s.sheets.push_back(layoutSheetFromJson(sv.toObject()));
+    s.name = o["name"].toString();
+    const QJsonObject base = o["autoBase"].toObject();
+    for (const QJsonValue &sv : base["sheets"].toArray())
+        s.autoBase.sheets.push_back(layoutSheetFromJson(sv.toObject()));
+    const QJsonArray area = base["area"].toArray();
+    if (area.size() == 4)
+        s.autoBase.x = area[0].toDouble(), s.autoBase.y = area[1].toDouble(), s.autoBase.w = area[2].toDouble(), s.autoBase.h = area[3].toDouble();
     return s;
 }
 

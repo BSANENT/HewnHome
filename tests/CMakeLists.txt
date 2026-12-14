@@ -73,3 +73,7 @@ add_test(NAME test_takeoff COMMAND test_takeoff)
 qt_add_executable(test_snaplayers test_snaplayers.cpp)
 target_link_libraries(test_snaplayers PRIVATE hewn_core Qt6::Test)
 add_test(NAME test_snaplayers COMMAND test_snaplayers)
+
+qt_add_executable(test_sheets test_sheets.cpp)
+target_link_libraries(test_sheets PRIVATE hewn_core Qt6::Gui Qt6::Test)
+add_test(NAME test_sheets COMMAND test_sheets)

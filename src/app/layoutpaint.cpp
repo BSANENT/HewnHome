@@ -4,6 +4,7 @@
 
 #include "elevation.h"
 #include "layout.h"
+#include "library.h"
 #include "projectinfo.h"
 #include "planscene.h"
 #include "planset.h"
@@ -22,6 +23,9 @@
 #include "plumbingdiagram.h"
 #include "plumbingdiagramview.h"
 #include "finishes.h"
+#include "pdflinks.h"
+#include "pdfnav.h"
+#include "sheettools.h"
 
 #include <QDate>
 #include <QFontMetricsF>
@@ -259,6 +263,30 @@ DrawingScale pickScale(const LayoutView &v, units::System system, double largest
 
 bool planSetLook(const Project &p) { return p.layout.tmpl.style == TitleBlockStyle::PlanSet; }
 
+// Words in a sheet index that jump to their sheet in the PDF (see core/pdfnav.h); plain black text on screen.
+QString sheetLink(const QString &number, const QString &html)
+{
+    if (number.trimmed().isEmpty())
+        return html;
+    return QStringLiteral("<a href=\"%1\" style=\"color: #000000; text-decoration: none\">%2</a>").arg(pdfSheetUri(number).toHtmlEscaped(), html);
+}
+
+// In a PDF: where the plan's section marks were drawn, as links to the sheets they name.
+void notePlanLinks(QPainter &painter, PlanScene *scene, const QRectF &frame, const QRectF &source)
+{
+    if (!pdflinks::active() || source.isEmpty())
+        return;
+    const double kx = frame.width() / source.width(), ky = frame.height() / source.height();
+    for (QGraphicsItem *item : scene->items(source)) {
+        const QString sheet = item->data(kSheetLinkRole).toString();
+        if (sheet.isEmpty() || !item->isVisible())
+            continue;
+        const QRectF r = item->sceneBoundingRect();
+        const QRectF on(frame.left() + (r.left() - source.left()) * kx, frame.top() + (r.top() - source.top()) * ky, r.width() * kx, r.height() * ky);
+        pdflinks::add(painter, on.intersected(frame), sheet);
+    }
+}
+
 // Paints one view's drawing into `frame`; returns the scale label.
 QString paintView(QPainter &painter, const QRectF &frame, const LayoutView &v, const LayoutPaintContext &ctx, double ptPerInch)
 {
@@ -293,6 +321,7 @@ QString paintView(QPainter &painter, const QRectF &frame, const LayoutView &v, c
         ctx.scene->setPrintMode(true);
         if (std::abs(u - 1.0) < 1e-6) {
             ctx.scene->render(&painter, frame, source, Qt::IgnoreAspectRatio);
+            notePlanLinks(painter, ctx.scene, frame, source);
         } else {
             const qreal dpr = painter.device() ? painter.device()->devicePixelRatioF() : 1.0;
             // Device pixels per paper point; below one, a picture's pixel ratio would be under 1,
@@ -501,14 +530,16 @@ QString paintView(QPainter &painter, const QRectF &frame, const LayoutView &v, c
                 if (!sh.number.isEmpty() && sh.number == last)
                     continue;
                 last = sh.number;
-                list += QStringLiteral("<tr><td width='28%'><b>%1</b></td><td>%2</td></tr>").arg(sh.number.toHtmlEscaped(), sh.title.toHtmlEscaped());
+                list += QStringLiteral("<tr><td width='28%'><b>%1</b></td><td>%2</td></tr>")
+                            .arg(sheetLink(sh.number, sh.number.toHtmlEscaped()), sheetLink(sh.number, sh.title.toHtmlEscaped()));
             }
             paintHtmlFitted(painter, frame, list + QStringLiteral("</table></div>"), ptPerInch / 72.0);
             return {};
         }
         QString html = QStringLiteral("<b>%1</b><table cellpadding=2>").arg(QObject::tr("SHEET INDEX"));
         for (const LayoutSheet &sh : p.layout.sheets)
-            html += QStringLiteral("<tr><td><b>%1</b></td><td>%2</td></tr>").arg(sh.number.toHtmlEscaped(), sh.title.toHtmlEscaped());
+            html += QStringLiteral("<tr><td><b>%1</b></td><td>%2</td></tr>")
+                        .arg(sheetLink(sh.number, sh.number.toHtmlEscaped()), sheetLink(sh.number, sh.title.toHtmlEscaped()));
         paintHtml(painter, frame, html + QStringLiteral("</table>"), fontPt * 1.2);
         return {};
     }
@@ -622,6 +653,19 @@ QString paintView(QPainter &painter, const QRectF &frame, const LayoutView &v, c
         const double y = std::min(box.height() - 1, titleH + pt * 0.45 * 2.2 - 6);
         painter.drawLine(QPointF(0, y), QPointF(box.width(), y));
         painter.restore();
+        return {};
+    }
+    case LayoutViewKind::RoomSizes: {
+        QString html;
+        if (v.arg == QLatin1String("summary")) {
+            // The house in a line, then its areas, for a client cover.
+            const LibraryPlan d = describePlan(p);
+            html = QStringLiteral("<div style='font-family: sans-serif; font-size: 12pt'><p><b>%1</b></p>").arg(d.summary().toHtmlEscaped());
+            html += QStringLiteral("<div style='font-size: 9.5pt'>%1</div></div>").arg(coverProjectDataHtml(p));
+        } else {
+            html = roomSizesHtml(p, v.level);
+        }
+        paintHtmlFitted(painter, frame, html, ptPerInch / 72.0);
         return {};
     }
     case LayoutViewKind::ProjectData:
@@ -1031,12 +1075,22 @@ std::vector<QRectF> paintLayoutSheet(QPainter &painter, QPointF origin, double p
     return frames;
 }
 
-bool exportLayoutPdf(const LayoutPaintContext &ctx, const QString &path, QString *error)
+bool exportLayoutPdf(const LayoutPaintContext &ctx, const QString &path, QString *error, const std::vector<int> &only)
 {
     const Project &p = *ctx.project;
     if (p.layout.sheets.empty()) {
         if (error)
             *error = QObject::tr("There are no sheets in the layout yet.");
+        return false;
+    }
+    // Every sheet, or the ones picked, in the set's order.
+    std::vector<int> sheets;
+    for (int i = 0; i < int(p.layout.sheets.size()); ++i)
+        if (only.empty() || std::find(only.begin(), only.end(), i) != only.end())
+            sheets.push_back(i);
+    if (sheets.empty()) {
+        if (error)
+            *error = QObject::tr("None of the sheets picked are in the set.");
         return false;
     }
     const auto [W, H] = layoutSheetSize(p.layout);
@@ -1045,7 +1099,7 @@ bool exportLayoutPdf(const LayoutPaintContext &ctx, const QString &path, QString
     pdf.setPageSize(QPageSize(QSizeF(W, H), QPageSize::Inch, layoutPaper(p.layout.paper).name, QPageSize::ExactMatch));
     pdf.setPageOrientation(QPageLayout::Portrait);
     pdf.setPageMargins(QMarginsF(0, 0, 0, 0));
-    pdf.setTitle(ctx.title);
+    pdf.setTitle(QStringLiteral("%1 - %2").arg(jobNameForFiles(p, ctx.title), layoutSetName(p.layout)));
     pdf.setCreator(QStringLiteral("HewnHome"));
     QPainter painter;
     if (!painter.begin(&pdf)) {
@@ -1053,11 +1107,38 @@ bool exportLayoutPdf(const LayoutPaintContext &ctx, const QString &path, QString
             *error = QObject::tr("Could not write %1.").arg(path);
         return false;
     }
-    for (int i = 0; i < int(p.layout.sheets.size()); ++i) {
-        if (i > 0)
+    pdflinks::start();
+    for (size_t page = 0; page < sheets.size(); ++page) {
+        if (page > 0)
             pdf.newPage();
-        paintLayoutSheet(painter, QPointF(0, 0), 72.0, ctx, i);
+        pdflinks::setPage(int(page));
+        paintLayoutSheet(painter, QPointF(0, 0), 72.0, ctx, sheets[page]);
     }
     painter.end();
+    const std::vector<pdflinks::Link> found = pdflinks::finish();
+
+    // Clickable: a bookmark a sheet, and the sheet index and callouts jump to their sheets.
+    std::vector<PdfBookmark> bookmarks;
+    std::map<QString, int> pages;
+    for (size_t page = 0; page < sheets.size(); ++page) {
+        const LayoutSheet &sh = p.layout.sheets[size_t(sheets[page])];
+        bookmarks.push_back({sh.number.isEmpty() ? sh.title : QStringLiteral("%1  %2").arg(sh.number, sh.title), int(page)});
+        if (!sh.number.trimmed().isEmpty() && !pages.count(sh.number.trimmed()))
+            pages[sh.number.trimmed()] = int(page);
+        // "view:section" finds the first sheet with that kind of view.
+        for (const LayoutView &v : sh.views) {
+            const QString key = QStringLiteral("view:") + layoutViewKindKey(v.kind);
+            if (!pages.count(key))
+                pages[key] = int(page);
+        }
+    }
+    std::vector<PdfLink> links;
+    for (const pdflinks::Link &l : found)
+        if (const auto t = pages.find(l.sheet); t != pages.end() && t->second != l.page &&
+            std::none_of(links.begin(), links.end(), [&](const PdfLink &o) { return o.page == l.page && o.rect == l.rect; }))
+            links.push_back({l.page, l.rect, t->second});  // once, if a sheet is painted more than once
+    QString navError;
+    if (!addPdfNavigation(path, bookmarks, links, pages, &navError))
+        qWarning("PDF bookmarks and links not added: %s", qPrintable(navError));
     return true;
 }

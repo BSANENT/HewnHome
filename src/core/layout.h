@@ -48,6 +48,8 @@ std::vector<LayoutSheet> defaultLayoutSheets(const Project &p, const LayoutSetti
 
 QJsonObject layoutTemplateToJson(const LayoutTemplate &t, const QString &paper, bool landscape);
 LayoutTemplate layoutTemplateFromJson(const QJsonObject &o, QString *paper = nullptr, bool *landscape = nullptr);
+QJsonObject layoutSheetToJson(const LayoutSheet &sheet);
+LayoutSheet layoutSheetFromJson(const QJsonObject &o);
 QJsonObject layoutToJson(const LayoutSettings &s);
 LayoutSettings layoutFromJson(const QJsonObject &o);
 

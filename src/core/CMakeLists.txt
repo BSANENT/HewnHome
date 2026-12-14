@@ -17,6 +17,9 @@ add_library(hewn_core STATIC
   manualj.h manualj.cpp
   plumbingdiagram.h plumbingdiagram.cpp
   library.h library.cpp
+  layoutmerge.h layoutmerge.cpp
+  pdfnav.h pdfnav.cpp
+  sheettools.h sheettools.cpp
   stairs.h stairs.cpp
   roof.h roof.cpp
   skeleton.h skeleton.cpp

@@ -13,6 +13,7 @@
 #include "plansetdialog.h"
 #include "plansetlayout.h"
 #include "planset.h"
+#include "layoutmerge.h"
 
 #include <QApplication>
 #include <QBuffer>
@@ -143,8 +144,9 @@ LayoutTab::LayoutTab(Document *doc, std::function<std::vector<QImage>()> picture
     settings->setToolTip(tr("Paper, title block, general notes, and which sheets go in the set, in what order and at what scale"));
     connect(settings, &QPushButton::clicked, this, &LayoutTab::editPlanSetSettings);
     auto *restart = new QPushButton(tr("Lay out again"), panel);
-    restart->setToolTip(tr("Lay every sheet out fresh from the plan set settings and the plan as it is now (replaces your edits to the sheets)"));
-    connect(restart, &QPushButton::clicked, this, [this] { startPlanSet(true); });
+    restart->setToolTip(tr("Lay the sheets out again from the plan set settings and the plan as it is now, keeping what you changed "
+                           "on them. Shows what would change first."));
+    connect(restart, &QPushButton::clicked, this, &LayoutTab::layOutAgain);
     setRow->addWidget(settings);
     setRow->addWidget(restart);
     setup->addLayout(setRow);
@@ -178,15 +180,16 @@ LayoutTab::LayoutTab(Document *doc, std::function<std::vector<QImage>()> picture
     });
     auto *tmplRow = new QHBoxLayout;
     auto *tmpl = new QPushButton(tr("Template…"), panel);
-    tmpl->setToolTip(tr("Border, title block and the job's details; save it to reuse on every plan"));
-    connect(tmpl, &QPushButton::clicked, this, &LayoutTab::editTemplate);
+    tmpl->setToolTip(tr("Pick a border and title block from pictures of each, or customise your own and save it to reuse on every plan"));
+    connect(tmpl, &QPushButton::clicked, this, &LayoutTab::showTemplateGallery);
     auto *pdf = new QPushButton(tr("Export PDF…"), panel);
-    pdf->setToolTip(tr("Every sheet, at the paper size, as one PDF"));
+    pdf->setToolTip(tr("Every sheet, one sheet or a range, at the paper size, as a PDF with a bookmark for each sheet"));
     connect(pdf, &QPushButton::clicked, this, &LayoutTab::exportPdfInteractive);
     tmplRow->addWidget(tmpl);
     tmplRow->addWidget(pdf);
     setup->addLayout(tmplRow);
 
+    col->addWidget(buildSheetsExtras(panel));  // which set: the plan set or a client presentation
     // Sheets.
     auto *sheetsLabel = new QLabel(tr("<b>Sheets in the plan set</b>"), panel);
     col->addWidget(sheetsLabel);
@@ -275,6 +278,39 @@ LayoutTab::LayoutTab(Document *doc, std::function<std::vector<QImage>()> picture
         edit(tr("Move sheet"), [at](LayoutSettings &s) { std::swap(s.sheets[size_t(at)], s.sheets[size_t(at + 1)]); });
         setCurrentSheet(at + 1);
     });
+    {
+        // Favourite sheets: save this one, or add one saved before.
+        auto *fav = new QToolButton(panel);
+        fav->setText(QStringLiteral("★"));
+        fav->setToolTip(tr("Favourite sheets: save this sheet (your cover or notes sheet) to add to the next job"));
+        fav->setPopupMode(QToolButton::InstantPopup);
+        auto *menu = new QMenu(fav);
+        connect(menu, &QMenu::aboutToShow, this, [this, menu] {
+            menu->clear();
+            menu->addAction(tr("Save this sheet as a favourite…"), this, [this] {
+                const auto &sheets = m_doc->project().layout.sheets;
+                if (m_sheet >= int(sheets.size()))
+                    return;
+                bool ok = false;
+                const QString name = QInputDialog::getText(this, tr("Save as a favourite"), tr("Name"), QLineEdit::Normal,
+                                                           tr("My %1").arg(sheets[size_t(m_sheet)].title.toLower()), &ok);
+                if (ok && !name.trimmed().isEmpty())
+                    saveFavouriteSheet(name.trimmed());
+            })->setEnabled(!m_doc->project().layout.sheets.empty());
+            const QStringList names = favouriteSheetNames();
+            if (!names.isEmpty())
+                menu->addSection(tr("Add a favourite after this sheet"));
+            for (const QString &n : names)
+                menu->addAction(n, this, [this, n] { addFavouriteSheet(n); });
+            if (!names.isEmpty()) {
+                QMenu *remove = menu->addMenu(tr("Remove a favourite"));
+                for (const QString &n : names)
+                    remove->addAction(n, this, [n] { removeFavouriteSheet(n); });
+            }
+        });
+        fav->setMenu(menu);
+        sheetButtons->addWidget(fav);
+    }
     col->addLayout(sheetButtons);
     auto *usual = new QPushButton(tr("Lay out the usual set (with electrical)"), panel);
     usual->setToolTip(tr("Cover, site, floor plans, elevations, sections, schedules, foundation, framing, details, plumbing and HVAC, each filling its sheet"));
@@ -447,7 +483,7 @@ LayoutTab::LayoutTab(Document *doc, std::function<std::vector<QImage>()> picture
     m_zoomLabel = new QLabel(pager);
     m_zoomLabel->setMinimumWidth(110);
     pagerRow->addWidget(m_zoomLabel);
-    QToolButton *pdfButton = tool(tr("Export PDF…"), tr("Print every sheet, exactly as shown, to one PDF"));
+    QToolButton *pdfButton = tool(tr("Export PDF…"), tr("Print every sheet, this sheet or a range, exactly as shown, to a PDF"));
     rightCol->addWidget(pager);
     m_canvas = new LayoutCanvas(this);
     rightCol->addWidget(m_canvas, 1);
@@ -519,6 +555,7 @@ QMenu *LayoutTab::buildAddMenu(QWidget *parent)
         planItem(tr("Plumbing plan"), LayoutViewKind::Plumbing);
         planItem(tr("Heating and cooling plan"), LayoutViewKind::Hvac);
         planItem(tr("Electrical plan"), LayoutViewKind::Electrical);
+        planItem(tr("Room sizes"), LayoutViewKind::RoomSizes);
         QMenu *elev = menu->addMenu(tr("Elevation"));
         for (const auto &[f, name] : {std::pair{"S", tr("Front")}, std::pair{"N", tr("Back")}, std::pair{"W", tr("Left")}, std::pair{"E", tr("Right")}}) {
             const QString facing = QString::fromLatin1(f);
@@ -639,6 +676,7 @@ void LayoutTab::startUsualSet(bool ask)
         s.tmpl = defaultTemplate(&s.paper, &s.landscape);
     }
     s.sheets = defaultLayoutSheets(p, s);
+    s.autoBase = {};  // not the plan set's own layout: "Lay out again" matches sheets by number
     edit(tr("Lay out the usual set"), [s](LayoutSettings &l) { l = s; });
     setCurrentSheet(0);
     m_canvas->zoomToFit();
@@ -654,7 +692,7 @@ LayoutPaintContext LayoutTab::paintContext()
     return ctx;
 }
 
-bool LayoutTab::exportPdf(const QString &path, QString *error)
+bool LayoutTab::exportPdf(const QString &path, QString *error, const std::vector<int> &sheets)
 {
     if (m_printPicturesFn) {
         std::vector<QImage> pics = m_printPicturesFn();
@@ -664,34 +702,7 @@ bool LayoutTab::exportPdf(const QString &path, QString *error)
     if (m_pictures.empty() && m_picturesFn)
         m_pictures = m_picturesFn();
     // Pictures for the PDF are drawn larger than the screen's.
-    return exportLayoutPdf(paintContext(), path, error);
-}
-
-void LayoutTab::exportPdfInteractive()
-{
-    if (m_doc->project().layout.sheets.empty()) {
-        QMessageBox::information(this, tr("Export PDF"), tr("Lay out some sheets first: \"Lay out again\" builds the plan set."));
-        return;
-    }
-    if (m_beforeExport && !m_beforeExport())
-        return;
-    const QString name = QFileInfo(m_doc->filePath()).completeBaseName();
-    QString path = QFileDialog::getSaveFileName(this, tr("Export plan set PDF"),
-                                                QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + QLatin1Char('/') +
-                                                    (name.isEmpty() ? tr("Plan set") : name + tr(" plan set")) + QStringLiteral(".pdf"),
-                                                tr("PDF (*.pdf)"));
-    if (path.isEmpty())
-        return;
-    if (!path.endsWith(QLatin1String(".pdf"), Qt::CaseInsensitive))
-        path += QStringLiteral(".pdf");
-    QApplication::setOverrideCursor(Qt::WaitCursor);
-    QString error;
-    const bool ok = exportPdf(path, &error);
-    QApplication::restoreOverrideCursor();
-    if (!ok)
-        QMessageBox::warning(this, tr("Could not export PDF"), error);
-    else if (m_afterExport)
-        m_afterExport(path);
+    return exportLayoutPdf(paintContext(), path, error, sheets);
 }
 
 void LayoutTab::setExportHooks(std::function<bool()> before, std::function<void(const QString &)> after)
@@ -710,7 +721,8 @@ void LayoutTab::editProject(const QString &text, const std::function<void(Projec
 {
     const Project before = m_doc->project();
     change(m_doc->project());
-    if (m_doc->project().planSet == before.planSet && m_doc->project().layout == before.layout && m_doc->project().info == before.info)
+    if (m_doc->project().planSet == before.planSet && m_doc->project().layout == before.layout && m_doc->project().info == before.info &&
+        m_doc->project().otherLayouts == before.otherLayouts)
         return;  // nothing the sheets show changed
     m_doc->undoStack()->push(new SnapshotCommand(m_doc, text, before, m_doc->project()));
     m_doc->notifyChanged();
@@ -724,7 +736,9 @@ void LayoutTab::startPlanSet(bool ask)
                               tr("Lay out all %n sheet(s) again from the plan set settings? Views you moved, resized or added go back to where the plan set puts them.",
                                  nullptr, int(p.layout.sheets.size()))) != QMessageBox::Yes)
         return;
-    const LayoutSettings s = planSetLayout(p, jobTitle(), true);
+    LayoutSettings s = planSetLayout(p, jobTitle(), true);
+    s.name = p.layout.name;
+    stampLayoutBase(s);  // what "Lay out again" compares your changes with
     edit(tr("Lay out the plan set"), [s](LayoutSettings &l) { l = s; });
     setCurrentSheet(0);
     m_canvas->zoomToFit();
@@ -750,16 +764,15 @@ void LayoutTab::editPlanSetSettings()
     Project after = p;
     after.planSet = next;
     if (relayout) {
-        // Keep the user's edits when the new list would lay out just as before.
-        const bool edited = !p.layout.sheets.empty() && !(p.layout == planSetLayout(p, jobTitle(), true));
-        if (edited &&
-            QMessageBox::question(this, tr("Plan set settings"),
-                                  tr("The paper or the sheet list changed. Lay the sheets out again? Changes you made on the sheets are replaced.")) !=
-                QMessageBox::Yes) {
-            editProject(tr("Change plan set"), [next](Project &pr) { pr.planSet = next; });
-            return;
+        // Laid out again from the new list, keeping what was changed on the sheets.
+        LayoutSettings fresh = planSetLayout(after, jobTitle(), true);
+        if (p.layout.sheets.empty()) {
+            fresh.name = p.layout.name;
+            stampLayoutBase(fresh);
+            after.layout = fresh;
+        } else {
+            after.layout = mergeLayout(p.layout, fresh);
         }
-        after.layout = planSetLayout(after, jobTitle(), true);
     }
     editProject(tr("Change plan set"), [after](Project &pr) {
         pr.planSet = after.planSet;
@@ -1222,6 +1235,7 @@ void LayoutTab::refresh()
     m_number->setText(any ? s.sheets[size_t(m_sheet)].number : QString());
     m_title->setText(any ? s.sheets[size_t(m_sheet)].title : QString());
     m_updating = false;
+    refreshSets();
     refreshViewControls();
     refreshPager();
 }
@@ -1479,7 +1493,7 @@ void LayoutTab::refreshViewControls()
             m_level->addItem(l.name, QVariant::fromValue<qulonglong>(l.id));
         const Id level = v->level ? v->level : (p.levels().empty() ? 0 : p.levels().front().id);
         m_level->setCurrentIndex(std::max(0, m_level->findData(QVariant::fromValue<qulonglong>(level))));
-        m_level->setEnabled(isPlanKind(v->kind) && p.levels().size() > 1);
+        m_level->setEnabled((isPlanKind(v->kind) || v->kind == LayoutViewKind::RoomSizes) && p.levels().size() > 1);
         const QString usual = defaultSheetLayerSet(v->kind);
         fillLayerSetCombo(m_layerSet, p, usual.isEmpty() ? tr("As on screen") : tr("Usual (%1)").arg(layerSetName(p, usual)), v->layerSet);
         m_layerSet->setEnabled(isPlanKind(v->kind));

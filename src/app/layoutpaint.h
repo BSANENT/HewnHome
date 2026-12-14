@@ -43,4 +43,6 @@ struct LayoutViewScale {
     QString label;
 };
 
-bool exportLayoutPdf(const LayoutPaintContext &ctx, const QString &path, QString *error);
+// Writes the sheets (all, or those listed by index) to a PDF with a bookmark
+// for each sheet, and a sheet index and callouts that jump to their sheets.
+bool exportLayoutPdf(const LayoutPaintContext &ctx, const QString &path, QString *error, const std::vector<int> &sheets = {});

@@ -459,6 +459,11 @@ void PlanScene::addSectionMark(const Project &p)
     }
     group->setZValue(40);
     group->setData(kKindRole, QStringLiteral("sectionmark"));
+    bubbles.addPath(arrows);
+    auto *link = new QGraphicsPathItem(bubbles);  // where a PDF link jumps to the section's sheet
+    link->setPen(Qt::NoPen);
+    link->setData(kSheetLinkRole, QStringLiteral("view:section"));
+    group->addToGroup(link);
     makeHideable(group, QStringLiteral("section"),
                  QObject::tr("Section A cut: drag to move it across the house, Delete to hide section marks (Section marks layer)"));
     group->setFlag(QGraphicsItem::ItemIsMovable);
@@ -515,6 +520,12 @@ void PlanScene::addWallSectionMarks(const Project &p)
         }
         group->setZValue(40);
         group->setData(kKindRole, QStringLiteral("sectionmark"));
+        if (sheet != sheets.end()) {
+            auto *link = new QGraphicsPathItem(bubble);  // where a PDF link jumps to the section's sheet
+            link->setPen(Qt::NoPen);
+            link->setData(kSheetLinkRole, sheet->second);
+            group->addToGroup(link);
+        }
         group->setToolTip(QObject::tr("Wall section %1: %2").arg(letter, t.title));
         track(group);
     }

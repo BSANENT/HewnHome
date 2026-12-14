@@ -1,4 +1,5 @@
 #include "sectionview.h"
+#include "pdflinks.h"
 #include "details.h"
 #include "wallsections.h"
 #include "elevation.h"
@@ -321,6 +322,7 @@ void paintSection(QPainter &painter, QPointF topLeft, const SectionDrawing &d, c
             const QRectF box(colX, ys[i], colW, it.h);
             painter.setPen(Qt::black);
             painter.drawText(box, (left ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignTop | Qt::TextWordWrap, it.text);
+            pdflinks::add(painter, box, pdflinks::sheetInCallout(it.text));  // "see 3/A-9" jumps there in a PDF
             const QPointF end(left ? colX + colW + 3 : colX - 3, ys[i] + fm.height() / 2);
             painter.setPen(QPen(Qt::black, 0.45));
             painter.drawLine(it.target, end);
