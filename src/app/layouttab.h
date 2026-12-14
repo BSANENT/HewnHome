@@ -74,8 +74,27 @@ public:
     // A drop-down for the permit, framing and client sets (layouttab_presets.cpp).
     QWidget *presetSetButton(QWidget *parent);
     void startPresetSet(int preset);
-    bool exportPdf(const QString &path, QString *error);
+    // Writes the sheets (all, or those listed by index) to a clickable PDF.
+    bool exportPdf(const QString &path, QString *error, const std::vector<int> &sheets = {});
+    // Asks which sheets (all, this one, a range), the file's name and folder, then writes it (layouttab_sheets.cpp).
     void exportPdfInteractive();
+    // The usual file name: "Smith Residence - Permit set - Rev 2.pdf", with the part printed.
+    QString pdfFileName(const std::vector<int> &sheets = {}) const;
+    // Lays the plan set out again keeping your changes, after showing what would change (layouttab_sheets.cpp).
+    void layOutAgain();
+    // Favourite sheets kept for the next job (layouttab_sheets.cpp).
+    void saveFavouriteSheet(const QString &name);
+    void addFavouriteSheet(const QString &name);
+    static QStringList favouriteSheetNames();
+    static bool removeFavouriteSheet(const QString &name);
+    // The sheet templates, with pictures: built in, saved to the gallery, and from a file.
+    void showTemplateGallery();
+    void applyTemplate(const hewn::LayoutTemplate &t, const QString &paper = {}, bool landscape = true);
+    static QString templateGalleryDir();
+    // The sets of sheets: the plan set and any kept beside it (a client presentation).
+    QStringList setNames() const;
+    void switchToSet(int index);   // 0 is the set shown now
+    void startClientPresentation();
     void editTemplate();
     void addView(hewn::LayoutView v);
 
@@ -110,6 +129,10 @@ private:
     int m_view = -1;
     bool m_updating = false;
 
+    QWidget *buildSheetsExtras(QWidget *parent);  // favourites and the set picker (layouttab_sheets.cpp)
+    void refreshSets();
+
+    QComboBox *m_set = nullptr;     // which set of sheets is shown
     QComboBox *m_paper = nullptr;
     QCheckBox *m_landscape = nullptr;
     QListWidget *m_sheets = nullptr;

@@ -740,8 +740,10 @@ enum class LayoutViewKind { Plan, Site, Foundation, Framing, Plumbing, Hvac, Ele
                             // of the materials list, the job's name across the top of a cover, its project data.
                             Interior, WallFraming, Materials, JobTitle, ProjectData,
                             // A plumbing riser diagram: arg "dwv" or "water".
-                            PlumbingRiser };
-constexpr LayoutViewKind kLastLayoutViewKind = LayoutViewKind::PlumbingRiser;
+                            PlumbingRiser,
+                            // A table of a floor's rooms with their sizes and areas (client sheets).
+                            RoomSizes };
+constexpr LayoutViewKind kLastLayoutViewKind = LayoutViewKind::RoomSizes;
 struct LayoutView {
     LayoutViewKind kind = LayoutViewKind::Plan;
     Id level = 0;        // plans: which floor (0: the first)
@@ -760,7 +762,18 @@ struct LayoutView {
 struct LayoutSheet {
     QString number, title;  // "A1", "Floor plan"
     std::vector<LayoutView> views;
+    // Which automatic sheet this is ("plan:12#1"), so laying the set out again
+    // can find it and keep your changes to it; empty for sheets you added.
+    QString autoKey;
     bool operator==(const LayoutSheet &) const = default;
+};
+// The sheets as they were last laid out automatically, and the drawing area
+// they were laid out in: what "Lay out again" compares your sheets with to
+// see what you changed (layoutmerge.h).
+struct LayoutBase {
+    std::vector<LayoutSheet> sheets;
+    double x = 0, y = 0, w = 0, h = 0;
+    bool operator==(const LayoutBase &) const = default;
 };
 // Where the title block goes: a strip down the right, along the bottom, or a
 // header across the top (job name, sheet title, logo) with the sheet number
@@ -795,6 +808,8 @@ struct LayoutSettings {
     bool landscape = true;
     LayoutTemplate tmpl;
     std::vector<LayoutSheet> sheets;          // empty: not laid out yet
+    QString name;                             // the set's name ("Permit set"); empty: "Plan set"
+    LayoutBase autoBase;                      // the sheets as last laid out automatically
     bool operator==(const LayoutSettings &) const = default;
 };
 
@@ -888,6 +903,9 @@ public:
     ProjectInfo info;
     ContractData contract;  // energy, bid, contract plan and job folder (contractdata.h)
     LayoutSettings layout;
+    // Other sets of sheets kept alongside `layout` (a client presentation beside
+    // the permit set); the Plan set tab swaps one in to work on it.
+    std::vector<LayoutSettings> otherLayouts;
     StoryPoleSettings storyPole;
     PlanDimensionSettings planDims;
     // Saved layer sets: a name and the layers it hides (layers added later show).

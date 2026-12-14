@@ -584,6 +584,12 @@ QJsonObject toJson(const Project &p)
         {"details", QJsonArray::fromStringList(p.details)},
         {"detailNote", p.detailNote},
         {"layout", p.layout.sheets.empty() && p.layout == LayoutSettings{} ? QJsonValue() : QJsonValue(layoutToJson(p.layout))},
+        {"otherLayouts", [&] {
+             QJsonArray sets;
+             for (const LayoutSettings &l : p.otherLayouts)
+                 sets.append(layoutToJson(l));
+             return sets.isEmpty() ? QJsonValue() : QJsonValue(sets);
+         }()},
         {"sectionCut", p.sectionCutSet ? QJsonValue(QJsonArray{pointToJson(p.sectionCutA), pointToJson(p.sectionCutB)}) : QJsonValue()},
         {"layerSets", [&] {
              QJsonArray sets;
@@ -1230,6 +1236,9 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         }
     }
     project.layout = json.value("layout").isObject() ? layoutFromJson(json.value("layout").toObject()) : LayoutSettings{};
+    project.otherLayouts.clear();
+    for (const QJsonValue &v : json.value("otherLayouts").toArray())
+        project.otherLayouts.push_back(layoutFromJson(v.toObject()));
     project.layerSets.clear();
     for (const QJsonValue &v : json.value("layerSets").toArray()) {
         const QJsonObject o = v.toObject();

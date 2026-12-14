@@ -17,7 +17,7 @@
 inline QPointF toScene(hewn::Vec2 p) { return {p.x, -p.y}; }
 inline hewn::Vec2 toModel(QPointF p) { return {p.x(), -p.y()}; }
 
-enum ItemData { kIdRole = 0, kKindRole = 1, kCadLayerRole = 2, kAutoDimRole = 3 };  // auto dim: "wall:<id>" or "ext:<i>"  // CAD layer: see dxfexport
+enum ItemData { kIdRole = 0, kKindRole = 1, kCadLayerRole = 2, kAutoDimRole = 3, kSheetLinkRole = 4 };  // sheet link: the sheet a mark points to (PDF links)  // auto dim: "wall:<id>" or "ext:<i>"  // CAD layer: see dxfexport
 
 // Text that stays the same size on screen however far you zoom.
 class LabelItem : public QGraphicsItem {

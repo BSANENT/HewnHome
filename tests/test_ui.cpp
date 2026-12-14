@@ -16,6 +16,10 @@
 #include "planset.h"
 #include "layoutpaint.h"
 #include "layout.h"
+#include "layoutmerge.h"
+#include "pdfnav.h"
+#include "plansetlayout.h"
+#include "sheettools.h"
 #include "mainwindow.h"
 #include "newprojectdialog.h"
 #include "pdfexport.h"
@@ -877,6 +881,121 @@ private slots:
         QVERIFY2(bytes.count("/Type /Page\n") + bytes.count("/Type /Page ") + bytes.count("/Type /Page>") >= 2, "the plan set has fewer than two sheets");
         VERIFY_VALID(doc->project());
         QCOMPARE(jsonBytes(doc->project()), original);  // exporting changes nothing
+    }
+
+    // Turning the plan into sheets: a clickable PDF (a bookmark a sheet, the
+    // sheet index and section marks jump), printing part of the set under a
+    // good name, laying out again keeping changes, favourite sheets, templates
+    // and a client presentation kept beside the permit set.
+    void planSetSheetTools()
+    {
+        loadTemplate(StarterTemplate::TwoStory);
+        doc->project().planSet.projectName = QStringLiteral("Smith Residence");
+        doc->project().planSet.revision = QStringLiteral("2");
+        QAction *planSet = planSetAction();
+        QVERIFY(planSet);
+        planSet->trigger();
+        QApplication::processEvents();
+        auto *tab = w->findChild<LayoutTab *>();
+        QVERIFY(tab);
+        const LayoutSettings &l = doc->project().layout;
+        const int count = int(l.sheets.size());
+        QVERIFY(count >= 6);
+        QVERIFY(!l.autoBase.sheets.empty());
+
+        // The PDF: every sheet bookmarked; the cover's index jumps to the sheets; section marks jump too.
+        QTemporaryDir dir;
+        const QString pdf = dir.filePath(QStringLiteral("set.pdf"));
+        QString error;
+        QVERIFY2(tab->exportPdf(pdf, &error), qPrintable(error));
+        PdfNavigation nav;
+        QVERIFY(readPdfNavigation(pdf, &nav));
+        QCOMPARE(nav.pages, count);
+        QCOMPARE(int(nav.bookmarks.size()), count);
+        QCOMPARE(nav.bookmarks[1], QStringLiteral("%1  %2").arg(l.sheets[1].number, l.sheets[1].title));
+        QVERIFY2(nav.jumps[0].size() >= 5, "the sheet index on the cover doesn't jump to its sheets");
+        QVERIFY(std::find(nav.jumps[0].begin(), nav.jumps[0].end(), count - 1) != nav.jumps[0].end() ||
+                l.sheets.back().number == l.sheets[size_t(count - 2)].number);
+        int sectionJumps = 0;
+        for (int i = 1; i < nav.pages; ++i)
+            sectionJumps += int(nav.jumps[size_t(i)].size());
+        QVERIFY2(sectionJumps > 0, "no section mark or callout on the plans jumps to its sheet");
+        for (const auto &uris : nav.uris)
+            QVERIFY(uris.empty());  // every sheet link became a jump
+
+        // Part of the set, under a good name.
+        QCOMPARE(tab->pdfFileName(), QStringLiteral("Smith Residence - Plan set - Rev 2.pdf"));
+        QCOMPARE(tab->pdfFileName({1, 2}), QStringLiteral("Smith Residence - Plan set - Rev 2 - %1 to %2.pdf").arg(l.sheets[1].number, l.sheets[2].number));
+        const QString part = dir.filePath(QStringLiteral("part.pdf"));
+        QVERIFY2(tab->exportPdf(part, &error, {1, 2}), qPrintable(error));
+        QVERIFY(readPdfNavigation(part, &nav));
+        QCOMPARE(nav.pages, 2);
+        QCOMPARE(nav.bookmarks[0], QStringLiteral("%1  %2").arg(l.sheets[1].number, l.sheets[1].title));
+
+        // Laying out again keeps a moved view and a renamed sheet.
+        tab->edit(QStringLiteral("Move view"), [](LayoutSettings &s) { s.sheets[1].views[0].x += 1.5; });
+        tab->edit(QStringLiteral("Rename sheet"), [](LayoutSettings &s) { s.sheets[2].title = QStringLiteral("Upstairs"); });
+        const double movedX = l.sheets[1].views[0].x;
+        LayoutMergeReport r;
+        const LayoutSettings merged = mergeLayout(l, planSetLayout(doc->project(), tab->jobTitle(), true), &r);
+        QCOMPARE(merged.sheets[1].views[0].x, movedX);
+        QCOMPARE(merged.sheets[2].title, QStringLiteral("Upstairs"));
+        QCOMPARE(int(merged.sheets.size()), count);
+        QCOMPARE(r.kept.size(), 2);
+        QVERIFY(r.added.isEmpty() && r.removed.isEmpty());
+
+        // A favourite sheet: saved, then added to the set after the sheet shown.
+        tab->setCurrentSheet(0);
+        tab->saveFavouriteSheet(QStringLiteral("My cover"));
+        QVERIFY(LayoutTab::favouriteSheetNames().contains(QStringLiteral("My cover")));
+        tab->addFavouriteSheet(QStringLiteral("My cover"));
+        QCOMPARE(int(l.sheets.size()), count + 1);
+        QCOMPARE(l.sheets[1].views.size(), l.sheets[0].views.size());
+        QVERIFY(l.sheets[1].number != l.sheets[0].number);
+        QVERIFY(LayoutTab::removeFavouriteSheet(QStringLiteral("My cover")));
+        doc->undoStack()->undo();
+        QCOMPARE(int(l.sheets.size()), count);
+
+        // A template from the gallery: the views move into the new drawing area, one undo step.
+        const int undo = doc->undoStack()->index();
+        const LayoutTemplate right = builtInTemplates()[1].tmpl;
+        tab->applyTemplate(right);
+        QCOMPARE(l.tmpl.style, TitleBlockStyle::Right);
+        const LayoutRect a = layoutDrawingArea(l);
+        for (const LayoutView &v : l.sheets[2].views)  // (sheet 1's plan was moved past the edge above)
+            QVERIFY(v.x + v.w <= a.x + a.w + 0.01);
+        doc->undoStack()->undo();
+        QCOMPARE(doc->undoStack()->index(), undo);
+
+        // A client presentation beside the permit set: switch between them; undo takes it away.
+        tab->startClientPresentation();
+        QCOMPARE(l.name, clientPresentationName());
+        QCOMPARE(int(doc->project().otherLayouts.size()), 1);
+        QCOMPARE(int(doc->project().otherLayouts[0].sheets.size()), count);
+        QCOMPARE(tab->setNames(), QStringList({clientPresentationName(), QStringLiteral("Permit set")}));
+        bool roomSizes = false;
+        for (const LayoutSheet &sh : l.sheets)
+            for (const LayoutView &v : sh.views)
+                roomSizes |= v.kind == LayoutViewKind::RoomSizes;
+        QVERIFY(roomSizes);
+        for (int i = 0; i < int(l.sheets.size()); ++i) {
+            tab->setCurrentSheet(i);
+            QApplication::processEvents();
+            QVERIFY(!tab->grab().isNull());
+        }
+        QCOMPARE(tab->pdfFileName(), QStringLiteral("Smith Residence - Client presentation - Rev 2.pdf"));
+        const QString clientPdf = dir.filePath(QStringLiteral("client.pdf"));
+        QVERIFY2(tab->exportPdf(clientPdf, &error), qPrintable(error));
+        tab->switchToSet(1);
+        QCOMPARE(int(l.sheets.size()), count);
+        QCOMPARE(l.name, QStringLiteral("Permit set"));
+        // Both sets save with the plan.
+        const QString path = dir.filePath(QStringLiteral("plan.hewn"));
+        QVERIFY(doc->save(path, &error));
+        QVERIFY(w->openFile(path));
+        QCOMPARE(int(doc->project().otherLayouts.size()), 1);
+        QCOMPARE(doc->project().otherLayouts[0].name, clientPresentationName());
+        VERIFY_VALID(doc->project());
     }
 
     // The Layout tab fills a set of sheets and exports them to one PDF, one
