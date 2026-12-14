@@ -231,6 +231,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     addJobMenu(this, m_doc);  // energy, bid, change orders, job folder
     createDraftingTools();
     createPlanAssistTools();
+    createSplitJoinTools();
     setMetric(QSettings().value(QStringLiteral("metric"), false).toBool(), false);
     refresh();
     m_view->setTool(Tool::Room);
@@ -2676,6 +2677,7 @@ void MainWindow::showPlanMenu(QPoint globalPos, Vec2 at, bool selection)
             walls += p.wall(id) != nullptr;
         if (walls == 2)
             add(tr("Line up wall faces…"));
+        addSplitJoinMenuItems(menu, at);
         if (walls == 1) {
             add(tr("Offset wall…"));
             Id wallId = 0;
@@ -2919,6 +2921,7 @@ void MainWindow::updateOptionsBar(Tool tool)
         {Tool::Deck, QT_TR_NOOP("Outdoor")},     {Tool::OutdoorShape, QT_TR_NOOP("Outdoor")},        {Tool::Dimension, QT_TR_NOOP("Annotate")},
         {Tool::Note, QT_TR_NOOP("Annotate")},    {Tool::Point, QT_TR_NOOP("Annotate")},    {Tool::RoofPlane, QT_TR_NOOP("Roof plane slope")},
         {Tool::BumpOut, QT_TR_NOOP("Wall type")},   {Tool::SplitRoom, QT_TR_NOOP("Room")},   {Tool::ConnectRooms, QT_TR_NOOP("Room")},
+        {Tool::SplitWall, QT_TR_NOOP("Wall type")},
         {Tool::ElevationCamera, QT_TR_NOOP("Elevation camera")},
         {Tool::Beam, QT_TR_NOOP("Beam")},
     };
@@ -2933,7 +2936,7 @@ void MainWindow::updateOptionsBar(Tool tool)
     };
     // The bar leads with the tool's own icon and name, so it reads as "this tool's versions".
     static const std::map<Tool, const char *> icons = {
-        {Tool::Select, "select"},   {Tool::Wall, "wall"},        {Tool::InsideWall, "wall"},  {Tool::BumpOut, "wall"},
+        {Tool::Select, "select"},   {Tool::Wall, "wall"},        {Tool::InsideWall, "wall"},  {Tool::BumpOut, "wall"}, {Tool::SplitWall, "wall"},
         {Tool::Room, "room"},       {Tool::CustomRoom, "room"},  {Tool::Preset, "room"},      {Tool::SplitRoom, "room"},
         {Tool::ConnectRooms, "room"}, {Tool::Door, "door"},      {Tool::Window, "window"},    {Tool::Stairs, "stairs"},
         {Tool::Fixture, "cabinets"}, {Tool::Deck, "outdoor"},    {Tool::OutdoorShape, "outdoor"}, {Tool::Dimension, "annotate"},

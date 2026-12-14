@@ -67,6 +67,8 @@ private:
     void repeatLastCommand();
     // Plan helpers (mainwindow_planassist.cpp).
     void createPlanAssistTools();
+    void createSplitJoinTools();  // mainwindow_splitjoin.cpp
+    void addSplitJoinMenuItems(QMenu &menu, hewn::Vec2 at);
     void applyPlanOverlays();
     void kitchenLayout();
     void bathLayout();

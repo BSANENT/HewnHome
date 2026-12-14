@@ -54,6 +54,7 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QPainter>
@@ -348,6 +349,123 @@ private slots:
         QVERIFY(idsInPlan().count(doc->project().floorBeams.at(0).id));
         scene->setMode(PlanMode::Floor);
         scene->rebuild(doc->project());
+    }
+
+    // The typing box by the cursor: Length and Angle, Tab switches between them.
+    void typingBoxTabSwitchesLengthAndAngle()
+    {
+        view->setWallType(0);
+        view->setWallShape(PlanView::WallShape::Straight);
+        view->setTool(Tool::Wall);
+        frame({-ft(5), -ft(5)}, {ft(30), ft(30)});
+        click({0, 0});
+        moveTo({ft(10), ft(1)});
+        QLabel *box = nullptr;
+        for (QLabel *l : view->viewport()->findChildren<QLabel *>())
+            if (l->isVisible() && l->text().contains(QStringLiteral("Angle")))
+                box = l;
+        QVERIFY2(box, "the length and angle box shows while drawing");
+        QTest::keyClicks(view->viewport(), QStringLiteral("12'"));
+        QTest::keyClick(view, Qt::Key_Tab);
+        QTest::keyClicks(view->viewport(), QStringLiteral("90"));
+        QVERIFY(box->text().contains(QStringLiteral("90°")));
+        key(Qt::Key_Return);
+        QApplication::processEvents();
+        QCOMPARE(int(doc->project().walls().size()), 1);
+        const Wall first = doc->project().walls().front();
+        QVERIFY(distance(first.end, {0, ft(12)}) < 0.5);
+        key(Qt::Key_Escape);
+        // Only the angle typed: the length follows the mouse along it.
+        click({ft(20), 0});
+        QTest::keyClick(view, Qt::Key_Tab);
+        QTest::keyClicks(view->viewport(), QStringLiteral("90"));
+        moveTo({ft(21), ft(8)});
+        key(Qt::Key_Return);
+        key(Qt::Key_Escape);
+        QApplication::processEvents();
+        QCOMPARE(int(doc->project().walls().size()), 2);
+        const Wall second = doc->project().walls().back();
+        QVERIFY(distance(second.start, {ft(20), 0}) < 0.5);
+        QVERIFY(std::abs(second.end.x - ft(20)) < 0.5);
+        QVERIFY(std::abs(second.end.y - ft(8)) < units::inches(6.5));
+        // Backspace in an empty angle goes back to the length.
+        click({ft(25), 0});
+        QTest::keyClick(view, Qt::Key_Tab);
+        key(Qt::Key_Backspace);
+        QTest::keyClicks(view->viewport(), QStringLiteral("5"));
+        QVERIFY(!box->text().contains(QStringLiteral("<b>5°</b>")));
+        key(Qt::Key_Escape);
+        key(Qt::Key_Escape);
+    }
+
+    // Split wall: one click cuts a wall in two; Join walls puts them back.
+    void splitAndJoinWalls()
+    {
+        frame({-ft(5), -ft(5)}, {ft(30), ft(15)});
+        view->setWallType(0);
+        view->setWallShape(PlanView::WallShape::Straight);
+        view->setTool(Tool::Wall);
+        click({0, 0});
+        click({ft(20), 0});
+        key(Qt::Key_Escape);
+        QApplication::processEvents();
+        QCOMPARE(int(doc->project().walls().size()), 1);
+        view->setTool(Tool::SplitWall);
+        click({ft(8), 0});
+        QApplication::processEvents();
+        QCOMPARE(int(doc->project().walls().size()), 2);
+        std::vector<double> lengths;
+        for (const Wall &w : doc->project().walls())
+            lengths.push_back(w.length());
+        std::sort(lengths.begin(), lengths.end());
+        QVERIFY(std::abs(lengths[0] - ft(8)) < 0.5);
+        QVERIFY(std::abs(lengths[1] - ft(12)) < 0.5);
+        // Typed: 3' from the nearer end of the 12' piece.
+        moveTo({ft(18), 0});
+        QTest::keyClicks(view->viewport(), QStringLiteral("3'"));
+        key(Qt::Key_Return);
+        QApplication::processEvents();
+        QCOMPARE(int(doc->project().walls().size()), 3);
+        bool three = false;
+        for (const Wall &w : doc->project().walls())
+            three = three || (std::abs(w.length() - ft(3)) < 0.5 && std::abs(w.end.x - ft(20)) < 0.5);
+        QVERIFY(three);
+        doc->undoStack()->undo();
+        QCOMPARE(int(doc->project().walls().size()), 2);
+        // Join: select one piece; Join walls finds the other.
+        view->setTool(Tool::Select);
+        click({ft(4), 0});
+        QApplication::processEvents();
+        QAction *join = nullptr;
+        for (QAction *a : w->findChildren<QAction *>())
+            if (a->text() == QStringLiteral("Join walls") && !a->menu())
+                join = a;
+        QVERIFY(join);
+        join->trigger();
+        QApplication::processEvents();
+        QCOMPARE(int(doc->project().walls().size()), 1);
+        QVERIFY(std::abs(doc->project().walls().front().length() - ft(20)) < 0.5);
+        VERIFY_VALID(doc->project());
+    }
+
+    // Guides from any corner: a point clicked in line with a wall end lines up exactly.
+    void guidesLineUpWithCorners()
+    {
+        frame({-ft(5), -ft(5)}, {ft(30), ft(15)});
+        Project &p = doc->project();
+        p.addWall(p.makeWall({0, 0}, {ft(20) + units::inches(1), 0}));
+        doc->notifyChanged();
+        QApplication::processEvents();
+        view->setWallType(0);
+        view->setWallShape(PlanView::WallShape::Straight);
+        view->setTool(Tool::Wall);
+        click({ft(20) + units::inches(2), ft(10)});
+        click({ft(5), ft(10)});
+        key(Qt::Key_Escape);
+        QApplication::processEvents();
+        QCOMPARE(int(doc->project().walls().size()), 2);
+        const Wall drawn = doc->project().walls().back();
+        QVERIFY2(std::abs(drawn.start.x - (ft(20) + units::inches(1))) < 0.5, qPrintable(QString::number(drawn.start.x)));
     }
 
     // Curved walls with the Wall tool: by two ends and a point on the curve, and

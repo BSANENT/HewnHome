@@ -91,6 +91,10 @@ void PlanView::setTool(Tool tool)
         m_lastTool = m_tool;  // Space or Enter in Select brings it back
     m_connectFirst = 0;
     m_splitRoom = 0;
+    m_splitWall = 0;
+    clearWallSplitPreview();
+    m_cornerGuide.reset();
+    showCornerGuide();
     m_bumpWall = 0;
     cancelTool();
     emit cursorInfo({});
@@ -200,6 +204,8 @@ QString PlanView::hintForTool() const
         return draftingHint();
     case Tool::BumpOut:
         return bumpHint();
+    case Tool::SplitWall:
+        return splitWallHint();  // planviewsplit.cpp
     case Tool::MatchProperties: {
         const Project &p = m_doc->project();
         if (const Wall *w = p.wall(m_matchSource))
@@ -273,6 +279,7 @@ SnapSettings PlanView::baseSnap() const
 
 SnapResult PlanView::snap(QPointF viewPos, const Vec2 *anchor) const
 {
+    m_cornerGuide.reset();
     SnapResult r = snapUnlocked(viewPos, anchor);
     // Keep straight holds with snapping off too: a wall drawn a little off
     // square is square, until the mouse is clearly off at an angle.
@@ -292,6 +299,7 @@ SnapResult PlanView::snap(QPointF viewPos, const Vec2 *anchor) const
                 r = {on, SnapKind::Angle};
         }
     }
+    applyCornerGuide(r, viewPos, anchor);  // planviewguides.cpp
     return r;
 }
 
@@ -399,6 +407,7 @@ void PlanView::cancelTool()
     m_dimEnd.reset();
     m_points.clear();
     clearPreview();
+    updateEntryLabel();
     emit hintChanged(hintForTool());
 }
 
@@ -1037,6 +1046,12 @@ void PlanView::mousePressEvent(QMouseEvent *event)
     }
     if (m_tool == Tool::SplitRoom) {
         commitSplit(std::nullopt);
+        return;
+    }
+    if (m_tool == Tool::SplitWall) {
+        m_cursor = toModel(mapToScene(event->pos()));
+        updateWallSplitPreview(m_cursor);
+        commitWallSplit();
         return;
     }
     if (m_tool == Tool::MatchProperties) {
@@ -2145,7 +2160,7 @@ void PlanView::updateHoverCursor(QPointF viewPos)
 bool PlanView::acceptsTyping() const
 {
     return (isDrawingTool() && m_anchor.has_value() && !m_dimEnd) || (m_tool == Tool::SplitRoom && m_splitRoom) ||
-           (m_tool == Tool::BumpOut && m_bumpWall);
+           (m_tool == Tool::BumpOut && m_bumpWall) || (m_tool == Tool::SplitWall && m_splitWall);
 }
 
 double PlanView::dimensionOffset(const Vec2 &cursor) const
@@ -2206,6 +2221,8 @@ bool PlanView::isTypingKey(const QKeyEvent *event) const
     if (t.size() != 1)
         return false;
     const QChar c = t.at(0);
+    if (typesLengthAndAngle() && m_angleField)
+        return QStringLiteral("0123456789.-").contains(c);  // the angle, in degrees
     // Space only counts once typing has started; otherwise it pans.
     if (c == QLatin1Char(' '))
         return !m_typed.isEmpty();
@@ -2213,7 +2230,8 @@ bool PlanView::isTypingKey(const QKeyEvent *event) const
     if (allowed.contains(c))
         return true;
     // An angle after the length: 12' 6" < 45 (degrees, counter-clockwise from the right, like CAD).
-    return drawsLines() && !m_typed.isEmpty() && (c == QLatin1Char('<') || c == QLatin1Char('@') || c == QLatin1Char(','));
+    return drawsLines() && (!m_typed.isEmpty() || typesLengthAndAngle()) &&
+           (c == QLatin1Char('<') || c == QLatin1Char('@') || c == QLatin1Char(','));
 }
 
 std::optional<Vec2> PlanView::typedPoint() const
@@ -2227,8 +2245,12 @@ std::optional<Vec2> PlanView::typedPoint() const
     const Vec2 a = *m_anchor;
     if (drawsLines()) {
         const auto [lengthText, angle] = splitTypedAngle(m_typed);
-        const auto len = units::parseLength(lengthText, system);
-        if (!len || *len <= 0)
+        // Only an angle typed (Tab, then the angle): the length follows the mouse along it.
+        const bool noLength = lengthText.trimmed().isEmpty();
+        const auto len = noLength ? std::nullopt : units::parseLength(lengthText, system);
+        if (!noLength && (!len || *len <= 0))
+            return std::nullopt;
+        if (noLength && !angle)
             return std::nullopt;
         Vec2 dir = (m_cursor - a).normalized();
         if (dir.length() == 0.0)
@@ -2238,6 +2260,16 @@ std::optional<Vec2> PlanView::typedPoint() const
                 return std::nullopt;  // an angle that isn't a number
             const double r = *angle * M_PI / 180.0;
             dir = {std::cos(r), std::sin(r)};
+        }
+        if (noLength) {
+            double along = dot(m_cursor - a, dir);
+            if (gridSnapOn()) {
+                const double grid = m_doc->project().defaults.gridSpacing;
+                along = std::round(along / grid) * grid;
+            }
+            if (along <= 0.5)
+                return std::nullopt;
+            return a + dir * along;
         }
         return a + dir * *len;
     }
@@ -2272,9 +2304,13 @@ std::pair<QString, std::optional<double>> PlanView::splitTypedAngle(const QStrin
 void PlanView::setTyped(const QString &text)
 {
     m_typed = text;
+    if (text.isEmpty())
+        m_angleField = false;
     updateEntryLabel();
     if (m_tool == Tool::SplitRoom)
         updateSplitPreview(m_cursor);
+    else if (m_tool == Tool::SplitWall)
+        updateWallSplitPreview(m_cursor);
     else if (m_tool == Tool::BumpOut)
         updateBumpPreview(m_cursor);
     else if (m_anchor)
@@ -2283,6 +2319,10 @@ void PlanView::setTyped(const QString &text)
 
 void PlanView::updateEntryLabel()
 {
+    if (typesLengthAndAngle()) {
+        showLengthAngleBox();  // planviewentry.cpp
+        return;
+    }
     if (m_typed.isEmpty()) {
         m_entry->hide();
         return;
@@ -2290,21 +2330,32 @@ void PlanView::updateEntryLabel()
     const bool split = m_tool == Tool::SplitRoom, bump = m_tool == Tool::BumpOut;
     bool bumpOk = false;
     const QString bumpWhat = bump ? bumpEntryText(&bumpOk) : QString();
-    const bool ok = bump ? bumpOk : split ? units::parseLength(m_typed, m_doc->project().unitSystem).has_value() : typedPoint().has_value();
-    const QString what = bump ? bumpWhat : split ? tr("From the side") : isRectTool() ? tr("Size") : (isWallTool() && m_arcSecond) ? (m_wallShape == WallShape::Arc ? tr("Radius") : tr("Turn °"))
+    const bool ok = bump ? bumpOk : (split || m_tool == Tool::SplitWall) ? units::parseLength(m_typed, m_doc->project().unitSystem).has_value() : typedPoint().has_value();
+    const QString what = m_tool == Tool::SplitWall ? (m_splitFromEnd ? tr("From the end") : tr("From the start"))
+                         : bump ? bumpWhat : split ? tr("From the side") : isRectTool() ? tr("Size") : (isWallTool() && m_arcSecond) ? (m_wallShape == WallShape::Arc ? tr("Radius") : tr("Turn °"))
                          : (isWallTool() && m_wallShape == WallShape::ArcFromCentre) ? tr("Radius < angle")
                          : drawsLines() ? tr("Length < angle") : tr("Length");
     m_entry->setText(ok ? QStringLiteral("%1: %2").arg(what, m_typed)
                         : QStringLiteral("%1: %2  <span style='color:#b91c1c'>?</span>").arg(what, m_typed.toHtmlEscaped()));
     m_entry->setTextFormat(ok ? Qt::PlainText : Qt::RichText);
     m_entry->adjustSize();
-    const QPoint at = mapFromScene(toScene(m_cursor)) + QPoint(18, 18);
-    m_entry->move(at);
+    placeEntryBox();
     m_entry->show();
 }
 
 bool PlanView::event(QEvent *event)
 {
+    // Tab while drawing a line switches the typing box between length and angle
+    // (rather than moving the keyboard focus out of the plan).
+    if ((event->type() == QEvent::KeyPress || event->type() == QEvent::ShortcutOverride) && typesLengthAndAngle()) {
+        auto *key = static_cast<QKeyEvent *>(event);
+        if (key->key() == Qt::Key_Tab || key->key() == Qt::Key_Backtab) {
+            if (event->type() == QEvent::KeyPress)
+                switchTypingField();
+            event->accept();
+            return true;
+        }
+    }
     // While drawing, let digits and unit letters reach keyPressEvent instead
     // of triggering single-key tool shortcuts (N for window, and so on).
     if (event->type() == QEvent::ShortcutOverride) {
@@ -2368,16 +2419,22 @@ void PlanView::mouseMoveEvent(QMouseEvent *event)
         const bool onPoint = s.kind == SnapKind::Endpoint || s.kind == SnapKind::Midpoint || s.kind == SnapKind::Opening;
         m_snapMarker->setBrush(onPoint ? QBrush(theme().selection) : Qt::NoBrush);
         m_snapMarker->setToolTip(QString::fromLatin1(snapKindName(s.kind)));
+        showCornerGuide();  // planviewguides.cpp
         m_cursor = s.point;
         if (m_anchor) {
             updatePreview(effectivePoint());
             updateEntryLabel();
         }
-        else
+        else {
             emit cursorInfo({});
+            if (m_entry->isVisible() && m_typed.isEmpty())
+                m_entry->hide();
+        }
     } else if (m_snapMarker) {
         m_snapMarker->setVisible(false);
     }
+    if (!isDrawingTool() && m_guideLines)
+        m_guideLines->setVisible(false);
     if (m_tool == Tool::Fixture)
         showFixturePreview(toModel(mapToScene(event->pos())));
     if (m_tool == Tool::Door || m_tool == Tool::Window)
@@ -2386,6 +2443,12 @@ void PlanView::mouseMoveEvent(QMouseEvent *event)
         showPresetPreview(snap(event->position(), nullptr).point);
     if (m_tool == Tool::SplitRoom)
         updateSplitPreview(toModel(mapToScene(event->pos())));
+    if (m_tool == Tool::SplitWall) {
+        m_cursor = toModel(mapToScene(event->pos()));
+        updateWallSplitPreview(m_cursor);  // planviewsplit.cpp
+        if (!m_typed.isEmpty())
+            updateEntryLabel();
+    }
     if (m_tool == Tool::BumpOut)
         updateBumpPreview(toModel(mapToScene(event->pos())));
     QGraphicsView::mouseMoveEvent(event);
@@ -2681,14 +2744,40 @@ void PlanView::keyPressEvent(QKeyEvent *event)
         return;
     }
     if (isTypingKey(event)) {
+        if (typesLengthAndAngle()) {
+            const QChar c = event->text().at(0);
+            if (c == QLatin1Char('<') || c == QLatin1Char('@') || c == QLatin1Char(',')) {
+                m_angleField = true;  // "12' < 45" still works: the angle box takes over
+                setTypedParts(typedLengthPart(), typedAnglePart());
+            } else if (m_angleField) {
+                setTypedParts(typedLengthPart(), typedAnglePart() + c);
+            } else {
+                setTypedParts(typedLengthPart() + c, typedAnglePart());
+            }
+            return;
+        }
         setTyped(m_typed + event->text());
         return;
     }
-    if ((m_tool == Tool::SplitRoom || m_tool == Tool::BumpOut) && !m_typed.isEmpty()) {
+    if (typesLengthAndAngle() && !m_typed.isEmpty() && event->key() == Qt::Key_Backspace) {
+        // Backspace takes from the box being typed in; from an empty angle, back to the length.
+        if (m_angleField && typedAnglePart().isEmpty()) {
+            m_angleField = false;
+            setTypedParts(typedLengthPart(), {});
+        } else if (m_angleField) {
+            setTypedParts(typedLengthPart(), typedAnglePart().chopped(1));
+        } else if (!typedLengthPart().isEmpty()) {
+            setTypedParts(typedLengthPart().chopped(1), typedAnglePart());
+        }
+        return;
+    }
+    if ((m_tool == Tool::SplitRoom || m_tool == Tool::BumpOut || m_tool == Tool::SplitWall) && !m_typed.isEmpty()) {
         switch (event->key()) {
         case Qt::Key_Return:
         case Qt::Key_Enter:
-            if (m_tool == Tool::BumpOut)
+            if (m_tool == Tool::SplitWall)
+                commitWallSplit();
+            else if (m_tool == Tool::BumpOut)
                 commitBump();
             else
                 commitSplit(units::parseLength(m_typed, m_doc->project().unitSystem));
@@ -2770,7 +2859,7 @@ void PlanView::keyPressEvent(QKeyEvent *event)
         if (m_anchor)
             cancelTool();
         else if (m_tool == Tool::Fixture || m_tool == Tool::Note || m_tool == Tool::Dimension || m_tool == Tool::Point ||
-                 m_tool == Tool::TraceScale || m_tool == Tool::TraceMove)
+                 m_tool == Tool::TraceScale || m_tool == Tool::TraceMove || m_tool == Tool::SplitWall)
             setTool(Tool::Select);
         else if (m_anchor)
             cancelTool();

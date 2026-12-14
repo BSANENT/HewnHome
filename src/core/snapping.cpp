@@ -35,6 +35,7 @@ const char *snapKindName(SnapKind kind)
     case SnapKind::Opening: return "opening";
     case SnapKind::Angle: return "angle";
     case SnapKind::Grid: return "grid";
+    case SnapKind::Guide: return "lined up";
     case SnapKind::None: break;
     }
     return "";
@@ -399,6 +400,80 @@ SnapResult snapPoint(const Project &project, Vec2 raw, const SnapSettings &s, co
     if (distance(on, r.point) > 0.5)
         r = {on, SnapKind::Angle};
     return r;
+}
+
+std::optional<CornerGuide> cornerGuide(const Project &project, Vec2 raw, Vec2 snapped, const SnapSettings &s,
+                                       const Vec2 *anchor, bool onLine, const std::vector<Vec2> &extra)
+{
+    if (!s.cornerGuides)
+        return std::nullopt;
+    std::vector<Vec2> corners = extra;
+    for (const Wall &w : project.allWalls()) {
+        if (!project.onActiveLevel(w) ||
+            std::find(s.ignoreWalls.begin(), s.ignoreWalls.end(), w.id) != s.ignoreWalls.end())
+            continue;
+        corners.push_back(w.start);
+        corners.push_back(w.end);
+    }
+    if (s.wallFaces || s.faceCorners)
+        for (Vec2 c : wallFaceCorners(project, project.activeLevel()))
+            corners.push_back(c);
+    const double tol = s.tolerance;
+    // A corner the mouse is on, or the point being drawn from, is no guide.
+    auto usable = [&](Vec2 c) {
+        return distance(c, snapped) > tol && (!anchor || distance(c, *anchor) > 1.0);
+    };
+
+    if (anchor && onLine && distance(snapped, *anchor) > 1.0) {
+        // Along the line from the anchor: stop where it crosses a guide.
+        const Vec2 u = (snapped - *anchor).normalized();
+        std::optional<CornerGuide> best;
+        double bestD = tol;
+        for (Vec2 c : corners) {
+            if (!usable(c))
+                continue;
+            for (int axis = 0; axis < 2; ++axis) {
+                const double ua = axis == 0 ? u.x : u.y;
+                if (std::abs(ua) < 0.05)
+                    continue;  // the line runs along this guide
+                const double t = ((axis == 0 ? c.x - anchor->x : c.y - anchor->y)) / ua;
+                if (t <= 1.0)
+                    continue;
+                const Vec2 p = *anchor + u * t;
+                const double d = distance(p, snapped);
+                // Nearest wins; between equals, the nearer corner.
+                if (d < bestD - 0.01 || (best && std::abs(d - bestD) <= 0.01 && distance(c, p) < distance(best->from.front(), p))) {
+                    bestD = d;
+                    best = CornerGuide{p, {c}};
+                }
+            }
+        }
+        return best;
+    }
+
+    // Free: a guide down the plan (same x) and one across (same y), nearest to the mouse.
+    std::optional<Vec2> down, across;
+    double bestX = tol, bestY = tol;
+    for (Vec2 c : corners) {
+        if (!usable(c))
+            continue;
+        const double dx = std::abs(raw.x - c.x), dy = std::abs(raw.y - c.y);
+        if (dx < bestX - 0.01 || (down && std::abs(dx - bestX) <= 0.01 && distance(c, raw) < distance(*down, raw))) {
+            bestX = dx;
+            down = c;
+        }
+        if (dy < bestY - 0.01 || (across && std::abs(dy - bestY) <= 0.01 && distance(c, raw) < distance(*across, raw))) {
+            bestY = dy;
+            across = c;
+        }
+    }
+    if (down && across)
+        return CornerGuide{{down->x, across->y}, {*down, *across}};
+    if (down)
+        return CornerGuide{{down->x, snapped.y}, {*down}};
+    if (across)
+        return CornerGuide{{snapped.x, across->y}, {*across}};
+    return std::nullopt;
 }
 
 } // namespace hewn

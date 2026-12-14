@@ -24,7 +24,8 @@ enum class Tool { Select, Wall, InsideWall, Room, CustomRoom, Door, Window, Stai
                   SplitRoom, ConnectRooms,  // see planviewdrafting.cpp
                   BumpOut,                  // see planviewassist.cpp
                   Beam,                     // see planviewbeams.cpp
-                  MatchProperties };        // click what to copy from, then what to copy onto
+                  MatchProperties,          // click what to copy from, then what to copy onto
+                  SplitWall };              // click a wall to split it in two there (planviewsplit.cpp)
 
 // The 2D plan canvas: grid, zoom and pan, and the drawing tools.
 class PlanView : public QGraphicsView {
@@ -139,6 +140,11 @@ public:
     void applyEdit(const QString &undoText, const std::function<void(hewn::Project &)> &change);
 
     // Drafting helpers (planviewdrafting.cpp).
+    // Split and join walls (planviewsplit.cpp). Splits the wall under `at` there; false if none.
+    bool splitWallHere(hewn::Vec2 at);
+    // Joins the two selected walls (or the one selected and the wall in line with it)
+    // into one. Returns what happened, for the status bar.
+    QString joinSelectedWalls();
     // Fixes T and L joins, overlaps and small gaps between walls on this floor.
     void cleanupWallJoinsOnFloor();
     // Puts N doors or windows evenly along the selected wall (asks how many).
@@ -174,6 +180,31 @@ protected:
 
 private:
     QPoint m_lastPressPos;
+    // Guides from any corner (planviewguides.cpp): set by snap(), drawn by showCornerGuide().
+    mutable std::optional<hewn::CornerGuide> m_cornerGuide;
+    QGraphicsPathItem *m_guideLines = nullptr;
+    bool usesCornerGuides() const;
+    void applyCornerGuide(hewn::SnapResult &r, QPointF viewPos, const hewn::Vec2 *anchor) const;
+    void showCornerGuide();
+    // Split wall tool (planviewsplit.cpp).
+    hewn::Id m_splitWall = 0;
+    double m_splitAlong = 0;
+    bool m_splitFromEnd = false;  // a typed distance counts from the wall's end (else its start)
+    std::vector<QGraphicsItem *> m_splitItems;
+    void updateWallSplitPreview(hewn::Vec2 p);
+    void clearWallSplitPreview();
+    void commitWallSplit();
+    QString splitWallHint() const;
+    // The typing box (D13): while drawing lines it shows Length and Angle; Tab
+    // switches which one the keys go to. m_typed stays "length < angle".
+    bool m_angleField = false;
+    bool typesLengthAndAngle() const;
+    QString typedLengthPart() const;
+    QString typedAnglePart() const;
+    void setTypedParts(const QString &length, const QString &angle);
+    bool switchTypingField();
+    void showLengthAngleBox();
+    void placeEntryBox();
     const hewn::Vec2 *angleAnchor() const;
     bool keepsStraight() const;  // the keep-straight snap applies to the current tool
     hewn::SnapResult snap(QPointF viewPos, const hewn::Vec2 *anchor = nullptr) const;

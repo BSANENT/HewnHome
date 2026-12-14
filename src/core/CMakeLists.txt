@@ -7,6 +7,7 @@ add_library(hewn_core STATIC
   snapping.h snapping.cpp
   serialization.h serialization.cpp
   editing.h editing.cpp
+  splitjoin.h splitjoin.cpp
   selection.h selection.cpp
   mesh.h mesh.cpp
   openingmesh.h openingmesh.cpp
