@@ -69,6 +69,7 @@ const KindInfo kKinds[] = {
     {LayoutViewKind::Materials, "materials", "Materials list"},
     {LayoutViewKind::JobTitle, "jobTitle", "Job name and address"},
     {LayoutViewKind::ProjectData, "projectData", "Project data"},
+    {LayoutViewKind::PlumbingRiser, "plumbingRiser", "Plumbing riser diagram"},
 };
 } // namespace
 
@@ -143,6 +144,7 @@ QString layoutViewTitle(const Project &p, const LayoutView &v)
         const size_t i = size_t(std::max(0, v.arg.toInt()));
         return i < all.size() ? all[i].title : layoutViewKindName(v.kind);
     }
+    case LayoutViewKind::PlumbingRiser:  // the diagram draws its own title
     case LayoutViewKind::Text:
     case LayoutViewKind::Image:
     case LayoutViewKind::Materials:

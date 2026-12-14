@@ -738,8 +738,10 @@ enum class LayoutViewKind { Plan, Site, Foundation, Framing, Plumbing, Hvac, Ele
                             Picture3D, Schedules, Notes, SheetList, Text, Image, ProjectInfo, Electrical,
                             // The plan set's own pieces: one kitchen or bath wall, one wall's framing, a page
                             // of the materials list, the job's name across the top of a cover, its project data.
-                            Interior, WallFraming, Materials, JobTitle, ProjectData };
-constexpr LayoutViewKind kLastLayoutViewKind = LayoutViewKind::ProjectData;
+                            Interior, WallFraming, Materials, JobTitle, ProjectData,
+                            // A plumbing riser diagram: arg "dwv" or "water".
+                            PlumbingRiser };
+constexpr LayoutViewKind kLastLayoutViewKind = LayoutViewKind::PlumbingRiser;
 struct LayoutView {
     LayoutViewKind kind = LayoutViewKind::Plan;
     Id level = 0;        // plans: which floor (0: the first)

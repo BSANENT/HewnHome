@@ -245,6 +245,14 @@ LayoutSettings planSetLayout(const Project &project, const QString &jobTitle, bo
         }
         case SheetKind::Schedules: htmlSheets(n, LayoutViewKind::Schedules, schedulesHtml(project, jobTitle)); break;
         case SheetKind::Materials: htmlSheets(n, LayoutViewKind::Materials, MaterialsDialog::html(materialsList(project), jobTitle)); break;
+        case SheetKind::PlumbingRiser: {
+            // Drain, waste and vent on the left, water supply on the right.
+            const double gap = 18 * pt, w = (a.w - gap) / 2;
+            add(n.number, n.name,
+                {view(LayoutViewKind::PlumbingRiser, a.x, a.y, w, a.h, QStringLiteral("dwv")),
+                 view(LayoutViewKind::PlumbingRiser, a.x + w + gap, a.y, w, a.h, QStringLiteral("water"))});
+            break;
+        }
         case SheetKind::Picture3D:
             if (withPicture)
                 add(n.number, n.name, {view(LayoutViewKind::Picture3D, a.x, a.y, a.w, a.h, QStringLiteral("all"))});
