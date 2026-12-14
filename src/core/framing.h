@@ -115,6 +115,8 @@ struct OverheadFraming {
     bool valid = false;
 };
 OverheadFraming overheadFraming(const Project &project, Id level);
+// The same without sizing the members: just the way they run and the width they cross.
+OverheadFraming overheadLayout(const Project &project, Id level);
 
 QStringList framingNotes(const Project &project, Id level);
 

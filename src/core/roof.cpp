@@ -2,6 +2,7 @@
 
 #include "skeleton.h"
 #include "serialization.h"
+#include "spans.h"
 
 #include <QCryptographicHash>
 #include <QJsonDocument>
@@ -963,7 +964,7 @@ RoofModel buildRoofUncached(const Project &p)
             for (Vec2 v : m.wallOutline)
                 x0 = std::min(x0, v.x), x1 = std::max(x1, v.x), y0 = std::min(y0, v.y), y1 = std::max(y1, v.y);
             const double run = m.wallOutline.empty() ? units::feet(12) : std::min(x1 - x0, y1 - y0) / 2;
-            const QString size = rafterSize(run);
+            const QString size = rafterSize(p, run);
             depth = units::inches(size == QLatin1String("2x6") ? 5.5 : size == QLatin1String("2x8") ? 7.25
                                   : size == QLatin1String("2x10") ? 9.25 : 11.25);
             m.heel = units::inches(0.5) + depth / cosA * 2.0 / 3.0;
@@ -2183,6 +2184,12 @@ QString rafterSize(double run)
     if (ft <= 19)
         return QStringLiteral("2x10");
     return QStringLiteral("2x12");
+}
+
+QString rafterSize(const Project &p, double run)
+{
+    const QString s = rafterSizeFor(p, run);
+    return s.isEmpty() ? QStringLiteral("2x12") : s;
 }
 
 namespace {

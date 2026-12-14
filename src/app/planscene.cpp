@@ -2690,6 +2690,9 @@ void PlanScene::addMep(const Project &p, bool plumbing)
             symbols.addEllipse(s, units::inches(6), units::inches(6));
             label(QObject::tr("EF"), m.at + Vec2{units::inches(8), 0}, units::inches(7));
             break;
+        case MarkKind::RoomLoad:
+            label(m.text, m.at, units::inches(8));
+            break;
         case MarkKind::Riser:
             symbols.addEllipse(s, units::inches(6), units::inches(6));
             symbols.addEllipse(s, units::inches(3), units::inches(3));

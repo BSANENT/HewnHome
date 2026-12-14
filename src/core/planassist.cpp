@@ -9,6 +9,7 @@
 #include "framing.h"
 #include "plandims.h"
 #include "roof.h"
+#include "spans.h"
 #include "stairs.h"
 
 #include <QObject>
@@ -101,7 +102,7 @@ PlanIssue issue(const QString &category, Id level, Vec2 at, std::vector<Id> ids,
     return i;
 }
 
-enum CustomFix { FixSmokeAlarm = 1, FixPlumbingWall = 2, FixNameRoom = 3, FixShowLayer = 4 };
+enum CustomFix { FixSmokeAlarm = 1, FixPlumbingWall = 2, FixNameRoom = 3, FixShowLayer = 4, FixHeaderSpan = 5 };
 
 } // namespace
 
@@ -225,7 +226,7 @@ namespace {
 std::vector<Id> bearingOn(const Project &p, Id level, int depth)
 {
     std::vector<Id> out;
-    const OverheadFraming f = overheadFraming(p, level);
+    const OverheadFraming f = overheadLayout(p, level);
     if (!f.valid)
         return out;
     const Level *lvl = p.level(level);
@@ -1512,6 +1513,15 @@ std::vector<PlanIssue> checkPlan(const Project &project)
     }
     for (PlanIssue &i : stairChecks(project))
         out.push_back(i);
+    for (PlanIssue &i : spanIssues(project)) {
+        // A header that is too small: the fix puts in the one the load needs.
+        if (!i.ids.empty() && project.opening(i.ids[0]) && i.text.contains(QObject::tr(": use "))) {
+            i.fix = IssueFix::Custom;
+            i.customFix = FixHeaderSpan;
+            i.fixLabel = QObject::tr("Use the bigger header");
+        }
+        out.push_back(i);
+    }
     for (PlanIssue &i : beamIssues(project))
         out.push_back(i);
     for (PlanIssue &i : printChecks(project))
@@ -1537,6 +1547,8 @@ bool fixPlanIssue(Project &project, const PlanIssue &issue)
         const Wall *w = issue.ids.empty() ? nullptr : project.wall(issue.ids[0]);
         return w && thickenPlumbingWalls(project, w->level) > 0;
     }
+    case FixHeaderSpan:
+        return !issue.ids.empty() && fixHeaderSpan(project, issue.ids[0]);
     case FixShowLayer:
         return !issue.ids.empty() && project.setLayerVisible(issue.ids[0], true);
     case FixAddBeams:

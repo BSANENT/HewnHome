@@ -44,6 +44,24 @@ private:
     bool m_loading = false;
 };
 
+// Room-by-room heating and cooling loads (manualj.h), with the design
+// temperatures to change, and the report as PDF or CSV.
+class LoadsDialog : public QDialog {
+    Q_OBJECT
+public:
+    LoadsDialog(Document *doc, QWidget *parent = nullptr);
+    QString reportHtml() const;
+
+private:
+    void load();
+    void apply();
+    Document *m_doc;
+    QDoubleSpinBox *m_heat, *m_cool;
+    class QCheckBox *m_fromZone;
+    QTextBrowser *m_report;
+    bool m_loading = false;
+};
+
 class BidDialog : public QDialog {
     Q_OBJECT
 public:

@@ -1,5 +1,6 @@
 #include "mep.h"
 
+#include "manualj.h"
 #include "materials.h"
 #include "roof.h"
 
@@ -255,6 +256,15 @@ HvacSizing hvacSizing(const Project &p)
         if (!n.contains(QLatin1String("garage")) && !n.contains(QLatin1String("porch")) && !n.contains(QLatin1String("shop")))
             s.heatedSqft += area(r.boundary) / (kFt * kFt);
     }
+    const LoadReport loads = manualJ(p);
+    if (!loads.empty()) {
+        s.heatingBtu = loads.heatingBtu;
+        s.coolingTons = loads.coolingTons;
+        s.heatingLoad = loads.heating;
+        s.coolingLoad = loads.cooling();
+        s.fromLoads = true;
+        return s;
+    }
     s.heatingBtu = int(std::lround(s.heatedSqft * 30 / 1000.0)) * 1000;
     s.coolingTons = std::max(1.5, std::ceil(s.heatedSqft / 550.0 * 2 - 1e-9) / 2);
     return s;
@@ -300,12 +310,18 @@ MepPlan hvacPlan(const Project &p, Id level)
         equipmentText = QStringLiteral("Furnace or air handler, %1 BTU/h heat, %2 ton cooling")
                             .arg(QLocale(QLocale::English).toString(s.heatingBtu))
                             .arg(s.coolingTons, 0, 'g', 2);
+        if (s.fromLoads)
+            equipmentText += QStringLiteral(" (loads: %1 BTU/h heating, %2 BTU/h cooling)")
+                                 .arg(QLocale(QLocale::English).toString(qlonglong(std::llround(s.heatingLoad))),
+                                      QLocale(QLocale::English).toString(qlonglong(std::llround(s.coolingLoad))));
         plan.marks.push_back({MarkKind::Equipment, equipment, equipmentText});
     }
 
     // Trunk down the middle of the floor, from the equipment's end to near the far wall.
     double lo = (alongX ? box.minX : box.minY) + units::feet(3), hi = (alongX ? box.maxX : box.maxY) - units::feet(3);
     std::vector<Vec2> registers;
+    const LoadReport loads = manualJ(p);
+    double levelCfm = 0;
     for (const Room *r : rooms) {
         // A supply near the exterior wall of the room (under the windows), else the middle.
         Vec2 reg = centroid(r->boundary);
@@ -323,8 +339,20 @@ MepPlan hvacPlan(const Project &p, Id level)
             }
         }
         const double sqft = area(r->boundary) / (kFt * kFt);
-        const int count = std::max(1, int(std::ceil(sqft / 150.0 - 1e-9)));
+        int count = std::max(1, int(std::ceil(sqft / 150.0 - 1e-9)));
         const bool wet = isWet(r->name);
+        // Sized from the room's heating and cooling load when there is one.
+        QString regSize = wet ? QStringLiteral("4x10") : QStringLiteral("4x12"), branch = wet ? QStringLiteral("6\"") : QStringLiteral("7\"");
+        for (const RoomLoad &l : loads.rooms)
+            if (l.room == r->id) {
+                count = l.registers;
+                regSize = l.registerSize;
+                branch = l.branch;
+                levelCfm += l.cfm;
+                if (l.cfm >= 1)
+                    plan.marks.push_back({MarkKind::RoomLoad, centroid(r->boundary) - Vec2{0, units::inches(30)},
+                                          QStringLiteral("%1 cfm").arg(std::round(l.cfm))});
+            }
         for (int i = 0; i < count; ++i) {
             Vec2 v = reg;
             if (count > 1) {
@@ -335,11 +363,11 @@ MepPlan hvacPlan(const Project &p, Id level)
                     v = cc;
             }
             registers.push_back(v);
-            plan.marks.push_back({MarkKind::Supply, v, wet ? QStringLiteral("4x10") : QStringLiteral("4x12")});
+            plan.marks.push_back({MarkKind::Supply, v, regSize});
             const Vec2 onTrunk = alongX ? Vec2{v.x, line} : Vec2{line, v.y};
             lo = std::min(lo, alongX ? v.x : v.y);
             hi = std::max(hi, alongX ? v.x : v.y);
-            plan.runs.push_back({RunKind::Branch, {onTrunk, v}, wet ? QStringLiteral("6\"") : QStringLiteral("7\"")});
+            plan.runs.push_back({RunKind::Branch, {onTrunk, v}, branch});
         }
         if (wet && !r->name.toLower().contains(QLatin1String("laundry")))
             plan.marks.push_back({MarkKind::Exhaust, centroid(r->boundary), QStringLiteral("Exhaust fan, ducted outside")});
@@ -358,9 +386,19 @@ MepPlan hvacPlan(const Project &p, Id level)
         hi = std::max(hi, alongX ? riser.x : riser.y);
         plan.marks.push_back({MarkKind::Riser, riser, QStringLiteral("Supply and return risers from below")});
     }
-    plan.runs.insert(plan.runs.begin(), {RunKind::Trunk, {at(lo), at(hi)}, QStringLiteral("8x16")});
+    // The trunk carries this floor's air (and the floors above from the equipment).
+    double trunkCfm = levelCfm;
+    if (lowest)
+        trunkCfm = std::max(levelCfm, loads.blowerCfm);
+    const QString trunk = loads.empty() || trunkCfm <= 0 ? QStringLiteral("8x16")
+                          : trunkCfm <= 600              ? QStringLiteral("8x14")
+                          : trunkCfm <= 900              ? QStringLiteral("8x16")
+                          : trunkCfm <= 1200             ? QStringLiteral("8x20")
+                          : trunkCfm <= 1600             ? QStringLiteral("10x20")
+                                                         : QStringLiteral("10x24");
+    plan.runs.insert(plan.runs.begin(), {RunKind::Trunk, {at(lo), at(hi)}, trunk});
     if (lowest && distance(equipment, at(alongX ? equipment.x : equipment.y)) > 1)
-        plan.runs.push_back({RunKind::Trunk, {equipment, at(alongX ? equipment.x : equipment.y)}, QStringLiteral("8x16")});
+        plan.runs.push_back({RunKind::Trunk, {equipment, at(alongX ? equipment.x : equipment.y)}, trunk});
 
     // A central return in the biggest room that is not a bedroom or wet room.
     // Living rooms and halls first: a kitchen return pulls in cooking smells.
@@ -392,10 +430,19 @@ MepPlan hvacPlan(const Project &p, Id level)
         plan.marks.push_back({MarkKind::Return, at, QStringLiteral("20x25 return")});
     }
 
-    plan.notes << QStringLiteral("Supplies 1 per 150 sq ft of room, near exterior walls; bedrooms get a jump duct back to the hall")
-               << QStringLiteral("Trunk 8x16 sheet metal, branches insulated flex; seal all joints with mastic")
-               << QStringLiteral("Bath fans to the outside, 50 cfm or more")
-               << QStringLiteral("Sized from floor area: have the HVAC contractor run a Manual J load calculation");
+    if (!loads.empty()) {
+        plan.notes << QStringLiteral("Supplies sized from each room's heating and cooling load (cfm shown in the room), near exterior walls; "
+                                     "bedrooms get a jump duct back to the hall")
+                   << QStringLiteral("Trunk %1 sheet metal, branches insulated flex; seal all joints with mastic").arg(trunk)
+                   << QStringLiteral("Bath fans to the outside, 50 cfm or more");
+        for (const QString &n : loads.notes)
+            plan.notes << n;
+    } else {
+        plan.notes << QStringLiteral("Supplies 1 per 150 sq ft of room, near exterior walls; bedrooms get a jump duct back to the hall")
+                   << QStringLiteral("Trunk 8x16 sheet metal, branches insulated flex; seal all joints with mastic")
+                   << QStringLiteral("Bath fans to the outside, 50 cfm or more")
+                   << QStringLiteral("Sized from floor area: have the HVAC contractor run a Manual J load calculation");
+    }
     return plan;
 }
 

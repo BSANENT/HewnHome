@@ -815,7 +815,7 @@ std::vector<MaterialLine> materialsList(const Project &p)
                     maxRun = std::max(maxRun, distance(m.a, m.b));
                     ++byLength[stock(ft(m.length) + 0.5)];
                 }
-                const QString size = rafterSize(maxRun - roof.overhang);  // the overhang is past the bearing
+                const QString size = rafterSize(p, maxRun - roof.overhang);  // the overhang is past the bearing
                 static const QStringList sizes{QStringLiteral("2x6"), QStringLiteral("2x8"), QStringLiteral("2x10"), QStringLiteral("2x12"), QStringLiteral("2x12")};
                 const QString upSize = sizes[std::min<int>(sizes.size() - 1, sizes.indexOf(size) + 1)];
                 for (const auto &[len, n] : byLength)

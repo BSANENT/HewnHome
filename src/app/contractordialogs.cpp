@@ -7,7 +7,9 @@
 #include "energy.h"
 #include "jobfolder.h"
 #include "serialization.h"
+#include "manualj.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDialogButtonBox>
@@ -243,6 +245,78 @@ QString EnergyDialog::reportHtml() const { return energyReportHtml(m_doc->projec
 void EnergyDialog::refresh() { m_report->setHtml(reportHtml()); }
 
 bool EnergyDialog::exportPdf(const QString &path, QString *error) { return htmlToPdf(reportHtml(), path, error); }
+
+// ------------------------------------------------------------------ heating and cooling loads
+
+LoadsDialog::LoadsDialog(Document *doc, QWidget *parent) : QDialog(parent), m_doc(doc)
+{
+    setWindowTitle(tr("Heating and cooling loads"));
+    resize(1000, 700);
+    auto *form = new QFormLayout;
+    m_fromZone = new QCheckBox(tr("Typical for the climate zone"));
+    form->addRow(tr("Design temperatures"), m_fromZone);
+    form->addRow(tr("Winter outdoor"), m_heat = spin(-60, 70, 1, 0, {}, tr(" °F")));
+    form->addRow(tr("Summer outdoor"), m_cool = spin(60, 125, 1, 0, {}, tr(" °F")));
+    auto *note = new QLabel(tr("Walls, ceiling, floor, windows, doors and air leakage come from Job > Energy code check; the climate zone and "
+                               "location from Project info. The heating and cooling plan sizes its registers, branches, trunk and "
+                               "equipment from these loads."));
+    note->setWordWrap(true);
+    form->addRow(note);
+    auto *left = new QWidget;
+    left->setLayout(form);
+    m_report = new QTextBrowser;
+    auto *split = new QSplitter;
+    split->addWidget(left);
+    split->addWidget(m_report);
+    split->setStretchFactor(1, 1);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    auto *pdf = buttons->addButton(tr("Export PDF…"), QDialogButtonBox::ActionRole);
+    auto *csv = buttons->addButton(tr("Export CSV…"), QDialogButtonBox::ActionRole);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    connect(pdf, &QPushButton::clicked, this, [this] {
+        exportInteractive(this, tr("Export loads"), defaultName(m_doc, tr("heating and cooling loads"), QStringLiteral("pdf")), tr("PDF (*.pdf)"),
+                          [this](const QString &p, QString *e) { return htmlToPdf(reportHtml(), p, e); });
+    });
+    connect(csv, &QPushButton::clicked, this, [this] {
+        exportInteractive(this, tr("Export loads"), defaultName(m_doc, tr("heating and cooling loads"), QStringLiteral("csv")), tr("CSV (*.csv)"),
+                          [this](const QString &p, QString *e) { return writeText(p, loadReportCsv(manualJ(m_doc->project())), e); });
+    });
+    auto *layout = new QVBoxLayout(this);
+    layout->addWidget(split, 1);
+    layout->addWidget(buttons);
+    load();
+    connect(m_fromZone, &QCheckBox::toggled, this, &LoadsDialog::apply);
+    for (QDoubleSpinBox *s : {m_heat, m_cool})
+        connect(s, &QDoubleSpinBox::valueChanged, this, &LoadsDialog::apply);
+    connect(doc, &Document::changed, this, &LoadsDialog::load);
+}
+
+void LoadsDialog::load()
+{
+    m_loading = true;
+    const DesignConditions d = designConditions(m_doc->project());
+    m_fromZone->setChecked(d.fromZone);
+    m_heat->setValue(d.heatingOutdoor);
+    m_cool->setValue(d.coolingOutdoor);
+    m_heat->setEnabled(!d.fromZone);
+    m_cool->setEnabled(!d.fromZone);
+    m_report->setHtml(reportHtml());
+    m_loading = false;
+}
+
+void LoadsDialog::apply()
+{
+    if (m_loading)
+        return;
+    const bool zone = m_fromZone->isChecked();
+    const double heat = m_heat->value(), cool = m_cool->value();
+    editContract(m_doc, tr("Change design temperatures"), [&](ContractData &c) {
+        c.energy.heatingDesignF = zone ? EnergySettings::kNoDesignTemp : heat;
+        c.energy.coolingDesignF = zone ? EnergySettings::kNoDesignTemp : cool;
+    });
+}
+
+QString LoadsDialog::reportHtml() const { return loadReportHtml(m_doc->project(), manualJ(m_doc->project())); }
 
 // ------------------------------------------------------------------ bid
 
@@ -770,6 +844,11 @@ void addJobMenu(QMainWindow *window, Document *doc)
     QMenu *menu = window->menuBar()->addMenu(QObject::tr("&Job"));
     menu->addAction(QObject::tr("Energy code check…"), window, [window, doc] {
         auto *d = new EnergyDialog(doc, window);
+        d->setAttribute(Qt::WA_DeleteOnClose);
+        d->show();
+    });
+    menu->addAction(QObject::tr("Heating and cooling loads…"), window, [window, doc] {
+        auto *d = new LoadsDialog(doc, window);
         d->setAttribute(Qt::WA_DeleteOnClose);
         d->show();
     });

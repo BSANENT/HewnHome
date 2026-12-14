@@ -3,8 +3,16 @@
 #include "commands.h"
 #include "document.h"
 #include "projectinfo.h"
+#include "sitehazards.h"
 
+#include <QApplication>
+#include <QCheckBox>
 #include <QDate>
+#include <QEventLoop>
+#include <QMessageBox>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
@@ -22,6 +30,92 @@
 #include <map>
 
 using namespace hewn;
+
+namespace {
+// Waits for a reply without blocking the window; empty on failure.
+QByteArray fetch(QNetworkAccessManager &net, const QUrl &url, QString *error)
+{
+    QNetworkRequest req(url);
+    req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("HewnHome"));
+    req.setTransferTimeout(20000);
+    QNetworkReply *reply = net.get(req);
+    QEventLoop loop;
+    QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+    loop.exec();
+    reply->deleteLater();
+    if (reply->error() != QNetworkReply::NoError) {
+        if (error)
+            *error = reply->errorString();
+        return {};
+    }
+    return reply->readAll();
+}
+
+// Looks the site up and offers snow, wind, seismic and climate zone; the
+// ones ticked go into the form's fields, where they can still be changed.
+void lookUpLoads(QWidget *parent, const QString &address, const std::map<QString, QLineEdit *> &fields)
+{
+    if (address.trimmed().isEmpty()) {
+        QMessageBox::information(parent, QObject::tr("Design loads"), QObject::tr("Fill in the site address and the city, state and ZIP first."));
+        return;
+    }
+    QNetworkAccessManager net;
+    QString error;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const GeoMatch where = parseCensusGeocode(fetch(net, censusGeocodeUrl(address), &error));
+    SeismicResult seismic;
+    QString seismicError;
+    if (where.ok)
+        seismic = parseUsgsSeismic(fetch(net, usgsSeismicUrl(where.lat, where.lon), &seismicError));
+    QApplication::restoreOverrideCursor();
+    if (!where.ok) {
+        QMessageBox::warning(parent, QObject::tr("Design loads"),
+                             error.isEmpty() ? QObject::tr("The address wasn't found. Try the full street address with city, state and ZIP (US only).")
+                                             : QObject::tr("The address lookup failed: %1").arg(error));
+        return;
+    }
+    const std::vector<LoadSuggestion> all = suggestDesignLoads(where, seismic);
+
+    QDialog dlg(parent);
+    dlg.setWindowTitle(QObject::tr("Design loads for the site"));
+    auto *lay = new QVBoxLayout(&dlg);
+    auto *head = new QLabel(QObject::tr("<b>%1</b><br>%2, %3").arg(where.matched.toHtmlEscaped()).arg(where.lat, 0, 'f', 5).arg(where.lon, 0, 'f', 5), &dlg);
+    lay->addWidget(head);
+    std::vector<QCheckBox *> boxes;
+    for (const LoadSuggestion &s : all) {
+        const QLineEdit *field = fields.count(s.key) ? fields.at(s.key) : nullptr;
+        const QString now = field ? field->text().trimmed() : QString();
+        auto *box = new QCheckBox(QObject::tr("%1: %2%3").arg(s.label, s.value, now.isEmpty() || now == s.value ? QString() : QObject::tr("  (now %1)").arg(now)), &dlg);
+        box->setChecked(now.isEmpty() || !s.estimate);
+        lay->addWidget(box);
+        auto *src = new QLabel(s.source + (s.estimate ? QObject::tr(". An estimate: confirm with the building department.") : QString()), &dlg);
+        src->setWordWrap(true);
+        src->setStyleSheet(QStringLiteral("color: palette(mid); margin-left: 22px;"));
+        lay->addWidget(src);
+        boxes.push_back(box);
+    }
+    if (!seismic.ok)
+        lay->addWidget(new QLabel(QObject::tr("The USGS seismic service didn't answer%1, so the seismic category is left as it is.")
+                                      .arg(seismicError.isEmpty() ? QString() : QStringLiteral(" (%1)").arg(seismicError)),
+                                  &dlg));
+    auto *note = new QLabel(QObject::tr("Ticked values go into the form, where you can still change them. The local building department's "
+                                        "adopted values always win."),
+                            &dlg);
+    note->setWordWrap(true);
+    lay->addWidget(note);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    buttons->button(QDialogButtonBox::Ok)->setText(QObject::tr("Fill in"));
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    lay->addWidget(buttons);
+    dlg.resize(560, dlg.sizeHint().height());
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    for (size_t i = 0; i < all.size(); ++i)
+        if (boxes[i]->isChecked() && fields.count(all[i].key))
+            fields.at(all[i].key)->setText(all[i].value);
+}
+} // namespace
 
 bool editProjectInfo(Document *doc, QWidget *parent)
 {
@@ -57,6 +151,29 @@ bool editProjectInfo(Document *doc, QWidget *parent)
         groups[group]->addRow(QObject::tr(f.label), edit);
         edits[&f] = edit;
     }
+    // Snow, wind, seismic and climate zone from the site's location.
+    if (QFormLayout *loads = groups[QStringLiteral("Code and loads")]) {
+        std::map<QString, QLineEdit *> byKey;
+        QLineEdit *address = nullptr, *city = nullptr;
+        for (const auto &[f, e] : edits) {
+            byKey[QString::fromLatin1(f->key)] = e;
+            if (QLatin1String(f->key) == QLatin1String("address"))
+                address = e;
+            if (QLatin1String(f->key) == QLatin1String("cityStateZip"))
+                city = e;
+        }
+        auto *lookup = new QPushButton(QObject::tr("Look up from the site address…"), body);
+        lookup->setToolTip(QObject::tr("Finds the address (US Census geocoder), the seismic design category (USGS design maps) and the "
+                                       "usual snow load, wind speed and climate zone for the state, to fill in here"));
+        loads->insertRow(0, QString(), lookup);
+        QObject::connect(lookup, &QPushButton::clicked, body, [body, byKey, address, city] {
+            Project probe;
+            probe.info.address = address ? (address->text().isEmpty() ? address->placeholderText() : address->text()) : QString();
+            probe.info.cityStateZip = city ? city->text() : QString();
+            lookUpLoads(body, siteAddressLine(probe), byKey);
+        });
+    }
+
     // The designer's own details, kept with the plan set settings.
     QFormLayout *team = groups[QStringLiteral("Team")];
     auto *company = new QLineEdit(p.planSet.company, body);

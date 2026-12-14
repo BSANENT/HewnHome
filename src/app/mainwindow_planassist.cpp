@@ -228,10 +228,10 @@ void MainWindow::createPlanAssistTools()
     }
 
     // --- Overlays on the plan.
-    auto overlay = [this](const QString &text, const QString &key, const QString &tip) {
+    auto overlay = [this](const QString &text, const QString &key, const QString &tip, bool on = false) {
         auto *a = new QAction(text, this);
         a->setCheckable(true);
-        a->setChecked(QSettings().value(key, false).toBool());
+        a->setChecked(QSettings().value(key, on).toBool());
         a->setToolTip(tip);
         connect(a, &QAction::toggled, this, [this, key](bool on) {
             QSettings().setValue(key, on);
@@ -250,6 +250,9 @@ void MainWindow::createPlanAssistTools()
     m_clearanceAction = overlay(tr("Clearance zones"), QStringLiteral("overlayClearances"),
                                 tr("The clear floor each fixture needs: 21\" in front of a toilet, 30\" x 48\" at a tub, 42\" kitchen aisles. "
                                    "They always show while placing cabinets and fixtures"));
+    m_spansAction = overlay(tr("Span checks on the plan"), QStringLiteral("overlaySpans"),
+                            tr("Joist, rafter and girder spans against the IRC span tables for the lumber and snow load in Project Info, "
+                               "and any header too small for what it carries, in red"), true);
     connect(m_view, &PlanView::toolChanged, this, [this](Tool) { applyPlanOverlays(); });
     applyPlanOverlays();
     createLibraryTools();
@@ -262,6 +265,8 @@ void MainWindow::applyPlanOverlays()
         flags |= PlanScene::BearingWalls;
     if (m_headersAction && m_headersAction->isChecked())
         flags |= PlanScene::HeaderTags;
+    if (m_spansAction && m_spansAction->isChecked())
+        flags |= PlanScene::SpanChecks;
     if ((m_clearanceAction && m_clearanceAction->isChecked()) || m_view->tool() == Tool::Fixture)
         flags |= PlanScene::Clearances;
     if (flags == m_scene->overlays())

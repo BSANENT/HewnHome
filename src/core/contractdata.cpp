@@ -47,6 +47,10 @@ QJsonObject contractDataToJson(const ContractData &d)
                       {"basementWallR", e.basementWallR}, {"crawlWallR", e.crawlWallR}, {"slabEdgeR", e.slabEdgeR},
                       {"slabEdgeDepth", e.slabEdgeDepth}, {"windowU", e.windowU}, {"windowSHGC", e.windowSHGC},
                       {"doorU", e.doorU}, {"ach50", e.ach50}};
+        if (e.heatingDesignF != EnergySettings::kNoDesignTemp)
+            o.insert(QStringLiteral("heatingDesignF"), e.heatingDesignF);
+        if (e.coolingDesignF != EnergySettings::kNoDesignTemp)
+            o.insert(QStringLiteral("coolingDesignF"), e.coolingDesignF);
         QJsonObject u;
         for (const auto &[id, value] : e.openingU)
             u.insert(QString::number(id), value);
@@ -112,6 +116,10 @@ ContractData contractDataFromJson(const QJsonObject &in)
         e.windowSHGC = num(o, "windowSHGC", e.windowSHGC, 0.05, 1.0);
         e.doorU = num(o, "doorU", e.doorU, 0.05, 1.5);
         e.ach50 = num(o, "ach50", e.ach50, 0.1, 30);
+        if (o.contains(QStringLiteral("heatingDesignF")))
+            e.heatingDesignF = num(o, "heatingDesignF", 0, -60, 70);
+        if (o.contains(QStringLiteral("coolingDesignF")))
+            e.coolingDesignF = num(o, "coolingDesignF", 90, 60, 125);
         const QJsonObject u = o.value(QStringLiteral("openingU")).toObject();
         for (auto it = u.begin(); it != u.end(); ++it)
             if (const std::uint64_t id = it.key().toULongLong())

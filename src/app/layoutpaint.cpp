@@ -19,6 +19,8 @@
 #include "wallframingview.h"
 #include "materials.h"
 #include "materialsdialog.h"
+#include "plumbingdiagram.h"
+#include "plumbingdiagramview.h"
 #include "finishes.h"
 
 #include <QDate>
@@ -562,6 +564,16 @@ QString paintView(QPainter &painter, const QRectF &frame, const LayoutView &v, c
                          p.unitSystem);
         painter.restore();
         return s.label;
+    }
+    case LayoutViewKind::PlumbingRiser: {
+        const double u = ptPerInch / 72.0;
+        painter.save();
+        painter.translate(frame.topLeft());
+        painter.scale(u, u);
+        paintIsoDiagram(painter, QRectF(QPointF(0, 0), frame.size() / u),
+                        v.arg == QLatin1String("water") ? waterDiagram(p) : dwvDiagram(p));
+        painter.restore();
+        return QObject::tr("Not to scale");
     }
     case LayoutViewKind::Materials: {
         const double u = ptPerInch / 72.0;

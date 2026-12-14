@@ -41,6 +41,7 @@ add_library(hewn_ui STATIC
   commandpalette.h commandpalette.cpp
   interiorview.h interiorview.cpp
   wallframingview.h wallframingview.cpp
+  plumbingdiagramview.h plumbingdiagramview.cpp
   deckframingview.h deckframingview.cpp
   trussorderdialog.h trussorderdialog.cpp
   takeoffdialogs.h takeoffdialogs.cpp

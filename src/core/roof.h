@@ -193,6 +193,9 @@ std::vector<RoofLineKind> roofLineKinds(const RoofModel &roof);
 // The rafter size for a horizontal run, from a simple span table
 // (2x6 to 12', 2x8 to 16', 2x10 to 19', else 2x12).
 QString rafterSize(double run);
+// Sized from the span tables for the project's lumber, snow load and roofing
+// (see spans.h); 2x12 when nothing sawn reaches, which the span check flags.
+QString rafterSize(const Project &p, double run);
 
 QString roofStyleName(RoofStyle s);
 // Styles with vertical wall at ends or sides (gable trusses or a framed gable wall).

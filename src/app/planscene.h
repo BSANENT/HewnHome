@@ -72,7 +72,7 @@ public:
     void setShowWiring(bool on) { m_showWiring = on; }
     bool showWiring() const { return m_showWiring; }
     // Plan helpers drawn over the floor plan (see planscene_overlays.cpp).
-    enum Overlay { BearingWalls = 1, HeaderTags = 2, Clearances = 4 };
+    enum Overlay { BearingWalls = 1, HeaderTags = 2, Clearances = 4, SpanChecks = 8 };
     void setOverlays(int overlays) { m_overlays = overlays; }
     int overlays() const { return m_overlays; }
 

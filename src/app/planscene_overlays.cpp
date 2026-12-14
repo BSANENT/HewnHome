@@ -4,6 +4,7 @@
 #include "planscene.h"
 #include "fixtures.h"
 #include "planassist.h"
+#include "spans.h"
 #include "theme.h"
 
 #include <QBrush>
@@ -97,6 +98,71 @@ void PlanScene::addPlanOverlays(const Project &p)
                                                      "as a portal frame (PF), or move it to leave a panel.").arg(t.text)
                                        : QObject::tr("Header %1%2").arg(t.text, t.bearing ? QObject::tr(", bearing wall") : QString()));
             track(item);
+        }
+    }
+
+    if (m_overlays & SpanChecks) {
+        // Each span the checks measured: joists, rafters and girders as a line
+        // with arrowheads and what it is good for; headers only when too small.
+        const QColor good = theme().darkPlan ? QColor(0x4a, 0xde, 0x80) : QColor(0x15, 0x80, 0x3d);
+        const QColor bad(0xdc, 0x26, 0x26);
+        const QColor maker = theme().darkPlan ? QColor(0x9c, 0xc3, 0xf5) : QColor(0x1d, 0x4e, 0x89);
+        for (const SpanCheck &c : spanChecks(p, level)) {
+            if ((c.kind == SpanKind::Header || c.kind == SpanKind::Girder) && c.ok())
+                continue;
+            const QColor col = !c.checked ? maker : c.ok() ? good : bad;
+            const QString tip = c.summary(p.unitSystem) + (c.note.isEmpty() ? QString() : QStringLiteral(". ") + c.note);
+            if (c.kind == SpanKind::Header) {
+                QPen pen(bad, 2.0);
+                pen.setCosmetic(true);
+                QPainterPath ring;
+                const QPointF mid = toScene((c.a + c.b) * 0.5);
+                const double r = std::max(distance(c.a, c.b) / 2 + 6 * kInchMm, 18 * kInchMm);
+                ring.addEllipse(mid, r, r);
+                auto *item = pathItem(ring, pen, QBrush(QColor(0xdc, 0x26, 0x26, 30)), 24.5);
+                item->setData(kKindRole, QStringLiteral("screen-only"));
+                item->setToolTip(tip);
+                track(item);
+                const QString text = c.needs.isEmpty() ? QObject::tr("%1 too small").arg(c.member) : QObject::tr("Header: use %1").arg(c.needs);
+                auto *label = pathItem(centredText(text, mid + QPointF(0, r + 6 * kInchMm), 4.5 * kInchMm), Qt::NoPen, QBrush(bad), 24.6);
+                label->setData(kKindRole, QStringLiteral("screen-only"));
+                label->setToolTip(tip);
+                track(label);
+                continue;
+            }
+            QPen pen(col, 1.6, c.kind == SpanKind::Girder ? Qt::DashLine : Qt::SolidLine);
+            pen.setCosmetic(true);
+            QPainterPath path;
+            const QPointF a = toScene(c.a), b = toScene(c.b);
+            path.moveTo(a);
+            path.lineTo(b);
+            const QPointF u = (b - a) / std::max(1.0, std::hypot((b - a).x(), (b - a).y()));
+            const QPointF n(-u.y(), u.x());
+            const double head = 8 * kInchMm;
+            for (const auto &[tip0, dir] : {std::pair{a, u}, std::pair{b, -u}}) {
+                path.moveTo(tip0 + dir * head + n * head * 0.45);
+                path.lineTo(tip0);
+                path.lineTo(tip0 + dir * head - n * head * 0.45);
+            }
+            auto *item = pathItem(path, pen, Qt::NoBrush, 24.5);
+            item->setData(kKindRole, QStringLiteral("screen-only"));
+            item->setToolTip(tip);
+            track(item);
+            // The label along the line, kept upright.
+            QPainterPath text = PlanScene::modelText({spanKindName(c.kind) + QStringLiteral(" ") + c.label(p.unitSystem)}, {0, 0}, 4.5 * kInchMm, true);
+            const QRectF tr = text.boundingRect();
+            QTransform t;
+            double ang = std::atan2(u.y(), u.x()) * 180 / M_PI;
+            if (ang > 90 || ang < -90)
+                ang += 180;
+            const QPointF mid = (a + b) / 2 + n * (6 * kInchMm);
+            t.translate(mid.x(), mid.y());
+            t.rotate(ang);
+            t.translate(-tr.center().x(), -tr.center().y());
+            auto *label = pathItem(t.map(text), Qt::NoPen, QBrush(col), 24.6);
+            label->setData(kKindRole, QStringLiteral("screen-only"));
+            label->setToolTip(tip);
+            track(label);
         }
     }
 

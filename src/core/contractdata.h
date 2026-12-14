@@ -33,6 +33,10 @@ struct EnergySettings {
     double windowSHGC = 0.25;
     double doorU = 0.20;          // insulated steel or fibreglass entry door
     double ach50 = 3.0;           // blower door target, air changes per hour at 50 Pa
+    // Outdoor design temperatures for the heating and cooling loads, °F;
+    // kNoDesignTemp: the climate zone's usual (see manualj.h).
+    static constexpr double kNoDesignTemp = -999;
+    double heatingDesignF = kNoDesignTemp, coolingDesignF = kNoDesignTemp;
     std::map<std::uint64_t, double> openingU;  // a door or window's own U-factor, by its id
     bool operator==(const EnergySettings &) const = default;
 };

@@ -687,8 +687,8 @@ struct SiteSettings {
 
 // The plan set: paper, title block and which sheets go in it, in order.
 enum class PaperSize { Tabloid, ArchC, ArchD, Letter, A3, A1 };
-enum class SheetKind { Cover, Site, Floor, Elevations, Sections, Interiors, Schedules, Foundation, Framing, Plumbing, Hvac, Picture3D, Materials, Details, WallFraming, DeckFraming, Ceiling };
-constexpr SheetKind kLastSheetKind = SheetKind::Ceiling;  // Ceiling: a floor's reflected ceiling plan
+enum class SheetKind { Cover, Site, Floor, Elevations, Sections, Interiors, Schedules, Foundation, Framing, Plumbing, Hvac, Picture3D, Materials, Details, WallFraming, DeckFraming, Ceiling, PlumbingRiser };
+constexpr SheetKind kLastSheetKind = SheetKind::PlumbingRiser;  // Ceiling: a floor's reflected ceiling plan
 struct PlanSheet {
     SheetKind kind = SheetKind::Floor;
     Id level = 0;       // floor, framing, plumbing and heating sheets: which floor
@@ -723,6 +723,7 @@ struct ProjectInfo {
     QString snowLoad, windSpeed, seismicCategory, frostDepth;  // empty frost depth: from the foundation
     QString fireDistrict, waterSewer, stormWaterPermit, buildingPermit, siteDisturbance;
     QString designer, designConsultant, builder, engineering;
+    QString lumber;  // framing lumber species and grade for the span checks ("Douglas fir-larch #2"); empty: Douglas fir-larch
     QString windowSupplier, doorSupplier;  // the usual suppliers for the order list
     QString disclaimer;  // shown on the cover under the notes
     std::vector<Revision> revisions;
@@ -737,8 +738,10 @@ enum class LayoutViewKind { Plan, Site, Foundation, Framing, Plumbing, Hvac, Ele
                             Picture3D, Schedules, Notes, SheetList, Text, Image, ProjectInfo, Electrical,
                             // The plan set's own pieces: one kitchen or bath wall, one wall's framing, a page
                             // of the materials list, the job's name across the top of a cover, its project data.
-                            Interior, WallFraming, Materials, JobTitle, ProjectData };
-constexpr LayoutViewKind kLastLayoutViewKind = LayoutViewKind::ProjectData;
+                            Interior, WallFraming, Materials, JobTitle, ProjectData,
+                            // A plumbing riser diagram: arg "dwv" or "water".
+                            PlumbingRiser };
+constexpr LayoutViewKind kLastLayoutViewKind = LayoutViewKind::PlumbingRiser;
 struct LayoutView {
     LayoutViewKind kind = LayoutViewKind::Plan;
     Id level = 0;        // plans: which floor (0: the first)

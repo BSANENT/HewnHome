@@ -38,6 +38,7 @@
 #include "sectionview.h"
 #include "interiorview.h"
 #include "wallframingview.h"
+#include "plumbingdiagramview.h"
 #include "trussorderdialog.h"
 #include "takeoffdialogs.h"
 #include "dxfexport.h"
@@ -1041,6 +1042,10 @@ void MainWindow::createActions()
         WallFramingDialog dialog(m_doc->project(), displayName(), 0, this);
         dialog.exec();
     })->setToolTip(tr("Every wall's studs, plates, headers, cripples, backers and fire blocking, with a cut list"));
+    view->addAction(tr("&Plumbing riser diagrams…"), this, [this] {
+        PlumbingDiagramDialog dialog(m_doc->project(), displayName(), this);
+        dialog.exec();
+    })->setToolTip(tr("Drain, waste and vent, and hot and cold water isometrics generated from the fixtures, sized with fixture units"));
     view->addAction(tr("Door and window &schedules…"), this, [this] {
         QDialog dialog(this);
         dialog.setWindowTitle(tr("Door and window schedules"));

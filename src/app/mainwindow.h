@@ -78,7 +78,7 @@ private:
     void saveToPlanLibrary();
     void newFromLibrary();
     void kitchenFinishes();
-    QAction *m_bearingAction = nullptr, *m_headersAction = nullptr, *m_clearanceAction = nullptr;
+    QAction *m_bearingAction = nullptr, *m_headersAction = nullptr, *m_clearanceAction = nullptr, *m_spansAction = nullptr;
     void placeGhost3d();
     class CheckerPanel *m_checker = nullptr;
     class TutorialPanel *m_tutorial = nullptr;

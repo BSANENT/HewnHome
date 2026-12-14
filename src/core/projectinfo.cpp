@@ -26,6 +26,7 @@ const std::vector<InfoField> &projectInfoFields()
         {"windSpeed", "Wind speed", "Code and loads", &ProjectInfo::windSpeed},
         {"seismicCategory", "Seismic design category", "Code and loads", &ProjectInfo::seismicCategory},
         {"frostDepth", "Frost depth", "Code and loads", &ProjectInfo::frostDepth},
+        {"lumber", "Framing lumber", "Code and loads", &ProjectInfo::lumber},
         {"fireDistrict", "Fire district", "Permits and utilities", &ProjectInfo::fireDistrict},
         {"waterSewer", "Water / sewer", "Permits and utilities", &ProjectInfo::waterSewer},
         {"stormWaterPermit", "Storm water permit", "Permits and utilities", &ProjectInfo::stormWaterPermit},
@@ -55,6 +56,8 @@ QString projectInfoValue(const Project &p, const InfoField &field)
         return p.planSet.address;
     if (key == QLatin1String("designer"))
         return p.planSet.company.isEmpty() ? p.planSet.designer : p.planSet.company;
+    if (key == QLatin1String("lumber"))
+        return QStringLiteral("Douglas fir-larch #2");
     if (key == QLatin1String("frostDepth"))
         return units::formatLength(p.foundation.frostDepth, p.unitSystem);
     return {};
