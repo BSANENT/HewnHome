@@ -41,6 +41,7 @@ namespace {
 constexpr double kMerge = 1.0;   // mm: points closer than this are the same corner
 constexpr double kTie = 0.01;    // mm: roof heights closer than this are equal
 constexpr double kFascia = 200;  // mm: depth of the fascia board along the eaves
+constexpr double kGableBackInset = 12.7;  // mm: inside face of a gable or dormer wall, behind its siding
 
 // a*x + b*y + c >= 0 is inside.
 struct HalfPlane {
@@ -1786,10 +1787,22 @@ RoofModel buildRoofUncached(const Project &p)
         const Vec2 apex{t[2].x, t[2].y};
         if (topAt(apex + Vec2{0.5, 0.5}).first > t[2].z + 5 && topAt(apex - Vec2{0.5, 0.5}).first > t[2].z + 5)
             continue;
+        // Wound to face outside (the lower hip slope in front of it, the roof
+        // over the gable behind), whichever way the roof engine wound it: the
+        // mesh sets its painted back in from the siding along that facing.
+        std::array<Vec3, 3> lt = t;
+        const Vec3 tn = cross(lt[1] - lt[0], lt[2] - lt[0]);
+        const double tl = std::hypot(tn.x, tn.y);
+        if (tl > 1e-9) {
+            const Vec2 face{tn.x / tl, tn.y / tl};
+            const Vec2 base{(lt[0].x + lt[1].x) / 2, (lt[0].y + lt[1].y) / 2};
+            if (topAt(base + face * 50.0).first > topAt(base - face * 50.0).first)
+                std::swap(lt[0], lt[1]);  // the apex stays last
+        }
         std::array<Vec3, 3> mt;
         for (int i = 0; i < 3; ++i) {
-            const Vec2 v = toModel({t[size_t(i)].x, t[size_t(i)].y});
-            mt[size_t(i)] = {v.x, v.y, t[size_t(i)].z};
+            const Vec2 v = toModel({lt[size_t(i)].x, lt[size_t(i)].y});
+            mt[size_t(i)] = {v.x, v.y, lt[size_t(i)].z};
         }
         m.gableEnds.push_back(mt);
     }
@@ -1936,13 +1949,19 @@ void addRoofToMesh(const RoofModel &roof, Mesh &mesh)
                 mesh.triangles.push_back({{lift(part[0]), lift(part[i]), lift(part[i + 1])}, n, Surface::Roof});
             }
     }
-    // Filled-in wall above the wall tops: sided like the wall below, flush with it.
-    for (const auto &t : roof.gableEnds) {
-        Vec3 n = normalize(cross(t[1] - t[0], t[2] - t[0]));
+    // A sided wall face with its painted back, for looking out from inside.
+    // The back is set in a little: in the same plane as the siding it fought it
+    // for the depth buffer (nothing is culled), and the wall colour flashed
+    // through the siding as the camera moved.
+    auto sidedFace = [&](const std::array<Vec3, 3> &t) {
+        const Vec3 n = normalize(cross(t[1] - t[0], t[2] - t[0]));
         mesh.triangles.push_back({t, n, Surface::Siding});
-        // The back of it, for looking out from inside.
-        mesh.triangles.push_back({{t[0], t[2], t[1]}, n * -1.0, Surface::Wall});
-    }
+        const Vec3 in = n * -kGableBackInset;
+        mesh.triangles.push_back({{t[0] + in, t[2] + in, t[1] + in}, n * -1.0, Surface::Wall});
+    };
+    // Filled-in wall above the wall tops: sided like the wall below, flush with it.
+    for (const auto &t : roof.gableEnds)
+        sidedFace(t);
     // A higher roof's rake running on over a lower roof: fascia and soffit,
     // until it dies into the lower roof.
     for (const auto &r : roof.stepRakes) {
@@ -2158,11 +2177,8 @@ void addRoofToMesh(const RoofModel &roof, Mesh &mesh)
     }
     for (const RoofModel::DormerModel &d : roof.dormers) {
         edgeTrim(d.eaves, nullptr, false);
-        for (const auto &t : d.walls) {
-            const Vec3 n = normalize(cross(t[1] - t[0], t[2] - t[0]));
-            mesh.triangles.push_back({t, n, Surface::Siding});
-            mesh.triangles.push_back({{t[0], t[2], t[1]}, n * -1.0, Surface::Wall});
-        }
+        for (const auto &t : d.walls)
+            sidedFace(t);
         for (const Triangle &t : d.parts)
             mesh.triangles.push_back(t);
     }
