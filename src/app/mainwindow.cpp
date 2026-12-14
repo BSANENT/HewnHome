@@ -29,6 +29,7 @@
 #include "planset.h"
 #include "plansetdialog.h"
 #include "finishesdialog.h"
+#include "paintpanel.h"
 #include "floorcopydialog.h"
 
 #include "autosave.h"
@@ -102,6 +103,7 @@
 #include <QStatusBar>
 #include <QTimer>
 #include <QColorDialog>
+#include <QShortcut>
 #include <QMenu>
 #include <QPixmap>
 #include <QIcon>
@@ -1234,36 +1236,44 @@ void MainWindow::createActions()
     bar3d->addAction(savePicture);
     bar3d->addSeparator();
 
-    // Colours: right-click anything in 3D, or pick a colour up and paint it on.
-    m_eyedropper = new QAction(tr("Pick colour"), this);
+    // Colours: pick one in the Colours panel (or pick it up with the eyedropper) and paint it on.
+    m_eyedropper = new QAction(tr("Pick up colour"), this);
     m_eyedropper->setCheckable(true);
+    m_eyedropper->setIcon(toolIcon(QStringLiteral("eyedropper")));
     m_eyedropper->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_I));
     m_eyedropper->setToolTip(tr("Eyedropper: click anything in 3D to pick up its colour, then click other parts to paint it on. "
                                 "Right-click any part to choose its colour."));
     m_paint = new QAction(tr("Paint"), this);
     m_paint->setCheckable(true);
-    m_paint->setEnabled(false);
+    m_paint->setIcon(toolIcon(QStringLiteral("finishes")));
     m_paint->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_P));
-    m_paint->setToolTip(tr("Click parts in 3D to paint them the picked colour. Esc stops."));
+    m_paint->setToolTip(tr("Paint: pick a colour in the Colours panel, then click siding, trim, the roof, walls or floors "
+                           "in 3D or on an elevation. Esc stops."));
     view3dMenu->addSeparator();
-    view3dMenu->addAction(m_eyedropper);
     view3dMenu->addAction(m_paint);
-    bar3d->addAction(m_eyedropper);
+    view3dMenu->addAction(m_eyedropper);
     bar3d->addAction(m_paint);
+    bar3d->addAction(m_eyedropper);
+    if (auto *button = qobject_cast<QToolButton *>(bar3d->widgetForAction(m_paint)))
+        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    if (auto *button = qobject_cast<QToolButton *>(bar3d->widgetForAction(m_eyedropper)))
+        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     connect(m_eyedropper, &QAction::triggered, this, [this, show3d](bool on) {
-        if (on && !show3d->isChecked())
+        if (on && !show3d->isChecked() && !elevationTabShowing())
             show3d->setChecked(true);
         m_view3d->setColorTool(on ? View3D::ColorTool::Eyedropper : View3D::ColorTool::Off);
         if (on)
-            statusBar()->showMessage(tr("Click a part in 3D to pick up its colour"), 6000);
+            statusBar()->showMessage(tr("Click a part to pick up its colour"), 6000);
     });
-    connect(m_paint, &QAction::triggered, this, [this](bool on) {
-        m_view3d->setColorTool(on ? View3D::ColorTool::Paint : View3D::ColorTool::Off);
-    });
+    connect(m_paint, &QAction::triggered, this, &MainWindow::setPainting);
     connect(m_view3d, &View3D::colorToolChanged, this, [this](View3D::ColorTool tool) {
         m_eyedropper->setChecked(tool == View3D::ColorTool::Eyedropper);
         m_paint->setChecked(tool == View3D::ColorTool::Paint);
+        if (m_paintPanel)
+            m_paintPanel->setPainting(tool == View3D::ColorTool::Paint);
     });
+    m_view3d->setHoverText([this](const View3D::Pick &pick) { return paintHoverText(pick); });
+    createPaintPanel();
     connect(m_view3d, &View3D::surfaceClicked, this, &MainWindow::surfaceClicked);
 
     // Tooltips name the shortcut, so the buttons teach the hotkeys.
@@ -1380,13 +1390,103 @@ void MainWindow::setSurfaceColour(const View3D::Pick &pick, std::optional<unsign
 void MainWindow::setPickedColour(unsigned rgb)
 {
     m_pickedColour = rgb;
-    QPixmap swatch(16, 16);
-    swatch.fill(QColor::fromRgb(QRgb(rgb)));
+    QPixmap swatch(32, 32);
+    swatch.fill(Qt::transparent);
+    {
+        QPainter p(&swatch);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(QColor(0, 0, 0, 120), 1.5));
+        p.setBrush(QColor::fromRgb(QRgb(rgb)));
+        p.drawRoundedRect(QRectF(3, 3, 26, 26), 6, 6);
+    }
     m_paint->setIcon(QIcon(swatch));
-    m_paint->setText(tr("Paint %1").arg(QColor::fromRgb(QRgb(rgb)).name()));
-    m_paint->setEnabled(true);
-    if (auto *button = qobject_cast<QToolButton *>(m_view3dBar->widgetForAction(m_paint)))
-        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_paint->setText(tr("Paint %1").arg(PaintPanel::colourName(rgb, &m_doc->project().exterior)));
+    if (m_paintPanel)
+        m_paintPanel->setColour(rgb);
+}
+
+bool MainWindow::elevationTabShowing() const
+{
+    return m_viewTabs && m_viewTabs->tabData(m_viewTabs->currentIndex()).toString().startsWith(QLatin1String("elev:"));
+}
+
+void MainWindow::setPainting(bool on)
+{
+    if (on) {
+        // The first time, share the tall Details column so every swatch has room.
+        if (!m_paintDock->property("placed").toBool()) {
+            m_paintDock->setProperty("placed", true);
+            for (QDockWidget *d : findChildren<QDockWidget *>())
+                if (d != m_paintDock && d->windowTitle() == tr("Details") && dockWidgetArea(d) == Qt::RightDockWidgetArea)
+                    tabifyDockWidget(d, m_paintDock);
+        }
+        m_paintDock->show();
+        m_paintDock->raise();
+        // Somewhere to paint: the elevation in front, or the 3D view.
+        if (!elevationTabShowing() && m_show3d && !m_show3d->isChecked())
+            m_show3d->setChecked(true);
+        if (!m_pickedColour)
+            statusBar()->showMessage(tr("Pick a colour in the Colours panel, then click the house to paint it"), 8000);
+        else
+            statusBar()->showMessage(tr("Click siding, trim, the roof, walls or floors to paint them %1. Esc stops.")
+                                         .arg(PaintPanel::colourName(*m_pickedColour, &m_doc->project().exterior)), 8000);
+    }
+    m_view3d->setColorTool(on ? View3D::ColorTool::Paint : View3D::ColorTool::Off);
+}
+
+void MainWindow::createPaintPanel()
+{
+    m_paintDock = new QDockWidget(tr("Colours"), this);
+    m_paintDock->setObjectName(QStringLiteral("paintDock"));
+    m_paintDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetClosable |
+                             QDockWidget::DockWidgetFloatable);
+    m_paintPanel = new PaintPanel(m_paintDock);
+    m_paintPanel->setFinish(m_doc->project().exterior);
+    m_paintDock->setWidget(m_paintPanel);
+    addDockWidget(Qt::RightDockWidgetArea, m_paintDock);
+    m_paintDock->hide();
+    QAction *showPanel = m_paintDock->toggleViewAction();
+    showPanel->setText(tr("Colours and paint"));
+    showPanel->setIcon(toolIcon(QStringLiteral("finishes")));
+    showPanel->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_K));
+    showPanel->setToolTip(tr("The colour picker for the paint tool: your house's colours, siding and roofing ranges, "
+                             "trim and paint colours"));
+    addShortcutToTip(showPanel);
+    if (m_viewMenu)
+        m_viewMenu->addAction(showPanel);
+
+    connect(m_paintPanel, &PaintPanel::colourPicked, this, [this](unsigned rgb) {
+        setPickedColour(rgb);
+        setPainting(true);
+    });
+    connect(m_paintPanel, &PaintPanel::paintToggled, this, &MainWindow::setPainting);
+    connect(m_paintPanel, &PaintPanel::eyedropperRequested, this, [this] {
+        if (!elevationTabShowing() && m_show3d && !m_show3d->isChecked())
+            m_show3d->setChecked(true);
+        m_view3d->setColorTool(View3D::ColorTool::Eyedropper);
+        statusBar()->showMessage(tr("Click a part to pick up its colour"), 6000);
+    });
+    connect(m_doc, &Document::changed, m_paintPanel, [this] { m_paintPanel->setFinish(m_doc->project().exterior); });
+    connect(m_paintDock, &QDockWidget::visibilityChanged, this, [this](bool visible) {
+        if (!visible && m_view3d->colorTool() == View3D::ColorTool::Paint && m_paintDock->isHidden())
+            m_view3d->setColorTool(View3D::ColorTool::Off);
+    });
+}
+
+QString MainWindow::paintHoverText(const View3D::Pick &pick) const
+{
+    const View3D::ColorTool tool = m_view3d->colorTool();
+    QString name = surfaceTargetName(pick).toLower();
+    if (tool == View3D::ColorTool::Eyedropper)
+        return tr("Pick up the colour of the %1").arg(name);
+    if (tool != View3D::ColorTool::Paint)
+        return {};
+    if (!m_pickedColour)
+        return tr("Pick a colour in the Colours panel first");
+    const bool wholeRoom = m_paintPanel && m_paintPanel->wholeRoom();
+    if (!wholeRoom && wallSideAt(pick).first && roomAt(pick))
+        name = tr("this wall of the %1").arg(name.endsWith(tr(" walls")) ? name.chopped(tr(" walls").size()) : name);
+    return tr("Paint the %1 %2").arg(name, PaintPanel::colourName(*m_pickedColour, &m_doc->project().exterior));
 }
 
 void MainWindow::surfaceClicked(const View3D::Pick &pick, QPoint globalPos, bool menu)
@@ -1399,7 +1499,12 @@ void MainWindow::surfaceClicked(const View3D::Pick &pick, QPoint globalPos, bool
             statusBar()->showMessage(tr("Picked %1 from %2. Click parts to paint it on; Esc stops.")
                                          .arg(QColor::fromRgb(QRgb(pick.color)).name(), name.toLower()), 8000);
         } else if (m_view3d->colorTool() == View3D::ColorTool::Paint && m_pickedColour) {
-            setSurfaceColour(pick, *m_pickedColour);
+            setSurfaceColour(pick, *m_pickedColour, m_paintPanel && m_paintPanel->wholeRoom());
+            if (m_paintPanel)
+                m_paintPanel->addRecent(*m_pickedColour);
+        } else if (m_view3d->colorTool() == View3D::ColorTool::Paint) {
+            m_paintDock->show();
+            statusBar()->showMessage(tr("Pick a colour in the Colours panel first"), 6000);
         }
         return;
     }
@@ -1428,6 +1533,8 @@ void MainWindow::surfaceClicked(const View3D::Pick &pick, QPoint globalPos, bool
         popup.addAction(QIcon(swatch), tr("Paint with the picked colour"), this,
                         [this, pick] { setSurfaceColour(pick, *m_pickedColour); });
     }
+    popup.addAction(toolIcon(QStringLiteral("finishes")), tr("Paint with a colour from the Colours panel…"), this,
+                    [this] { setPainting(true); });
     popup.addSeparator();
     popup.addAction(oneWall ? tr("Back to the room's colour") : tr("Back to the usual colour"), this,
                     [this, pick] { setSurfaceColour(pick, std::nullopt); });
@@ -4363,8 +4470,15 @@ void MainWindow::showViewTab(int index)
             const QString f = kind.mid(5);
             const Facing facing = f == QLatin1String("N") ? Facing::North : f == QLatin1String("E") ? Facing::East
                                   : f == QLatin1String("W") ? Facing::West : Facing::South;
-            render = [this, facing](QSize size, qreal dpr) {
+            // The last elevation drawn and where, so a click can find the part under it.
+            struct Drawn {
+                Elevation e;
+                QRectF target;
+            };
+            auto drawn = std::make_shared<Drawn>();
+            render = [this, facing, drawn](QSize size, qreal dpr) {
                 const Project &p = m_doc->project();
+                drawn->e = Elevation{};
                 QPixmap pm(size * dpr);
                 pm.setDevicePixelRatio(dpr);
                 pm.fill(Qt::white);
@@ -4383,10 +4497,51 @@ void MainWindow::showViewTab(int index)
                 const double drawW = (e.width() + 2 * ground) * k + 170;
                 const QPointF origin((size.width() - drawW) / 2 + ground * k, size.height() - 40 - e.height() * k);
                 paintElevation(painter, origin, k, e, p, 9);
+                drawn->e = e;
+                drawn->target = QRectF(origin, QSizeF(e.width() * k, e.height() * k));
                 return pm;
             };
+            // The paint tool, eyedropper and right-click colour menu work on the drawing too.
+            auto pickAt = [this, drawn](QPointF pos) {
+                View3D::Pick pick;
+                const Elevation &e = drawn->e;
+                if (e.empty() || drawn->target.isEmpty() || !drawn->target.contains(pos))
+                    return pick;
+                const int x = int((pos.x() - drawn->target.left()) / drawn->target.width() * e.image.width());
+                const int y = int((pos.y() - drawn->target.top()) / drawn->target.height() * e.image.height());
+                const int s = e.surfaceAt(x, y);
+                if (s < 0)
+                    return pick;
+                pick.hit = true;
+                pick.surface = Surface(s);
+                // Seen from outside: well away from any room, so it paints the outside.
+                pick.point = pick.cameraSide = {0, 0, -1e9};
+                pick.color = surfaceColor(pick.surface, m_doc->project().exterior);
+                return pick;
+            };
+            auto *tab = new DrawingTab(m_doc, render, m_viewStack);
+            tab->setMouseHandlers(
+                [this, pickAt](QPointF pos, QPoint global, Qt::MouseButton button) {
+                    const bool menu = button == Qt::RightButton;
+                    if (!menu && (button != Qt::LeftButton || m_view3d->colorTool() == View3D::ColorTool::Off))
+                        return;
+                    const View3D::Pick pick = pickAt(pos);
+                    if (pick.hit)
+                        surfaceClicked(pick, global, menu);
+                },
+                [this, pickAt](QPointF pos) {
+                    if (m_view3d->colorTool() == View3D::ColorTool::Off)
+                        return QString();
+                    const View3D::Pick pick = pickAt(pos);
+                    return pick.hit ? paintHoverText(pick) : QString();
+                });
+            // Esc puts the paint tool or eyedropper down here too.
+            auto *esc = new QShortcut(QKeySequence(Qt::Key_Escape), tab, nullptr, nullptr, Qt::WidgetShortcut);
+            connect(esc, &QShortcut::activated, this, [this] { m_view3d->setColorTool(View3D::ColorTool::Off); });
+            page = tab;
         }
-        page = new DrawingTab(m_doc, render, m_viewStack);
+        if (!page)
+            page = new DrawingTab(m_doc, render, m_viewStack);
         m_viewStack->addWidget(page);
         m_drawingPages[kind] = page;
     }

@@ -27,6 +27,7 @@ add_library(hewn_ui STATIC
   pdfexport.h pdfexport.cpp
   materialsdialog.h materialsdialog.cpp
   finishesdialog.h finishesdialog.cpp
+  paintpanel.h paintpanel.cpp
   elevation.h elevation.cpp
   elevationsdialog.h elevationsdialog.cpp
   stepbar.h stepbar.cpp

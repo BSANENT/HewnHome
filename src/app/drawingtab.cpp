@@ -2,8 +2,10 @@
 
 #include "document.h"
 
+#include <QMouseEvent>
 #include <QPainter>
 #include <QTimer>
+#include <QToolTip>
 
 DrawingTab::DrawingTab(Document *doc, Renderer render, QWidget *parent) : QWidget(parent), m_render(std::move(render))
 {
@@ -50,4 +52,34 @@ void DrawingTab::paintEvent(QPaintEvent *)
         if (m_pixmap.isNull())
             p.drawText(rect(), Qt::AlignCenter, tr("Drawing…"));
     }
+}
+
+void DrawingTab::setMouseHandlers(ClickHandler click, HoverHandler hover)
+{
+    m_click = std::move(click);
+    m_hover = std::move(hover);
+    setMouseTracking(bool(m_hover));
+    setFocusPolicy(m_click ? Qt::ClickFocus : Qt::NoFocus);
+}
+
+void DrawingTab::mouseReleaseEvent(QMouseEvent *event)
+{
+    if (m_click && !m_dirty)
+        m_click(event->position(), event->globalPosition().toPoint(), event->button());
+    else
+        QWidget::mouseReleaseEvent(event);
+}
+
+void DrawingTab::mouseMoveEvent(QMouseEvent *event)
+{
+    if (!m_hover || m_dirty) {
+        QWidget::mouseMoveEvent(event);
+        return;
+    }
+    const QString tip = m_hover(event->position());
+    setCursor(tip.isEmpty() ? Qt::ArrowCursor : Qt::PointingHandCursor);
+    if (tip.isEmpty())
+        QToolTip::hideText();
+    else
+        QToolTip::showText(event->globalPosition().toPoint() + QPoint(14, 18), tip, this);
 }

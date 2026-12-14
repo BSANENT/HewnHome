@@ -198,6 +198,15 @@ private:
     QString surfaceTargetName(const View3D::Pick &pick) const;
     const hewn::Room *roomAt(const View3D::Pick &pick) const;
     void setPickedColour(unsigned rgb);
+    // The Colours panel (paintpanel.h): the paint tool's colour picker.
+    class PaintPanel *m_paintPanel = nullptr;
+    QDockWidget *m_paintDock = nullptr;
+    void createPaintPanel();
+    // Turns the paint tool on or off; on brings up the Colours panel and somewhere to paint.
+    void setPainting(bool on);
+    // What a click with the colour tool would do to the part picked ("Paint siding Navy").
+    QString paintHoverText(const View3D::Pick &pick) const;
+    bool elevationTabShowing() const;
     class StepBar *m_steps = nullptr;
     QMenu *m_viewMenu = nullptr;
     QAction *m_addFloorAbove = nullptr;

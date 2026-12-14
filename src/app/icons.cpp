@@ -112,6 +112,16 @@ void draw(QPainter &p, const QString &n, const QColor &c)
         h.moveTo(18, 6); h.lineTo(21, 6); h.lineTo(21, 12); h.lineTo(12, 12); h.lineTo(12, 15);
         p.drawPath(h);
         p.drawRoundedRect(QRectF(10.5, 15, 3, 7), 1, 1);
+    } else if (n == QLatin1String("eyedropper")) {
+        // A dropper: bulb up and to the right, glass tube down to a tip.
+        QPainterPath bulb;
+        bulb.addRoundedRect(QRectF(15, 2.5, 6.5, 6.5), 3.2, 3.2);
+        filled(bulb);
+        p.drawLine(QPointF(13, 8.5), QPointF(15.5, 11));    // collar
+        p.drawLine(QPointF(14.5, 9.5), QPointF(5.5, 18.5));
+        p.drawLine(QPointF(16, 11), QPointF(7, 20));
+        p.drawLine(QPointF(5.5, 18.5), QPointF(3, 21));
+        p.drawLine(QPointF(7, 20), QPointF(3, 21));
     } else if (n == QLatin1String("costs")) {
         p.drawRect(QRectF(4, 2, 16, 20));
         QFont f = p.font();
