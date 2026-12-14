@@ -320,8 +320,25 @@ std::vector<InteriorElevation> interiorElevations(const Project &p)
                             dr.rect(ElevPart::Opening, x0, 0, x1, o.height);
                             if (o.doorStyle != DoorStyle::Garage)
                                 outline(x0 - cs, 0, x1 + cs, o.height + cs);
-                            if (o.doorStyle == DoorStyle::Hinged || o.doorStyle == DoorStyle::Double)
+                            if (isSwingDoor(o.doorStyle) && o.doorStyle != DoorStyle::EntrySidelights)
                                 dr.circle(x1 - in(3), in(36), in(1.2));
+                            if (o.doorStyle == DoorStyle::Dutch)
+                                dr.line(x0, std::min(in(42), o.height / 2 + in(4)), x1, std::min(in(42), o.height / 2 + in(4)));
+                            if (o.doorStyle == DoorStyle::EntrySidelights) {
+                                const double sl = sidelightWidth(o);
+                                dr.line(x0 + sl, 0, x0 + sl, o.height);
+                                dr.line(x1 - sl, 0, x1 - sl, o.height);
+                            }
+                            if (isBarnDoor(o.doorStyle)) {
+                                // The leaf over the opening and its track above.
+                                dr.line(x0 - in(2), o.height + in(2), x1 + in(2), o.height + in(2));
+                                dr.line(x0 - in(2), 0, x0 - in(2), o.height + in(2));
+                                dr.line(x1 + in(2), 0, x1 + in(2), o.height + in(2));
+                                const double w = x1 - x0 + in(4);
+                                const double t0 = std::max(0.0, o.doorStyle == DoorStyle::DoubleBarn ? x0 - in(2) - w / 2 : x0 - in(2) - w);
+                                dr.line(t0, o.height + in(4.5), std::min(len, x1 + in(2) + (o.doorStyle == DoorStyle::DoubleBarn ? w / 2 : 0.0)),
+                                        o.height + in(4.5));
+                            }
                             baseGaps.push_back({x0 - cs, x1 + cs});
                             windowHeights.push_back(o.height);
                         }

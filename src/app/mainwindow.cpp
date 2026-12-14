@@ -66,6 +66,7 @@
 #include "theme.h"
 
 #include <QAction>
+#include <map>
 #include <QUndoView>
 #include <QActionGroup>
 #include <QApplication>
@@ -578,22 +579,30 @@ void MainWindow::createActions()
     // Doors and windows: each tool with its styles.
     auto *doorStyles = new QActionGroup(this);
     QMenu *doorMenu = toolMenu->addMenu(tr("Door"));
-    for (int i = 0; i <= int(kLastDoorStyle); ++i) {
-        const DoorStyle st = DoorStyle(i);
+    // Icon and short name for each style, in enum order.
+    static const char *doorIcons[] = {"door-hinged", "door-double",   "door-sliding",  "door-pocket",      "door-bifold",
+                                      "door-garage", "door-cased",    "door-passthrough", "door-niche",    "door-barn",
+                                      "door-doublebarn", "door-dutch", "door-entry",    "door-multislide", "door-folding",
+                                      "door-doublepocket"};
+    static const char *doorShort[] = {QT_TR_NOOP("Hinged"),   QT_TR_NOOP("Double"),      QT_TR_NOOP("Sliding"),
+                                      QT_TR_NOOP("Pocket"),   QT_TR_NOOP("Bifold"),      QT_TR_NOOP("Garage"),
+                                      QT_TR_NOOP("Cased"),    QT_TR_NOOP("Pass-through"), QT_TR_NOOP("Niche"),
+                                      QT_TR_NOOP("Barn"),     QT_TR_NOOP("Double barn"), QT_TR_NOOP("Dutch"),
+                                      QT_TR_NOOP("Entry"),    QT_TR_NOOP("Multi-slide"), QT_TR_NOOP("Folding"),
+                                      QT_TR_NOOP("Double pocket")};
+    static_assert(std::size(doorIcons) == size_t(kLastDoorStyle) + 1 && std::size(doorShort) == std::size(doorIcons));
+    std::map<DoorStyle, QAction *> doorActions;
+    for (DoorStyle st : doorStyleOrder()) {
+        const int i = int(st);
         QAction *a = option(doorStyles, doorStyleName(st),
                             isDoorless(st) ? tr("%1, %2 wide: one click in a wall").arg(doorStyleName(st), units::formatLength(typicalWidth(st), units::System::Imperial))
                                            : tr("%1 door, %2 wide").arg(doorStyleName(st), units::formatLength(typicalWidth(st), units::System::Imperial)),
-                            i == 0 ? QKeySequence(Qt::Key_D) : QKeySequence(), [this, st] { m_view->setDoorStyle(st); });
-        a->setChecked(i == 0);
-        static const char *doorIcons[] = {"door-hinged", "door-double", "door-sliding", "door-pocket", "door-bifold", "door-garage",
-                                          "door-cased", "door-passthrough", "door-niche"};
-        static const char *doorShort[] = {QT_TR_NOOP("Hinged"), QT_TR_NOOP("Double"), QT_TR_NOOP("Sliding"),
-                                          QT_TR_NOOP("Pocket"), QT_TR_NOOP("Bifold"), QT_TR_NOOP("Garage"),
-                                          QT_TR_NOOP("Cased"), QT_TR_NOOP("Pass-through"), QT_TR_NOOP("Niche")};
-        static_assert(std::size(doorIcons) == size_t(kLastDoorStyle) + 1 && std::size(doorShort) == std::size(doorIcons));
+                            st == DoorStyle::Hinged ? QKeySequence(Qt::Key_D) : QKeySequence(), [this, st] { m_view->setDoorStyle(st); });
+        a->setChecked(st == DoorStyle::Hinged);
         a->setIcon(toolIcon(QLatin1String(doorIcons[i])));
         a->setIconText(tr(doorShort[i]));
         doorMenu->addAction(a);
+        doorActions[st] = a;
     }
     m_options[Tool::Door] = doorStyles->actions();
     mainTool(tr("Door"), tr("Put doors in walls; pick the style on the bar below (D)"),
@@ -601,17 +610,23 @@ void MainWindow::createActions()
 
     auto *windowStyles = new QActionGroup(this);
     QMenu *windowMenu = toolMenu->addMenu(tr("Window"));
-    for (int i = 0; i <= int(WindowStyle::DoubleHung); ++i) {
-        const WindowStyle st = WindowStyle(i);
+    static const char *windowIcons[] = {"window-fixed", "window-sliding", "window-casement", "window-doublehung", "window-awning",
+                                        "window-hopper", "window-singlehung", "window-archtop", "window-round"};
+    static const char *windowShort[] = {QT_TR_NOOP("Fixed"),  QT_TR_NOOP("Sliding"),     QT_TR_NOOP("Casement"),
+                                        QT_TR_NOOP("Double hung"), QT_TR_NOOP("Awning"), QT_TR_NOOP("Hopper"),
+                                        QT_TR_NOOP("Single hung"), QT_TR_NOOP("Arch top"), QT_TR_NOOP("Round")};
+    static_assert(std::size(windowIcons) == size_t(kLastWindowStyle) + 1 && std::size(windowShort) == std::size(windowIcons));
+    std::map<WindowStyle, QAction *> windowActions;
+    for (WindowStyle st : windowStyleOrder()) {
+        const int i = int(st);
         QAction *a = option(windowStyles, windowStyleName(st),
                             tr("%1 window, %2 wide").arg(windowStyleName(st), units::formatLength(typicalWidth(st), units::System::Imperial)),
-                            i == 0 ? QKeySequence(Qt::Key_N) : QKeySequence(), [this, st] { m_view->setWindowStyle(st); });
+                            st == WindowStyle::Fixed ? QKeySequence(Qt::Key_N) : QKeySequence(), [this, st] { m_view->setWindowStyle(st); });
         a->setChecked(st == m_view->windowStyle());
-        static const char *windowIcons[] = {"window-fixed", "window-sliding", "window-casement", "window-doublehung"};
-        static const char *windowShort[] = {QT_TR_NOOP("Fixed"), QT_TR_NOOP("Sliding"), QT_TR_NOOP("Casement"), QT_TR_NOOP("Double hung")};
         a->setIcon(toolIcon(QLatin1String(windowIcons[i])));
         a->setIconText(tr(windowShort[i]));
         windowMenu->addAction(a);
+        windowActions[st] = a;
     }
     m_options[Tool::Window] = windowStyles->actions();
     // N picks the window tool with the current style, not the first style.
@@ -630,10 +645,10 @@ void MainWindow::createActions()
     insideKey->setShortcut(QKeySequence(Qt::Key_I));
     connect(insideKey, &QAction::triggered, this, [this] { m_view->setWallType(2); });
     addAction(insideKey);
-    connect(m_view, &PlanView::toolChanged, this, [this, wallTypes, doorStyles, windowStyles](Tool) {
+    connect(m_view, &PlanView::toolChanged, this, [this, wallTypes, doorActions, windowActions](Tool) {
         wallTypes->actions().at(m_view->wallType())->setChecked(true);
-        doorStyles->actions().at(int(m_view->doorStyle()))->setChecked(true);
-        windowStyles->actions().at(int(m_view->windowStyle()))->setChecked(true);
+        doorActions.at(m_view->doorStyle())->setChecked(true);
+        windowActions.at(m_view->windowStyle())->setChecked(true);
     });
 
     QAction *stairs = mainTool(tr("Stairs"), tr("Click the bottom step, then the way up; risers fit the floor height (S)"),

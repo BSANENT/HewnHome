@@ -401,6 +401,11 @@ bool matchProperties(Project &project, Id source, Id target)
         o.windowStyle = s.windowStyle;
         o.header = s.header;
         o.grids = s.grids;
+        o.gridPattern = s.gridPattern;
+        o.doorDesign = s.doorDesign;
+        o.garageDesign = s.garageDesign;
+        o.casing = s.casing;
+        o.shutters = s.shutters;
         o.supplier = s.supplier;
         o.model = s.model;
         project.replaceOpening(o);

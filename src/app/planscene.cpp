@@ -904,8 +904,34 @@ QPainterPath PlanScene::openingSymbol(const Wall &w, const Opening &o)
             line(path, a - n * half, a - n * half + (dir * 0.7 - n * 0.7) * (o.width * 0.6));
             break;
         case WindowStyle::DoubleHung:
+        case WindowStyle::SingleHung:
             line(path, a + n * (half / 4), b + n * (half / 4));
             line(path, a - n * (half / 4), b - n * (half / 4));
+            break;
+        case WindowStyle::Awning:
+        case WindowStyle::Hopper: {
+            // The glass, and the sash tipped open (out at the bottom for an awning,
+            // in at the top for a hopper) dashed across the middle.
+            line(path, a, b);
+            const Vec2 tip = (o.windowStyle == WindowStyle::Awning ? n * -1.0 : n) * (half + units::inches(4));
+            for (double s = 0; s < o.width; s += units::inches(4)) {
+                const double e = std::min(s + units::inches(2), o.width);
+                line(path, a + dir * s + tip, a + dir * e + tip);
+            }
+            line(path, a, a + tip);
+            line(path, b, b + tip);
+            break;
+        }
+        case WindowStyle::ArchTop:
+            // The glass, with a second line for the arch's frame above the cut.
+            line(path, a, b);
+            line(path, a + n * (half / 2), b + n * (half / 2));
+            break;
+        case WindowStyle::Round:
+            // A round window cut through its middle: glass, and the curve of its frame shown by short ticks.
+            line(path, a, b);
+            line(path, a + n * (half / 2), a - n * (half / 2));
+            line(path, b + n * (half / 2), b - n * (half / 2));
             break;
         }
         return path;
@@ -942,6 +968,91 @@ QPainterPath PlanScene::openingSymbol(const Wall &w, const Opening &o)
         else
             swing(path, a, dir, out, o.width);
         break;
+    case DoorStyle::Dutch: {
+        // Swings like a hinged door; a short line across the leaf marks the split.
+        const Vec2 hinge = o.hingeAtEnd ? b : a;
+        const Vec2 along = o.hingeAtEnd ? dir * -1.0 : dir;
+        swing(path, hinge, along, out, o.width);
+        const Vec2 mid = hinge + out * (o.width * 0.5);
+        line(path, mid - along * units::inches(3), mid + along * units::inches(3));
+        break;
+    }
+    case DoorStyle::EntrySidelights: {
+        // The door in the middle, and glass in each sidelight.
+        const double sl = sidelightWidth(o), leaf = doorLeafWidth(o);
+        const Vec2 l0 = a + dir * sl, l1 = b - dir * sl;
+        if (o.hingeAtEnd)
+            swing(path, l1, dir * -1.0, out, leaf);
+        else
+            swing(path, l0, dir, out, leaf);
+        line(path, a, l0);
+        line(path, l1, b);
+        for (const Vec2 m : {l0, l1})
+            line(path, m + n * half, m - n * half);
+        break;
+    }
+    case DoorStyle::MultiSlide: {
+        // Panels on stepped tracks across the wall's thickness.
+        const int panels = std::clamp(int(std::lround(o.width / units::inches(40))), 3, 6);
+        const double each = o.width / panels;
+        for (int i = 0; i < panels; ++i) {
+            const double off = -half * 0.7 + (panels > 1 ? 1.4 * half * i / (panels - 1) : 0.0);
+            line(path, a + dir * (i * each - (i ? units::inches(1.5) : 0.0)) + n * off,
+                 a + dir * ((i + 1) * each + (i + 1 < panels ? units::inches(1.5) : 0.0)) + n * off);
+        }
+        break;
+    }
+    case DoorStyle::FoldingPatio: {
+        // Panels folding out in a zig-zag, stacked toward one jamb.
+        const int panels = std::clamp(int(std::lround(o.width / units::inches(32))), 3, 8);
+        const double each = o.width / panels;
+        const Vec2 from = o.hingeAtEnd ? b : a, along = o.hingeAtEnd ? dir * -1.0 : dir;
+        const double fold = each * 0.6;  // how far each panel stands out when half folded
+        Vec2 p = from;
+        for (int i = 0; i < panels; ++i) {
+            const Vec2 q = from + along * (each * 0.8 * (i + 1)) + (i % 2 == 0 ? out * fold : Vec2{0, 0});
+            line(path, p, q);
+            p = q;
+        }
+        break;
+    }
+    case DoorStyle::DoublePocket: {
+        // Two doors meeting in the middle, each with its pocket dashed.
+        line(path, a + dir * (o.width * 0.1), c - dir * units::inches(0.5));
+        line(path, c + dir * units::inches(0.5), b - dir * (o.width * 0.1));
+        for (const auto &[end, away] : {std::pair{a, dir * -1.0}, std::pair{b, dir}})
+            for (double s = 0; s < o.width / 2; s += units::inches(4)) {
+                const double e = std::min(s + units::inches(2), o.width / 2);
+                line(path, end + away * s, end + away * e);
+            }
+        break;
+    }
+    case DoorStyle::Barn:
+    case DoorStyle::DoubleBarn: {
+        // The leaf on the face of the wall over the opening, and where it rolls to dashed.
+        const double face = half + units::inches(1.5), over = units::inches(2);
+        const Vec2 f = out * face;
+        line(path, a - dir * over + f, b + dir * over + f);
+        line(path, a - dir * over + f + out * units::inches(1.5), b + dir * over + f + out * units::inches(1.5));
+        auto parked = [&](Vec2 from, Vec2 to) {
+            const double len = distance(from, to);
+            const Vec2 d = (to - from).normalized();
+            for (double s = 0; s < len; s += units::inches(4)) {
+                const double e = std::min(s + units::inches(2), len);
+                line(path, from + d * s + f, from + d * e + f);
+            }
+        };
+        const double w = o.width + 2 * over;
+        if (o.doorStyle == DoorStyle::DoubleBarn) {
+            parked(a - dir * over, a - dir * (over + w / 2));
+            parked(b + dir * over, b + dir * (over + w / 2));
+        } else if (o.hingeAtEnd) {
+            parked(b + dir * over, b + dir * (over + w));
+        } else {
+            parked(a - dir * over, a - dir * (over + w));
+        }
+        break;
+    }
     case DoorStyle::Double:
         swing(path, a, dir, out, o.width / 2);
         swing(path, b, dir * -1.0, out, o.width / 2);
@@ -3263,8 +3374,10 @@ void PlanScene::addOpenings(const Project &p)
                     strong.moveTo(::toScene(hinge));
                     strong.lineTo(::toScene(hinge + out * len));
                 };
-                if (o.doorStyle == DoorStyle::Hinged)
+                if (o.doorStyle == DoorStyle::Hinged || o.doorStyle == DoorStyle::Dutch)
                     leaf(o.hingeAtEnd ? b : a, o.width);
+                else if (o.doorStyle == DoorStyle::EntrySidelights)
+                    leaf(o.hingeAtEnd ? b - dir * sidelightWidth(o) : a + dir * sidelightWidth(o), doorLeafWidth(o));
                 else if (o.doorStyle == DoorStyle::Double) {
                     leaf(a, o.width / 2);
                     leaf(b, o.width / 2);

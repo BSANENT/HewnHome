@@ -1,5 +1,8 @@
 #include <QJsonDocument>
 #include "cabinets.h"
+#include "openingmesh.h"
+#include "mesh.h"
+#include "serialization.h"
 #include "bonusroom.h"
 #include "ceiling.h"
 #include "ceiling.h"
@@ -191,6 +194,105 @@ private slots:
         QVERIFY(ext.thickness > in.thickness);
         QCOMPARE(units::formatLength(ext.height), QStringLiteral("9' 0\""));
         QCOMPARE(p.layers().size(), size_t(15));
+    }
+
+    // Every door and window style, design, grid pattern, casing and shutter
+    // builds something in 3D, keeps its looks through a save and load, and is
+    // offered in the pickers.
+    void everyOpeningStyleBuildsAndSaves()
+    {
+        QCOMPARE(doorStyleOrder().size(), size_t(kLastDoorStyle) + 1);
+        QCOMPARE(windowStyleOrder().size(), size_t(kLastWindowStyle) + 1);
+        Project p;
+        const Wall w = p.makeWall({0, 0}, {units::feet(20), 0});
+        p.addWall(w);
+        auto triangles = [&](const Opening &o) {
+            Mesh m;
+            addOpeningUnit(m, w, o);
+            addOpeningOutsideTrim(m, w, o, {0, -1});
+            for (const Triangle &t : m.triangles)
+                for (const Vec3 &v : t.p)
+                    if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z))
+                        return -1;
+            return int(m.triangles.size());
+        };
+        for (DoorStyle st : doorStyleOrder())
+            for (int d = 0; d <= int(kLastDoorDesign); ++d) {
+                Opening o = p.makeOpening(w.id, OpeningKind::Door, units::feet(10));
+                setDoorStyle(o, st, p.defaults);
+                o.doorDesign = DoorDesign(d);
+                o.grids = d % 2;
+                QVERIFY2(triangles(o) > 0, qPrintable(doorStyleName(st) + QLatin1Char(' ') + doorDesignName(DoorDesign(d))));
+            }
+        for (int g = 0; g <= int(kLastGarageDesign); ++g) {
+            Opening o = p.makeOpening(w.id, OpeningKind::Door, units::feet(10));
+            setDoorStyle(o, DoorStyle::Garage, p.defaults);
+            o.garageDesign = GarageDesign(g);
+            QVERIFY(triangles(o) > 0);
+        }
+        for (WindowStyle st : windowStyleOrder())
+            for (int g = 0; g <= int(kLastGridPattern); ++g)
+                for (int c = 0; c <= int(kLastCasingStyle); ++c) {
+                    Opening o = p.makeOpening(w.id, OpeningKind::Window, units::feet(10));
+                    o.windowStyle = st;
+                    o.grids = true;
+                    o.gridPattern = GridPattern(g);
+                    o.casing = CasingStyle(c);
+                    o.shutters = ShutterStyle(c % (int(kLastShutterStyle) + 1));
+                    QVERIFY2(triangles(o) > 0, qPrintable(windowStyleName(st)));
+                }
+        // A barn door switches to planks; leaving barn doors puts the panels back.
+        Opening barn = p.makeOpening(w.id, OpeningKind::Door, units::feet(4));
+        setDoorStyle(barn, DoorStyle::Barn, p.defaults);
+        QCOMPARE(barn.doorDesign, DoorDesign::BarnZ);
+        setDoorStyle(barn, DoorStyle::Hinged, p.defaults);
+        QCOMPARE(barn.doorDesign, DoorDesign::Panel);
+        // An entry's leaf is what's left between the sidelights.
+        Opening entry = p.makeOpening(w.id, OpeningKind::Door, units::feet(14));
+        setDoorStyle(entry, DoorStyle::EntrySidelights, p.defaults);
+        QCOMPARE(entry.width, units::inches(64));
+        QCOMPARE(doorLeafWidth(entry), units::inches(36));
+        QVERIFY(doorHasGlass(entry));
+        p.addOpening(barn);
+        p.addOpening(entry);
+
+        Opening win = p.makeOpening(w.id, OpeningKind::Window, units::feet(8));
+        win.windowStyle = WindowStyle::ArchTop;
+        win.grids = true;
+        win.gridPattern = GridPattern::Prairie;
+        win.casing = CasingStyle::Craftsman;
+        win.shutters = ShutterStyle::Louvered;
+        p.addOpening(win);
+        Opening garage = p.makeOpening(w.id, OpeningKind::Door, units::feet(16));
+        setDoorStyle(garage, DoorStyle::Garage, p.defaults);
+        garage.garageDesign = GarageDesign::CarriageHouse;
+        p.addOpening(garage);
+
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("styles.hewn"));
+        QString error;
+        QVERIFY2(saveProject(p, path, &error), qPrintable(error));
+        Project loaded;
+        QVERIFY2(loadProject(path, loaded, &error), qPrintable(error));
+        QCOMPARE(loaded.opening(barn.id)->doorStyle, DoorStyle::Hinged);
+        QCOMPARE(loaded.opening(entry.id)->doorStyle, DoorStyle::EntrySidelights);
+        const Opening *lw = loaded.opening(win.id);
+        QCOMPARE(lw->windowStyle, WindowStyle::ArchTop);
+        QCOMPARE(lw->gridPattern, GridPattern::Prairie);
+        QCOMPARE(lw->casing, CasingStyle::Craftsman);
+        QCOMPARE(lw->shutters, ShutterStyle::Louvered);
+        QCOMPARE(loaded.opening(garage.id)->garageDesign, GarageDesign::CarriageHouse);
+
+        // Awnings and hoppers don't count as a way out of a bedroom; a big single hung does.
+        Opening awning = p.makeOpening(w.id, OpeningKind::Window, units::feet(4));
+        awning.windowStyle = WindowStyle::Awning;
+        awning.width = units::inches(48);
+        awning.height = units::inches(48);
+        awning.sill = units::inches(24);
+        QVERIFY(!meetsEgress(awning));
+        awning.windowStyle = WindowStyle::SingleHung;
+        awning.height = units::inches(72);
+        QVERIFY(meetsEgress(awning));
     }
 
     void saveAndLoadRoundTrip()

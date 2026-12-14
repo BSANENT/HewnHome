@@ -867,7 +867,8 @@ std::optional<Opening> PlanView::openingAt(const Vec2 &p, QString *problem)
         const double across = dot(p - c, side), along = dot(p - c, dir);
         if (std::abs(across) > units::inches(0.5))
             o.swingFlipped = across < 0;
-        if (o.doorStyle == DoorStyle::Hinged && std::abs(along) > units::inches(2))
+        if ((o.doorStyle == DoorStyle::Hinged || o.doorStyle == DoorStyle::Dutch || o.doorStyle == DoorStyle::EntrySidelights ||
+             o.doorStyle == DoorStyle::Barn || o.doorStyle == DoorStyle::FoldingPatio) && std::abs(along) > units::inches(2))
             o.hingeAtEnd = along > 0;
     }
     return o;

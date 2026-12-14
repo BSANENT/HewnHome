@@ -161,6 +161,16 @@ QJsonObject toJson(const Project &p)
             op.insert("header", o.header);
         if (o.grids)
             op.insert("grids", true);
+        if (o.gridPattern != GridPattern::Colonial)
+            op.insert("gridPattern", int(o.gridPattern));
+        if (o.doorDesign != DoorDesign::Panel)
+            op.insert("doorDesign", int(o.doorDesign));
+        if (o.garageDesign != GarageDesign::RaisedPanel)
+            op.insert("garageDesign", int(o.garageDesign));
+        if (o.casing != CasingStyle::Standard)
+            op.insert("casing", int(o.casing));
+        if (o.shutters != ShutterStyle::None)
+            op.insert("shutters", int(o.shutters));
         if (!o.supplier.isEmpty())
             op.insert("supplier", o.supplier);
         if (!o.model.isEmpty())
@@ -735,11 +745,16 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         op.phase = phaseFrom(o["phase"]);
         // Added after the first release of format 1; missing keys keep the defaults.
         op.doorStyle = DoorStyle(std::clamp(o["doorStyle"].toInt(0), 0, int(kLastDoorStyle)));
-        op.windowStyle = WindowStyle(std::clamp(o["windowStyle"].toInt(int(WindowStyle::Sliding)), 0, int(WindowStyle::DoubleHung)));
+        op.windowStyle = WindowStyle(std::clamp(o["windowStyle"].toInt(int(WindowStyle::Sliding)), 0, int(kLastWindowStyle)));
         op.swingFlipped = o["swingFlipped"].toBool(false);
         op.hingeAtEnd = o["hingeAtEnd"].toBool(false);
         op.header = o["header"].toString();
         op.grids = o["grids"].toBool(false);
+        op.gridPattern = GridPattern(std::clamp(o["gridPattern"].toInt(0), 0, int(kLastGridPattern)));
+        op.doorDesign = DoorDesign(std::clamp(o["doorDesign"].toInt(0), 0, int(kLastDoorDesign)));
+        op.garageDesign = GarageDesign(std::clamp(o["garageDesign"].toInt(0), 0, int(kLastGarageDesign)));
+        op.casing = CasingStyle(std::clamp(o["casing"].toInt(0), 0, int(kLastCasingStyle)));
+        op.shutters = ShutterStyle(std::clamp(o["shutters"].toInt(0), 0, int(kLastShutterStyle)));
         op.supplier = o["supplier"].toString();
         op.model = o["model"].toString();
         openings.push_back(op);

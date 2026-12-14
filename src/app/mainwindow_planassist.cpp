@@ -366,7 +366,8 @@ void MainWindow::windowsOnASide()
         side->addItem(tr("%1 (%n window(s))", nullptr, int(windowsOnSide(p, s).size())).arg(houseSideName(s)), int(s));
     form->addRow(tr("Side"), side);
     auto *style = new QComboBox(&dialog);
-    for (WindowStyle s : {WindowStyle::DoubleHung, WindowStyle::Casement, WindowStyle::Sliding, WindowStyle::Fixed})
+    for (WindowStyle s : {WindowStyle::DoubleHung, WindowStyle::SingleHung, WindowStyle::Casement, WindowStyle::Sliding,
+                          WindowStyle::Awning, WindowStyle::Fixed, WindowStyle::ArchTop})
         style->addItem(windowStyleName(s), int(s));
     form->addRow(tr("Style"), style);
     auto *width = new QLineEdit(units::formatLength(units::inches(36), system), &dialog);
