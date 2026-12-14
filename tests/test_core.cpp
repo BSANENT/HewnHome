@@ -448,6 +448,10 @@ private slots:
         QCOMPARE(hitTest(p, {units::feet(5), 20}, 50).id, o.id);
         QCOMPARE(hitTest(p, {units::feet(8), 20}, 50).kind, HitKind::Wall);
         QCOMPARE(hitTest(p, {units::feet(5), units::feet(5)}, 50).kind, HitKind::None);
+        // On a jamb: the edge says which, to drag it wider.
+        QCOMPARE(hitTest(p, {units::feet(5), 20}, 50).edge, -1);
+        QCOMPARE(hitTest(p, {units::feet(5) - o.width / 2 + 10, 20}, 50).edge, 0);
+        QCOMPARE(hitTest(p, {units::feet(5) + o.width / 2 - 10, 20}, 50).edge, 1);
     }
 
     void roomSelectionBringsItsWallsAndOpenings()

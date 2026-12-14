@@ -36,7 +36,7 @@ void restoreHiddenLayers(Project &project, const std::vector<Id> &hidden);
 QString matchingLayerSet(const Project &project);
 
 // ------------------------------------------------------------ per view
-// The plan views: floor, electrical, client, site, foundation, framing, plumbing, hvac.
+// The plan views: floor, electrical, client, site, foundation, framing, plumbing, hvac, ceiling.
 struct PlanViewInfo {
     QString key, name;
 };

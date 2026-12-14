@@ -1,5 +1,7 @@
 #include "propertiespanel.h"
+#include "openingsizes.h"
 
+#include "builtins.h"
 #include "beams.h"
 #include "curvedwalls.h"
 #include "deckframingview.h"
@@ -1614,12 +1616,13 @@ void PropertiesPanel::showRoom(const Room &room)
 
     // Ceiling: flat, vaulted or tray, with its heights.
     auto *ceiling = new QComboBox(m_form);
-    for (CeilingKind k : {CeilingKind::Flat, CeilingKind::Vaulted, CeilingKind::Tray}) {
+    for (CeilingKind k : {CeilingKind::Flat, CeilingKind::Vaulted, CeilingKind::Tray, CeilingKind::Coffered}) {
         ceiling->addItem(ceilingKindName(k), int(k));
         if (k == room.ceiling)
             ceiling->setCurrentIndex(ceiling->count() - 1);
     }
-    ceiling->setToolTip(tr("Vaulted ceilings slope up from two sides to a ridge down the room; a tray ceiling has a raised centre with a step around it."));
+    ceiling->setToolTip(tr("Vaulted ceilings slope up from two sides to a ridge down the room; a tray ceiling has a raised centre with a step around it; "
+                           "a coffered ceiling has a grid of beams dropped below it."));
     m_layout->addRow(tr("Ceiling"), ceiling);
     connect(ceiling, &QComboBox::activated, this, [this, id, ceiling](int index) {
         const auto kind = CeilingKind(ceiling->itemData(index).toInt());
@@ -1686,8 +1689,61 @@ void PropertiesPanel::showRoom(const Room &room)
         lengthRow(tr("Tray inset"), room.trayInset, -1, QString(), tr("How wide the lower ring is, from the walls in to the step."),
                   units::inches(4), units::feet(6), &Room::trayInset);
     }
+    {
+        // Exposed beams under any ceiling but a coffered one, which is all beams.
+        if (room.ceiling != CeilingKind::Coffered) {
+            auto *beams = new QComboBox(m_form);
+            beams->setObjectName(QStringLiteral("ceilingBeams"));
+            for (CeilingBeams b : {CeilingBeams::None, CeilingBeams::Across, CeilingBeams::Along}) {
+                beams->addItem(ceilingBeamsName(b), int(b));
+                if (b == room.beams)
+                    beams->setCurrentIndex(beams->count() - 1);
+            }
+            beams->setToolTip(tr("Wood box beams under the ceiling. On a vault: a ridge beam with beams down both slopes (across) or purlins (along)."));
+            m_layout->addRow(tr("Beams"), beams);
+            connect(beams, &QComboBox::activated, this, [this, id, beams](int index) {
+                const auto b = CeilingBeams(beams->itemData(index).toInt());
+                if (b == m_doc->project().room(id)->beams)
+                    return;
+                edit(tr("Change ceiling beams"), [&](Project &p) {
+                    Room r = *p.room(id);
+                    r.beams = b;
+                    p.replaceRoom(r);
+                });
+            });
+        }
+        if (room.ceiling == CeilingKind::Coffered || room.beams != CeilingBeams::None) {
+            lengthRow(tr("Beam spacing"), room.beamSpacing, -1, QString(), tr("Centre to centre; the beams are spread evenly at about this spacing."),
+                      units::inches(12), units::feet(12), &Room::beamSpacing);
+            lengthRow(tr("Beam depth"), room.beamDepth, -1, QString(), tr("How far the beams hang below the ceiling."), units::inches(2),
+                      units::inches(24), &Room::beamDepth);
+            lengthRow(tr("Beam width"), room.beamWidth, -1, QString(), QString(), units::inches(2), units::inches(16), &Room::beamWidth);
+        }
+    }
     if (const QString note = ceilingNote(m_doc->project(), room); !note.isEmpty())
         m_layout->addRow(QString(), new QLabel(note, m_form));
+
+    if (roomTypeOf(room) == RoomType::Closet) {
+        // Shelving and rods fitted to the closet's inside walls (see builtins.h).
+        auto *row = new QWidget(m_form);
+        auto *h = new QHBoxLayout(row);
+        h->setContentsMargins(0, 0, 0, 0);
+        auto *style = new QComboBox(row);
+        style->setObjectName(QStringLiteral("closetStyle"));
+        for (ClosetStyle st : {ClosetStyle::Auto, ClosetStyle::ReachIn, ClosetStyle::WalkIn})
+            style->addItem(closetStyleName(st), int(st));
+        auto *fit = new QPushButton(tr("Fit shelving"), row);
+        fit->setObjectName(QStringLiteral("fitClosetShelving"));
+        fit->setToolTip(tr("Puts a shelf and rod on the walls, sized to the closet: one run across the back of a reach-in, "
+                           "or every wall but the door's in a walk-in, with a double-hang side. Replaces the shelving there."));
+        h->addWidget(style, 1);
+        h->addWidget(fit);
+        m_layout->addRow(tr("Closet"), row);
+        connect(fit, &QPushButton::clicked, this, [this, id, style] {
+            const auto st = ClosetStyle(style->currentData().toInt());
+            edit(tr("Fit closet shelving"), [&](Project &p) { refitClosetShelving(p, id, st); });
+        });
+    }
 
     {
         // Wall height for this room alone: a tall great room with 9' elsewhere, the plates step.
@@ -1799,9 +1855,7 @@ void PropertiesPanel::showOpening(const Opening &opening)
             Opening o = *p.opening(id);
             // If the width was the usual one for the old style, switch to the usual one for the new style.
             if (door) {
-                if (std::abs(o.width - typicalWidth(o.doorStyle)) < 1.0)
-                    o.width = typicalWidth(DoorStyle(index));
-                o.doorStyle = DoorStyle(index);
+                hewn::setDoorStyle(o, DoorStyle(index), p.defaults);
             } else {
                 if (std::abs(o.width - typicalWidth(o.windowStyle)) < 1.0)
                     o.width = typicalWidth(WindowStyle(index));
@@ -1811,6 +1865,18 @@ void PropertiesPanel::showOpening(const Opening &opening)
         });
     });
 
+    if (door && opening.doorStyle == DoorStyle::Niche) {
+        auto *flip = new QPushButton(tr("Open to the other side"), m_form);
+        flip->setToolTip(tr("Which face of the wall the niche is recessed into"));
+        m_layout->addRow(tr("Recessed"), flip);
+        connect(flip, &QPushButton::clicked, this, [this, id] {
+            edit(tr("Flip niche"), [&](Project &p) {
+                Opening o = *p.opening(id);
+                o.swingFlipped = !o.swingFlipped;
+                p.replaceOpening(o);
+            });
+        });
+    }
     if (door && (opening.doorStyle == DoorStyle::Hinged || opening.doorStyle == DoorStyle::Double ||
                  opening.doorStyle == DoorStyle::Bifold)) {
         auto *flips = new QWidget(m_form);
@@ -1841,6 +1907,45 @@ void PropertiesPanel::showOpening(const Opening &opening)
         m_layout->addRow(tr("Opens"), flips);
     }
 
+    {
+        // Standard sizes for this style, or a typed one (3050, 3068, 16x7, 36 x 80).
+        auto *size = new QComboBox(m_form);
+        size->setObjectName(QStringLiteral("openingSize"));
+        size->setToolTip(tr("Pick a standard size or type one (3050, 3068, 16x7, 36 x 80) and press Return. "
+                            "The centre stays put; a window keeps its head height."));
+        size->setEditable(true);
+        size->setInsertPolicy(QComboBox::NoInsert);
+        const auto sizes = standardSizes(sizeFamily(opening));
+        int at = -1;
+        for (size_t k = 0; k < sizes.size(); ++k) {
+            size->addItem(sizes[k].label);
+            if (std::abs(sizes[k].width - opening.width) < 1 && std::abs(sizes[k].height - opening.height) < 1)
+                at = int(k);
+        }
+        size->setCurrentIndex(at);
+        if (at < 0)
+            size->setEditText(sizeName(opening.width, opening.height, usesSizeCode(sizeFamily(opening))));
+        m_layout->addRow(tr("Size"), size);
+        auto apply = [this, id, door](double w, double h) {
+            // Later: the change rebuilds this panel, and with it this box.
+            QMetaObject::invokeMethod(this, [this, id, door, w, h] {
+                edit(door ? tr("Change door size") : tr("Change window size"), [&](Project &p) {
+                    Opening o = *p.opening(id);
+                    setOpeningSize(o, w, h);
+                    p.replaceOpening(o);
+                });
+            }, Qt::QueuedConnection);
+        };
+        connect(size, &QComboBox::activated, this, [sizes, apply](int k) {
+            if (k >= 0 && k < int(sizes.size()))
+                apply(sizes[size_t(k)].width, sizes[size_t(k)].height);
+        });
+        const units::System system = m_doc->project().unitSystem;
+        connect(size->lineEdit(), &QLineEdit::returnPressed, this, [size, apply, system] {
+            if (const auto s = parseOpeningSize(size->currentText(), system))
+                apply(s->first, s->second);
+        });
+    }
     lengthField(tr("Width"), opening.width, door ? tr("Change door width") : tr("Change window width"),
                 [id](Project &p, double v) {
                     Opening o = *p.opening(id);
@@ -1853,7 +1958,7 @@ void PropertiesPanel::showOpening(const Opening &opening)
                     o.height = v;
                     p.replaceOpening(o);
                 });
-    if (!door)
+    if (!door || opening.doorStyle == DoorStyle::PassThrough || opening.doorStyle == DoorStyle::Niche)
         lengthField(tr("Sill height"), opening.sill, tr("Change sill height"),
                     [id](Project &p, double v) {
                         Opening o = *p.opening(id);

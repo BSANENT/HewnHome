@@ -524,6 +524,66 @@ Mesh barnMesh(const PoleBarn &b, const MeshOptions &opt)
         }
     }
 
+    // ---- Inside walls: studs at 16" with double top plates, or the finished wall
+    for (const Partition &p : b.partitions) {
+        const double len = distance(p.a, p.b);
+        if (len < inches(6))
+            continue;
+        const Vec2 d = (p.b - p.a).normalized();
+        const Vec3 D{d.x, d.y, 0};
+        const Vec3 N{-d.y, d.x, 0};
+        const double H = partitionHeight(b, p), th = partitionThickness(p), studD = p.twoBySix ? inches(5.5) : inches(3.5);
+        const double doorA = std::clamp(p.doorAt, 0.0, len), doorZ = std::clamp(p.doorAt + p.doorWidth, doorA, len);
+        const double doorH = std::min(inches(80), H - inches(6));
+        const bool door = p.doorWidth > 1 && doorZ - doorA > inches(12);
+        auto at = [&](double u, double z) { return P(p.a + d * u, z); };
+        if (opt.framing) {
+            const double plate = inches(1.5);
+            auto plateRun = [&](double u0, double u1, double z, unsigned c) {
+                if (u1 - u0 > 1)
+                    B.member(at(u0, z + plate / 2), at(u1, z + plate / 2), N, Z, studD, plate, Surface::Lumber, c);
+            };
+            if (door) {
+                plateRun(0, doorA, 0, kTreated);
+                plateRun(doorZ, len, 0, kTreated);
+            } else {
+                plateRun(0, len, 0, kTreated);
+            }
+            plateRun(0, len, H - 2 * plate, kWood);
+            plateRun(0, len, H - plate, kWood);
+            std::vector<double> us;
+            for (double u = inches(0.75); u < len - inches(0.75); u += inches(16))
+                us.push_back(u);
+            us.push_back(len - inches(0.75));
+            for (double u : us) {
+                if (door && u > doorA - inches(0.75) && u < doorZ + inches(0.75))
+                    continue;
+                B.member(at(u, plate), at(u, H - 2 * plate), N, Z, studD, inches(1.5), Surface::Lumber, kWood);
+            }
+            if (door) {
+                for (double u : {doorA - inches(0.75), doorZ + inches(0.75)})
+                    B.member(at(u, plate), at(u, H - 2 * plate), N, Z, studD, inches(1.5), Surface::Lumber, kWood);
+                const double hd = p.twoBySix ? inches(9.25) : inches(7.25);
+                B.member(at(doorA - inches(1.5), doorH + hd / 2), at(doorZ + inches(1.5), doorH + hd / 2), N, Z, studD, hd, Surface::Lumber, kWood);
+            }
+        } else {
+            const unsigned c = p.finish == PartitionFinish::Osb ? 0xcfb487u : p.finish == PartitionFinish::None ? kWood : 0xf2f1ec;
+            auto slab = [&](double u0, double u1, double z0, double z1) {
+                if (u1 - u0 > 1 && z1 - z0 > 1)
+                    B.box(at(u0, z0) - N * (th / 2), D * (u1 - u0), N * th, Z * (z1 - z0), Surface::Wall, c);
+            };
+            if (door) {
+                slab(0, doorA, 0, H);
+                slab(doorZ, len, 0, H);
+                slab(doorA, doorZ, doorH, H);
+                // The door, shut, in the middle of the wall
+                B.box(at(doorA, 0) - N * inches(0.875), D * (doorZ - doorA), N * inches(1.75), Z * doorH, Surface::Trim, kDoor);
+            } else {
+                slab(0, len, 0, H);
+            }
+        }
+    }
+
     // Bounds
     const double inf = std::numeric_limits<double>::infinity();
     mesh.min = {inf, inf, inf};

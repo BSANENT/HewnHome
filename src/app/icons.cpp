@@ -239,6 +239,15 @@ void draw(QPainter &p, const QString &n, const QColor &c)
         bed.addRoundedRect(QRectF(7, 7, 10, 12), 1.5, 1.5);
         filled(bed);
         p.drawLine(QPointF(7, 10.5), QPointF(17, 10.5));
+    } else if (n == QLatin1String("room-closet")) {
+        // A small room with a shelf and hanging rod.
+        p.drawRect(QRectF(3, 4, 18, 16));
+        QPainterPath shelf;
+        shelf.addRect(QRectF(3, 4, 18, 4));
+        filled(shelf);
+        p.drawLine(QPointF(3, 10.5), QPointF(21, 10.5));
+        for (double x : {7.0, 11.0, 15.0})
+            p.drawLine(QPointF(x, 10.5), QPointF(x + 1.5, 15));
     } else if (n == QLatin1String("room-walls")) {
         // A room ringed by thick walls.
         QPainterPath w;
@@ -293,6 +302,23 @@ void draw(QPainter &p, const QString &n, const QColor &c)
             p.drawRect(QRectF(4, 7, 16, 14));
             for (double y : {10.5, 14.0, 17.5})
                 p.drawLine(QPointF(4, y), QPointF(20, y));
+        } else if (k == QLatin1String("cased")) {
+            // In elevation: a trimmed opening with no door.
+            p.drawRect(QRectF(5, 4, 14, 17));
+            p.drawRect(QRectF(7.5, 6.5, 9, 14.5));
+        } else if (k == QLatin1String("passthrough")) {
+            // In elevation: an opening at counter height with a stool.
+            p.drawLine(QPointF(2, 21), QPointF(22, 21));
+            QPainterPath o;
+            o.addRect(QRectF(6, 4, 12, 8));
+            filled(o);
+            p.drawLine(QPointF(4.5, 12.5), QPointF(19.5, 12.5));
+        } else if (k == QLatin1String("niche")) {
+            // In elevation: a shallow recess with a shelf.
+            QPainterPath o;
+            o.addRect(QRectF(7, 6, 10, 12));
+            filled(o);
+            p.drawLine(QPointF(7, 12), QPointF(17, 12));
         }
     } else if (n.startsWith(QLatin1String("window-"))) {
         // Windows in elevation.

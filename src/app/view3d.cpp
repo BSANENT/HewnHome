@@ -813,6 +813,10 @@ void View3D::mouseReleaseEvent(QMouseEvent *event)
     if (m_dragged || m_walking)
         return;
     const bool menu = event->button() == Qt::RightButton;
+    if (!menu && event->button() == Qt::LeftButton && m_colorTool == ColorTool::Off) {
+        emit clicked(pickAt(event->position()), event->globalPosition().toPoint());
+        return;
+    }
     if (!menu && !(event->button() == Qt::LeftButton && m_colorTool != ColorTool::Off))
         return;
     const Pick pick = pickAt(event->position());

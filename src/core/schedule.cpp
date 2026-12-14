@@ -33,8 +33,8 @@ std::vector<ScheduleEntry> schedule(const Project &p, OpeningKind kind)
     std::vector<QString> order;
     for (const Level &level : p.levels()) {
         for (const Opening &o : p.openings()) {
-            if (o.kind != kind || o.phase == Phase::Demolish)
-                continue;
+            if (o.kind != kind || o.phase == Phase::Demolish || (o.kind == OpeningKind::Door && isDoorless(o.doorStyle)))
+                continue;  // cased openings, pass-throughs and niches aren't ordered: see the materials list
             const Wall *w = p.wall(o.wallId);
             if (!w || w->level != level.id || w->phase == Phase::Demolish)
                 continue;

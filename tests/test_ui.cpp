@@ -13,6 +13,9 @@
 #include "jobfolder.h"
 #include "drafting.h"
 #include "layouttab.h"
+#include "planset.h"
+#include "layoutpaint.h"
+#include "layout.h"
 #include "mainwindow.h"
 #include "newprojectdialog.h"
 #include "pdfexport.h"
@@ -43,6 +46,7 @@
 #include <QJsonObject>
 #include <QLineEdit>
 #include <QMenu>
+#include <QPainter>
 #include <QRandomGenerator>
 #include <QMessageBox>
 #include <QStandardPaths>
@@ -150,6 +154,14 @@ class TestUi : public QObject {
     {
         for (QAction *a : w->findChildren<QAction *>())
             if (plain(a->text()) == text)
+                return a;
+        return nullptr;
+    }
+    // The house's Plan set command (the pole barn has its own of the same name).
+    QAction *planSetAction()
+    {
+        for (QAction *a : w->findChildren<QAction *>())
+            if (a->shortcut() == QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_P))
                 return a;
         return nullptr;
     }
@@ -683,6 +695,74 @@ private slots:
         view->setTool(Tool::Select);
     }
 
+    // Door and window sizes: a list of standard sizes in the quick tools, a typed
+    // size like 3050, and dragging a jamb to make it wider.
+    void doorAndWindowSizes()
+    {
+        frame({0, 0}, {ft(30), ft(20)});
+        view->setTool(Tool::Wall);
+        for (Vec2 p : {Vec2{0, 0}, Vec2{ft(30), 0}, Vec2{ft(30), ft(20)}, Vec2{0, ft(20)}, Vec2{0, 0}})
+            click(p);
+        key(Qt::Key_Escape);
+        view->setTool(Tool::Window);
+        click({ft(15), 0});
+        QApplication::processEvents();
+        QCOMPARE(int(doc->project().openings().size()), 1);
+        const Id id = doc->project().openings().front().id;
+        view->setTool(Tool::Select);
+        click({ft(15), 0});
+        QApplication::processEvents();
+        QApplication::processEvents();
+        QCOMPARE(scene->selectedIds(), std::vector<Id>{id});
+
+        // Pick 3050 from the list: 3' 0" x 5' 0", same centre and head height.
+        const Opening before = *doc->project().opening(id);
+        auto *size = view->findChild<QComboBox *>(QStringLiteral("quickSize"));
+        QVERIFY(size && size->isVisible());
+        const int at = size->findText(QStringLiteral("3050"), Qt::MatchStartsWith);
+        QVERIFY(at >= 0);
+        size->setCurrentIndex(at);
+        emit size->activated(at);
+        QApplication::processEvents();
+        QApplication::processEvents();
+        Opening now = *doc->project().opening(id);
+        QCOMPARE(now.width, units::inches(36));
+        QCOMPARE(now.height, units::inches(60));
+        QCOMPARE(now.offset, before.offset);
+        QVERIFY(std::abs(now.sill + now.height - (before.sill + before.height)) < 0.5);
+
+        // Type 4040 and press Return.
+        size = view->findChild<QComboBox *>(QStringLiteral("quickSize"));
+        QVERIFY(size);
+        size->setEditText(QStringLiteral("4040"));
+        QTest::keyClick(size->lineEdit(), Qt::Key_Return);
+        QApplication::processEvents();
+        QApplication::processEvents();
+        now = *doc->project().opening(id);
+        QCOMPARE(now.width, units::inches(48));
+        QCOMPARE(now.height, units::inches(48));
+
+        // Drag the right jamb 1' out: the left jamb stays put.
+        const Wall *wall = doc->project().wall(now.wallId);
+        const Vec2 dir = (wall->end - wall->start).normalized();
+        const Vec2 jamb = wall->start + dir * (now.offset + now.width / 2 - 20);
+        const double left = now.offset - now.width / 2;
+        moveTo(jamb);
+        QTest::mousePress(view->viewport(), Qt::LeftButton, {}, px(jamb));
+        const Vec2 to = jamb + dir * ft(1);
+        for (int k = 1; k <= 4; ++k) {
+            const Vec2 at = jamb + dir * (ft(1) * k / 4.0);
+            QMouseEvent move(QEvent::MouseMove, px(at), view->viewport()->mapToGlobal(px(at)), Qt::NoButton, Qt::LeftButton, {});
+            QApplication::sendEvent(view->viewport(), &move);
+        }
+        QTest::mouseRelease(view->viewport(), Qt::LeftButton, {}, px(to));
+        QApplication::processEvents();
+        now = *doc->project().opening(id);
+        QVERIFY2(std::abs(now.width - units::inches(60)) < units::inches(1.5), qPrintable(units::formatLength(now.width)));
+        QVERIFY(std::abs((now.offset - now.width / 2) - left) < 0.5);
+        VERIFY_VALID(doc->project());
+    }
+
     // Stairs drawn with two clicks on a two-storey plan: on the plan of their
     // floor after switching floors back and forth, and cut into the floor above.
     void stairsStayOnThePlan()
@@ -804,7 +884,7 @@ private slots:
     void layoutSheetsToPdf()
     {
         loadTemplate(StarterTemplate::TwoStory);
-        QAction *layout = action(QStringLiteral("Layout sheets"));
+        QAction *layout = planSetAction();
         QVERIFY(layout);
         layout->trigger();
         QApplication::processEvents();
@@ -835,6 +915,140 @@ private slots:
         QVERIFY(doc->save(path, &error));
         QVERIFY(w->openFile(path));
         QCOMPARE(int(doc->project().layout.sheets.size()), sheets);
+    }
+
+    // Plan set opens the plan set as sheets in its own tab: every sheet the
+    // plan set has, numbered as the plan set numbers them, with its title
+    // block. Edits on a sheet are undo steps, and the PDF has a page per sheet
+    // drawn by the same code as the screen.
+    void planSetPreviewAndEdit()
+    {
+        loadTemplate(StarterTemplate::Ranch);
+        doc->project().planSet.paper = PaperSize::ArchD;
+        doc->project().planSet.projectName = QStringLiteral("Smith Residence");
+        QAction *planSet = planSetAction();
+        QVERIFY(planSet);
+        planSet->trigger();
+        QApplication::processEvents();
+        auto *tab = w->findChild<LayoutTab *>();
+        QVERIFY(tab);
+        const LayoutSettings &l = doc->project().layout;
+        QCOMPARE(l.tmpl.style, TitleBlockStyle::PlanSet);
+        QCOMPARE(l.paper, QStringLiteral("archD"));
+        // Every plan set sheet is there, in order, under its number.
+        const auto numbered = numberedSheets(doc->project());
+        QVERIFY(int(l.sheets.size()) >= int(numbered.size()));
+        int at = 0;
+        for (const NumberedSheet &n : numbered) {
+            if (n.sheet.kind == SheetKind::Picture3D)
+                continue;  // only when the 3D view can draw
+            const QString first = n.number.section(QStringLiteral(" to "), 0, 0);
+            while (at < int(l.sheets.size()) && l.sheets[size_t(at)].number != first)
+                ++at;
+            QVERIFY2(at < int(l.sheets.size()), qPrintable(first + QStringLiteral(" is missing")));
+        }
+        QCOMPARE(l.sheets.front().views.front().kind, LayoutViewKind::JobTitle);
+        bool interiors = false, materials = false;
+        for (const LayoutSheet &sh : l.sheets)
+            for (const LayoutView &v : sh.views) {
+                interiors |= v.kind == LayoutViewKind::Interior;
+                materials |= v.kind == LayoutViewKind::Materials;
+            }
+        QVERIFY(interiors);
+        QVERIFY(materials);
+        const QString shots = qEnvironmentVariable("HEWN_SHEET_PNGS");
+        for (int i = 0; i < int(l.sheets.size()); ++i) {
+            tab->setCurrentSheet(i);
+            QApplication::processEvents();
+            QVERIFY(!tab->grab().isNull());
+            if (!shots.isEmpty()) {
+                const auto [W, H] = layoutSheetSize(l);
+                QImage img(int(W * 50), int(H * 50), QImage::Format_RGB32);
+                img.fill(Qt::white);
+                QPainter painter(&img);
+                paintLayoutSheet(painter, QPointF(), 50, tab->paintContext(), i);
+                painter.end();
+                img.save(QStringLiteral("%1/sheet%2.png").arg(shots).arg(i, 2, 10, QLatin1Char('0')));
+                tab->canvas()->zoomToFit();
+                QTest::qWait(250);
+                tab->grab().save(QStringLiteral("%1/tab%2.png").arg(shots).arg(i, 2, 10, QLatin1Char('0')));
+            }
+        }
+
+        // Move a view, reorder sheets, edit the title block words: each one undo step.
+        const QByteArray before = jsonBytes(doc->project());
+        const int undo = doc->undoStack()->index();
+        tab->edit(QStringLiteral("Move view"), [](LayoutSettings &s) { s.sheets[1].views[0].x += 1; });
+        tab->edit(QStringLiteral("Move sheet"), [](LayoutSettings &s) { std::swap(s.sheets[1], s.sheets[2]); });
+        tab->editProject(QStringLiteral("Edit title block"), [](Project &p) { p.planSet.revision = QStringLiteral("Rev 2"); });
+        QCOMPARE(doc->undoStack()->index(), undo + 3);
+        QCOMPARE(doc->project().planSet.revision, QStringLiteral("Rev 2"));
+        for (int i = 0; i < 3; ++i)
+            doc->undoStack()->undo();
+        QCOMPARE(jsonBytes(doc->project()), before);
+
+        // The PDF: a page per sheet.
+        QTemporaryDir dir;
+        const QString pdf = dir.filePath(QStringLiteral("set.pdf"));
+        QString error;
+        QVERIFY2(tab->exportPdf(pdf, &error), qPrintable(error));
+        if (!shots.isEmpty())
+            QFile::copy(pdf, shots + QStringLiteral("/set.pdf"));
+        QFile f(pdf);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray bytes = f.readAll();
+        QVERIFY(bytes.startsWith("%PDF"));
+        QCOMPARE(int(bytes.count("/Type /Page\n") + bytes.count("/Type /Page ") + bytes.count("/Type /Page>")), int(l.sheets.size()));
+        VERIFY_VALID(doc->project());
+
+        // Send to plan set: onto a new sheet at the end, filling it, or onto a sheet beside what is there.
+        const int count = int(l.sheets.size());
+        LayoutView front;
+        front.kind = LayoutViewKind::Elevation;
+        front.arg = QStringLiteral("S");
+        tab->sendView(front, -1, QStringLiteral("Front elevation"));
+        QCOMPARE(int(l.sheets.size()), count + 1);
+        QCOMPARE(l.sheets.back().title, QStringLiteral("Front elevation"));
+        QVERIFY(l.sheets.back().number.startsWith(QLatin1String("A-")));  // numbered after the last A sheet
+        QCOMPARE(tab->currentSheet(), count);
+        const size_t onCover = l.sheets[1].views.size();
+        tab->sendView(front, 1, QString());
+        QCOMPARE(l.sheets[1].views.size(), onCover + 1);
+        // Scales: typed in, read back as drafted; one scale for every view of a kind.
+        DrawingScale sc;
+        QVERIFY(parseDrawingScale(QStringLiteral("3/32\" = 1'-0\""), &sc));
+        QCOMPARE(sc.label, QStringLiteral("3/32\" = 1'-0\""));
+        QVERIFY(parseDrawingScale(QStringLiteral("1/4"), &sc));
+        QCOMPARE(sc.label, QStringLiteral("1/4\" = 1'-0\""));
+        QVERIFY(qAbs(sc.ptPerMm - 0.25 * 72 / 304.8) < 1e-9);
+        QVERIFY(parseDrawingScale(QStringLiteral("1\" = 40'"), &sc));
+        QCOMPARE(sc.label, QStringLiteral("1\" = 40'"));
+        QVERIFY(parseDrawingScale(QStringLiteral("1:75"), &sc));
+        QCOMPARE(sc.label, QStringLiteral("1:75"));
+        QVERIFY(!parseDrawingScale(QStringLiteral("big"), &sc));
+        tab->edit(QStringLiteral("Change view scale"), [](LayoutSettings &s) { s.sheets[1].views[0].customScale = QStringLiteral("3/32\" = 1'-0\""); });
+        tab->useScaleForKind(1, 0);
+        for (const LayoutSheet &sh : l.sheets)
+            for (const LayoutView &v : sh.views)
+                if (v.kind == l.sheets[1].views[0].kind)
+                    QCOMPARE(v.customScale, QStringLiteral("3/32\" = 1'-0\""));
+        tab->setCurrentSheet(1);
+        QApplication::processEvents();
+        QVERIFY(!tab->grab().isNull());
+        tab->selectView(0);
+        tab->stepScale(1);  // from 3/32" one standard scale larger: 1/8"
+        QVERIFY(l.sheets[1].views[0].customScale.isEmpty());
+        QCOMPARE(layoutScales(doc->project().unitSystem)[size_t(l.sheets[1].views[0].scale)].label, QStringLiteral("1/8\" = 1'-0\""));
+
+        QAction *send = action(QStringLiteral("Send to plan set"));
+        QVERIFY(send);
+
+        // The sheets and their edits save with the plan.
+        const QString path = dir.filePath(QStringLiteral("plan.hewn"));
+        QVERIFY(doc->save(path, &error));
+        const LayoutSettings saved = doc->project().layout;
+        QVERIFY(w->openFile(path));
+        QVERIFY(doc->project().layout == saved);
     }
 
     // A run of edits on a two-storey plan, each recorded; undoing all of them
@@ -1033,6 +1247,127 @@ private slots:
         QVERIFY(view->isVisible());
         QVERIFY(!ws->isModified());
         QCOMPARE(ws->barn().openings.size(), openings);  // a fresh barn waits for next time
+    }
+
+    // Pole barn editing on the drawings: drag a wall to resize the building, a
+    // post for the bay spacing, type into a temporary dimension, pick a door
+    // size from the quick tools, draw an inside wall, and pick things in 3D.
+    void poleBarnEditing()
+    {
+        w->setPoleBarnMode(true);
+        QApplication::processEvents();
+        auto *ws = w->findChild<PoleBarnWorkspace *>();
+        QVERIFY(ws);
+        ws->setBarn(barn::defaultBarn());
+        BarnCanvas *c = ws->canvas();
+        QTabBar *tabs = nullptr;
+        for (QTabBar *t : ws->findChildren<QTabBar *>())
+            tabs = t;
+        tabs->setCurrentIndex(0);
+        QApplication::processEvents();
+        c->update();
+        QApplication::processEvents();
+        const double W = ws->barn().width;
+
+        auto drag = [&](QPointF from, QPointF to) {
+            QTest::mouseMove(c, from.toPoint());
+            QTest::mousePress(c, Qt::LeftButton, {}, from.toPoint());
+            QTest::mouseMove(c, (from + (to - from) * 0.3).toPoint());
+            QTest::mouseMove(c, to.toPoint());
+            QTest::mouseRelease(c, Qt::LeftButton, {}, to.toPoint());
+            QApplication::processEvents();
+        };
+        // The back wall, away from its window, 4' out.
+        drag(c->toWidget({ft(6), W - 30}), c->toWidget({ft(6), W + ft(4)}));
+        QCOMPARE(ws->barn().width, W + ft(4));
+        QCOMPARE(ws->selection().part, barnview::Part::Wall);
+        QVERIFY(c->quickTools() && c->quickTools()->isVisible());
+        QKeySequence undo(QKeySequence::Undo);
+        for (QAction *a : ws->findChildren<QAction *>())
+            if (a->shortcuts().contains(undo)) {
+                a->trigger();
+                break;
+            }
+        QCOMPARE(ws->barn().width, W);
+
+        // A sidewall post: drag the first one from 8' to about 10' for 4 bays of 10'.
+        c->update();
+        QApplication::processEvents();
+        const barn::BarnLayout l = barn::layout(ws->barn());
+        int post = -1;
+        for (int i = 0; i < int(l.posts.size()); ++i)
+            if (l.posts[size_t(i)].wall == barn::Wall::Front && !l.posts[size_t(i)].corner && std::abs(l.posts[size_t(i)].center.x - ft(8)) < 10)
+                post = i;
+        QVERIFY(post >= 0);
+        const QPointF pc{l.posts[size_t(post)].center.x, l.posts[size_t(post)].center.y};
+        drag(c->toWidget(pc), c->toWidget(pc + QPointF(ft(2), 0)));
+        QCOMPARE(ws->barn().baySpacing, ft(10));
+
+        // Select the walk door, pick 3070 in the quick tools.
+        int walk = -1;
+        for (int i = 0; i < int(ws->barn().openings.size()); ++i)
+            if (ws->barn().openings[size_t(i)].kind == barn::OpeningKind::WalkDoor)
+                walk = i;
+        QVERIFY(walk >= 0);
+        ws->select(walk);
+        QApplication::processEvents();
+        auto *size = c->findChild<QComboBox *>(QStringLiteral("barnQuickSize"));
+        QVERIFY(size);
+        const int at = size->findText(QStringLiteral("3070"), Qt::MatchStartsWith);
+        QVERIFY(at >= 0);
+        emit size->activated(at);
+        QApplication::processEvents();
+        QApplication::processEvents();
+        QCOMPARE(ws->barn().openings[size_t(walk)].height, units::inches(84));
+
+        // Type into the temporary dimension for its width.
+        c->update();
+        QApplication::processEvents();
+        // Corner to the door, the door's width, the door to the far corner.
+        QCOMPARE(int(c->tempDims().size()), 3);
+        const int widthDim = 1;
+        QCOMPARE(c->tempDims()[1].value, units::inches(36));
+        c->editDimension(widthDim);
+        auto *edit = c->findChild<QLineEdit *>(QStringLiteral("barnDimEdit"));
+        QVERIFY(edit);
+        edit->setText(QStringLiteral("4'"));
+        QTest::keyClick(edit, Qt::Key_Return);
+        QApplication::processEvents();
+        QCOMPARE(ws->barn().openings[size_t(walk)].width, ft(4));
+
+        // Draw an inside wall with two clicks.
+        ws->setTool(BarnTool::Partition);
+        const size_t parts = ws->barn().partitions.size();
+        for (QPointF p : {QPointF(ft(20), 0), QPointF(ft(20), ft(12))}) {
+            const QPoint at2 = c->toWidget(p).toPoint();
+            QTest::mouseMove(c, at2);
+            QTest::mouseClick(c, Qt::LeftButton, {}, at2);
+        }
+        QTest::keyClick(c, Qt::Key_Escape);
+        ws->setTool(BarnTool::Select);
+        QCOMPARE(ws->barn().partitions.size(), parts + 1);
+        const barn::Partition q = ws->barn().partitions.back();
+        QVERIFY(std::abs(q.a.x - ft(20)) < 1 && std::abs(q.b.x - ft(20)) < 1);
+        QVERIFY(std::abs(distance(q.a, q.b) - ft(12)) < 1);
+
+        // Picking in 3D: the front wall by the walk door, and the roof.
+        const barn::Opening door = ws->barn().openings[size_t(walk)];
+        const Vec2 mid = barn::wallPoint(ws->barn(), door.wall, door.offset + door.width / 2);
+        QCOMPARE(ws->pick3d({mid.x, mid.y - 20, units::inches(40)}, false).part, barnview::Part::Opening);
+        QCOMPARE(ws->pick3d({ft(2), -20, ft(6)}, false).part, barnview::Part::Wall);
+        QCOMPARE(ws->pick3d({ft(10), ft(10), ft(15)}, true).part, barnview::Part::Roof);
+
+        // Elevations: drag the front eave up 2'.
+        tabs->setCurrentIndex(1);
+        QApplication::processEvents();
+        c->update();
+        QApplication::processEvents();
+        const double eave = ws->barn().eaveHeight;
+        const QPointF org = barnview::wallOrigin(barnview::Drawing::Elevations, ws->barn(), barn::Wall::Front);
+        drag(c->toWidget(org + QPointF(ft(3), eave)), c->toWidget(org + QPointF(ft(3), eave + ft(2))));
+        QCOMPARE(ws->barn().eaveHeight, eave + ft(2));
+        tabs->setCurrentIndex(0);
+        w->setPoleBarnMode(false);
     }
 
     // The 3D view draws the house, not a blank or washed-out picture, and

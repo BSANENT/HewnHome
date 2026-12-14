@@ -2,6 +2,7 @@ add_library(hewn_core STATIC
   geometry.h geometry.cpp
   curvedwalls.h curvedwalls.cpp
   units.h units.cpp
+  openingsizes.h openingsizes.cpp
   model.h model.cpp
   snapping.h snapping.cpp
   serialization.h serialization.cpp
@@ -37,6 +38,8 @@ add_library(hewn_core STATIC
   layout.h layout.cpp
   layersets.h layersets.cpp
   ceiling.h ceiling.cpp
+  floorcopy.h floorcopy.cpp
+  builtins.h builtins.cpp
   storypole.h storypole.cpp
   refpoints.h refpoints.cpp
   plandims.h plandims.cpp

@@ -446,8 +446,9 @@ void PlanView::spaceOpeningsOnSelectedWall()
         if (o.kind == OpeningKind::Window)
             o.windowStyle = WindowStyle(style->currentData().toInt());
         else {
-            o.doorStyle = DoorStyle(style->currentData().toInt());
-            o.sill = 0;
+            const DoorStyle st = DoorStyle(style->currentData().toInt());
+            if (like.kind != OpeningKind::Door || like.doorStyle != st)
+                hewn::setDoorStyle(o, st, proj.defaults);  // the sill a pass-through or niche needs; the size is typed below
         }
         const auto w = units::parseLength(width->text(), proj.unitSystem), h = units::parseLength(height->text(), proj.unitSystem);
         if (!w || !h || *w <= 0 || *h <= 0)

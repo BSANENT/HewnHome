@@ -1,4 +1,5 @@
 // Pole barn (post-frame) layout, materials and files.
+#include "openingsizes.h"
 #include "polebarn.h"
 #include "polebarnmesh.h"
 
@@ -278,6 +279,105 @@ private slots:
         for (const MaterialLine &m : materials(b))
             insulation |= m.section.contains(QStringLiteral("Insulation"));
         QVERIFY(insulation);
+    }
+
+    // Moving the front wall out keeps everything on the other walls where it was on the ground.
+    void resizeKeepsThingsInPlace()
+    {
+        PoleBarn b = defaultBarn();
+        Partition q;
+        q.a = {feet(20), 0};
+        q.b = {feet(20), feet(10)};
+        b.partitions.push_back(q);
+        AddOn a;
+        a.wall = Wall::Left;
+        a.from = feet(4);
+        a.to = feet(16);
+        b.addOns.push_back(a);
+        const PoleBarn before = b;
+        resizeBarn(b, Wall::Front, b.width + feet(4));
+        QCOMPARE(b.width, before.width + feet(4));
+        for (size_t i = 0; i < b.openings.size(); ++i) {
+            const Opening &o = b.openings[i], &was = before.openings[i];
+            const hewn::Vec2 c = wallPoint(b, o.wall, o.offset + o.width / 2), c0 = wallPoint(before, was.wall, was.offset + was.width / 2);
+            if (o.wall == Wall::Front)
+                QCOMPARE(o.offset, was.offset);  // on the wall that moved: same place along it
+            else
+                QVERIFY2(hewn::distance(c, c0 + hewn::Vec2{0, feet(4)}) < 1, qPrintable(wallName(o.wall)));
+        }
+        QCOMPARE(b.partitions[0].a.y, feet(4));
+        // The lean-to on the left endwall is measured from the back corner, which did not move.
+        QCOMPARE(b.addOns[0].from, feet(4));
+        resizeBarn(b, Wall::Right, feet(60));
+        QCOMPARE(b.length, feet(60));
+        QCOMPARE(b.partitions[0].a.x, feet(20));
+    }
+
+    void insideWallsAreCountedDrawnAndSaved()
+    {
+        PoleBarn b = defaultBarn();
+        Partition q;
+        q.a = {feet(28), 0};
+        q.b = {feet(28), feet(14)};
+        q.height = feet(8);
+        q.finish = PartitionFinish::Drywall;
+        q.doorWidth = inches(36);
+        q.doorAt = feet(5);
+        b.partitions.push_back(q);
+        bool studs = false, door = false, drywall = false;
+        for (const MaterialLine &m : materials(b)) {
+            if (m.section != QLatin1String("Inside walls"))
+                continue;
+            studs |= m.item.startsWith(QLatin1String("Studs, 2x4")) && m.quantity >= 11;
+            door |= m.item.contains(QLatin1String("3068"));
+            drywall |= m.item.startsWith(QLatin1String("Drywall"));
+        }
+        QVERIFY(studs);
+        QVERIFY(door);
+        QVERIFY(drywall);
+        const size_t without = barnMesh(defaultBarn()).triangles.size();
+        QVERIFY(barnMesh(b).triangles.size() > without);
+        MeshOptions framing;
+        framing.framing = true;
+        QVERIFY(barnMesh(b, framing).triangles.size() > barnMesh(defaultBarn(), framing).triangles.size());
+        PoleBarn back;
+        QString error;
+        QVERIFY(fromJson(toJson(b), &back, &error));
+        QCOMPARE(back.partitions.size(), size_t(1));
+        QCOMPARE(back.partitions[0].finish, PartitionFinish::Drywall);
+        QCOMPARE(back.partitions[0].doorWidth, inches(36));
+        QCOMPARE(back.partitions[0].b.y, feet(14));
+        QCOMPARE(toJson(back), toJson(b));
+    }
+
+    void standardAndTypedSizes()
+    {
+        using hewn::parseOpeningSize;
+        auto is = [](const QString &t, double w, double h) {
+            const auto s = parseOpeningSize(t);
+            return s && std::abs(s->first - w) < 0.01 && std::abs(s->second - h) < 0.01;
+        };
+        QVERIFY(is(QStringLiteral("3050"), feet(3), feet(5)));
+        QVERIFY(is(QStringLiteral("2868"), feet(2) + inches(8), feet(6) + inches(8)));
+        QVERIFY(is(QStringLiteral("9x7"), feet(9), feet(7)));
+        QVERIFY(is(QStringLiteral("16 X 8"), feet(16), feet(8)));
+        QVERIFY(is(QStringLiteral("36x80"), inches(36), inches(80)));
+        QVERIFY(is(QStringLiteral("12' x 14'"), feet(12), feet(14)));
+        QVERIFY(is(QStringLiteral("3' 6\" x 6' 8\""), inches(42), inches(80)));
+        QVERIFY(is(QStringLiteral("3050  (3' 0\" x 5' 0\")"), feet(3), feet(5)));
+        QVERIFY(!parseOpeningSize(QStringLiteral("wide")));
+        QVERIFY(!parseOpeningSize(QStringLiteral("12")));
+        QCOMPARE(hewn::sizeName(inches(36), inches(80)), QStringLiteral("3068"));
+        QCOMPARE(hewn::sizeName(feet(9), feet(7), false), QStringLiteral("9' x 7'"));
+        QCOMPARE(hewn::sizeName(feet(16), feet(7)), QStringLiteral("16' x 7'"));
+        for (auto f : {hewn::SizeFamily::HouseDoor, hewn::SizeFamily::GarageDoor, hewn::SizeFamily::HouseWindow, hewn::SizeFamily::BarnOverhead,
+                       hewn::SizeFamily::BarnSliding, hewn::SizeFamily::BarnWalkDoor, hewn::SizeFamily::BarnWindow})
+            for (const hewn::StandardSize &s : hewn::standardSizes(f)) {
+                const auto back = parseOpeningSize(s.label);
+                QVERIFY2(back && std::abs(back->first - s.width) < 0.01 && std::abs(back->second - s.height) < 0.01, qPrintable(s.label));
+            }
+        QCOMPARE(steelColorName(0x7a1f1f), QStringLiteral("Barn Red"));
+        QVERIFY(steelColorName(0x123456).isEmpty());
     }
 };
 

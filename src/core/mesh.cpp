@@ -1,4 +1,6 @@
 #include "mesh.h"
+
+#include "builtins.h"
 #include "landscape.h"
 #include "beams.h"
 #include "bonusroom.h"
@@ -111,7 +113,7 @@ void addOpeningUnit(Mesh &mesh, const Wall &w, const Opening &o)
     const double half = w.thickness / 2;
     const double in = units::inches(1);
     const double a = o.offset - o.width / 2, b = o.offset + o.width / 2;
-    const double bottom = o.kind == OpeningKind::Door ? 0.0 : o.sill;
+    const double bottom = openingBottom(o);
     const double top = o.sill + o.height;
     auto box = [&](double a0, double a1, double z0, double z1, double depth, double halfDepth, Surface s, unsigned color = 0) {
         const size_t from = mesh.triangles.size();
@@ -128,6 +130,15 @@ void addOpeningUnit(Mesh &mesh, const Wall &w, const Opening &o)
         box(a0 + rail, a1 - rail, z0, z0 + rail, depth, halfDepth, s, color);
         box(a0 + rail, a1 - rail, z1 - rail, z1, depth, halfDepth, s, color);
     };
+    if (o.kind == OpeningKind::Door && o.doorStyle == DoorStyle::Niche) {
+        // A recess into one face: drywall returns on its sides and head, and a painted shelf for a sill.
+        const double depth = nicheDepth(w), s = o.swingFlipped ? -1.0 : 1.0, at = s * (half - depth / 2);
+        box(a, b, bottom, bottom + 0.75 * in, s * (half - depth / 2 + 0.5 * in), depth / 2 + 0.5 * in, Surface::Trim);
+        box(a, a + 0.5 * in, bottom, top, at, depth / 2, Surface::Wall);
+        box(b - 0.5 * in, b, bottom, top, at, depth / 2, Surface::Wall);
+        box(a, b, top - 0.5 * in, top, at, depth / 2, Surface::Wall);
+        return;
+    }
     // Jambs line the opening, wall face to wall face.
     const double jamb = 0.75 * in;
     box(a, a + jamb, bottom, top, 0, half, Surface::Trim);
@@ -188,6 +199,12 @@ void addOpeningUnit(Mesh &mesh, const Wall &w, const Opening &o)
         return;
     }
 
+    if (o.kind == OpeningKind::Door && isDoorless(o.doorStyle)) {
+        // Cased openings: just the jambs and head. A pass-through adds a stool to set things on.
+        if (o.doorStyle == DoorStyle::PassThrough)
+            box(a - 2 * in, b + 2 * in, bottom - 1.25 * in, bottom, 0, half + 1.5 * in, Surface::Trim);
+        return;
+    }
     // Doors sit against the stop on the side they swing to.
     const double slabHalf = 0.875 * in;
     const double side = o.swingFlipped ? -1.0 : 1.0;
@@ -214,6 +231,10 @@ void addOpeningUnit(Mesh &mesh, const Wall &w, const Opening &o)
         }
     };
     switch (o.doorStyle) {
+    case DoorStyle::Cased:
+    case DoorStyle::PassThrough:
+    case DoorStyle::Niche:
+        break;
     case DoorStyle::Hinged: {
         box(a0, a1, z0, zTop - 0.125 * in, stopDepth, slabHalf, Surface::Trim, slabColor);
         panels(a0, a1, stopDepth, slabColor);
@@ -822,6 +843,97 @@ unsigned surfaceColor(Surface s, const ExteriorFinish &ext)
     return info(s).rgb;
 }
 
+// Closet shelving, fireplaces (with the hearth, and the chase outside the wall)
+// and built-in bookcases and benches. See builtins.h.
+void addBuiltInToMesh(const Project &p, const Fixture &f, double floorZ, Mesh &mesh)
+{
+    const double in = units::inches(1);
+    const Vec2 fw = f.facing.normalized(), side{fw.y, -fw.x};
+    const Vec2 backLeft = f.position - fw * (f.depth / 2) - side * (f.width / 2);
+    const double base = floorZ + f.elevation;
+    // A box across [x0, x1] of the width, [back, front] from the back face, between heights above the bottom.
+    auto part = [&](double x0, double x1, double back, double front, double z0, double z1, Surface s) {
+        addWallBox(mesh, backLeft + fw * ((back + front) / 2), side, (front - back) / 2, x0, x1, base + z0, base + z1, s);
+    };
+    const double w = f.width, d = f.depth;
+    if (isClosetFitting(f.kind)) {
+        const ClosetParts c = closetParts(f);
+        const double shelfT = 0.75 * in;
+        for (double z : c.shelves)
+            part(0, w, 0, c.shelfDepth, z - shelfT, z, Surface::Trim);
+        for (double z : c.rods)
+            part(in, w - in, closet::kRodFromWall - 0.65 * in, closet::kRodFromWall + 0.65 * in, z - 0.65 * in, z + 0.65 * in, Surface::Appliance);
+        if (f.kind == FixtureKind::ClosetShelves) {
+            part(0, shelfT, 0, d, 0, f.height, Surface::Trim);  // sides
+            part(w - shelfT, w, 0, d, 0, f.height, Surface::Trim);
+            part(shelfT, w - shelfT, 0, d, 0, 3 * in, Surface::Trim);  // toe kick
+        } else {
+            part(0, w, 0, 0.75 * in, c.shelves.front() - 4.25 * in, c.shelves.front() - 0.75 * in, Surface::Trim);  // cleat
+        }
+        return;
+    }
+    switch (f.kind) {
+    case FixtureKind::BuiltInBookcase: {
+        const double t = 0.75 * in;
+        part(0, t, 0, d, 0, f.height, Surface::Trim);
+        part(w - t, w, 0, d, 0, f.height, Surface::Trim);
+        part(t, w - t, 0, t, 0, f.height, Surface::Trim);       // back
+        part(t, w - t, 0, d, f.height - 2 * in, f.height, Surface::Trim);  // top
+        part(t, w - t, 0, d, 0, 32 * in, Surface::Trim);          // base cabinet with doors
+        part(t + in, w / 2 - in / 4, d, d + in / 2, 4 * in, 30 * in, Surface::Trim);
+        part(w / 2 + in / 4, w - t - in, d, d + in / 2, 4 * in, 30 * in, Surface::Trim);
+        for (double z = 32 * in + 12 * in; z < f.height - 6 * in; z += 12 * in)
+            part(t, w - t, t, d - in, z - t, z, Surface::Trim);
+        break;
+    }
+    case FixtureKind::BuiltInBench:
+        part(0, w, 0, d - in, 0, f.height - 1.5 * in, Surface::Trim);
+        part(0, w, 0, d, f.height - 1.5 * in, f.height, Surface::Furniture);  // the seat top
+        part(in, w - in, in, d - 2 * in, f.height, f.height + 3 * in, Surface::Fabric);  // cushion
+        break;
+    case FixtureKind::Fireplace:
+    case FixtureKind::FireplaceChase: {
+        const FireplaceParts fp = fireplaceParts(p, f);
+        const double ox0 = (w - fp.openingWidth) / 2, ox1 = ox0 + fp.openingWidth;
+        const double surround = d;
+        // The surround around the opening, the firebox behind the glass, the mantel shelf.
+        part(0, ox0, 0, surround, 0, fp.mantel - 2 * in, Surface::Concrete);
+        part(ox1, w, 0, surround, 0, fp.mantel - 2 * in, Surface::Concrete);
+        part(ox0, ox1, 0, surround, 0, fp.openingBottom, Surface::Concrete);
+        part(ox0, ox1, 0, surround, fp.openingTop, fp.mantel - 2 * in, Surface::Concrete);
+        part(ox0, ox1, 0, surround - 2 * in, fp.openingBottom, fp.openingTop, Surface::Appliance);
+        part(ox0, ox1, surround - 1.5 * in, surround - in, fp.openingBottom, fp.openingTop, Surface::Glass);
+        part(-in, w + in, 0, surround + 3 * in, fp.mantel - 2 * in, fp.mantel, Surface::Furniture);
+        if (f.kind == FixtureKind::Fireplace) {
+            // The framed box it sits in carries on up to the ceiling.
+            double top = p.defaults.wallHeight;
+            for (const Wall &wl : p.walls())
+                if (wl.level == f.level)
+                    top = std::max(top, wl.height);
+            part(0, w, 0, d - in, fp.mantel, top - f.elevation, Surface::Wall);
+        }
+        // The hearth extension, a little above the floor.
+        if (fp.hearth.size() == 4) {
+            const Vec2 a = fp.hearth[0], b = fp.hearth[1];
+            const double depth = distance(fp.hearth[1], fp.hearth[2]);
+            addWallBox(mesh, a + fw * (depth / 2), (b - a).normalized(), depth / 2, 0, distance(a, b), floorZ, floorZ + in, Surface::Concrete);
+        }
+        if (fp.chase.size() == 4) {
+            const Vec2 a = fp.chase[0], b = fp.chase[1];
+            const double depth = distance(fp.chase[1], fp.chase[2]);
+            const Vec2 dir = (b - a).normalized(), mid = a - fw * (depth / 2);
+            const double bottom = floorZ - units::inches(8), top = floorZ + fp.chaseTop;
+            addWallBox(mesh, mid, dir, depth / 2, 0, distance(a, b), bottom, top - 2 * in, Surface::Siding);
+            addWallBox(mesh, mid, dir, depth / 2 + in, -in, distance(a, b) + in, top - 2 * in, top, Surface::Appliance);  // the chase cap
+            addWallBox(mesh, mid, dir, 4 * in, distance(a, b) / 2 - 5 * in, distance(a, b) / 2 + 5 * in, top, top + 10 * in, Surface::Appliance);  // vent cap
+        }
+        break;
+    }
+    default:
+        break;
+    }
+}
+
 Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
 {
     if (p.hasDemolition())
@@ -990,6 +1102,11 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
                 wallBox(cursor, a, 0, height);                    // solid up to the opening
                 wallBox(a, b, 0, o.sill);                         // below a window
                 wallBox(a, b, o.sill + o.height, height);         // above the head
+                if (o.kind == OpeningKind::Door && o.doorStyle == DoorStyle::Niche) {
+                    // The back of a niche: what is left of the wall behind the recess.
+                    const double left = w.thickness - nicheDepth(w), s = o.swingFlipped ? 1.0 : -1.0;
+                    addWallBox(mesh, w.start + dir.perpendicular() * (s * (half - left / 2)), dir, left / 2, a, b, o.sill, o.sill + o.height);
+                }
                 addOpeningUnit(mesh, w, o);
                 cursor = b;
             }
@@ -1029,8 +1146,10 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
                 const double trim = units::inches(3.5), proud = units::inches(1);
                 const Vec2 o = w.start + out * (half + proud / 2);
                 for (const Opening &op : openings) {
+                    if (op.kind == OpeningKind::Door && op.doorStyle == DoorStyle::Niche)
+                        continue;
                     const double a = op.offset - op.width / 2, b = op.offset + op.width / 2;
-                    const double bottom = op.kind == OpeningKind::Door ? 0.0 : op.sill;
+                    const double bottom = openingBottom(op);
                     const double top = op.sill + op.height;
                     addWallBox(mesh, o, dir, proud / 2, a - trim, b + trim, top, top + trim, Surface::Trim);
                     addWallBox(mesh, o, dir, proud / 2, a - trim, a, bottom, top, Surface::Trim);
@@ -1375,6 +1494,15 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
             case FixtureKind::Bookshelf:
                 box(0, f.depth, units::inches(2), f.height, Surface::Furniture);
                 break;
+            case FixtureKind::ClosetShelfRod:
+            case FixtureKind::ClosetDoubleRod:
+            case FixtureKind::ClosetShelves:
+            case FixtureKind::Fireplace:
+            case FixtureKind::FireplaceChase:
+            case FixtureKind::BuiltInBookcase:
+            case FixtureKind::BuiltInBench:
+                addBuiltInToMesh(p, f, lvl ? lvl->elevation : 0.0, mesh);
+                break;
             default:
                 break;
             }
@@ -1414,6 +1542,9 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
             }
             for (const auto &t : shape.ends)
                 mesh.triangles.push_back({t, normalize(cross(t[1] - t[0], t[2] - t[0])), Surface::Wall, r.wallColor});
+            // Coffers (painted, like trim) and exposed wood beams.
+            for (const CeilingBeam &b : shape.beams)
+                addSlopedBeam(mesh, b.a, b.b, b.width / 2, b.depth, b.coffer ? Surface::Trim : Surface::Furniture);
         }
     }
     if (options.framing)

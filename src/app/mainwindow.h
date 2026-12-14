@@ -92,7 +92,10 @@ private:
     void createLayersPanel();
     void createFixturePanel();
     void createStepBar();
-    void exportPlanSet();
+    void exportPlanSet();     // opens the Plan set tab
+    void sendToPlanSet();     // a view onto a sheet
+    class LayoutTab *planSetTab();  // the Plan set tab, opened
+    std::vector<QImage> printPictures();
     void createFloorControls();
     void createToolbarMenus();  // buttons that bring the menu-only commands onto the toolbar
     void addDormer(hewn::Vec2 at, hewn::DormerKind kind, const QString &name);

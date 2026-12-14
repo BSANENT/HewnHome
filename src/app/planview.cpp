@@ -1,5 +1,7 @@
 #include "planview.h"
+#include "openingsizes.h"
 
+#include "builtins.h"
 #include "beams.h"
 #include "landscape.h"
 #include "drafting.h"
@@ -95,6 +97,7 @@ void PlanView::setTool(Tool tool)
     if (tool != Tool::Note)
         m_pendingDetail.clear();
     m_openingTemplate.reset();
+    m_closet = false;
     m_matchSource = 0;
     if (tool == Tool::MatchProperties) {
         // A wall, door or window already selected is what gets copied.
@@ -126,6 +129,9 @@ QString PlanView::hintForTool() const
                (m_anchor ? tr("Click to end this wall, or type a length like 12' 6\" (and an angle: 12' 6\" < 45) and press Return. Esc or double-click to stop.")
                         : tr("Click where the wall starts."));
     case Tool::Room:
+        if (m_closet)
+            return m_anchor ? tr("Click the opposite corner, or type a size like 2 x 6 and press Return. Under 4' 6\" deep it is a reach-in, deeper a walk-in.")
+                            : tr("Closet: click one corner, on the walls' centre lines. It gets walls, a door and shelving with a rod, sized to the space.");
         return m_anchor ? tr("Click the opposite corner, or type a size like 12 x 14 and press Return.")
                         : tr("Click one corner of the room.");
     case Tool::Deck:
@@ -184,6 +190,8 @@ QString PlanView::hintForTool() const
         return m_anchor ? tr("Click where that point should go.")
                         : tr("Click a point on the sketch, like a corner, then click where it should go.");
     case Tool::Door:
+        if (isDoorless(m_doorStyle))
+            return tr("%1: point at a wall to see where it goes, then click. Pick another style above.").arg(doorStyleName(m_doorStyle));
         return tr("%1 door: point at a wall to see where it goes, then click. Pick another style above.").arg(doorStyleName(m_doorStyle));
     case Tool::Window:
         return tr("%1 window: point at a wall to see where it goes, then click. Pick another style above.").arg(windowStyleName(m_windowStyle));
@@ -571,6 +579,14 @@ void PlanView::setOutdoor(OutdoorKind kind, bool anyShape)
     emit hintChanged(hintForTool());
 }
 
+void PlanView::startClosetTool()
+{
+    setTool(Tool::Room);
+    m_closet = true;
+    emit hintChanged(hintForTool());
+    emit toolChanged(Tool::Room);
+}
+
 void PlanView::setRoofPlanePitch(double pitch)
 {
     m_roofPlanePitch = std::clamp(pitch, 0.0, 24.0);
@@ -801,10 +817,8 @@ std::optional<Opening> PlanView::openingAt(const Vec2 &p, QString *problem)
         o.wallId = best->id;
         o.offset = 0;
     } else if (kind == OpeningKind::Door) {
-        o.doorStyle = m_doorStyle;
-        o.width = typicalWidth(m_doorStyle);
-        if (m_doorStyle == DoorStyle::Garage)
-            o.height = std::max(o.height, units::feet(7));
+        o.width = typicalWidth(o.doorStyle);
+        hewn::setDoorStyle(o, m_doorStyle, proj.defaults);
     } else {
         o.windowStyle = m_windowStyle;
         o.width = typicalWidth(m_windowStyle);
@@ -1297,6 +1311,15 @@ void PlanView::commitPoint(Vec2 point)
                 if (m_tool == Tool::Deck) {
                     const Deck deck = proj.makeDeck(boundary, m_outdoorKind);
                     applyEdit(tr("Add %1").arg(deck.name.toLower()), [&](Project &p) { p.addDeck(deck); });
+                } else if (m_closet) {
+                    Project before = proj;
+                    if (addCloset(m_doc->project(), boundary)) {
+                        m_doc->notifyChanged();
+                        m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Add closet"), std::move(before), m_doc->project()));
+                    } else {
+                        m_doc->project() = std::move(before);
+                        emit cursorInfo(tr("A closet needs to be at least 2' each way."));
+                    }
                 } else {
                     // Built walls go inside the outline drawn: a typed 36 x 36 measures 36' to the outside.
                     m_doc->undoStack()->push(makeRoomWithWallsCommand(
@@ -1594,6 +1617,26 @@ void PlanView::updateDrag(QMouseEvent *event)
             }
             break;
         }
+        if (d.hit.edge >= 0 && d.before.opening(d.hit.id)) {
+            // Dragging a jamb: the other jamb stays put. Whole inches, and a standard width when within 1".
+            const Opening &was = *d.before.opening(d.hit.id);
+            const Vec2 dir = (w->end - w->start).normalized();
+            const double u = std::clamp(dot(raw - w->start, dir), 0.0, w->length());
+            const double fixed = d.hit.edge == 0 ? was.offset + was.width / 2 : was.offset - was.width / 2;
+            double width = std::round(std::abs(fixed - u) / units::kMmPerInch) * units::kMmPerInch;
+            for (const StandardSize &s : standardSizes(sizeFamily(was)))
+                if (std::abs(s.width - width) <= units::inches(1)) {
+                    width = s.width;
+                    break;
+                }
+            width = std::max(width, units::inches(12));
+            o.width = width;
+            o.offset = d.hit.edge == 0 ? fixed - width / 2 : fixed + width / 2;
+            proj.replaceOpening(o);
+            emit cursorInfo(tr("%1 wide (%2)").arg(units::formatLength(o.width, system),
+                                                    sizeName(o.width, o.height, usesSizeCode(sizeFamily(o)))));
+            break;
+        }
         // Keep the spot you grabbed under the pointer instead of jumping to the centre.
         const Vec2 dir = (w->end - w->start).normalized();
         const double grab = o.offset - dot(d.pressModel - w->start, dir);
@@ -1867,7 +1910,9 @@ void PlanView::endDrag()
         }
         break;
     case HitKind::Fixture: text = tr("Move %1").arg(fixtureSpec(m_doc->project().fixture(d.hit.id)->kind).name.toLower()); break;
-    case HitKind::Opening: text = tr("Slide %1").arg(m_doc->project().opening(d.hit.id)->kind == OpeningKind::Door ? tr("door") : tr("window")); break;
+    case HitKind::Opening:
+        text = (d.hit.edge >= 0 ? tr("Resize %1") : tr("Slide %1")).arg(m_doc->project().opening(d.hit.id)->kind == OpeningKind::Door ? tr("door") : tr("window"));
+        break;
     case HitKind::FoundationPost: text = tr("Move post"); break;
     case HitKind::FoundationBeam: text = tr("Move girder"); break;
     case HitKind::FoundationBeamEnd: text = tr("Stretch girder"); break;
@@ -2060,8 +2105,19 @@ void PlanView::updateHoverCursor(QPointF viewPos)
     case HitKind::Wall:
     case HitKind::Stair:
     case HitKind::Fixture:
-    case HitKind::Annotation:
-    case HitKind::Opening: viewport()->setCursor(Qt::OpenHandCursor); break;
+    case HitKind::Annotation: viewport()->setCursor(Qt::OpenHandCursor); break;
+    case HitKind::Opening: {
+        if (hit.edge < 0) {
+            viewport()->setCursor(Qt::OpenHandCursor);
+            break;
+        }
+        // A jamb: drag it to make the door or window wider or narrower.
+        const Opening *o = m_doc->project().opening(hit.id);
+        const Wall *w = o ? m_doc->project().wall(o->wallId) : nullptr;
+        const Vec2 e = w ? w->end - w->start : Vec2{1, 0};
+        viewport()->setCursor(std::abs(e.x) >= std::abs(e.y) ? Qt::SizeHorCursor : Qt::SizeVerCursor);
+        break;
+    }
     case HitKind::FoundationPost:
     case HitKind::FoundationBeam:
     case HitKind::FoundationBeamEnd: viewport()->setCursor(Qt::ArrowCursor); break;

@@ -1,6 +1,7 @@
 #pragma once
 #include <QImage>
 #include <QPageSize>
+#include <QSizeF>
 #include <QString>
 #include <QStringList>
 #include <vector>
@@ -10,7 +11,7 @@
 class PlanScene;
 class QPainter;
 class QRectF;
-namespace hewn { class Project; }
+namespace hewn { class Project; struct PlanSetSettings; }
 
 // A drawing scale: points on paper per model millimetre, and its label.
 struct DrawingScale {
@@ -37,6 +38,17 @@ bool paintPlanSheet(QPainter &painter, const QRectF &printable, PlanScene *scene
 // Four-column title block across the bottom of a sheet. Returns its height.
 double paintTitleBlock(QPainter &painter, const QRectF &printable, const QStringList &captions, const QStringList &values);
 constexpr double kTitleBlockHeight = 72;
+// The plan set's title block in `block` (drawn by, project, sheet and scale,
+// date and revision, sheet number); laid out for 72 points high, scaled to fit.
+void paintPlanSetTitleBlock(QPainter &painter, const QRectF &block, const hewn::PlanSetSettings &ps, const QString &jobTitle,
+                            const QString &number, const QString &sheetTitle, const QString &scaleCaption, const QString &scale);
+// The cover sheet's project data (areas, bedrooms, foundation, roof, lot) as HTML.
+QString coverProjectDataHtml(const hewn::Project &p);
+// How many pages `html` takes at `pageSize` points, laid out as the plan set does.
+int htmlPageCount(const QString &html, QSizeF pageSize);
+// Paints page `page` (from 0) of `html` laid out at `pageSize` points, with `frame`'s top-left
+// at that page's top-left; `scale` is painter units per point.
+void paintHtmlPage(QPainter &painter, const QRectF &frame, const QString &html, QSizeF pageSize, int page, double scale);
 
 // A full plan set in one PDF: a plan sheet for every floor, the elevations
 // and the materials list. Changes the active floor while it works and puts

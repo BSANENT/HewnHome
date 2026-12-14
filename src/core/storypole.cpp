@@ -89,9 +89,9 @@ std::vector<StoryMark> storyPole(const Project &p, const StoryPoleSettings &s)
             for (const Room &r : p.rooms()) {
                 if (r.level != l.id)
                     continue;
-                if (r.ceiling == CeilingKind::Flat && r.ceilingHeight > 0 && std::abs(r.ceilingHeight - plate) > 3)
+                if ((r.ceiling == CeilingKind::Flat || r.ceiling == CeilingKind::Coffered) && r.ceilingHeight > 0 && std::abs(r.ceilingHeight - plate) > 3)
                     add(l.elevation + r.ceilingHeight, QStringLiteral("%1 CEILING").arg(r.name.toUpper()), StoryMarkKind::Ceiling);
-                if (r.ceiling != CeilingKind::Flat) {
+                if (r.ceiling == CeilingKind::Vaulted || r.ceiling == CeilingKind::Tray) {
                     const CeilingShape c = roomCeiling(p, r);
                     if (c.high - c.low > 3)
                         add(l.elevation + c.high,
