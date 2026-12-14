@@ -1523,8 +1523,16 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
         if (top && shown(top)) {
             if (options.framing)
                 addRoofFramingToMesh(p, buildRoof(p), mesh);
-            else
-                addRoofToMesh(buildRoof(p), mesh);
+            else {
+                const RoofModel roof = buildRoof(p);
+                addRoofToMesh(roof, mesh);
+                if (p.exterior.roofing == RoofingKind::AsphaltShingle) {
+                    // Cap shingles a touch darker than the field, as the folded pieces read.
+                    const unsigned c = surfaceColor(Surface::Roof, p.exterior);
+                    auto dim = [&](int shift) { return unsigned(((c >> shift) & 0xff) * 0.93) << shift; };
+                    addRidgeCapToMesh(roof, mesh, dim(16) | dim(8) | dim(0));
+                }
+            }
         }
     }
     // Ceilings go with the roof: off, the rooms open to the sky. The level being

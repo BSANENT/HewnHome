@@ -192,7 +192,9 @@ Elevation renderElevation(const Project &project, const ElevationCamera &camera,
                     depth[i] = dz;
                     group[i] = cutThrough ? cutGroup : id;
                     colour[i] = cutThrough ? poche : rgb;
-                    surface[i] = cutThrough ? -1 : static_cast<signed char>(t.surface);
+                    // Cap shingles are drawn plain: their pieces outline themselves.
+                    const bool cap = t.surface == Surface::Roof && t.finish == kRidgeCapFinish;
+                    surface[i] = cutThrough || cap ? -1 : static_cast<signed char>(t.surface);
                 }
             }
     }

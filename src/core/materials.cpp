@@ -690,6 +690,16 @@ std::vector<MaterialLine> materialsList(const Project &p)
         double creases = 0;
         for (double l : roof.lineLengths)
             creases += ft(l);
+        // Ridges and hips the roofing is capped along, and valleys to line.
+        double capRidgeLf = 0, capHipLf = 0, valleyLining = 0;
+        for (const RidgeCapRun &r : ridgeCapRuns(roof))
+            (r.kind == RoofLineKind::Hip ? capHipLf : capRidgeLf) += ft(r.length());
+        {
+            const std::vector<RoofLineKind> kinds = roofLineKinds(roof);
+            for (size_t i = 0; i < kinds.size() && i < roof.lineLengths.size(); ++i)
+                if (kinds[i] == RoofLineKind::Valley)
+                    valleyLining += ft(roof.lineLengths[i]);
+        }
         double eaves = 0;
         for (size_t i = 0; i < roof.eaves.size(); ++i)
             eaves += ft(distance(roof.eaves[i], roof.eaves[(i + 1) % roof.eaves.size()]));
@@ -862,6 +872,17 @@ std::vector<MaterialLine> materialsList(const Project &p)
                     QStringLiteral("%1 squares with 10% extra, 3 bundles a square").arg(sq));
             }
             add(cat, QStringLiteral("Starter strip shingles"), up(eaves * kWaste), QStringLiteral("lin ft"));
+            if (capRidgeLf + capHipLf > 0) {
+                QStringList runs;
+                if (capRidgeLf > 0)
+                    runs << QStringLiteral("%1 lin ft of ridge").arg(formatQuantity(std::round(capRidgeLf)));
+                if (capHipLf > 0)
+                    runs << QStringLiteral("%1 lin ft of hips").arg(formatQuantity(std::round(capHipLf)));
+                add(cat, QStringLiteral("Hip and ridge cap shingles, bundles"),
+                    up((capRidgeLf + capHipLf) * kWaste / kRidgeCapFeetPerBundle), QStringLiteral("bundles"),
+                    QStringLiteral("%1 with 10% extra, about %2 lin ft a bundle").arg(runs.join(QStringLiteral(" and ")))
+                        .arg(formatQuantity(kRidgeCapFeetPerBundle)));
+            }
             break;
         case RoofingKind::StandingSeamMetal:
             add(cat, QStringLiteral("Standing seam metal panels, 16\" wide"), up(roofArea * kWaste), QStringLiteral("sq ft"),
@@ -880,8 +901,9 @@ std::vector<MaterialLine> materialsList(const Project &p)
         add(cat, QStringLiteral("Synthetic underlayment, 10-square roll"), up(squares / 10), QStringLiteral("rolls"));
         add(cat, QStringLiteral("Drip edge, 10' lengths"), up(eaves * kWaste / 10), QStringLiteral("pcs"),
             QStringLiteral("%1 lin ft of roof edge").arg(formatQuantity(std::round(eaves))));
-        add(cat, QStringLiteral("Ridge and hip cap shingles"), up(creases * kWaste), QStringLiteral("lin ft"),
-            QStringLiteral("Also the length to flash at valleys"));
+        if (valleyLining > 0)
+            add(cat, QStringLiteral("Ice and water shield, valleys"), up(valleyLining * kWaste), QStringLiteral("lin ft"),
+                QStringLiteral("36\" wide, centred in each valley under the roofing"));
         add(cat, QStringLiteral("R-49 attic insulation"), up(sqft(topCeiling) * kWaste), QStringLiteral("sq ft"),
             QStringLiteral("Over the top floor's ceilings"));
     }

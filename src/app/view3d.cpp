@@ -5,6 +5,7 @@
 #include "walk.h"
 #include "finishes.h"
 #include "catalog.h"
+#include "roof.h"
 
 #include <QKeyEvent>
 #include <QOpenGLFramebufferObject>
@@ -50,6 +51,8 @@ TexParams texFor(const Triangle &t, const ExteriorFinish &ext)
         default: return pattern(TexGrooves, sidingPattern(ext));
         }
     case Surface::Roof:
+        if (t.finish == hewn::kRidgeCapFinish)
+            return {TexStucco, 0, 0, 0};  // cap shingles: plain granules, no field courses
         if (ext.roofing == RoofingKind::StandingSeamMetal)
             return pattern(TexSeams, roofingPattern(ext));
         return pattern(TexShingles, roofingPattern(ext));
