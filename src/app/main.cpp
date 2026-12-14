@@ -48,8 +48,8 @@ int main(int argc, char *argv[])
             window.openFile(app.pending);
         else if (argc > 1)
             window.openFile(QString::fromLocal8Bit(argv[1]));
-        else if (!window.offerRecovery() && NewProjectDialog::showAtStartup())
-            window.newProject(true);  // nothing to open: the guided start
+        else
+            window.startup();  // recover a crash, reopen the last project, or the guided start (Settings)
     });
     return app.exec();
 }

@@ -14,6 +14,7 @@ add_library(hewn_ui STATIC
   mainwindow_library.cpp
   mainwindow_snap.cpp
   mainwindow_layersets.cpp
+  mainwindow_ease.cpp recentprojects.h
   layersetui.h layersetui.cpp
   snappanel.h snappanel.cpp
   layouttab_presets.cpp
@@ -28,6 +29,8 @@ add_library(hewn_ui STATIC
   planviewcurves.cpp
   planviewsite.cpp
   planviewquick.cpp
+  planviewinline.cpp
+  planviewfeedback.cpp
   presentationwindow.h presentationwindow.cpp
   pdfexport.h pdfexport.cpp
   materialsdialog.h materialsdialog.cpp
@@ -38,7 +41,7 @@ add_library(hewn_ui STATIC
   stepbar.h stepbar.cpp
   theme.h theme.cpp
   icons.h icons.cpp
-  propertiespanel.h propertiespanel.cpp
+  propertiespanel.h propertiespanel.cpp propertiesmulti.cpp
   view3d.h view3d.cpp
   mainwindow.h mainwindow.cpp
   sketchimport.h sketchimport.cpp

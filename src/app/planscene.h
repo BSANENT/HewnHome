@@ -32,6 +32,12 @@ public:
     // The room it names, in scene units: zoomed out, the text gets smaller to stay inside it.
     void setFitSize(QSizeF size) { m_fit = size; }
     bool isDimension() const { return m_dimension; }
+    // Tidy dimensions: the length the label measures (model mm). On screen, a label
+    // that no longer fits along its line when zoomed out is left off; prints keep it.
+    void setSpan(double mm) { m_span = mm; }
+    static inline bool tidy = true;
+    // Whether the label shows on a view at this zoom (pixels per mm).
+    bool fitsAtScale(double scale) const;
     const QStringList &lines() const { return m_lines; }
     // On sheets: the text sits just above its point (a dimension's number above the line),
     // and may be shrunk or moved to clear other things.
@@ -48,6 +54,7 @@ private:
     QSizeF m_fit;
     bool m_above = false;
     double m_shrink = 1.0;
+    double m_span = 0;
 };
 
 // What the plan shows: the floor plan you draw on, or a drawing worked out from it.

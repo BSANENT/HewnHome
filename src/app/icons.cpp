@@ -589,6 +589,23 @@ void draw(QPainter &p, const QString &n, const QColor &c)
         QPainterPath head;
         head.moveTo(3, 21); head.lineTo(3.6, 16.4); head.lineTo(6.8, 18.3); head.closeSubpath();
         p.fillPath(head, c);
+    } else if (n == QLatin1String("lock")) {
+        // A padlock.
+        p.drawRoundedRect(QRectF(5, 11, 14, 10), 2, 2);
+        QPainterPath shackle;
+        shackle.moveTo(8, 11);
+        shackle.lineTo(8, 8);
+        shackle.arcTo(QRectF(8, 3, 8, 9), 180, -180);
+        shackle.lineTo(16, 11);
+        p.drawPath(shackle);
+    } else if (n == QLatin1String("measure")) {
+        // A tape measure: the case and its blade pulled out.
+        p.drawRoundedRect(QRectF(2, 7, 11, 11), 2.5, 2.5);
+        p.drawEllipse(QPointF(7.5, 12.5), 2, 2);
+        p.drawLine(QPointF(13, 15), QPointF(22, 15));
+        p.drawLine(QPointF(22, 13), QPointF(22, 17));
+        for (double x : {15.5, 18.5})
+            p.drawLine(QPointF(x, 15), QPointF(x, 13.5));
     } else if (n == QLatin1String("refpoint")) {
         p.drawEllipse(QPointF(12, 12), 5, 5);
         p.drawLine(QPointF(12, 2), QPointF(12, 22));

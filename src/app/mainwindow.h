@@ -42,6 +42,25 @@ public:
     // the project showing, asking to save it first, and opens the new one.
     bool startNewHouse(const hewn::NewHouseOptions &options, const hewn::HouseBrief &brief = {});
     bool startNewBarn(const hewn::barn::NewBarnOptions &options);
+    // What HewnHome does when it starts with nothing to open (Settings): recover a
+    // crash, reopen the last project where you left off, or the New project window.
+    bool startup();
+    // Opens a project from the recent list, asking to save this one first.
+    bool openRecent(const QString &path);
+    // Where you left off in this plan (floor, Show, tab, zoom), kept per file.
+    void saveViewState();
+    bool restoreViewState();
+    void showSettings();
+    void showShortcuts();
+    // Hide this / show only this in the 3D right-click menu (mainwindow_ease.cpp).
+    void add3dVisibility(QMenu &menu, const View3D::Pick &pick);
+    // Lock layers: a locked layer shows but its things can't be picked or changed.
+    void setLayerLocked(hewn::Id layer, bool locked);
+    // A banner over the plan instead of a message box; with Undo after a change.
+    void showBanner(const QString &text, bool offerUndo, const QString &title = {});
+    QString bannerText() const;  // showing now, or empty (for tests)
+    // Page Up / Page Down: the floor above (+1) or below (-1).
+    void stepFloor(int step);
 
 protected:
     void closeEvent(QCloseEvent *event) override;
@@ -77,6 +96,15 @@ private:
     const hewn::Room *roomForLayout(hewn::RoomType want) const;
     // Plan reuse (mainwindow_library.cpp).
     void createLibraryTools();
+    // Easier to get around (mainwindow_ease.cpp): Open Recent, Settings, shortcuts.
+    void createEaseTools();
+    void fillRecentMenu();
+    QMenu *m_recentMenu = nullptr;
+    class QFrame *m_banner = nullptr;
+    QLabel *m_bannerText = nullptr;
+    class QPushButton *m_bannerUndo = nullptr;
+    class QTimer *m_bannerTimer = nullptr;
+    int m_bannerUndoIndex = -1;
     void saveToPlanLibrary();
     void newFromLibrary();
     void kitchenFinishes();

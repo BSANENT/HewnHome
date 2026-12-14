@@ -1,4 +1,6 @@
 #include "mainwindow.h"
+#include "checkerpanel.h"
+#include "recentprojects.h"
 #include "layersets.h"
 #include "contractordialogs.h"
 #include <QStackedWidget>
@@ -232,6 +234,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     createDraftingTools();
     createPlanAssistTools();
     createSplitJoinTools();
+    createEaseTools();
     setMetric(QSettings().value(QStringLiteral("metric"), false).toBool(), false);
     refresh();
     m_view->setTool(Tool::Room);
@@ -277,7 +280,7 @@ void MainWindow::createActions()
     })->setToolTip(tr("Materials and costs by phase (foundation, framing, dry-in, finish), with a draw schedule"));
     file->addAction(tr("Export p&lot plan…"), this, [this] {
         if (sitePlan(m_doc->project()).empty()) {
-            QMessageBox::information(this, tr("Plot plan"), tr("Draw the first floor's exterior walls first."));
+            showBanner(tr("Draw the first floor's exterior walls first."), false, tr("Plot plan"));
             return;
         }
         QString path = QFileDialog::getSaveFileName(this, tr("Export plot plan"),
@@ -376,6 +379,13 @@ void MainWindow::createActions()
             if (item->flags() & QGraphicsItem::ItemIsSelectable)
                 item->setSelected(true);
     });
+    {
+        QAction *similar = edit->addAction(tr("Select similar"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_A), this, [this] {
+            m_view->selectSimilar();
+        });
+        similar->setToolTip(tr("Add everything on this floor like what is selected: walls of the same type and thickness, "
+                               "doors and windows of the same style and size, cabinets of the same kind and width, rooms of the same type"));
+    }
     edit->addSeparator();
     edit->addAction(tr("&Copy"), QKeySequence::Copy, m_view, &PlanView::copySelection);
     edit->addAction(tr("&Paste"), QKeySequence::Paste, m_view, &PlanView::paste);
@@ -768,6 +778,12 @@ void MainWindow::createActions()
                             tr("Place a point to measure to: a mark on a wall, a cabinet's centre line, any spot. "
                                "Dimensions to it follow it when things move (Shift+M)"),
                             QKeySequence(Qt::SHIFT | Qt::Key_M), [this] { m_view->setTool(Tool::Point); });
+    QAction *measure = option(annotateKinds, tr("Tape measure"),
+                              tr("Measure between two points without adding anything to the plan: the length, how far across "
+                                 "and up, and the angle. Snaps like the other tools (Q)"),
+                              QKeySequence(Qt::Key_Q), [this] { m_view->setTool(Tool::Measure); });
+    measure->setIcon(toolIcon(QStringLiteral("measure")));
+    measure->setIconText(tr("Measure"));
     dimension->setChecked(true);
     dimension->setIcon(toolIcon(QStringLiteral("dimension")));
     note->setIcon(toolIcon(QStringLiteral("note")));
@@ -802,16 +818,18 @@ void MainWindow::createActions()
         if (ok && !pick.isEmpty())
             m_view->startDetailCallout(pick.section(QLatin1Char(' '), 0, 0));
     });
-    m_options[Tool::Dimension] = {dimension, note, leader, point, autoDims, callout};
+    m_options[Tool::Dimension] = {dimension, note, leader, point, measure, autoDims, callout};
     m_options[Tool::Note] = m_options[Tool::Dimension];
     m_options[Tool::Point] = m_options[Tool::Dimension];
-    connect(m_view, &PlanView::toolChanged, this, [dimension, note, point](Tool now) {
+    m_options[Tool::Measure] = m_options[Tool::Dimension];
+    connect(m_view, &PlanView::toolChanged, this, [dimension, note, point, measure](Tool now) {
         if (now == Tool::Dimension) dimension->setChecked(true);
         if (now == Tool::Note) note->setChecked(true);
         if (now == Tool::Point) point->setChecked(true);
+        if (now == Tool::Measure) measure->setChecked(true);
     });
-    QAction *annotateTool = mainTool(tr("Annotate"), tr("Dimensions (M), reference points (Shift+M) and notes (T)"),
-             [this, annotateKinds] { annotateKinds->checkedAction()->trigger(); }, {Tool::Dimension, Tool::Note, Tool::Point});
+    QAction *annotateTool = mainTool(tr("Annotate"), tr("Dimensions (M), reference points (Shift+M), notes (T) and the tape measure (Q)"),
+             [this, annotateKinds] { annotateKinds->checkedAction()->trigger(); }, {Tool::Dimension, Tool::Note, Tool::Point, Tool::Measure});
     toolMenu->addAction(stairs);
     toolMenu->addAction(fixtures);
     toolMenu->addAction(deck);
@@ -1570,6 +1588,7 @@ void MainWindow::surfaceClicked(const View3D::Pick &pick, QPoint globalPos, bool
     popup.addSeparator();
     popup.addAction(oneWall ? tr("Back to the room's colour") : tr("Back to the usual colour"), this,
                     [this, pick] { setSurfaceColour(pick, std::nullopt); });
+    add3dVisibility(popup, pick);
     popup.exec(globalPos);
 }
 
@@ -1781,6 +1800,8 @@ void MainWindow::applyPlanMode(PlanMode mode)
         m_view->startSiteTool(0);
     m_scene->setMode(mode);
     m_scene->rebuild(m_doc->project());
+    if (m_checker)
+        m_view->setIssueMarkers(m_checker->issues());
     m_view->zoomToFit();
     refreshSendButton();
     if (mode == PlanMode::Framing)
@@ -1991,7 +2012,7 @@ void MainWindow::editSite()
 {
     const Project &p = m_doc->project();
     if (sitePlan(p).empty()) {
-        QMessageBox::information(this, tr("Site and lot"), tr("Draw the first floor's exterior walls first, so the house has a footprint to place on the lot."));
+        showBanner(tr("Draw the first floor's exterior walls first, so the house has a footprint to place on the lot."), false, tr("Site and lot"));
         return;
     }
     SiteSettings s = effectiveSite(p);
@@ -2601,9 +2622,8 @@ void MainWindow::editRoof()
 
     const RoofModel roof = buildRoof(m_doc->project());
     if (next.enabled && top && !roof.valid())
-        QMessageBox::information(this, tr("Roof"),
-                                 tr("The exterior walls don't close up yet, so there's no roof to build. "
-                                    "Join the walls into a loop and the roof will appear."));
+        showBanner(tr("The exterior walls don't close up yet, so there's no roof to build. "
+                      "Join the walls into a loop and the roof will appear."), false, tr("Roof"));
 }
 
 void MainWindow::addDormer(Vec2 at, DormerKind kind, const QString &name)
@@ -2666,6 +2686,7 @@ void MainWindow::showPlanMenu(QPoint globalPos, Vec2 at, bool selection)
         add(tr("Copy"));
         add(tr("Duplicate"));
         add(tr("Delete"));
+        add(tr("Select similar"));
         menu.addSeparator();
         add(tr("Move point to point"));
         add(tr("Center between walls"));
@@ -2919,7 +2940,7 @@ void MainWindow::updateOptionsBar(Tool tool)
         {Tool::Door, QT_TR_NOOP("Door style")},  {Tool::Window, QT_TR_NOOP("Window style")},
         {Tool::Stairs, QT_TR_NOOP("Stairs")},    {Tool::Fixture, QT_TR_NOOP("Cabinets and fixtures")},
         {Tool::Deck, QT_TR_NOOP("Outdoor")},     {Tool::OutdoorShape, QT_TR_NOOP("Outdoor")},        {Tool::Dimension, QT_TR_NOOP("Annotate")},
-        {Tool::Note, QT_TR_NOOP("Annotate")},    {Tool::Point, QT_TR_NOOP("Annotate")},    {Tool::RoofPlane, QT_TR_NOOP("Roof plane slope")},
+        {Tool::Note, QT_TR_NOOP("Annotate")},    {Tool::Point, QT_TR_NOOP("Annotate")},    {Tool::Measure, QT_TR_NOOP("Annotate")},    {Tool::RoofPlane, QT_TR_NOOP("Roof plane slope")},
         {Tool::BumpOut, QT_TR_NOOP("Wall type")},   {Tool::SplitRoom, QT_TR_NOOP("Room")},   {Tool::ConnectRooms, QT_TR_NOOP("Room")},
         {Tool::SplitWall, QT_TR_NOOP("Wall type")},
         {Tool::ElevationCamera, QT_TR_NOOP("Elevation camera")},
@@ -2940,7 +2961,7 @@ void MainWindow::updateOptionsBar(Tool tool)
         {Tool::Room, "room"},       {Tool::CustomRoom, "room"},  {Tool::Preset, "room"},      {Tool::SplitRoom, "room"},
         {Tool::ConnectRooms, "room"}, {Tool::Door, "door"},      {Tool::Window, "window"},    {Tool::Stairs, "stairs"},
         {Tool::Fixture, "cabinets"}, {Tool::Deck, "outdoor"},    {Tool::OutdoorShape, "outdoor"}, {Tool::Dimension, "annotate"},
-        {Tool::Note, "annotate"},   {Tool::Point, "annotate"},   {Tool::RoofPlane, "roofplane"}, {Tool::ElevationCamera, "camera"},
+        {Tool::Note, "annotate"},   {Tool::Point, "annotate"},   {Tool::Measure, "annotate"},   {Tool::RoofPlane, "roofplane"}, {Tool::ElevationCamera, "camera"},
         {Tool::Beam, "beam"}};
     const auto iconIt = icons.find(tool);
     if (iconIt != icons.end()) {
@@ -3191,10 +3212,10 @@ void MainWindow::createFloorControls()
         const SitePlan plan = sitePlan(m_doc->project());
         const std::vector<Polygon> sw = suggestSwales(m_doc->project(), plan);
         if (sw.empty()) {
-            QMessageBox::information(this, tr("Swales"),
-                                     siteGround(plan, plan.empty() ? Vec2{} : centroid(plan.footprint))
-                                         ? tr("The ground falls away from the house on every side, so no swale is needed.")
-                                         : tr("Swales follow the ground: enter lot corner grades under Site and lot…, or import a survey, first."));
+            showBanner(siteGround(plan, plan.empty() ? Vec2{} : centroid(plan.footprint))
+                           ? tr("The ground falls away from the house on every side, so no swale is needed.")
+                           : tr("Swales follow the ground: enter lot corner grades under Site and lot…, or import a survey, first."),
+                       false, tr("Swales"));
             return;
         }
         siteEdit(tr("Add swales"), [sw](Project &p) {
@@ -3242,8 +3263,8 @@ void MainWindow::createFloorControls()
     auto framedOnly = [this] {
         if (hasFramedFloor(m_doc->project().foundation.kind))
             return true;
-        QMessageBox::information(this, tr("Posts and girders"),
-                                 tr("Posts and girders carry a framed floor: choose a crawlspace or basement under Foundation… first."));
+        showBanner(tr("Posts and girders carry a framed floor: choose a crawlspace or basement under Foundation… first."), false,
+                   tr("Posts and girders"));
         return false;
     };
     menu->addAction(tr("Add post or pier"), this, [this, framedOnly] {
@@ -3291,14 +3312,12 @@ void MainWindow::createFloorControls()
     menu->addAction(tr("Delete this floor"), this, [this] {
         const Project &p = m_doc->project();
         if (p.levels().size() <= 1) {
-            QMessageBox::information(this, tr("Delete floor"), tr("A house needs at least one floor."));
+            showBanner(tr("A house needs at least one floor."), false, tr("Delete floor"));
             return;
         }
-        const Level *l = p.level(p.activeLevel());
-        if (QMessageBox::question(this, tr("Delete floor"),
-                                  tr("Delete “%1” and everything on it? You can undo this.").arg(l->name)) != QMessageBox::Yes)
-            return;
+        const QString name = p.level(p.activeLevel())->name;
         floorEdit(tr("Delete floor"), [](Project &q) { q.removeLevel(q.activeLevel()); });
+        showBanner(tr("Deleted “%1” and everything on it.").arg(name), true);
     });
     createSketchMenu();
     createRemodelMenu();
@@ -3621,9 +3640,15 @@ void MainWindow::refresh()
     m_layers->clear();
     for (const Layer &l : p.layers()) {
         auto *item = new QListWidgetItem(l.name, m_layers);
-        item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+        item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable | Qt::ItemIsSelectable);
         item->setCheckState(l.visible ? Qt::Checked : Qt::Unchecked);
         item->setData(Qt::UserRole, QVariant::fromValue<qulonglong>(l.id));
+        if (l.locked) {
+            item->setIcon(toolIcon(QStringLiteral("lock")));
+            item->setToolTip(tr("Locked: it shows, but can't be picked or changed. Right-click to unlock."));
+        } else {
+            item->setToolTip(tr("Tick to show, untick to hide. Right-click to lock it."));
+        }
     }
     m_updatingLayers = false;
 
@@ -3791,7 +3816,7 @@ void MainWindow::sendToPlanSet()
 {
     const Project &p = m_doc->project();
     if (p.walls().empty()) {
-        QMessageBox::information(this, tr("Send to plan set"), tr("Draw some walls or rooms first."));
+        showBanner(tr("Draw some walls or rooms first."), false, tr("Send to plan set"));
         return;
     }
     struct Choice {
@@ -4060,12 +4085,15 @@ QString MainWindow::displayName() const
 
 void MainWindow::updateTitle()
 {
+    if (!m_doc->filePath().isEmpty() && !m_doc->isModified())
+        recent::note(m_doc->filePath());  // saved or opened: to the top of File > Open recent
     setWindowTitle(QStringLiteral("%1[*] — HewnHome").arg(displayName()));
     setWindowModified(m_doc->isModified());
 }
 
 bool MainWindow::confirmDiscard()
 {
+    saveViewState();  // the plan may be closing: remember where you were in it
     if (!m_doc->isModified())
         return true;
     const auto answer = QMessageBox::question(this, tr("Save changes?"),
@@ -4133,6 +4161,8 @@ bool MainWindow::newProject(bool atStartup)
     NewProjectDialog dialog(this, atStartup);
     if (dialog.exec() != QDialog::Accepted)
         return false;
+    if (!dialog.openPath().isEmpty())
+        return openRecent(dialog.openPath());  // a recent project, picked instead of a new one
     if (dialog.type() == ProjectType::PoleBarn)
         return startNewBarn(dialog.barnOptions());
     NewHouseOptions options = dialog.houseOptions();
@@ -4220,6 +4250,8 @@ bool MainWindow::openFile(const QString &path)
         return false;
     }
     m_view->zoomToFit();
+    recent::note(path);
+    restoreViewState();  // back to the floor, view and zoom it was left at
     return true;
 }
 

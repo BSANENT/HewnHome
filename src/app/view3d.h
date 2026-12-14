@@ -119,6 +119,14 @@ public:
     };
     Pick pickAt(QPointF pos) const;
 
+    // Hide this / show only this: leave a kind of surface out of the 3D (the roof,
+    // the glass, the cabinets...), or show nothing else. Not saved with the plan.
+    void hideSurface(hewn::Surface s);
+    void showOnlySurface(hewn::Surface s);
+    void showAllSurfaces();
+    bool anySurfaceHidden() const { return !m_hiddenSurfaces.empty() || m_onlySurface >= 0; }
+    bool surfaceShown(hewn::Surface s) const;
+
     // Colour tools: off, pick up a colour (eyedropper), or paint it on with a click.
     enum class ColorTool { Off, Eyedropper, Paint };
     void setColorTool(ColorTool tool);
@@ -177,6 +185,8 @@ private:
     Document *m_doc;
     float m_pendingYaw = 0, m_pendingPitch = 0, m_pendingZoom = 0;  // frameHouse() before the model was built
     hewn::Mesh m_mesh;
+    std::vector<int> m_hiddenSurfaces;
+    int m_onlySurface = -1;
     bool m_dirty = true;
     // Model edits come in bursts while dragging. On a big house a rebuild takes
     // a while, so the 3D catches up a moment later instead of on every mouse move.

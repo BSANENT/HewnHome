@@ -36,6 +36,12 @@ private:
     void showFoundationPost(const hewn::FoundationPost &post);
     void showLandscape(const hewn::LandscapeItem &item);
     void showMessage(const QString &text);
+    // More than one thing selected (propertiesmulti.cpp): change them all at once.
+    void showMany(const std::vector<hewn::Id> &ids);
+    void selectOnlyIds(const std::vector<hewn::Id> &ids);
+    QLineEdit *multiLengthField(const QString &label, const std::vector<hewn::Id> &ids,
+                                const std::function<double(const hewn::Project &, hewn::Id)> &value, const QString &undoText,
+                                const std::function<void(hewn::Project &, hewn::Id, double)> &apply, double minimum = 1.0);
 
     // A text box for a length. `apply` changes the model; it is wrapped in an undo step.
     QLineEdit *lengthField(const QString &label, double mm, const QString &undoText,

@@ -3,6 +3,9 @@
 #include "pdflayers.h"
 #include <QtMath>
 #include <functional>
+#include "similar.h"
+#include <QFontMetricsF>
+#include <QGraphicsView>
 #include "wallsections.h"
 
 #include "builtins.h"
@@ -269,8 +272,24 @@ QRectF LabelItem::boundingRect() const
     return QRectF(-130, -h / 2 - 2, 260, h + 4).united(paperRect().adjusted(-2, -2, 2, 2));
 }
 
+bool LabelItem::fitsAtScale(double scale) const
+{
+    if (!tidy || m_span <= 0 || m_lines.isEmpty())
+        return true;
+    QFont f;
+    f.setPointSizeF(11);
+    const double text = QFontMetricsF(f).horizontalAdvance(m_lines.front());
+    return m_span * scale >= text + 6;
+}
+
 void LabelItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidget *widget)
 {
+    // On screen (a widget to paint on; prints and PDFs have none), leave off a
+    // dimension's words when they would run past its ends.
+    if (widget && m_span > 0)
+        if (auto *view = qobject_cast<QGraphicsView *>(widget->parentWidget()))
+            if (!fitsAtScale(std::hypot(view->transform().m11(), view->transform().m12())))
+                return;
     double shrink = m_shrink;
     // A room's name shrinks when zooming out would spill it over the walls, down to a
     // size that can still be read.
@@ -408,6 +427,10 @@ void PlanScene::setPrintMode(bool on)
             r.label->setPos(r.home);
         }
     }
+    // Problem badges and other on-screen helpers the plan view adds are never printed.
+    for (QGraphicsItem *item : items())
+        if (item->data(kKindRole).toString() == QLatin1String("issue"))
+            item->setOpacity(on ? 0.0 : 1.0);
     update();
 }
 
@@ -478,6 +501,15 @@ void PlanScene::rebuild(const Project &project)
     addSectionMark(project);
     addWallSectionMarks(project);
     m_cadLayer.clear();
+
+    // Things on a locked layer show but can't be picked.
+    bool anyLocked = false;
+    for (const Layer &l : project.layers())
+        anyLocked = anyLocked || l.locked;
+    if (anyLocked)
+        for (QGraphicsItem *item : m_modelItems)
+            if (const Id id = item->data(kIdRole).toULongLong(); id && itemLocked(project, id))
+                item->setFlag(QGraphicsItem::ItemIsSelectable, false);
 
     const std::unordered_set<Id> keep(previous.begin(), previous.end());
     for (QGraphicsItem *item : m_modelItems)
@@ -3701,6 +3733,7 @@ QGraphicsItemGroup *PlanScene::makeDimension(Vec2 a, Vec2 b, double offset, cons
     auto *label = new LabelItem({text});
     label->setDimension(true);
     label->setData(kKindRole, QStringLiteral("dimtext"));
+    label->setSpan(distance(a, b));
     label->setData(kDimLengthRole, distance(a, b));  // its length, to fit the number between the marks
     if (st.on && st.textAbove) {
         label->setAbove(true);

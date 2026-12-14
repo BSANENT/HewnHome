@@ -59,7 +59,10 @@ QString formatArea(double mm2, System system)
     return QString::number(std::lround(sqft)) + QStringLiteral(" sq ft");
 }
 
-std::optional<double> parseLength(const QString &input, System system)
+namespace {
+
+// One length as typed, without any sums: 12', 12'6", 6 1/2", 3.5m, 14.
+std::optional<double> parseSimple(const QString &input, System system)
 {
     const QString text = input.trimmed().toLower();
     if (text.isEmpty())
@@ -100,6 +103,99 @@ std::optional<double> parseLength(const QString &input, System system)
     if (!ok)
         return std::nullopt;
     return system == System::Imperial ? bare * kMmPerFoot : bare;
+}
+
+std::optional<double> plainNumber(const QString &text)
+{
+    bool ok = false;
+    const double v = text.trimmed().toDouble(&ok);
+    return ok ? std::optional<double>(v) : std::nullopt;
+}
+
+// Lengths with sums: 12' 6" + 3', 14' - 6" (spaced), 10'/2 and 3 * 2' 6".
+// A hyphen with no spaces round it stays part of the length (12'-6" is 12' 6").
+std::optional<double> parseExpression(const QString &input, System system, int depth)
+{
+    const QString text = input.trimmed();
+    if (text.isEmpty() || depth > 12)
+        return std::nullopt;
+    auto split = [&](qsizetype i, auto combine) -> std::optional<double> {
+        const QString left = text.left(i), right = text.mid(i + 1);
+        if (left.trimmed().isEmpty() || right.trimmed().isEmpty())
+            return std::nullopt;
+        return combine(left, right);
+    };
+    auto addSub = [&](bool spacedOnly) -> std::optional<double> {
+        for (qsizetype i = text.size() - 1; i > 0; --i) {
+            const QChar c = text.at(i);
+            const bool spaced = i + 1 < text.size() && text.at(i - 1).isSpace() && text.at(i + 1).isSpace();
+            if (c != QLatin1Char('+') && !(c == QLatin1Char('-') && (spaced || !spacedOnly)))
+                continue;
+            const auto v = split(i, [&](const QString &l, const QString &r) -> std::optional<double> {
+                const auto a = parseExpression(l, system, depth + 1);
+                const auto b = parseExpression(r, system, depth + 1);
+                if (!a || !b)
+                    return std::nullopt;
+                return c == QLatin1Char('+') ? *a + *b : *a - *b;
+            });
+            if (v)
+                return v;
+        }
+        return std::nullopt;
+    };
+    if (auto v = addSub(true))
+        return v;
+    if (auto v = parseSimple(text, system))
+        return v;
+    if (auto v = addSub(false))
+        return v;
+    // Times and divide: a length and a plain number.
+    for (qsizetype i = text.size() - 1; i > 0; --i) {
+        const QChar c = text.at(i);
+        if (c != QLatin1Char('*') && c != QChar(0x00D7) && c != QLatin1Char('/'))
+            continue;
+        const auto v = split(i, [&](const QString &l, const QString &r) -> std::optional<double> {
+            if (c == QLatin1Char('/')) {
+                const auto a = parseExpression(l, system, depth + 1);
+                const auto b = plainNumber(r);
+                if (!a || !b || *b == 0)
+                    return std::nullopt;
+                return *a / *b;
+            }
+            if (const auto b = plainNumber(r))
+                if (const auto a = parseExpression(l, system, depth + 1))
+                    return *a * *b;
+            if (const auto a = plainNumber(l))
+                if (const auto b = parseExpression(r, system, depth + 1))
+                    return *a * *b;
+            return std::nullopt;
+        });
+        if (v)
+            return v;
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+std::optional<double> parseLength(const QString &input, System system)
+{
+    QString text = input.trimmed();
+    if (text.startsWith(QLatin1Char('=')))
+        text = text.mid(1);
+    return parseExpression(text, system, 0);
+}
+
+std::optional<double> parseLengthChange(const QString &input, double current, System system)
+{
+    const QString text = input.trimmed();
+    if (text.size() > 1 && (text.front() == QLatin1Char('+') || text.front() == QLatin1Char('-'))) {
+        const auto change = parseLength(text.mid(1), system);
+        if (!change)
+            return std::nullopt;
+        return text.front() == QLatin1Char('+') ? current + *change : current - *change;
+    }
+    return parseLength(text, system);
 }
 
 std::optional<std::pair<double, double>> parseSize(const QString &text, System system)

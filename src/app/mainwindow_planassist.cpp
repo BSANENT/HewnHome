@@ -204,6 +204,7 @@ void MainWindow::createPlanAssistTools()
     m_options[Tool::Dimension].push_back(annotate);
     m_options[Tool::Note] = m_options[Tool::Dimension];
     m_options[Tool::Point] = m_options[Tool::Dimension];
+    m_options[Tool::Measure] = m_options[Tool::Dimension];
 
     auto *printCheck = new QAction(tr("Check before printing…"), this);
     printCheck->setToolTip(tr("Missing tags and labels, undimensioned walls, bedrooms without egress or smoke alarms"));
@@ -279,7 +280,7 @@ void MainWindow::kitchenLayout()
 {
     const Room *room = roomForLayout(RoomType::Kitchen);
     if (!room) {
-        QMessageBox::information(this, tr("Kitchen layout"), tr("Select the kitchen room first (click inside it in Select)."));
+        showBanner(tr("Select the kitchen room first (click inside it in Select)."), false, tr("Kitchen layout"));
         return;
     }
     const Id roomId = room->id;
@@ -325,33 +326,31 @@ void MainWindow::kitchenLayout()
     Project trial = m_doc->project();
     const LayoutResult r = run(trial);
     if (!r.ok) {
-        QMessageBox::information(this, tr("Kitchen layout"), r.notes.join(QStringLiteral("\n")));
+        showBanner(r.notes.join(QStringLiteral(" ")), false, tr("Kitchen layout"));
         return;
     }
     snapshotEdit(m_doc, tr("Kitchen layout"), [&](Project &p) { run(p); });
-    statusBar()->showMessage(r.notes.join(QStringLiteral("  ")), 10000);
+    showBanner(tr("Kitchen laid out. %1").arg(r.notes.join(QStringLiteral(" "))), true);
 }
 
 void MainWindow::bathLayout()
 {
     const Room *room = roomForLayout(RoomType::Bathroom);
     if (!room) {
-        QMessageBox::information(this, tr("Bath layout"), tr("Select the bathroom first (click inside it in Select)."));
+        showBanner(tr("Select the bathroom first (click inside it in Select)."), false, tr("Bath layout"));
         return;
     }
     const Id roomId = room->id;
     Project trial = m_doc->project();
     const LayoutResult r = generateBath(trial, roomId);
     if (!r.ok) {
-        QMessageBox::information(this, tr("Bath layout"), r.notes.join(QStringLiteral("\n")));
+        showBanner(r.notes.join(QStringLiteral(" ")), false, tr("Bath layout"));
         return;
     }
-    const auto answer = QMessageBox::question(this, tr("Bath layout"),
-                                              tr("%1\n\nBath fixtures already in %2 are replaced.").arg(r.notes.join(QStringLiteral("\n")), room->name),
-                                              QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok);
-    if (answer != QMessageBox::Ok)
-        return;
+    // No question first: it goes in, and the banner's Undo takes it back out.
+    const QString roomName = room->name;
     snapshotEdit(m_doc, tr("Bath layout"), [&](Project &p) { generateBath(p, roomId); });
+    showBanner(tr("Bath laid out; fixtures already in %1 were replaced. %2").arg(roomName, r.notes.join(QStringLiteral(" "))), true);
 }
 
 void MainWindow::windowsOnASide()

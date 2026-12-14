@@ -1,5 +1,6 @@
 #pragma once
 #include "curvedwalls.h"
+#include "drafting.h"
 #include "model.h"
 #include "editing.h"
 #include "selection.h"
@@ -25,7 +26,8 @@ enum class Tool { Select, Wall, InsideWall, Room, CustomRoom, Door, Window, Stai
                   BumpOut,                  // see planviewassist.cpp
                   Beam,                     // see planviewbeams.cpp
                   MatchProperties,          // click what to copy from, then what to copy onto
-                  SplitWall };              // click a wall to split it in two there (planviewsplit.cpp)
+                  SplitWall,                // click a wall to split it in two there (planviewsplit.cpp)
+                  Measure };                // tape measure: two clicks, nothing added (planviewfeedback.cpp)
 
 // The 2D plan canvas: grid, zoom and pan, and the drawing tools.
 class PlanView : public QGraphicsView {
@@ -135,6 +137,8 @@ public:
     // Splits typed wall input into its length and angle: "12' 6\" < 45".
     static std::pair<QString, std::optional<double>> splitTypedAngle(const QString &text);
     void nudgeSelection(hewn::Vec2 delta);
+    // Adds everything on this floor like what is selected (similar.h).
+    void selectSimilar();
 
     // One undoable change to the project, without moving the view.
     void applyEdit(const QString &undoText, const std::function<void(hewn::Project &)> &change);
@@ -324,6 +328,15 @@ private:
     QLineEdit *m_spanEdit = nullptr;
     void applySpanValue(const SpanDim &dim, hewn::Id wallId, double value);
     void addSpanDim(hewn::Vec2 a, hewn::Vec2 b, hewn::Vec2 side, double value, const QString &what, const SpanDim &base);
+    // Double-click to edit on the plan (planviewinline.cpp): a box where the thing is drawn.
+    QLineEdit *m_inlineEdit = nullptr;
+    void inlineEditor(hewn::Vec2 where, const QString &text, const QString &tip, int width,
+                      const std::function<void(const QString &)> &apply);
+public:
+    // Opens a box on the plan for what is under viewPos (note, dimension, wall length,
+    // door or window size, cabinet width). False if there is nothing to type there.
+    bool editInPlaceAt(QPoint viewPos);
+private:
     // Quick tools beside a selected door, window or other object (planviewquick.cpp).
     QFrame *m_quick = nullptr;
     void updateQuickTools();
@@ -370,6 +383,48 @@ private:
     QGraphicsPathItem *m_guide = nullptr;  // polar tracking line while drawing walls
     QGraphicsItemGroup *m_previewDim = nullptr;
     QGraphicsEllipseItem *m_snapMarker = nullptr;
+    // What the point snapped to, in words beside the marker ("End", "Midpoint", "Wall face").
+    class QGraphicsSimpleTextItem *m_snapLabel = nullptr;
+    void showSnapLabel(hewn::SnapKind kind);
+    bool snapOptionsShowLabels() const { return m_snapLabels; }
+    bool m_snapLabels = true;
+public:
+    static QString snapLabelText(hewn::SnapKind kind);
+    // The words beside the snap marker can be turned off (Settings).
+    void setSnapLabels(bool on) { m_snapLabels = on; }
+    bool snapLabels() const { return m_snapLabels; }
+    // The snap marker's words, as showing now (empty when hidden): for tests.
+    QString snapLabelShowing() const;
+    // A click that did nothing: why, in a note by the cursor (planviewfeedback.cpp).
+    void explainClick(const QString &why);
+    QString clickExplanation() const;  // the note showing now, or empty
+    // Problems on the plan: a badge where each of the plan checker's problems is,
+    // on the floor showing. Click one to pick what it is about.
+    void setIssueMarkers(const std::vector<hewn::PlanIssue> &issues);
+    void setShowIssues(bool on);
+    bool showIssues() const { return m_showIssues; }
+    void setShowSuggestions(bool on) { m_showSuggestions = on; }
+    const std::vector<hewn::PlanIssue> &issueMarkers() const { return m_issues; }
+signals:
+    void issueClicked(const hewn::PlanIssue &issue);
+private:
+    bool issueMarkerClick(QPoint viewPos);
+    // Tape measure.
+    std::optional<hewn::Vec2> m_measureStart, m_measureEnd;
+    QGraphicsPathItem *m_measureLine = nullptr;
+    class QGraphicsSimpleTextItem *m_measureText = nullptr;
+    void measureClick(hewn::Vec2 p);
+    void showMeasure(hewn::Vec2 a, hewn::Vec2 b);
+    void clearMeasure();
+public:
+    QString measureReadout() const;  // the tape measure's words showing now (for tests)
+private:
+    std::vector<QGraphicsItem *> m_issueMarkers;
+    std::vector<hewn::PlanIssue> m_issues;
+    bool m_showIssues = true;
+    bool m_showSuggestions = false;
+    QLabel *m_explain = nullptr;
+    class QTimer *m_explainTimer = nullptr;
     hewn::Vec2 m_cursor;                 // last snapped mouse position
     QString m_typed;                     // what the user has typed so far
     QLabel *m_entry = nullptr;           // floating box showing m_typed
