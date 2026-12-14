@@ -8,6 +8,8 @@
 #include "propertiespanel.h"
 #include "templates.h"
 #include "checkerpanel.h"
+#include "newprojectdialog.h"
+#include "recentprojects.h"
 #include "units.h"
 
 #include <QAbstractButton>
@@ -15,6 +17,14 @@
 #include <QDialog>
 #include <QLineEdit>
 #include <QLabel>
+#include <QCheckBox>
+#include <QFileInfo>
+#include <QListWidget>
+#include <QMenu>
+#include <QTabWidget>
+#include <QTemporaryDir>
+#include <QTreeWidget>
+#include <functional>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QStandardPaths>
@@ -33,10 +43,13 @@ QString plain(QString text) { return text.remove(QLatin1Char('&')).remove(QStrin
 class DialogGuard : public QObject {
 public:
     QStringList seen;
+    bool paused = false;
     DialogGuard()
     {
         m_timer.setInterval(50);
         connect(&m_timer, &QTimer::timeout, this, [this] {
+            if (paused)
+                return;
             if (QWidget *w = QApplication::activeModalWidget()) {
                 seen << w->windowTitle();
                 if (auto *box = qobject_cast<QMessageBox *>(w)) {
@@ -364,6 +377,156 @@ private slots:
         LabelItem::tidy = false;
         QVERIFY(label.fitsAtScale(0.01));
         LabelItem::tidy = true;
+    }
+
+    // Runs `inspect` on the dialog `open` puts up, then closes it.
+    void withDialog(const QString &objectName, const std::function<void()> &open, const std::function<void(QDialog *)> &inspect)
+    {
+        bool seen = false;
+        guard->paused = true;
+        QTimer::singleShot(100, this, [&] {
+            guard->paused = false;
+            auto *d = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (d && d->objectName() == objectName) {
+                seen = true;
+                inspect(d);
+                d->accept();
+            }
+        });
+        open();
+        QVERIFY2(seen, qPrintable(objectName + QStringLiteral(" did not open")));
+        guard->seen.clear();
+    }
+    QString savedTemplate(QTemporaryDir &dir, StarterTemplate kind, const QString &name)
+    {
+        const QString path = dir.filePath(name);
+        doc->newProject(buildTemplate(kind));
+        QString error;
+        doc->save(path, &error);
+        doc->undoStack()->setClean();
+        return path;
+    }
+
+    // #4 Opened files go to the top of File > Open recent, and a gone file drops off.
+    void openRecent()
+    {
+        recent::clear();
+        QTemporaryDir dir;
+        const QString a = savedTemplate(dir, StarterTemplate::Ranch, QStringLiteral("Ranch.hewn"));
+        const QString b = savedTemplate(dir, StarterTemplate::Garage, QStringLiteral("Garage.hewn"));
+        QVERIFY(w->openFile(a));
+        QVERIFY(w->openFile(b));
+        QCOMPARE(recent::projects(), (QStringList{QFileInfo(b).absoluteFilePath(), QFileInfo(a).absoluteFilePath()}));
+        auto *menu = w->findChild<QMenu *>(QStringLiteral("recentMenu"));
+        QVERIFY(menu);
+        emit menu->aboutToShow();
+        QStringList names;
+        for (QAction *act : menu->actions())
+            names << act->text();
+        QVERIFY2(names.mid(0, 2) == (QStringList{QStringLiteral("Garage"), QStringLiteral("Ranch")}), qPrintable(names.join(", ")));
+        // Picking one opens it.
+        for (QAction *act : menu->actions())
+            if (act->text() == QStringLiteral("Ranch"))
+                act->trigger();
+        QCOMPARE(QFileInfo(doc->filePath()).fileName(), QStringLiteral("Ranch.hewn"));
+        QFile::remove(b);
+        QCOMPARE(recent::projects(), QStringList{QFileInfo(a).absoluteFilePath()});
+    }
+
+    // #4 The New project window lists recent projects and opens one.
+    void recentInNewProjectWindow()
+    {
+        recent::clear();
+        QTemporaryDir dir;
+        const QString a = savedTemplate(dir, StarterTemplate::Adu, QStringLiteral("Cottage.hewn"));
+        QVERIFY(w->openFile(a));
+        doc->newProject();
+        withDialog(QStringLiteral("newProjectDialog"), [&] { w->newProject(); }, [](QDialog *d) {
+            auto *list = d->findChild<QListWidget *>(QStringLiteral("recentProjects"));
+            QVERIFY(list && list->count() == 1);
+            static_cast<NewProjectDialog *>(d)->openRecent(0);
+        });
+        QCOMPARE(QFileInfo(doc->filePath()).fileName(), QStringLiteral("Cottage.hewn"));
+    }
+
+    // #18 Reopening a plan goes back to the floor and zoom it was left at; so does starting up.
+    void reopenWhereYouLeftOff()
+    {
+        recent::clear();
+        recent::setStartupAction(recent::StartupAction::ReopenLast);
+        QTemporaryDir dir;
+        const QString path = savedTemplate(dir, StarterTemplate::TwoStory, QStringLiteral("Two story.hewn"));
+        QVERIFY(w->openFile(path));
+        Project &p = doc->project();
+        QVERIFY(p.levels().size() >= 2);
+        p.setActiveLevel(p.levels()[1].id);
+        doc->notifyChanged();
+        view->resetTransform();
+        view->scale(0.123, 0.123);
+        w->saveViewState();
+        doc->undoStack()->setClean();
+        delete w;
+        w = new MainWindow;
+        w->resize(1600, 1000);
+        w->show();
+        QVERIFY(QTest::qWaitForWindowExposed(w));
+        view = w->findChild<PlanView *>();
+        doc = w->findChild<Document *>();
+        scene = qobject_cast<PlanScene *>(view->scene());
+        QVERIFY(w->startup());
+        QCOMPARE(QFileInfo(doc->filePath()).fileName(), QStringLiteral("Two story.hewn"));
+        QCOMPARE(doc->project().activeLevel(), doc->project().levels()[1].id);
+        QVERIFY(std::abs(view->transform().m11() - 0.123) < 1e-6);
+    }
+
+    // #17 One Settings window with the start-up choice, plan display and snapping.
+    void settingsWindow()
+    {
+        QAction *settings = action(QStringLiteral("Settings…").remove(QStringLiteral("…")));
+        QVERIFY(settings);
+        withDialog(QStringLiteral("settingsDialog"), [&] { settings->trigger(); }, [this](QDialog *d) {
+            auto *tabs = d->findChild<QTabWidget *>();
+            QVERIFY(tabs);
+            QStringList names;
+            for (int i = 0; i < tabs->count(); ++i)
+                names << tabs->tabText(i);
+            QCOMPARE(names, (QStringList{QStringLiteral("General"), QStringLiteral("Plan"), QStringLiteral("Snapping")}));
+            // A box there flips the same switch as the menu.
+            QCheckBox *dark = nullptr;
+            for (QCheckBox *b : d->findChildren<QCheckBox *>())
+                if (b->text().startsWith(QStringLiteral("Dark plan")))
+                    dark = b;
+            QVERIFY(dark);
+            QAction *menuDark = action(QStringLiteral("Dark plan"));
+            const bool was = menuDark->isChecked();
+            dark->setChecked(!was);
+            QCOMPARE(menuDark->isChecked(), !was);
+            dark->setChecked(was);
+        });
+    }
+
+    // #16 Every shortcut in one searchable list.
+    void shortcutsList()
+    {
+        QAction *keys = action(QStringLiteral("Keyboard shortcuts"));
+        QVERIFY(keys);
+        withDialog(QStringLiteral("shortcutsDialog"), [&] { keys->trigger(); }, [](QDialog *d) {
+            auto *tree = d->findChild<QTreeWidget *>(QStringLiteral("shortcutList"));
+            QVERIFY(tree);
+            auto rows = [tree] {
+                QStringList out;
+                for (int g = 0; g < tree->topLevelItemCount(); ++g)
+                    for (int i = 0; i < tree->topLevelItem(g)->childCount(); ++i)
+                        if (!tree->topLevelItem(g)->child(i)->isHidden())
+                            out << tree->topLevelItem(g)->child(i)->text(0);
+                return out;
+            };
+            QVERIFY(rows().contains(QStringLiteral("Select similar")));
+            QVERIFY(rows().contains(QStringLiteral("Tape measure")));
+            QVERIFY(rows().size() > 40);
+            d->findChild<QLineEdit *>()->setText(QStringLiteral("similar"));
+            QCOMPARE(rows(), QStringList{QStringLiteral("Select similar")});
+        });
     }
 };
 

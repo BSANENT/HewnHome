@@ -173,6 +173,7 @@ public:
     void setShortcutsActive(bool on);
 
     bool isModified() const { return !m_undo.isClean(); }
+    QString filePath() const { return m_path; }
     QString displayName() const;
     bool maybeSave();
     bool save();  // Save as when it has no file yet; false if cancelled

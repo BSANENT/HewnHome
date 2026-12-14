@@ -13,6 +13,7 @@ add_library(hewn_ui STATIC
   mainwindow_library.cpp
   mainwindow_snap.cpp
   mainwindow_layersets.cpp
+  mainwindow_ease.cpp recentprojects.h
   layersetui.h layersetui.cpp
   snappanel.h snappanel.cpp
   layouttab_presets.cpp

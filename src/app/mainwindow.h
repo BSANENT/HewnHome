@@ -42,6 +42,16 @@ public:
     // the project showing, asking to save it first, and opens the new one.
     bool startNewHouse(const hewn::NewHouseOptions &options, const hewn::HouseBrief &brief = {});
     bool startNewBarn(const hewn::barn::NewBarnOptions &options);
+    // What HewnHome does when it starts with nothing to open (Settings): recover a
+    // crash, reopen the last project where you left off, or the New project window.
+    bool startup();
+    // Opens a project from the recent list, asking to save this one first.
+    bool openRecent(const QString &path);
+    // Where you left off in this plan (floor, Show, tab, zoom), kept per file.
+    void saveViewState();
+    bool restoreViewState();
+    void showSettings();
+    void showShortcuts();
 
 protected:
     void closeEvent(QCloseEvent *event) override;
@@ -75,6 +85,10 @@ private:
     const hewn::Room *roomForLayout(hewn::RoomType want) const;
     // Plan reuse (mainwindow_library.cpp).
     void createLibraryTools();
+    // Easier to get around (mainwindow_ease.cpp): Open Recent, Settings, shortcuts.
+    void createEaseTools();
+    void fillRecentMenu();
+    QMenu *m_recentMenu = nullptr;
     void saveToPlanLibrary();
     void newFromLibrary();
     void kitchenFinishes();

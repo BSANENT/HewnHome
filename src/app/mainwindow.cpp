@@ -1,5 +1,6 @@
 #include "mainwindow.h"
 #include "checkerpanel.h"
+#include "recentprojects.h"
 #include "layersets.h"
 #include "contractordialogs.h"
 #include <QStackedWidget>
@@ -227,6 +228,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     addJobMenu(this, m_doc);  // energy, bid, change orders, job folder
     createDraftingTools();
     createPlanAssistTools();
+    createEaseTools();
     setMetric(QSettings().value(QStringLiteral("metric"), false).toBool(), false);
     refresh();
     m_view->setTool(Tool::Room);
@@ -3743,12 +3745,15 @@ QString MainWindow::displayName() const
 
 void MainWindow::updateTitle()
 {
+    if (!m_doc->filePath().isEmpty() && !m_doc->isModified())
+        recent::note(m_doc->filePath());  // saved or opened: to the top of File > Open recent
     setWindowTitle(QStringLiteral("%1[*] — HewnHome").arg(displayName()));
     setWindowModified(m_doc->isModified());
 }
 
 bool MainWindow::confirmDiscard()
 {
+    saveViewState();  // the plan may be closing: remember where you were in it
     if (!m_doc->isModified())
         return true;
     const auto answer = QMessageBox::question(this, tr("Save changes?"),
@@ -3816,6 +3821,8 @@ bool MainWindow::newProject(bool atStartup)
     NewProjectDialog dialog(this, atStartup);
     if (dialog.exec() != QDialog::Accepted)
         return false;
+    if (!dialog.openPath().isEmpty())
+        return openRecent(dialog.openPath());  // a recent project, picked instead of a new one
     if (dialog.type() == ProjectType::PoleBarn)
         return startNewBarn(dialog.barnOptions());
     NewHouseOptions options = dialog.houseOptions();
@@ -3903,6 +3910,8 @@ bool MainWindow::openFile(const QString &path)
         return false;
     }
     m_view->zoomToFit();
+    recent::note(path);
+    restoreViewState();  // back to the floor, view and zoom it was left at
     return true;
 }
 
