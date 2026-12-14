@@ -18,13 +18,23 @@ public:
 
     void markDirty();
 
+    // Optional mouse handling on the drawing (the paint tool on elevations). `hover`
+    // returns what a click there would do, shown as a tip; empty for nothing.
+    using ClickHandler = std::function<void(QPointF pos, QPoint globalPos, Qt::MouseButton button)>;
+    using HoverHandler = std::function<QString(QPointF pos)>;
+    void setMouseHandlers(ClickHandler click, HoverHandler hover);
+
 protected:
+    void mouseReleaseEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
     void paintEvent(QPaintEvent *) override;
     void resizeEvent(QResizeEvent *) override;
     void showEvent(QShowEvent *) override;
 
 private:
     Renderer m_render;
+    ClickHandler m_click;
+    HoverHandler m_hover;
     QPixmap m_pixmap;
     bool m_dirty = true;
     QTimer *m_timer = nullptr;

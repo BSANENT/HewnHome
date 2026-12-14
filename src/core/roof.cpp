@@ -41,6 +41,7 @@ namespace {
 constexpr double kMerge = 1.0;   // mm: points closer than this are the same corner
 constexpr double kTie = 0.01;    // mm: roof heights closer than this are equal
 constexpr double kFascia = 200;  // mm: depth of the fascia board along the eaves
+constexpr double kGableBackInset = 12.7;  // mm: inside face of a gable or dormer wall, behind its siding
 
 // a*x + b*y + c >= 0 is inside.
 struct HalfPlane {
@@ -1786,10 +1787,22 @@ RoofModel buildRoofUncached(const Project &p)
         const Vec2 apex{t[2].x, t[2].y};
         if (topAt(apex + Vec2{0.5, 0.5}).first > t[2].z + 5 && topAt(apex - Vec2{0.5, 0.5}).first > t[2].z + 5)
             continue;
+        // Wound to face outside (the lower hip slope in front of it, the roof
+        // over the gable behind), whichever way the roof engine wound it: the
+        // mesh sets its painted back in from the siding along that facing.
+        std::array<Vec3, 3> lt = t;
+        const Vec3 tn = cross(lt[1] - lt[0], lt[2] - lt[0]);
+        const double tl = std::hypot(tn.x, tn.y);
+        if (tl > 1e-9) {
+            const Vec2 face{tn.x / tl, tn.y / tl};
+            const Vec2 base{(lt[0].x + lt[1].x) / 2, (lt[0].y + lt[1].y) / 2};
+            if (topAt(base + face * 50.0).first > topAt(base - face * 50.0).first)
+                std::swap(lt[0], lt[1]);  // the apex stays last
+        }
         std::array<Vec3, 3> mt;
         for (int i = 0; i < 3; ++i) {
-            const Vec2 v = toModel({t[size_t(i)].x, t[size_t(i)].y});
-            mt[size_t(i)] = {v.x, v.y, t[size_t(i)].z};
+            const Vec2 v = toModel({lt[size_t(i)].x, lt[size_t(i)].y});
+            mt[size_t(i)] = {v.x, v.y, lt[size_t(i)].z};
         }
         m.gableEnds.push_back(mt);
     }
@@ -1936,13 +1949,19 @@ void addRoofToMesh(const RoofModel &roof, Mesh &mesh)
                 mesh.triangles.push_back({{lift(part[0]), lift(part[i]), lift(part[i + 1])}, n, Surface::Roof});
             }
     }
-    // Filled-in wall above the wall tops: sided like the wall below, flush with it.
-    for (const auto &t : roof.gableEnds) {
-        Vec3 n = normalize(cross(t[1] - t[0], t[2] - t[0]));
+    // A sided wall face with its painted back, for looking out from inside.
+    // The back is set in a little: in the same plane as the siding it fought it
+    // for the depth buffer (nothing is culled), and the wall colour flashed
+    // through the siding as the camera moved.
+    auto sidedFace = [&](const std::array<Vec3, 3> &t) {
+        const Vec3 n = normalize(cross(t[1] - t[0], t[2] - t[0]));
         mesh.triangles.push_back({t, n, Surface::Siding});
-        // The back of it, for looking out from inside.
-        mesh.triangles.push_back({{t[0], t[2], t[1]}, n * -1.0, Surface::Wall});
-    }
+        const Vec3 in = n * -kGableBackInset;
+        mesh.triangles.push_back({{t[0] + in, t[2] + in, t[1] + in}, n * -1.0, Surface::Wall});
+    };
+    // Filled-in wall above the wall tops: sided like the wall below, flush with it.
+    for (const auto &t : roof.gableEnds)
+        sidedFace(t);
     // A higher roof's rake running on over a lower roof: fascia and soffit,
     // until it dies into the lower roof.
     for (const auto &r : roof.stepRakes) {
@@ -2158,11 +2177,8 @@ void addRoofToMesh(const RoofModel &roof, Mesh &mesh)
     }
     for (const RoofModel::DormerModel &d : roof.dormers) {
         edgeTrim(d.eaves, nullptr, false);
-        for (const auto &t : d.walls) {
-            const Vec3 n = normalize(cross(t[1] - t[0], t[2] - t[0]));
-            mesh.triangles.push_back({t, n, Surface::Siding});
-            mesh.triangles.push_back({{t[0], t[2], t[1]}, n * -1.0, Surface::Wall});
-        }
+        for (const auto &t : d.walls)
+            sidedFace(t);
         for (const Triangle &t : d.parts)
             mesh.triangles.push_back(t);
     }
@@ -2799,6 +2815,143 @@ std::vector<RoofLineKind> roofLineKinds(const RoofModel &roof)
         out.push_back(ok && z1 + z2 > 2 * z0 + 1.0 ? RoofLineKind::Valley : RoofLineKind::Hip);
     }
     return out;
+}
+
+double RidgeCapRun::length() const
+{
+    const Vec3 d = b - a;
+    return std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+}
+
+std::vector<RidgeCapRun> ridgeCapRuns(const RoofModel &roof)
+{
+    std::vector<RidgeCapRun> out;
+    if (!roof.valid() || roof.style == RoofStyle::Flat)
+        return out;
+    std::vector<Polygon> plans;
+    for (const RoofFace &f : roof.faces) {
+        Polygon poly;
+        for (const Vec3 &v : f.outline)
+            poly.push_back({v.x, v.y});
+        plans.push_back(poly);
+    }
+    const std::vector<RoofLineKind> kinds = roofLineKinds(roof);
+    const double probe = 60.0;  // mm either side of the line
+    for (size_t i = 0; i < roof.lines.size() && i < kinds.size(); ++i) {
+        if (kinds[i] == RoofLineKind::Valley)
+            continue;
+        const auto &[a, b] = roof.lines[i];
+        if (distance(a, b) < 50.0)
+            continue;
+        const Vec2 m = (a + b) * 0.5, n = (b - a).normalized().perpendicular();
+        double zLine = 0;
+        if (!roofHeightAt(roof, m, zLine))
+            continue;
+        // The face on one side that meets the line (and is not hidden under another).
+        auto sideFace = [&](double s, RoofPlane &plane) {
+            const Vec2 q = m + n * (s * probe);
+            double zTop = 0;
+            if (!roofHeightAt(roof, q, zTop))
+                return false;
+            for (size_t fi = 0; fi < roof.faces.size(); ++fi) {
+                const RoofPlane &pl = roof.faces[fi].plane;
+                if (std::abs(pl.at(m) - zLine) > 10.0 || std::abs(pl.at(q) - zTop) > 1.0 || !containsPoint(plans[fi], q))
+                    continue;
+                plane = pl;
+                // A peak: the face falls away from the line.
+                return pl.at(q) < zLine - probe * 0.02;
+            }
+            return false;
+        };
+        RidgeCapRun run;
+        if (!sideFace(1.0, run.left) || !sideFace(-1.0, run.right))
+            continue;
+        run.kind = kinds[i];
+        run.a = {a.x, a.y, (run.left.at(a) + run.right.at(a)) / 2};
+        run.b = {b.x, b.y, (run.left.at(b) + run.right.at(b)) / 2};
+        out.push_back(run);
+    }
+    return out;
+}
+
+void addRidgeCapToMesh(const RoofModel &roof, Mesh &mesh, unsigned color)
+{
+    // Pre-cut cap shingles 12" wide, folded over the peak (6" down each
+    // face) and laid one over the next at a 6 5/8" exposure: each piece's
+    // butt stands proud of the one under it, and its corners are clipped.
+    // Hips are capped from the eave up so the butts face down the slope.
+    const double half = units::inches(6), exposure = units::inches(6.625), clip = units::inches(1.5);
+    const double lo = units::inches(0.3), hi = units::inches(0.75), fold = units::inches(0.2);
+    auto add = [&](Vec3 p0, Vec3 p1, Vec3 p2, Vec3 want) {
+        Vec3 nrm = normalize(cross(p1 - p0, p2 - p0));
+        if (nrm.x * want.x + nrm.y * want.y + nrm.z * want.z < 0) {
+            std::swap(p1, p2);
+            nrm = nrm * -1.0;
+        }
+        Triangle t{{p0, p1, p2}, nrm, Surface::Roof};
+        t.color = color;
+        t.finish = kRidgeCapFinish;
+        mesh.triangles.push_back(t);
+    };
+    auto quad = [&](Vec3 p0, Vec3 p1, Vec3 p2, Vec3 p3, Vec3 want) {
+        add(p0, p1, p2, want);
+        add(p0, p2, p3, want);
+    };
+    for (RidgeCapRun r : ridgeCapRuns(roof)) {
+        if (r.kind == RoofLineKind::Hip && r.b.z < r.a.z) {
+            std::swap(r.a, r.b);
+            std::swap(r.left, r.right);
+        }
+        const Vec2 a{r.a.x, r.a.y}, b{r.b.x, r.b.y};
+        const double run = distance(a, b);
+        const Vec2 d = (b - a).normalized(), n = d.perpendicular();
+        const double rise = (r.b.z - r.a.z) / run;  // along the line, per mm of plan
+        const double alongK = std::sqrt(1 + rise * rise);
+        // Plan offset per mm measured down a face's slope, across the line.
+        auto acrossK = [](const RoofPlane &pl, Vec2 u) {
+            const double k = pl.a * u.x + pl.b * u.y;
+            return 1 / std::sqrt(1 + k * k);
+        };
+        const double kl = acrossK(r.left, n), kr = acrossK(r.right, n * -1.0);
+        // Across the cap: from the left edge over the crown to the right edge
+        // (mm along the slope, + to the left), and how far back each point's
+        // butt sits (the clipped corners).
+        const double across[5] = {half, half - clip, 0, -(half - clip), -half};
+        const double back[5] = {clip, 0, 0, 0, clip};
+        // A point on the cap: `s` mm (plan) along the line, `w` across, `lift` above the roof.
+        auto at = [&](double s, double w, double lift) {
+            const Vec2 q = a + d * s;
+            if (std::abs(w) < 1e-6)
+                return Vec3{q.x, q.y, r.a.z + rise * s + lift + fold};
+            const Vec2 p = w > 0 ? q + n * (w * kl) : q - n * (-w * kr);
+            return Vec3{p.x, p.y, (w > 0 ? r.left : r.right).at(p) + lift};
+        };
+        const double step = exposure / alongK;
+        const Vec3 up{0, 0, 1}, fwd{d.x, d.y, rise}, toLeft{n.x, n.y, 0};
+        for (double s0 = 0; s0 < run - 1.0; s0 += step) {
+            const double s1 = std::min(run, s0 + step);
+            const bool first = s0 < 1.0;
+            const double under = first ? 0 : lo;  // what the butt stands on
+            Vec3 top0[5], top1[5], foot[5];
+            for (int k = 0; k < 5; ++k) {
+                const double sb = std::min(s1, s0 + back[k] / alongK);
+                const double t = (sb - s0) / (s1 - s0 > 1 ? s1 - s0 : 1);
+                top0[k] = at(sb, across[k], hi + (lo - hi) * t);
+                top1[k] = at(s1, across[k], s1 >= run ? hi + (lo - hi) * (s1 - s0) / step : lo);
+                foot[k] = at(sb, across[k], under);
+            }
+            for (int k = 0; k < 4; ++k) {
+                quad(top0[k], top0[k + 1], top1[k + 1], top1[k], up);
+                quad(foot[k], foot[k + 1], top0[k + 1], top0[k], fwd * -1.0);  // the butt
+            }
+            // Sides down to the field shingles, and the top end of the run.
+            quad(at(s0 + back[0] / alongK, across[0], 0), at(s1, across[0], 0), top1[0], top0[0], toLeft);
+            quad(at(s0 + back[4] / alongK, across[4], 0), top0[4], top1[4], at(s1, across[4], 0), toLeft * -1.0);
+            if (s1 >= run)
+                for (int k = 0; k < 4; ++k)
+                    quad(at(run, across[k], 0), top1[k], top1[k + 1], at(run, across[k + 1], 0), fwd);
+        }
+    }
 }
 
 } // namespace hewn

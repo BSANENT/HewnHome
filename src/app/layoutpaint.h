@@ -43,4 +43,10 @@ struct LayoutViewScale {
     QString label;
 };
 
-bool exportLayoutPdf(const LayoutPaintContext &ctx, const QString &path, QString *error);
+// Writes the sheets (all, or those listed by index) to a PDF with a bookmark for each
+// sheet, and a sheet index and callouts that jump to their sheets. With the template's
+// PDF layers on, each plan's dimensions, electrical, furniture and so on can be turned
+// off and on in the PDF viewer.
+bool exportLayoutPdf(const LayoutPaintContext &ctx, const QString &path, QString *error, const std::vector<int> &sheets = {});
+// Folds a PDF written one page a layer (pdflayers.h) into one page a sheet with optional content.
+bool addPdfLayers(const QString &layeredPath, const QString &path, QString *error);

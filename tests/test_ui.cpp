@@ -16,7 +16,17 @@
 #include "planset.h"
 #include "layoutpaint.h"
 #include "layout.h"
+#include "layoutmerge.h"
+#include "pdfnav.h"
+#include "plansetlayout.h"
+#include "sheettools.h"
+#include "keyplan.h"
+#include "elevation.h"
+#include "pdflayers.h"
+#include "sheetstyle.h"
 #include "mainwindow.h"
+#include "drawingtab.h"
+#include "paintpanel.h"
 #include "newprojectdialog.h"
 #include "pdfexport.h"
 #include "plandims.h"
@@ -44,6 +54,7 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QPainter>
@@ -340,6 +351,123 @@ private slots:
         scene->rebuild(doc->project());
     }
 
+    // The typing box by the cursor: Length and Angle, Tab switches between them.
+    void typingBoxTabSwitchesLengthAndAngle()
+    {
+        view->setWallType(0);
+        view->setWallShape(PlanView::WallShape::Straight);
+        view->setTool(Tool::Wall);
+        frame({-ft(5), -ft(5)}, {ft(30), ft(30)});
+        click({0, 0});
+        moveTo({ft(10), ft(1)});
+        QLabel *box = nullptr;
+        for (QLabel *l : view->viewport()->findChildren<QLabel *>())
+            if (l->isVisible() && l->text().contains(QStringLiteral("Angle")))
+                box = l;
+        QVERIFY2(box, "the length and angle box shows while drawing");
+        QTest::keyClicks(view->viewport(), QStringLiteral("12'"));
+        QTest::keyClick(view, Qt::Key_Tab);
+        QTest::keyClicks(view->viewport(), QStringLiteral("90"));
+        QVERIFY(box->text().contains(QStringLiteral("90°")));
+        key(Qt::Key_Return);
+        QApplication::processEvents();
+        QCOMPARE(int(doc->project().walls().size()), 1);
+        const Wall first = doc->project().walls().front();
+        QVERIFY(distance(first.end, {0, ft(12)}) < 0.5);
+        key(Qt::Key_Escape);
+        // Only the angle typed: the length follows the mouse along it.
+        click({ft(20), 0});
+        QTest::keyClick(view, Qt::Key_Tab);
+        QTest::keyClicks(view->viewport(), QStringLiteral("90"));
+        moveTo({ft(21), ft(8)});
+        key(Qt::Key_Return);
+        key(Qt::Key_Escape);
+        QApplication::processEvents();
+        QCOMPARE(int(doc->project().walls().size()), 2);
+        const Wall second = doc->project().walls().back();
+        QVERIFY(distance(second.start, {ft(20), 0}) < 0.5);
+        QVERIFY(std::abs(second.end.x - ft(20)) < 0.5);
+        QVERIFY(std::abs(second.end.y - ft(8)) < units::inches(6.5));
+        // Backspace in an empty angle goes back to the length.
+        click({ft(25), 0});
+        QTest::keyClick(view, Qt::Key_Tab);
+        key(Qt::Key_Backspace);
+        QTest::keyClicks(view->viewport(), QStringLiteral("5"));
+        QVERIFY(!box->text().contains(QStringLiteral("<b>5°</b>")));
+        key(Qt::Key_Escape);
+        key(Qt::Key_Escape);
+    }
+
+    // Split wall: one click cuts a wall in two; Join walls puts them back.
+    void splitAndJoinWalls()
+    {
+        frame({-ft(5), -ft(5)}, {ft(30), ft(15)});
+        view->setWallType(0);
+        view->setWallShape(PlanView::WallShape::Straight);
+        view->setTool(Tool::Wall);
+        click({0, 0});
+        click({ft(20), 0});
+        key(Qt::Key_Escape);
+        QApplication::processEvents();
+        QCOMPARE(int(doc->project().walls().size()), 1);
+        view->setTool(Tool::SplitWall);
+        click({ft(8), 0});
+        QApplication::processEvents();
+        QCOMPARE(int(doc->project().walls().size()), 2);
+        std::vector<double> lengths;
+        for (const Wall &w : doc->project().walls())
+            lengths.push_back(w.length());
+        std::sort(lengths.begin(), lengths.end());
+        QVERIFY(std::abs(lengths[0] - ft(8)) < 0.5);
+        QVERIFY(std::abs(lengths[1] - ft(12)) < 0.5);
+        // Typed: 3' from the nearer end of the 12' piece.
+        moveTo({ft(18), 0});
+        QTest::keyClicks(view->viewport(), QStringLiteral("3'"));
+        key(Qt::Key_Return);
+        QApplication::processEvents();
+        QCOMPARE(int(doc->project().walls().size()), 3);
+        bool three = false;
+        for (const Wall &w : doc->project().walls())
+            three = three || (std::abs(w.length() - ft(3)) < 0.5 && std::abs(w.end.x - ft(20)) < 0.5);
+        QVERIFY(three);
+        doc->undoStack()->undo();
+        QCOMPARE(int(doc->project().walls().size()), 2);
+        // Join: select one piece; Join walls finds the other.
+        view->setTool(Tool::Select);
+        click({ft(4), 0});
+        QApplication::processEvents();
+        QAction *join = nullptr;
+        for (QAction *a : w->findChildren<QAction *>())
+            if (a->text() == QStringLiteral("Join walls") && !a->menu())
+                join = a;
+        QVERIFY(join);
+        join->trigger();
+        QApplication::processEvents();
+        QCOMPARE(int(doc->project().walls().size()), 1);
+        QVERIFY(std::abs(doc->project().walls().front().length() - ft(20)) < 0.5);
+        VERIFY_VALID(doc->project());
+    }
+
+    // Guides from any corner: a point clicked in line with a wall end lines up exactly.
+    void guidesLineUpWithCorners()
+    {
+        frame({-ft(5), -ft(5)}, {ft(30), ft(15)});
+        Project &p = doc->project();
+        p.addWall(p.makeWall({0, 0}, {ft(20) + units::inches(1), 0}));
+        doc->notifyChanged();
+        QApplication::processEvents();
+        view->setWallType(0);
+        view->setWallShape(PlanView::WallShape::Straight);
+        view->setTool(Tool::Wall);
+        click({ft(20) + units::inches(2), ft(10)});
+        click({ft(5), ft(10)});
+        key(Qt::Key_Escape);
+        QApplication::processEvents();
+        QCOMPARE(int(doc->project().walls().size()), 2);
+        const Wall drawn = doc->project().walls().back();
+        QVERIFY2(std::abs(drawn.start.x - (ft(20) + units::inches(1))) < 0.5, qPrintable(QString::number(drawn.start.x)));
+    }
+
     // Curved walls with the Wall tool: by two ends and a point on the curve, and
     // from a centre with a typed radius and turn; then a window clicked onto one.
     void drawCurvedWallsWithMouse()
@@ -618,6 +746,90 @@ private slots:
 
     // A selected door shows its distances to the wall faces and a bar of quick
     // tools beside it: type a distance to move the door, flip it with one click.
+    // The Colours panel: picking a swatch turns the paint tool on, and a click on
+    // the siding in an elevation tab paints it; undo puts the old colour back. A
+    // typed colour code works the same way.
+    void paintFromColoursPanelOnElevation()
+    {
+        loadTemplate(StarterTemplate::Ranch);
+        auto *panel = w->findChild<PaintPanel *>();
+        QVERIFY(panel);
+        QAbstractButton *navy = nullptr;
+        for (QAbstractButton *b : panel->findChildren<QAbstractButton *>())
+            if (b->property("colourName").toString() == QLatin1String("Deep navy"))
+                navy = b;
+        QVERIFY(navy);
+        const unsigned rgb = navy->property("rgb").toUInt();
+        const unsigned before = doc->project().exterior.sidingColor;
+        QVERIFY(before != rgb);
+
+        // Open the front elevation, then pick the colour.
+        QToolButton *plus = nullptr;
+        for (QToolButton *b : w->findChildren<QToolButton *>())
+            if (b->text() == QLatin1String("+") && b->menu())
+                plus = b;
+        QVERIFY(plus);
+        QAction *front = nullptr;
+        for (QAction *a : plus->menu()->actions())
+            if (a->text().contains(QLatin1String("Front elevation")))
+                front = a;
+        QVERIFY(front);
+        front->trigger();
+        navy->click();
+        QApplication::processEvents();
+        QVERIFY(panel->isVisible());
+        QCOMPARE(panel->colour().value_or(0), rgb);
+        QAction *paint = nullptr;
+        for (QAction *a : w->findChildren<QAction *>())
+            if (a->shortcut() == QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_P))
+                paint = a;
+        QVERIFY(paint && paint->isChecked());
+
+        DrawingTab *tab = nullptr;
+        for (DrawingTab *t : w->findChildren<DrawingTab *>())
+            if (t->isVisible())
+                tab = t;
+        QVERIFY(tab);
+        QTest::qWait(400);  // the drawing renders a moment after it shows
+
+        // Click across the drawing until a click lands on the siding.
+        // The drawing stands on the ground near the bottom, walls under the roof: work up from there.
+        std::vector<QPoint> spots;
+        for (int y = tab->height() - 50; y > tab->height() / 4; y -= 8)
+            for (int x = tab->width() / 3; x < tab->width() * 2 / 3; x += 40)
+                spots.push_back(QPoint(x, y));
+        bool painted = false;
+        for (const QPoint &spot : spots) {
+            QTest::mouseClick(tab, Qt::LeftButton, {}, spot);
+            QApplication::processEvents();
+            painted = doc->project().exterior.sidingColor == rgb;
+            if (painted)
+                break;
+            if (doc->undoStack()->canUndo() && doc->undoStack()->undoText().startsWith(QLatin1String("Colour of"))) {
+                doc->undoStack()->undo();  // landed on another part
+                QTest::qWait(200);
+            }
+        }
+        QVERIFY2(painted, "no click on the front elevation painted the siding");
+        QVERIFY(doc->undoStack()->undoText().contains(QLatin1String("siding")));
+        doc->undoStack()->undo();
+        QCOMPARE(doc->project().exterior.sidingColor, before);
+
+        // A typed code picks a colour too, and shows its name.
+        auto *hex = panel->findChild<QLineEdit *>(QStringLiteral("paintHex"));
+        QVERIFY(hex);
+        hex->setText(QStringLiteral("#123456"));
+        emit hex->returnPressed();
+        QCOMPARE(panel->colour().value_or(0), 0x123456u);
+        QCOMPARE(PaintPanel::colourName(rgb), QStringLiteral("Deep navy"));
+
+        // The panel's Paint button turns painting off.
+        auto *toggle = panel->findChild<QToolButton *>(QStringLiteral("paintToggle"));
+        QVERIFY(toggle && toggle->isChecked());
+        toggle->click();
+        QVERIFY(!paint->isChecked());
+    }
+
     void doorMovesByTypedDimensionAndQuickTools()
     {
         frame({0, 0}, {ft(30), ft(20)});
@@ -879,6 +1091,121 @@ private slots:
         QCOMPARE(jsonBytes(doc->project()), original);  // exporting changes nothing
     }
 
+    // Turning the plan into sheets: a clickable PDF (a bookmark a sheet, the
+    // sheet index and section marks jump), printing part of the set under a
+    // good name, laying out again keeping changes, favourite sheets, templates
+    // and a client presentation kept beside the permit set.
+    void planSetSheetTools()
+    {
+        loadTemplate(StarterTemplate::TwoStory);
+        doc->project().planSet.projectName = QStringLiteral("Smith Residence");
+        doc->project().planSet.revision = QStringLiteral("2");
+        QAction *planSet = planSetAction();
+        QVERIFY(planSet);
+        planSet->trigger();
+        QApplication::processEvents();
+        auto *tab = w->findChild<LayoutTab *>();
+        QVERIFY(tab);
+        const LayoutSettings &l = doc->project().layout;
+        const int count = int(l.sheets.size());
+        QVERIFY(count >= 6);
+        QVERIFY(!l.autoBase.sheets.empty());
+
+        // The PDF: every sheet bookmarked; the cover's index jumps to the sheets; section marks jump too.
+        QTemporaryDir dir;
+        const QString pdf = dir.filePath(QStringLiteral("set.pdf"));
+        QString error;
+        QVERIFY2(tab->exportPdf(pdf, &error), qPrintable(error));
+        PdfNavigation nav;
+        QVERIFY(readPdfNavigation(pdf, &nav));
+        QCOMPARE(nav.pages, count);
+        QCOMPARE(int(nav.bookmarks.size()), count);
+        QCOMPARE(nav.bookmarks[1], QStringLiteral("%1  %2").arg(l.sheets[1].number, l.sheets[1].title));
+        QVERIFY2(nav.jumps[0].size() >= 5, "the sheet index on the cover doesn't jump to its sheets");
+        QVERIFY(std::find(nav.jumps[0].begin(), nav.jumps[0].end(), count - 1) != nav.jumps[0].end() ||
+                l.sheets.back().number == l.sheets[size_t(count - 2)].number);
+        int sectionJumps = 0;
+        for (int i = 1; i < nav.pages; ++i)
+            sectionJumps += int(nav.jumps[size_t(i)].size());
+        QVERIFY2(sectionJumps > 0, "no section mark or callout on the plans jumps to its sheet");
+        for (const auto &uris : nav.uris)
+            QVERIFY(uris.empty());  // every sheet link became a jump
+
+        // Part of the set, under a good name.
+        QCOMPARE(tab->pdfFileName(), QStringLiteral("Smith Residence - Plan set - Rev 2.pdf"));
+        QCOMPARE(tab->pdfFileName({1, 2}), QStringLiteral("Smith Residence - Plan set - Rev 2 - %1 to %2.pdf").arg(l.sheets[1].number, l.sheets[2].number));
+        const QString part = dir.filePath(QStringLiteral("part.pdf"));
+        QVERIFY2(tab->exportPdf(part, &error, {1, 2}), qPrintable(error));
+        QVERIFY(readPdfNavigation(part, &nav));
+        QCOMPARE(nav.pages, 2);
+        QCOMPARE(nav.bookmarks[0], QStringLiteral("%1  %2").arg(l.sheets[1].number, l.sheets[1].title));
+
+        // Laying out again keeps a moved view and a renamed sheet.
+        tab->edit(QStringLiteral("Move view"), [](LayoutSettings &s) { s.sheets[1].views[0].x += 1.5; });
+        tab->edit(QStringLiteral("Rename sheet"), [](LayoutSettings &s) { s.sheets[2].title = QStringLiteral("Upstairs"); });
+        const double movedX = l.sheets[1].views[0].x;
+        LayoutMergeReport r;
+        const LayoutSettings merged = mergeLayout(l, planSetLayout(doc->project(), tab->jobTitle(), true), &r);
+        QCOMPARE(merged.sheets[1].views[0].x, movedX);
+        QCOMPARE(merged.sheets[2].title, QStringLiteral("Upstairs"));
+        QCOMPARE(int(merged.sheets.size()), count);
+        QCOMPARE(r.kept.size(), 2);
+        QVERIFY(r.added.isEmpty() && r.removed.isEmpty());
+
+        // A favourite sheet: saved, then added to the set after the sheet shown.
+        tab->setCurrentSheet(0);
+        tab->saveFavouriteSheet(QStringLiteral("My cover"));
+        QVERIFY(LayoutTab::favouriteSheetNames().contains(QStringLiteral("My cover")));
+        tab->addFavouriteSheet(QStringLiteral("My cover"));
+        QCOMPARE(int(l.sheets.size()), count + 1);
+        QCOMPARE(l.sheets[1].views.size(), l.sheets[0].views.size());
+        QVERIFY(l.sheets[1].number != l.sheets[0].number);
+        QVERIFY(LayoutTab::removeFavouriteSheet(QStringLiteral("My cover")));
+        doc->undoStack()->undo();
+        QCOMPARE(int(l.sheets.size()), count);
+
+        // A template from the gallery: the views move into the new drawing area, one undo step.
+        const int undo = doc->undoStack()->index();
+        const LayoutTemplate right = builtInTemplates()[1].tmpl;
+        tab->applyTemplate(right);
+        QCOMPARE(l.tmpl.style, TitleBlockStyle::Right);
+        const LayoutRect a = layoutDrawingArea(l);
+        for (const LayoutView &v : l.sheets[2].views)  // (sheet 1's plan was moved past the edge above)
+            QVERIFY(v.x + v.w <= a.x + a.w + 0.01);
+        doc->undoStack()->undo();
+        QCOMPARE(doc->undoStack()->index(), undo);
+
+        // A client presentation beside the permit set: switch between them; undo takes it away.
+        tab->startClientPresentation();
+        QCOMPARE(l.name, clientPresentationName());
+        QCOMPARE(int(doc->project().otherLayouts.size()), 1);
+        QCOMPARE(int(doc->project().otherLayouts[0].sheets.size()), count);
+        QCOMPARE(tab->setNames(), QStringList({clientPresentationName(), QStringLiteral("Permit set")}));
+        bool roomSizes = false;
+        for (const LayoutSheet &sh : l.sheets)
+            for (const LayoutView &v : sh.views)
+                roomSizes |= v.kind == LayoutViewKind::RoomSizes;
+        QVERIFY(roomSizes);
+        for (int i = 0; i < int(l.sheets.size()); ++i) {
+            tab->setCurrentSheet(i);
+            QApplication::processEvents();
+            QVERIFY(!tab->grab().isNull());
+        }
+        QCOMPARE(tab->pdfFileName(), QStringLiteral("Smith Residence - Client presentation - Rev 2.pdf"));
+        const QString clientPdf = dir.filePath(QStringLiteral("client.pdf"));
+        QVERIFY2(tab->exportPdf(clientPdf, &error), qPrintable(error));
+        tab->switchToSet(1);
+        QCOMPARE(int(l.sheets.size()), count);
+        QCOMPARE(l.name, QStringLiteral("Permit set"));
+        // Both sets save with the plan.
+        const QString path = dir.filePath(QStringLiteral("plan.hewn"));
+        QVERIFY(doc->save(path, &error));
+        QVERIFY(w->openFile(path));
+        QCOMPARE(int(doc->project().otherLayouts.size()), 1);
+        QCOMPARE(doc->project().otherLayouts[0].name, clientPresentationName());
+        VERIFY_VALID(doc->project());
+    }
+
     // The Layout tab fills a set of sheets and exports them to one PDF, one
     // page per sheet; undo takes the sheets away again.
     void layoutSheetsToPdf()
@@ -921,6 +1248,100 @@ private slots:
     // plan set has, numbered as the plan set numbers them, with its title
     // block. Edits on a sheet are undo steps, and the PDF has a page per sheet
     // drawn by the same code as the screen.
+    // Sheets drafted like a pro's: line weights and wall fills, dimension ends and text above
+    // the line, room names clear of each other, scale bar and key plan, callouts, PDF layers.
+    void professionalSheets()
+    {
+        Project p = buildTemplate(StarterTemplate::TwoStory);
+        p.planSet.status = QStringLiteral("ISSUED FOR PERMIT");
+        p.layout = planSetLayout(p, QStringLiteral("Test"), false);
+        QVERIFY(p.layout.tmpl.drafterWeights && p.layout.tmpl.wallPoche && p.layout.tmpl.pdfLayers);
+        // The plan on a sheet at 1/4" = 1'-0".
+        PlanScene sheetScene;
+        Project copy = p;
+        copy.setActiveLevel(p.levels().front().id);
+        SheetStyle style = sheetStyleFor(p.layout.tmpl);
+        style.mark = 1;  // arrows
+        const SheetStyleScope scope(style);
+        SheetStyleScope::setPtPerMm(0.25 * 72 / units::kMmPerFoot);
+        sheetScene.rebuild(copy);
+        sheetScene.setPrintMode(true);
+        int dark = 0, arrows = 0, above = 0;
+        std::vector<std::pair<LabelItem *, QRectF>> rooms;
+        for (QGraphicsItem *item : sheetScene.items()) {
+            if (item->data(kWallFillRole).toString() == QLatin1String("ext")) {
+                auto *poly = dynamic_cast<QGraphicsPolygonItem *>(item);
+                QVERIFY(poly);
+                dark += 1;
+            }
+            if (item->data(kKindRole).toString() == QLatin1String("dimmark"))
+                ++arrows;
+            if (auto *label = dynamic_cast<LabelItem *>(item)) {
+                if (label->isDimension())
+                    above += label->paperRect().bottom() < 0;
+                if (item->data(kKindRole).toString() == QLatin1String("roomlabel")) {
+                    const double k = sheetStyle().ptPerMm;
+                    const QRectF r = label->paperRect();
+                    rooms.push_back({label, QRectF(label->pos() + r.topLeft() / k, r.size() / k)});
+                    // Room names print 1/8" high (9 points) or smaller where they had to shrink.
+                    QVERIFY(label->shrink() <= 1.0);
+                }
+            }
+        }
+        QVERIFY(dark > 0);
+        QVERIFY(arrows > 0);
+        QVERIFY(above > 0);
+        QVERIFY(rooms.size() >= 4);
+        int overlaps = 0;
+        for (size_t i = 0; i < rooms.size(); ++i)
+            for (size_t j = i + 1; j < rooms.size(); ++j)
+                overlaps += rooms[i].second.intersects(rooms[j].second);
+        QCOMPARE(overlaps, 0);
+        // The drafted look comes off again for the screen.
+        sheetScene.setPrintMode(false);
+
+        // The key plan covers the floor a plan sheet shows, and marks an elevation's sides.
+        const auto sheetWith = [&](LayoutViewKind kind) {
+            for (const LayoutSheet &sh : p.layout.sheets)
+                for (const LayoutView &v : sh.views)
+                    if (v.kind == kind)
+                        return sh;
+            return LayoutSheet{};
+        };
+        QVERIFY(!keyPlanFor(p, sheetWith(LayoutViewKind::Plan)).covered.empty());
+        QCOMPARE(keyPlanFor(p, sheetWith(LayoutViewKind::Elevation)).marks.size(), size_t(4));
+        // The elevations call out their materials, and the line of finishes is gone.
+        const Elevation e = renderElevation(p, Facing::South, 0.02);
+        QVERIFY(std::any_of(e.spots.begin(), e.spots.end(), [](const Elevation::Spot &s) { return s.surface == Surface::Siding; }));
+        for (const LayoutView &v : sheetWith(LayoutViewKind::Elevation).views)
+            QVERIFY(v.kind != LayoutViewKind::Notes);
+
+        // Every sheet paints, and the PDF has layers a viewer can turn off, one page a sheet.
+        PlanScene scene2;
+        LayoutPaintContext ctx;
+        ctx.project = &p;
+        ctx.scene = &scene2;
+        ctx.title = QStringLiteral("Test");
+        QTemporaryDir dir;
+        const QString pdf = dir.filePath(QStringLiteral("layers.pdf"));
+        QString error;
+        QVERIFY2(exportLayoutPdf(ctx, pdf, &error), qPrintable(error));
+        QFile f(pdf);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray bytes = f.readAll();
+        QVERIFY(bytes.contains("/OCProperties"));
+        QCOMPARE(int(bytes.count("/Type /OCG\n")), kPdfLayerCount);
+        QCOMPARE(int(bytes.count("/Type /Page\n")), int(p.layout.sheets.size()));
+        QVERIFY(!QFile::exists(pdf + QStringLiteral(".layers.tmp")));
+        // Without layers: a plain PDF.
+        p.layout.tmpl.pdfLayers = false;
+        const QString plain = dir.filePath(QStringLiteral("plain.pdf"));
+        QVERIFY2(exportLayoutPdf(ctx, plain, &error), qPrintable(error));
+        QFile g(plain);
+        QVERIFY(g.open(QIODevice::ReadOnly));
+        QVERIFY(!g.readAll().contains("/OCProperties"));
+    }
+
     void planSetPreviewAndEdit()
     {
         loadTemplate(StarterTemplate::Ranch);
@@ -1014,6 +1435,47 @@ private slots:
         const size_t onCover = l.sheets[1].views.size();
         tab->sendView(front, 1, QString());
         QCOMPARE(l.sheets[1].views.size(), onCover + 1);
+        // Where a drawing is: every sheet it is on, by number, whatever its scale or frame.
+        {
+            LayoutView back = front;
+            back.arg = QStringLiteral("n");
+            back.scale = 3;
+            const auto found = layoutFindDrawing(doc->project(), front);
+            QVERIFY(found.size() >= 2);
+            QVERIFY(std::any_of(found.begin(), found.end(), [&](auto f) { return f.first == count; }));
+            const QString where = layoutDrawingSheets(doc->project(), front);
+            QVERIFY(where.contains(l.sheets[size_t(count)].number));
+            QVERIFY(where.contains(l.sheets[1].number));
+            QVERIFY(!layoutSameDrawing(doc->project(), front, back));
+            back.arg = QStringLiteral("S");
+            QVERIFY(layoutSameDrawing(doc->project(), front, back));
+            LayoutView plan, firstFloor;
+            plan.kind = firstFloor.kind = LayoutViewKind::Plan;
+            firstFloor.level = doc->project().levels().front().id;
+            QVERIFY(layoutSameDrawing(doc->project(), plan, firstFloor));  // floor 0 is the first floor
+            LayoutView note1, note2;
+            note1.kind = note2.kind = LayoutViewKind::Text;
+            QVERIFY(!layoutSameDrawing(doc->project(), note1, note2));  // text is never "already there"
+        }
+        // The button by the view tabs says when the view on screen is in the set, and where.
+        if (auto *button = w->findChild<QToolButton *>(QStringLiteral("sendToPlanSet"))) {
+            auto *tabs = w->findChild<QTabBar *>();
+            QVERIFY(tabs);
+            for (int i = 0; i < tabs->count(); ++i)
+                if (tabs->tabData(i).toString() == QLatin1String("plan"))
+                    tabs->setCurrentIndex(i);
+            QApplication::processEvents();
+            LayoutView plan;
+            plan.kind = LayoutViewKind::Plan;
+            plan.level = doc->project().activeLevel();
+            const QString where = layoutDrawingSheets(doc->project(), plan);
+            if (where.isEmpty())
+                QVERIFY(button->text().startsWith(QLatin1String("Send to plan set")));
+            else
+                QVERIFY2(button->text().contains(where), qPrintable(button->text()));
+        } else {
+            QFAIL("no Send to plan set button by the view tabs");
+        }
         // Scales: typed in, read back as drafted; one scale for every view of a kind.
         DrawingScale sc;
         QVERIFY(parseDrawingScale(QStringLiteral("3/32\" = 1'-0\""), &sc));
@@ -1373,13 +1835,33 @@ private slots:
     // The 3D view draws the house, not a blank or washed-out picture, and
     // stays the same after many rebuilds. Skipped where there is no OpenGL.
     // Ortho lock from the keyboard: a wall clicked a little off level comes out level.
+    // Shift+O is a window shortcut, so it only fires while this window is the
+    // active one. On a Mac in use, macOS can refuse to bring the test window
+    // forward (another app keeps focus); then the key is checked by its binding
+    // and the action is triggered directly, so the rest still runs.
     void orthoLockDrawsSquare()
     {
         saveSnapOptions(SnapSettings{});
         frame({0, 0}, {ft(30), ft(20)});
         QVERIFY(!view->orthoOn());
-        key(Qt::Key_O, Qt::ShiftModifier);
-        QApplication::processEvents();
+        auto *ortho = w->findChild<QAction *>(QStringLiteral("orthoLock"));
+        QVERIFY(ortho);
+        QVERIFY(ortho->shortcuts().contains(QKeySequence(Qt::SHIFT | Qt::Key_O)));
+        QCOMPARE(ortho->shortcutContext(), Qt::WindowShortcut);
+        w->raise();
+        w->activateWindow();
+        const bool active = QTest::qWaitForWindowActive(w, 5000);
+        if (!active)
+            qWarning("The test window is not the active window (another app has focus), so Shift+O can't reach it; "
+                     "triggering the Ortho action instead. Keep the test window in front to check the key itself.");
+        auto shiftO = [&] {
+            if (active)
+                key(Qt::Key_O, Qt::ShiftModifier);
+            else
+                ortho->trigger();
+            QApplication::processEvents();
+        };
+        shiftO();
         QVERIFY2(view->orthoOn(), "Shift+O did not turn ortho on");
         view->setTool(Tool::Wall);
         click({ft(2), ft(2)});
@@ -1405,8 +1887,8 @@ private slots:
         QCOMPARE(int(doc->project().walls().size()), 2);
         const Wall d = doc->project().walls().back();
         QVERIFY(std::abs(std::abs(d.end.x - d.start.x) - std::abs(d.end.y - d.start.y)) < 0.5);
-        key(Qt::Key_O, Qt::ShiftModifier);
-        QVERIFY(!view->orthoOn());
+        shiftO();
+        QVERIFY2(!view->orthoOn(), "Shift+O did not turn ortho off");
         saveSnapOptions(SnapSettings{});
     }
 

@@ -33,7 +33,7 @@ const StepText kSteps[] = {
      QT_TRANSLATE_NOOP("StepBar", "Choose hip or gable and the slope. The roof follows your exterior walls."),
      QT_TRANSLATE_NOOP("StepBar", "Put on a roof")},
     {QT_TRANSLATE_NOOP("StepBar", "Plan set"),
-     QT_TRANSLATE_NOOP("StepBar", "Save one PDF with a plan for every floor, the four elevations and the materials list."),
+     QT_TRANSLATE_NOOP("StepBar", "The Plan set tab lays out every sheet. To add the view you are looking at, press Send to plan set by the view tabs; it shows a ✓ and the sheet once it is there. Then save the PDF."),
      QT_TRANSLATE_NOOP("StepBar", "Save plan set")},
 };
 } // namespace

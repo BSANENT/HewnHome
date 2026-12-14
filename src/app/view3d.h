@@ -58,6 +58,11 @@ public:
         update();
     }
     float yaw() const { return m_yaw; }
+    // The orbit camera as the plan set keeps it for the cover picture (PlanSetSettings::coverCamera).
+    std::vector<double> cameraPose() const
+    {
+        return {m_target.x(), m_target.y(), m_target.z(), m_yaw, m_pitch, m_distance};
+    }
     void setYaw(float yaw)
     {
         m_yaw = yaw;
@@ -92,6 +97,17 @@ public:
 
     void setWalking(bool on);
     bool isWalking() const { return m_walking; }
+    // Walking: stand at a point of a floor (model millimetres), looking along yaw (degrees from +x) and pitch.
+    void setWalkPose(hewn::Vec2 position, hewn::Id level, float yaw, float pitch = 0)
+    {
+        m_walkPos = position;
+        m_walkLevel = level;
+        m_walkYaw = yaw;
+        m_walkPitch = pitch;
+        m_walkLift = 0;
+        followStairs(0);
+        update();
+    }
 
     // What is under a point of the widget: the nearest surface, in model millimetres.
     struct Pick {
@@ -103,12 +119,24 @@ public:
     };
     Pick pickAt(QPointF pos) const;
 
+    // Hide this / show only this: leave a kind of surface out of the 3D (the roof,
+    // the glass, the cabinets...), or show nothing else. Not saved with the plan.
+    void hideSurface(hewn::Surface s);
+    void showOnlySurface(hewn::Surface s);
+    void showAllSurfaces();
+    bool anySurfaceHidden() const { return !m_hiddenSurfaces.empty() || m_onlySurface >= 0; }
+    bool surfaceShown(hewn::Surface s) const;
+
     // Colour tools: off, pick up a colour (eyedropper), or paint it on with a click.
     enum class ColorTool { Off, Eyedropper, Paint };
     void setColorTool(ColorTool tool);
     ColorTool colorTool() const { return m_colorTool; }
+    // While a colour tool is on: what a click on the part under the mouse would do
+    // ("Paint siding Navy"), shown beside the pointer. Empty: nothing to say.
+    void setHoverText(std::function<QString(const Pick &)> text) { m_hoverText = std::move(text); }
 
-    // The whole finished house from the front corner and the back corner, for the plan set.
+    // The whole finished house from the front corner (or the plan set's cover camera) and the
+    // back corner, for the plan set: softer light and plain lawn, as a rendering would have.
     std::vector<QImage> presentationImages(QSize size);
 
     // The current view at `scale` times the widget's size, for saving.
@@ -151,10 +179,14 @@ private:
     void walkTick();
     void startWalk();
     void changeWalkFloor(int step);
+    void walkTo(hewn::Vec2 to, double dt);
+    void followStairs(double dt);
 
     Document *m_doc;
     float m_pendingYaw = 0, m_pendingPitch = 0, m_pendingZoom = 0;  // frameHouse() before the model was built
     hewn::Mesh m_mesh;
+    std::vector<int> m_hiddenSurfaces;
+    int m_onlySurface = -1;
     bool m_dirty = true;
     // Model edits come in bursts while dragging. On a big house a rebuild takes
     // a while, so the 3D catches up a moment later instead of on every mouse move.
@@ -162,28 +194,39 @@ private:
     qint64 m_lastRebuildMs = 0;
     std::function<hewn::Mesh(const hewn::MeshOptions &)> m_meshSource;
     bool m_fitPending = true;
+    // The camera as the last automatic fit left it, to fit again on a resize until it moves.
+    void rememberAutoFit();
+    bool m_autoFit = false;
+    float m_fitYaw = 0, m_fitPitch = 0, m_fitDistance = 0;
+    QVector3D m_fitTarget;
     bool m_allLevels = false;
     int m_vertexCount = 0;
     int m_groundFirst = 0, m_groundCount = 0;
+    int m_glassFirst = 0, m_glassCount = 0;  // window glass, drawn last and blended
 
     std::unique_ptr<QOpenGLShaderProgram> m_program;
     std::unique_ptr<QOpenGLShaderProgram> m_depthProgram;
+    std::unique_ptr<QOpenGLShaderProgram> m_skyProgram;
     QOpenGLVertexArrayObject m_vao;
     QOpenGLBuffer m_vbo{QOpenGLBuffer::VertexBuffer};
     GLuint m_shadowFbo = 0, m_shadowTex = 0;
     bool m_shadows = true;
     bool m_showGround = true;
+    bool m_soft = false;  // presentation pictures: softer light, plain lawn
     hewn::MeshOptions m_options;
 
     // Orbit camera around m_target, in metres.
     QVector3D m_target;
     float m_yaw = -125.0f;    // degrees, around the vertical axis
-    float m_pitch = 28.0f;   // degrees above the horizon
+    float m_pitch = 16.0f;   // degrees above the horizon
     float m_distance = 20.0f;
     QPoint m_lastMouse;
     QPoint m_pressPos;
     bool m_dragged = false;
     ColorTool m_colorTool = ColorTool::Off;
+    std::function<QString(const Pick &)> m_hoverText;
+    QElapsedTimer m_hoverClock;
+    void showHoverTip(QPointF pos, QPoint globalPos);
     double m_sunHour = 15.0;
 
     // Walk mode: the eye in model millimetres on a floor, looking along m_walkYaw.
@@ -191,6 +234,7 @@ private:
     hewn::Vec2 m_walkPos;
     hewn::Id m_walkLevel = 0;
     float m_walkYaw = 90.0f, m_walkPitch = 0.0f;
+    double m_walkLift = 0;  // mm above the floor's level: partway up a stair
     QSet<int> m_keys;
     QTimer m_walkTimer;
     QElapsedTimer m_walkClock;

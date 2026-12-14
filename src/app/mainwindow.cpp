@@ -1,4 +1,6 @@
 #include "mainwindow.h"
+#include "checkerpanel.h"
+#include "recentprojects.h"
 #include "layersets.h"
 #include "contractordialogs.h"
 #include <QStackedWidget>
@@ -29,6 +31,7 @@
 #include "planset.h"
 #include "plansetdialog.h"
 #include "finishesdialog.h"
+#include "paintpanel.h"
 #include "floorcopydialog.h"
 
 #include "autosave.h"
@@ -66,6 +69,7 @@
 #include "theme.h"
 
 #include <QAction>
+#include <map>
 #include <QUndoView>
 #include <QActionGroup>
 #include <QApplication>
@@ -102,6 +106,7 @@
 #include <QStatusBar>
 #include <QTimer>
 #include <QColorDialog>
+#include <QShortcut>
 #include <QMenu>
 #include <QPixmap>
 #include <QIcon>
@@ -111,6 +116,8 @@
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QHeaderView>
+#include <QStyle>
+#include <QTreeWidget>
 #include <QRegularExpression>
 #include <QToolBar>
 #include <QResizeEvent>
@@ -226,6 +233,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     addJobMenu(this, m_doc);  // energy, bid, change orders, job folder
     createDraftingTools();
     createPlanAssistTools();
+    createSplitJoinTools();
+    createEaseTools();
     setMetric(QSettings().value(QStringLiteral("metric"), false).toBool(), false);
     refresh();
     m_view->setTool(Tool::Room);
@@ -271,7 +280,7 @@ void MainWindow::createActions()
     })->setToolTip(tr("Materials and costs by phase (foundation, framing, dry-in, finish), with a draw schedule"));
     file->addAction(tr("Export p&lot plan…"), this, [this] {
         if (sitePlan(m_doc->project()).empty()) {
-            QMessageBox::information(this, tr("Plot plan"), tr("Draw the first floor's exterior walls first."));
+            showBanner(tr("Draw the first floor's exterior walls first."), false, tr("Plot plan"));
             return;
         }
         QString path = QFileDialog::getSaveFileName(this, tr("Export plot plan"),
@@ -304,7 +313,7 @@ void MainWindow::createActions()
             tab->editPlanSetSettings();
     })->setToolTip(tr("Paper, title block, general notes, and which sheets go in the plan set, in what order and at what scale"));
     QAction *send = file->addAction(tr("Send to plan set…"), this, &MainWindow::sendToPlanSet);
-    send->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_L));
+    send->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_L));
     send->setToolTip(tr("Put the drawing you are looking at (or any other: a plan, the 3D view, an elevation, a section, a schedule, "
                         "a detail, the materials list) on a sheet of the plan set, new or existing"));
     file->addAction(tr("Export for &CAD (DXF)…"), this, [this] {
@@ -370,6 +379,13 @@ void MainWindow::createActions()
             if (item->flags() & QGraphicsItem::ItemIsSelectable)
                 item->setSelected(true);
     });
+    {
+        QAction *similar = edit->addAction(tr("Select similar"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_A), this, [this] {
+            m_view->selectSimilar();
+        });
+        similar->setToolTip(tr("Add everything on this floor like what is selected: walls of the same type and thickness, "
+                               "doors and windows of the same style and size, cabinets of the same kind and width, rooms of the same type"));
+    }
     edit->addSeparator();
     edit->addAction(tr("&Copy"), QKeySequence::Copy, m_view, &PlanView::copySelection);
     edit->addAction(tr("&Paste"), QKeySequence::Paste, m_view, &PlanView::paste);
@@ -578,22 +594,30 @@ void MainWindow::createActions()
     // Doors and windows: each tool with its styles.
     auto *doorStyles = new QActionGroup(this);
     QMenu *doorMenu = toolMenu->addMenu(tr("Door"));
-    for (int i = 0; i <= int(kLastDoorStyle); ++i) {
-        const DoorStyle st = DoorStyle(i);
+    // Icon and short name for each style, in enum order.
+    static const char *doorIcons[] = {"door-hinged", "door-double",   "door-sliding",  "door-pocket",      "door-bifold",
+                                      "door-garage", "door-cased",    "door-passthrough", "door-niche",    "door-barn",
+                                      "door-doublebarn", "door-dutch", "door-entry",    "door-multislide", "door-folding",
+                                      "door-doublepocket"};
+    static const char *doorShort[] = {QT_TR_NOOP("Hinged"),   QT_TR_NOOP("Double"),      QT_TR_NOOP("Sliding"),
+                                      QT_TR_NOOP("Pocket"),   QT_TR_NOOP("Bifold"),      QT_TR_NOOP("Garage"),
+                                      QT_TR_NOOP("Cased"),    QT_TR_NOOP("Pass-through"), QT_TR_NOOP("Niche"),
+                                      QT_TR_NOOP("Barn"),     QT_TR_NOOP("Double barn"), QT_TR_NOOP("Dutch"),
+                                      QT_TR_NOOP("Entry"),    QT_TR_NOOP("Multi-slide"), QT_TR_NOOP("Folding"),
+                                      QT_TR_NOOP("Double pocket")};
+    static_assert(std::size(doorIcons) == size_t(kLastDoorStyle) + 1 && std::size(doorShort) == std::size(doorIcons));
+    std::map<DoorStyle, QAction *> doorActions;
+    for (DoorStyle st : doorStyleOrder()) {
+        const int i = int(st);
         QAction *a = option(doorStyles, doorStyleName(st),
                             isDoorless(st) ? tr("%1, %2 wide: one click in a wall").arg(doorStyleName(st), units::formatLength(typicalWidth(st), units::System::Imperial))
                                            : tr("%1 door, %2 wide").arg(doorStyleName(st), units::formatLength(typicalWidth(st), units::System::Imperial)),
-                            i == 0 ? QKeySequence(Qt::Key_D) : QKeySequence(), [this, st] { m_view->setDoorStyle(st); });
-        a->setChecked(i == 0);
-        static const char *doorIcons[] = {"door-hinged", "door-double", "door-sliding", "door-pocket", "door-bifold", "door-garage",
-                                          "door-cased", "door-passthrough", "door-niche"};
-        static const char *doorShort[] = {QT_TR_NOOP("Hinged"), QT_TR_NOOP("Double"), QT_TR_NOOP("Sliding"),
-                                          QT_TR_NOOP("Pocket"), QT_TR_NOOP("Bifold"), QT_TR_NOOP("Garage"),
-                                          QT_TR_NOOP("Cased"), QT_TR_NOOP("Pass-through"), QT_TR_NOOP("Niche")};
-        static_assert(std::size(doorIcons) == size_t(kLastDoorStyle) + 1 && std::size(doorShort) == std::size(doorIcons));
+                            st == DoorStyle::Hinged ? QKeySequence(Qt::Key_D) : QKeySequence(), [this, st] { m_view->setDoorStyle(st); });
+        a->setChecked(st == DoorStyle::Hinged);
         a->setIcon(toolIcon(QLatin1String(doorIcons[i])));
         a->setIconText(tr(doorShort[i]));
         doorMenu->addAction(a);
+        doorActions[st] = a;
     }
     m_options[Tool::Door] = doorStyles->actions();
     mainTool(tr("Door"), tr("Put doors in walls; pick the style on the bar below (D)"),
@@ -601,17 +625,23 @@ void MainWindow::createActions()
 
     auto *windowStyles = new QActionGroup(this);
     QMenu *windowMenu = toolMenu->addMenu(tr("Window"));
-    for (int i = 0; i <= int(WindowStyle::DoubleHung); ++i) {
-        const WindowStyle st = WindowStyle(i);
+    static const char *windowIcons[] = {"window-fixed", "window-sliding", "window-casement", "window-doublehung", "window-awning",
+                                        "window-hopper", "window-singlehung", "window-archtop", "window-round"};
+    static const char *windowShort[] = {QT_TR_NOOP("Fixed"),  QT_TR_NOOP("Sliding"),     QT_TR_NOOP("Casement"),
+                                        QT_TR_NOOP("Double hung"), QT_TR_NOOP("Awning"), QT_TR_NOOP("Hopper"),
+                                        QT_TR_NOOP("Single hung"), QT_TR_NOOP("Arch top"), QT_TR_NOOP("Round")};
+    static_assert(std::size(windowIcons) == size_t(kLastWindowStyle) + 1 && std::size(windowShort) == std::size(windowIcons));
+    std::map<WindowStyle, QAction *> windowActions;
+    for (WindowStyle st : windowStyleOrder()) {
+        const int i = int(st);
         QAction *a = option(windowStyles, windowStyleName(st),
                             tr("%1 window, %2 wide").arg(windowStyleName(st), units::formatLength(typicalWidth(st), units::System::Imperial)),
-                            i == 0 ? QKeySequence(Qt::Key_N) : QKeySequence(), [this, st] { m_view->setWindowStyle(st); });
+                            st == WindowStyle::Fixed ? QKeySequence(Qt::Key_N) : QKeySequence(), [this, st] { m_view->setWindowStyle(st); });
         a->setChecked(st == m_view->windowStyle());
-        static const char *windowIcons[] = {"window-fixed", "window-sliding", "window-casement", "window-doublehung"};
-        static const char *windowShort[] = {QT_TR_NOOP("Fixed"), QT_TR_NOOP("Sliding"), QT_TR_NOOP("Casement"), QT_TR_NOOP("Double hung")};
         a->setIcon(toolIcon(QLatin1String(windowIcons[i])));
         a->setIconText(tr(windowShort[i]));
         windowMenu->addAction(a);
+        windowActions[st] = a;
     }
     m_options[Tool::Window] = windowStyles->actions();
     // N picks the window tool with the current style, not the first style.
@@ -630,10 +660,10 @@ void MainWindow::createActions()
     insideKey->setShortcut(QKeySequence(Qt::Key_I));
     connect(insideKey, &QAction::triggered, this, [this] { m_view->setWallType(2); });
     addAction(insideKey);
-    connect(m_view, &PlanView::toolChanged, this, [this, wallTypes, doorStyles, windowStyles](Tool) {
+    connect(m_view, &PlanView::toolChanged, this, [this, wallTypes, doorActions, windowActions](Tool) {
         wallTypes->actions().at(m_view->wallType())->setChecked(true);
-        doorStyles->actions().at(int(m_view->doorStyle()))->setChecked(true);
-        windowStyles->actions().at(int(m_view->windowStyle()))->setChecked(true);
+        doorActions.at(m_view->doorStyle())->setChecked(true);
+        windowActions.at(m_view->windowStyle())->setChecked(true);
     });
 
     QAction *stairs = mainTool(tr("Stairs"), tr("Click the bottom step, then the way up; risers fit the floor height (S)"),
@@ -748,6 +778,12 @@ void MainWindow::createActions()
                             tr("Place a point to measure to: a mark on a wall, a cabinet's centre line, any spot. "
                                "Dimensions to it follow it when things move (Shift+M)"),
                             QKeySequence(Qt::SHIFT | Qt::Key_M), [this] { m_view->setTool(Tool::Point); });
+    QAction *measure = option(annotateKinds, tr("Tape measure"),
+                              tr("Measure between two points without adding anything to the plan: the length, how far across "
+                                 "and up, and the angle. Snaps like the other tools (Q)"),
+                              QKeySequence(Qt::Key_Q), [this] { m_view->setTool(Tool::Measure); });
+    measure->setIcon(toolIcon(QStringLiteral("measure")));
+    measure->setIconText(tr("Measure"));
     dimension->setChecked(true);
     dimension->setIcon(toolIcon(QStringLiteral("dimension")));
     note->setIcon(toolIcon(QStringLiteral("note")));
@@ -782,16 +818,18 @@ void MainWindow::createActions()
         if (ok && !pick.isEmpty())
             m_view->startDetailCallout(pick.section(QLatin1Char(' '), 0, 0));
     });
-    m_options[Tool::Dimension] = {dimension, note, leader, point, autoDims, callout};
+    m_options[Tool::Dimension] = {dimension, note, leader, point, measure, autoDims, callout};
     m_options[Tool::Note] = m_options[Tool::Dimension];
     m_options[Tool::Point] = m_options[Tool::Dimension];
-    connect(m_view, &PlanView::toolChanged, this, [dimension, note, point](Tool now) {
+    m_options[Tool::Measure] = m_options[Tool::Dimension];
+    connect(m_view, &PlanView::toolChanged, this, [dimension, note, point, measure](Tool now) {
         if (now == Tool::Dimension) dimension->setChecked(true);
         if (now == Tool::Note) note->setChecked(true);
         if (now == Tool::Point) point->setChecked(true);
+        if (now == Tool::Measure) measure->setChecked(true);
     });
-    QAction *annotateTool = mainTool(tr("Annotate"), tr("Dimensions (M), reference points (Shift+M) and notes (T)"),
-             [this, annotateKinds] { annotateKinds->checkedAction()->trigger(); }, {Tool::Dimension, Tool::Note, Tool::Point});
+    QAction *annotateTool = mainTool(tr("Annotate"), tr("Dimensions (M), reference points (Shift+M), notes (T) and the tape measure (Q)"),
+             [this, annotateKinds] { annotateKinds->checkedAction()->trigger(); }, {Tool::Dimension, Tool::Note, Tool::Point, Tool::Measure});
     toolMenu->addAction(stairs);
     toolMenu->addAction(fixtures);
     toolMenu->addAction(deck);
@@ -1212,6 +1250,19 @@ void MainWindow::createActions()
     });
     savePicture->setToolTip(tr("Save the 3D view as a large picture, at twice the window's size"));
     savePicture->setIconText(tr("Save picture…"));
+    QAction *coverView = view->addAction(tr("Use this 3D view for the plan set &cover"), this, [this, show3d] {
+        if (!show3d->isChecked()) {
+            show3d->setChecked(true);
+            QApplication::processEvents();
+        }
+        Project before = m_doc->project();
+        m_doc->project().planSet.coverCamera = m_view3d->cameraPose();
+        m_doc->notifyChanged();
+        m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Choose the cover picture"), std::move(before), m_doc->project()));
+        statusBar()->showMessage(tr("The plan set's cover picture will be taken from this angle."), 5000);
+    });
+    coverView->setToolTip(tr("Take the plan set's cover picture from where the 3D view looks now"));
+    coverView->setIconText(tr("Cover view"));
 
     // The 3D view's own bar: every 3D toggle, visible and showing whether it is on.
     QToolBar *bar3d = m_view3dBar;
@@ -1232,38 +1283,47 @@ void MainWindow::createActions()
     sunButton->setPopupMode(QToolButton::InstantPopup);
     bar3d->addWidget(sunButton);
     bar3d->addAction(savePicture);
+    bar3d->addAction(coverView);
     bar3d->addSeparator();
 
-    // Colours: right-click anything in 3D, or pick a colour up and paint it on.
-    m_eyedropper = new QAction(tr("Pick colour"), this);
+    // Colours: pick one in the Colours panel (or pick it up with the eyedropper) and paint it on.
+    m_eyedropper = new QAction(tr("Pick up colour"), this);
     m_eyedropper->setCheckable(true);
+    m_eyedropper->setIcon(toolIcon(QStringLiteral("eyedropper")));
     m_eyedropper->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_I));
     m_eyedropper->setToolTip(tr("Eyedropper: click anything in 3D to pick up its colour, then click other parts to paint it on. "
                                 "Right-click any part to choose its colour."));
     m_paint = new QAction(tr("Paint"), this);
     m_paint->setCheckable(true);
-    m_paint->setEnabled(false);
+    m_paint->setIcon(toolIcon(QStringLiteral("finishes")));
     m_paint->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_P));
-    m_paint->setToolTip(tr("Click parts in 3D to paint them the picked colour. Esc stops."));
+    m_paint->setToolTip(tr("Paint: pick a colour in the Colours panel, then click siding, trim, the roof, walls or floors "
+                           "in 3D or on an elevation. Esc stops."));
     view3dMenu->addSeparator();
-    view3dMenu->addAction(m_eyedropper);
     view3dMenu->addAction(m_paint);
-    bar3d->addAction(m_eyedropper);
+    view3dMenu->addAction(m_eyedropper);
     bar3d->addAction(m_paint);
+    bar3d->addAction(m_eyedropper);
+    if (auto *button = qobject_cast<QToolButton *>(bar3d->widgetForAction(m_paint)))
+        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    if (auto *button = qobject_cast<QToolButton *>(bar3d->widgetForAction(m_eyedropper)))
+        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     connect(m_eyedropper, &QAction::triggered, this, [this, show3d](bool on) {
-        if (on && !show3d->isChecked())
+        if (on && !show3d->isChecked() && !elevationTabShowing())
             show3d->setChecked(true);
         m_view3d->setColorTool(on ? View3D::ColorTool::Eyedropper : View3D::ColorTool::Off);
         if (on)
-            statusBar()->showMessage(tr("Click a part in 3D to pick up its colour"), 6000);
+            statusBar()->showMessage(tr("Click a part to pick up its colour"), 6000);
     });
-    connect(m_paint, &QAction::triggered, this, [this](bool on) {
-        m_view3d->setColorTool(on ? View3D::ColorTool::Paint : View3D::ColorTool::Off);
-    });
+    connect(m_paint, &QAction::triggered, this, &MainWindow::setPainting);
     connect(m_view3d, &View3D::colorToolChanged, this, [this](View3D::ColorTool tool) {
         m_eyedropper->setChecked(tool == View3D::ColorTool::Eyedropper);
         m_paint->setChecked(tool == View3D::ColorTool::Paint);
+        if (m_paintPanel)
+            m_paintPanel->setPainting(tool == View3D::ColorTool::Paint);
     });
+    m_view3d->setHoverText([this](const View3D::Pick &pick) { return paintHoverText(pick); });
+    createPaintPanel();
     connect(m_view3d, &View3D::surfaceClicked, this, &MainWindow::surfaceClicked);
 
     // Tooltips name the shortcut, so the buttons teach the hotkeys.
@@ -1380,13 +1440,103 @@ void MainWindow::setSurfaceColour(const View3D::Pick &pick, std::optional<unsign
 void MainWindow::setPickedColour(unsigned rgb)
 {
     m_pickedColour = rgb;
-    QPixmap swatch(16, 16);
-    swatch.fill(QColor::fromRgb(QRgb(rgb)));
+    QPixmap swatch(32, 32);
+    swatch.fill(Qt::transparent);
+    {
+        QPainter p(&swatch);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(QColor(0, 0, 0, 120), 1.5));
+        p.setBrush(QColor::fromRgb(QRgb(rgb)));
+        p.drawRoundedRect(QRectF(3, 3, 26, 26), 6, 6);
+    }
     m_paint->setIcon(QIcon(swatch));
-    m_paint->setText(tr("Paint %1").arg(QColor::fromRgb(QRgb(rgb)).name()));
-    m_paint->setEnabled(true);
-    if (auto *button = qobject_cast<QToolButton *>(m_view3dBar->widgetForAction(m_paint)))
-        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_paint->setText(tr("Paint %1").arg(PaintPanel::colourName(rgb, &m_doc->project().exterior)));
+    if (m_paintPanel)
+        m_paintPanel->setColour(rgb);
+}
+
+bool MainWindow::elevationTabShowing() const
+{
+    return m_viewTabs && m_viewTabs->tabData(m_viewTabs->currentIndex()).toString().startsWith(QLatin1String("elev:"));
+}
+
+void MainWindow::setPainting(bool on)
+{
+    if (on) {
+        // The first time, share the tall Details column so every swatch has room.
+        if (!m_paintDock->property("placed").toBool()) {
+            m_paintDock->setProperty("placed", true);
+            for (QDockWidget *d : findChildren<QDockWidget *>())
+                if (d != m_paintDock && d->windowTitle() == tr("Details") && dockWidgetArea(d) == Qt::RightDockWidgetArea)
+                    tabifyDockWidget(d, m_paintDock);
+        }
+        m_paintDock->show();
+        m_paintDock->raise();
+        // Somewhere to paint: the elevation in front, or the 3D view.
+        if (!elevationTabShowing() && m_show3d && !m_show3d->isChecked())
+            m_show3d->setChecked(true);
+        if (!m_pickedColour)
+            statusBar()->showMessage(tr("Pick a colour in the Colours panel, then click the house to paint it"), 8000);
+        else
+            statusBar()->showMessage(tr("Click siding, trim, the roof, walls or floors to paint them %1. Esc stops.")
+                                         .arg(PaintPanel::colourName(*m_pickedColour, &m_doc->project().exterior)), 8000);
+    }
+    m_view3d->setColorTool(on ? View3D::ColorTool::Paint : View3D::ColorTool::Off);
+}
+
+void MainWindow::createPaintPanel()
+{
+    m_paintDock = new QDockWidget(tr("Colours"), this);
+    m_paintDock->setObjectName(QStringLiteral("paintDock"));
+    m_paintDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetClosable |
+                             QDockWidget::DockWidgetFloatable);
+    m_paintPanel = new PaintPanel(m_paintDock);
+    m_paintPanel->setFinish(m_doc->project().exterior);
+    m_paintDock->setWidget(m_paintPanel);
+    addDockWidget(Qt::RightDockWidgetArea, m_paintDock);
+    m_paintDock->hide();
+    QAction *showPanel = m_paintDock->toggleViewAction();
+    showPanel->setText(tr("Colours and paint"));
+    showPanel->setIcon(toolIcon(QStringLiteral("finishes")));
+    showPanel->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_K));
+    showPanel->setToolTip(tr("The colour picker for the paint tool: your house's colours, siding and roofing ranges, "
+                             "trim and paint colours"));
+    addShortcutToTip(showPanel);
+    if (m_viewMenu)
+        m_viewMenu->addAction(showPanel);
+
+    connect(m_paintPanel, &PaintPanel::colourPicked, this, [this](unsigned rgb) {
+        setPickedColour(rgb);
+        setPainting(true);
+    });
+    connect(m_paintPanel, &PaintPanel::paintToggled, this, &MainWindow::setPainting);
+    connect(m_paintPanel, &PaintPanel::eyedropperRequested, this, [this] {
+        if (!elevationTabShowing() && m_show3d && !m_show3d->isChecked())
+            m_show3d->setChecked(true);
+        m_view3d->setColorTool(View3D::ColorTool::Eyedropper);
+        statusBar()->showMessage(tr("Click a part to pick up its colour"), 6000);
+    });
+    connect(m_doc, &Document::changed, m_paintPanel, [this] { m_paintPanel->setFinish(m_doc->project().exterior); });
+    connect(m_paintDock, &QDockWidget::visibilityChanged, this, [this](bool visible) {
+        if (!visible && m_view3d->colorTool() == View3D::ColorTool::Paint && m_paintDock->isHidden())
+            m_view3d->setColorTool(View3D::ColorTool::Off);
+    });
+}
+
+QString MainWindow::paintHoverText(const View3D::Pick &pick) const
+{
+    const View3D::ColorTool tool = m_view3d->colorTool();
+    QString name = surfaceTargetName(pick).toLower();
+    if (tool == View3D::ColorTool::Eyedropper)
+        return tr("Pick up the colour of the %1").arg(name);
+    if (tool != View3D::ColorTool::Paint)
+        return {};
+    if (!m_pickedColour)
+        return tr("Pick a colour in the Colours panel first");
+    const bool wholeRoom = m_paintPanel && m_paintPanel->wholeRoom();
+    if (!wholeRoom && wallSideAt(pick).first && roomAt(pick))
+        name = tr("this wall of the %1").arg(name.endsWith(tr(" walls")) ? name.chopped(tr(" walls").size()) : name);
+    return tr("Paint the %1 %2").arg(name, PaintPanel::colourName(*m_pickedColour, &m_doc->project().exterior));
 }
 
 void MainWindow::surfaceClicked(const View3D::Pick &pick, QPoint globalPos, bool menu)
@@ -1399,7 +1549,12 @@ void MainWindow::surfaceClicked(const View3D::Pick &pick, QPoint globalPos, bool
             statusBar()->showMessage(tr("Picked %1 from %2. Click parts to paint it on; Esc stops.")
                                          .arg(QColor::fromRgb(QRgb(pick.color)).name(), name.toLower()), 8000);
         } else if (m_view3d->colorTool() == View3D::ColorTool::Paint && m_pickedColour) {
-            setSurfaceColour(pick, *m_pickedColour);
+            setSurfaceColour(pick, *m_pickedColour, m_paintPanel && m_paintPanel->wholeRoom());
+            if (m_paintPanel)
+                m_paintPanel->addRecent(*m_pickedColour);
+        } else if (m_view3d->colorTool() == View3D::ColorTool::Paint) {
+            m_paintDock->show();
+            statusBar()->showMessage(tr("Pick a colour in the Colours panel first"), 6000);
         }
         return;
     }
@@ -1428,9 +1583,12 @@ void MainWindow::surfaceClicked(const View3D::Pick &pick, QPoint globalPos, bool
         popup.addAction(QIcon(swatch), tr("Paint with the picked colour"), this,
                         [this, pick] { setSurfaceColour(pick, *m_pickedColour); });
     }
+    popup.addAction(toolIcon(QStringLiteral("finishes")), tr("Paint with a colour from the Colours panel…"), this,
+                    [this] { setPainting(true); });
     popup.addSeparator();
     popup.addAction(oneWall ? tr("Back to the room's colour") : tr("Back to the usual colour"), this,
                     [this, pick] { setSurfaceColour(pick, std::nullopt); });
+    add3dVisibility(popup, pick);
     popup.exec(globalPos);
 }
 
@@ -1642,7 +1800,10 @@ void MainWindow::applyPlanMode(PlanMode mode)
         m_view->startSiteTool(0);
     m_scene->setMode(mode);
     m_scene->rebuild(m_doc->project());
+    if (m_checker)
+        m_view->setIssueMarkers(m_checker->issues());
     m_view->zoomToFit();
+    refreshSendButton();
     if (mode == PlanMode::Framing)
         statusBar()->showMessage(tr("Studs, headers and joists worked out from this floor's walls. Pick another floor to see its framing."), 10000);
     if (mode == PlanMode::Site)
@@ -1851,7 +2012,7 @@ void MainWindow::editSite()
 {
     const Project &p = m_doc->project();
     if (sitePlan(p).empty()) {
-        QMessageBox::information(this, tr("Site and lot"), tr("Draw the first floor's exterior walls first, so the house has a footprint to place on the lot."));
+        showBanner(tr("Draw the first floor's exterior walls first, so the house has a footprint to place on the lot."), false, tr("Site and lot"));
         return;
     }
     SiteSettings s = effectiveSite(p);
@@ -2461,9 +2622,8 @@ void MainWindow::editRoof()
 
     const RoofModel roof = buildRoof(m_doc->project());
     if (next.enabled && top && !roof.valid())
-        QMessageBox::information(this, tr("Roof"),
-                                 tr("The exterior walls don't close up yet, so there's no roof to build. "
-                                    "Join the walls into a loop and the roof will appear."));
+        showBanner(tr("The exterior walls don't close up yet, so there's no roof to build. "
+                      "Join the walls into a loop and the roof will appear."), false, tr("Roof"));
 }
 
 void MainWindow::addDormer(Vec2 at, DormerKind kind, const QString &name)
@@ -2526,6 +2686,7 @@ void MainWindow::showPlanMenu(QPoint globalPos, Vec2 at, bool selection)
         add(tr("Copy"));
         add(tr("Duplicate"));
         add(tr("Delete"));
+        add(tr("Select similar"));
         menu.addSeparator();
         add(tr("Move point to point"));
         add(tr("Center between walls"));
@@ -2537,6 +2698,7 @@ void MainWindow::showPlanMenu(QPoint globalPos, Vec2 at, bool selection)
             walls += p.wall(id) != nullptr;
         if (walls == 2)
             add(tr("Line up wall faces…"));
+        addSplitJoinMenuItems(menu, at);
         if (walls == 1) {
             add(tr("Offset wall…"));
             Id wallId = 0;
@@ -2778,8 +2940,9 @@ void MainWindow::updateOptionsBar(Tool tool)
         {Tool::Door, QT_TR_NOOP("Door style")},  {Tool::Window, QT_TR_NOOP("Window style")},
         {Tool::Stairs, QT_TR_NOOP("Stairs")},    {Tool::Fixture, QT_TR_NOOP("Cabinets and fixtures")},
         {Tool::Deck, QT_TR_NOOP("Outdoor")},     {Tool::OutdoorShape, QT_TR_NOOP("Outdoor")},        {Tool::Dimension, QT_TR_NOOP("Annotate")},
-        {Tool::Note, QT_TR_NOOP("Annotate")},    {Tool::Point, QT_TR_NOOP("Annotate")},    {Tool::RoofPlane, QT_TR_NOOP("Roof plane slope")},
+        {Tool::Note, QT_TR_NOOP("Annotate")},    {Tool::Point, QT_TR_NOOP("Annotate")},    {Tool::Measure, QT_TR_NOOP("Annotate")},    {Tool::RoofPlane, QT_TR_NOOP("Roof plane slope")},
         {Tool::BumpOut, QT_TR_NOOP("Wall type")},   {Tool::SplitRoom, QT_TR_NOOP("Room")},   {Tool::ConnectRooms, QT_TR_NOOP("Room")},
+        {Tool::SplitWall, QT_TR_NOOP("Wall type")},
         {Tool::ElevationCamera, QT_TR_NOOP("Elevation camera")},
         {Tool::Beam, QT_TR_NOOP("Beam")},
     };
@@ -2794,11 +2957,11 @@ void MainWindow::updateOptionsBar(Tool tool)
     };
     // The bar leads with the tool's own icon and name, so it reads as "this tool's versions".
     static const std::map<Tool, const char *> icons = {
-        {Tool::Select, "select"},   {Tool::Wall, "wall"},        {Tool::InsideWall, "wall"},  {Tool::BumpOut, "wall"},
+        {Tool::Select, "select"},   {Tool::Wall, "wall"},        {Tool::InsideWall, "wall"},  {Tool::BumpOut, "wall"}, {Tool::SplitWall, "wall"},
         {Tool::Room, "room"},       {Tool::CustomRoom, "room"},  {Tool::Preset, "room"},      {Tool::SplitRoom, "room"},
         {Tool::ConnectRooms, "room"}, {Tool::Door, "door"},      {Tool::Window, "window"},    {Tool::Stairs, "stairs"},
         {Tool::Fixture, "cabinets"}, {Tool::Deck, "outdoor"},    {Tool::OutdoorShape, "outdoor"}, {Tool::Dimension, "annotate"},
-        {Tool::Note, "annotate"},   {Tool::Point, "annotate"},   {Tool::RoofPlane, "roofplane"}, {Tool::ElevationCamera, "camera"},
+        {Tool::Note, "annotate"},   {Tool::Point, "annotate"},   {Tool::Measure, "annotate"},   {Tool::RoofPlane, "roofplane"}, {Tool::ElevationCamera, "camera"},
         {Tool::Beam, "beam"}};
     const auto iconIt = icons.find(tool);
     if (iconIt != icons.end()) {
@@ -3049,10 +3212,10 @@ void MainWindow::createFloorControls()
         const SitePlan plan = sitePlan(m_doc->project());
         const std::vector<Polygon> sw = suggestSwales(m_doc->project(), plan);
         if (sw.empty()) {
-            QMessageBox::information(this, tr("Swales"),
-                                     siteGround(plan, plan.empty() ? Vec2{} : centroid(plan.footprint))
-                                         ? tr("The ground falls away from the house on every side, so no swale is needed.")
-                                         : tr("Swales follow the ground: enter lot corner grades under Site and lot…, or import a survey, first."));
+            showBanner(siteGround(plan, plan.empty() ? Vec2{} : centroid(plan.footprint))
+                           ? tr("The ground falls away from the house on every side, so no swale is needed.")
+                           : tr("Swales follow the ground: enter lot corner grades under Site and lot…, or import a survey, first."),
+                       false, tr("Swales"));
             return;
         }
         siteEdit(tr("Add swales"), [sw](Project &p) {
@@ -3100,8 +3263,8 @@ void MainWindow::createFloorControls()
     auto framedOnly = [this] {
         if (hasFramedFloor(m_doc->project().foundation.kind))
             return true;
-        QMessageBox::information(this, tr("Posts and girders"),
-                                 tr("Posts and girders carry a framed floor: choose a crawlspace or basement under Foundation… first."));
+        showBanner(tr("Posts and girders carry a framed floor: choose a crawlspace or basement under Foundation… first."), false,
+                   tr("Posts and girders"));
         return false;
     };
     menu->addAction(tr("Add post or pier"), this, [this, framedOnly] {
@@ -3149,14 +3312,12 @@ void MainWindow::createFloorControls()
     menu->addAction(tr("Delete this floor"), this, [this] {
         const Project &p = m_doc->project();
         if (p.levels().size() <= 1) {
-            QMessageBox::information(this, tr("Delete floor"), tr("A house needs at least one floor."));
+            showBanner(tr("A house needs at least one floor."), false, tr("Delete floor"));
             return;
         }
-        const Level *l = p.level(p.activeLevel());
-        if (QMessageBox::question(this, tr("Delete floor"),
-                                  tr("Delete “%1” and everything on it? You can undo this.").arg(l->name)) != QMessageBox::Yes)
-            return;
+        const QString name = p.level(p.activeLevel())->name;
         floorEdit(tr("Delete floor"), [](Project &q) { q.removeLevel(q.activeLevel()); });
+        showBanner(tr("Deleted “%1” and everything on it.").arg(name), true);
     });
     createSketchMenu();
     createRemodelMenu();
@@ -3479,9 +3640,15 @@ void MainWindow::refresh()
     m_layers->clear();
     for (const Layer &l : p.layers()) {
         auto *item = new QListWidgetItem(l.name, m_layers);
-        item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+        item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable | Qt::ItemIsSelectable);
         item->setCheckState(l.visible ? Qt::Checked : Qt::Unchecked);
         item->setData(Qt::UserRole, QVariant::fromValue<qulonglong>(l.id));
+        if (l.locked) {
+            item->setIcon(toolIcon(QStringLiteral("lock")));
+            item->setToolTip(tr("Locked: it shows, but can't be picked or changed. Right-click to unlock."));
+        } else {
+            item->setToolTip(tr("Tick to show, untick to hide. Right-click to lock it."));
+        }
     }
     m_updatingLayers = false;
 
@@ -3505,6 +3672,7 @@ void MainWindow::refresh()
         m_steps->refresh(p, m_planSetSaved);
     if (m_metric)
         m_metric->setChecked(p.unitSystem == units::System::Metric);
+    refreshSendButton();
     updateTitle();
 }
 
@@ -3562,95 +3730,223 @@ void MainWindow::exportPlanSet()
         tab->showPlanSet();
 }
 
+bool MainWindow::viewOnScreen(LayoutView &v, QString &name) const
+{
+    const Project &p = m_doc->project();
+    const QString tab = m_viewTabs ? m_viewTabs->tabData(m_viewTabs->currentIndex()).toString() : QString();
+    v = LayoutView{};
+    if (tab == QLatin1String("plan") || tab == QLatin1String("plan3d")) {
+        switch (m_scene->mode()) {
+        case PlanMode::Site: v.kind = LayoutViewKind::Site; break;
+        case PlanMode::Foundation: v.kind = LayoutViewKind::Foundation; break;
+        case PlanMode::Framing: v.kind = LayoutViewKind::Framing; break;
+        case PlanMode::Plumbing: v.kind = LayoutViewKind::Plumbing; break;
+        case PlanMode::Hvac: v.kind = LayoutViewKind::Hvac; break;
+        default: v.kind = m_scene->showWiring() ? LayoutViewKind::Electrical : LayoutViewKind::Plan; break;
+        }
+        if (v.kind != LayoutViewKind::Site && v.kind != LayoutViewKind::Foundation)
+            v.level = p.activeLevel();
+    } else if (tab == QLatin1String("3d")) {
+        v.kind = LayoutViewKind::Picture3D;
+        v.showTitle = false;
+    } else if (tab.startsWith(QLatin1String("elev:"))) {
+        v.kind = LayoutViewKind::Elevation;
+        v.arg = tab.mid(5);
+    } else if (tab == QLatin1String("section")) {
+        v.kind = LayoutViewKind::Section;
+    } else {
+        return false;
+    }
+    name = layoutViewTitle(p, v);
+    if (name.isEmpty() || v.kind == LayoutViewKind::Picture3D)
+        name = tr("3D view");
+    name = name.left(1).toUpper() + name.mid(1);
+    return true;
+}
+
+void MainWindow::showOnPlanSet(const LayoutView &v)
+{
+    const auto found = layoutFindDrawing(m_doc->project(), v);
+    LayoutTab *t = planSetTab();
+    if (!t || found.empty())
+        return;
+    t->setCurrentSheet(found.front().first);
+    t->selectView(found.front().second);
+    t->canvas()->setFocus();
+}
+
+void MainWindow::refreshSendButton()
+{
+    if (!m_sendButton)
+        return;
+    LayoutView v;
+    QString name;
+    const QString tab = m_viewTabs ? m_viewTabs->tabData(m_viewTabs->currentIndex()).toString() : QString();
+    m_sendButton->setVisible(tab != QLatin1String("layout"));  // the plan set has its own Add
+    const bool known = viewOnScreen(v, name);
+    const QString where = known ? layoutDrawingSheets(m_doc->project(), v) : QString();
+    QMenu *menu = m_sendButton->menu();
+    menu->clear();
+    if (!where.isEmpty()) {
+        m_sendButton->setText(tr("✓ On plan set: %1").arg(where));
+        m_sendButton->setToolTip(tr("%1 is on sheet %2 of the plan set. Click to go there; the arrow sends another copy or something else.")
+                                     .arg(name, where));
+        m_sendButton->setProperty("placed", true);
+        menu->addAction(tr("Go to it on sheet %1").arg(where.section(QStringLiteral(", "), 0, 0)), this, [this, v] { showOnPlanSet(v); });
+        menu->addAction(tr("Send another copy…"), this, &MainWindow::sendToPlanSet);
+    } else {
+        m_sendButton->setText(known ? tr("Send to plan set") : tr("Send to plan set…"));
+        m_sendButton->setToolTip(known ? tr("%1 is not in the plan set yet. Click to put it on a sheet (Ctrl+Shift+L).").arg(name)
+                                       : tr("Put a drawing on a sheet of the plan set (Ctrl+Shift+L)"));
+        m_sendButton->setProperty("placed", false);
+        menu->addAction(tr("Send this view…"), this, &MainWindow::sendToPlanSet);
+    }
+    menu->addAction(tr("Send something else…"), this, &MainWindow::sendToPlanSet);
+    menu->addSeparator();
+    menu->addAction(tr("Open the plan set"), this, [this] {
+        if (LayoutTab *t = planSetTab())
+            t->showPlanSet();
+    });
+    // The stylesheet picks the colours from the property.
+    m_sendButton->style()->unpolish(m_sendButton);
+    m_sendButton->style()->polish(m_sendButton);
+}
+
 void MainWindow::sendToPlanSet()
 {
     const Project &p = m_doc->project();
     if (p.walls().empty()) {
-        QMessageBox::information(this, tr("Send to plan set"), tr("Draw some walls or rooms first."));
+        showBanner(tr("Draw some walls or rooms first."), false, tr("Send to plan set"));
         return;
     }
     struct Choice {
-        QString name;
+        QString name, group;
         LayoutView view;
     };
     std::vector<Choice> choices;
+    QString group;
     auto choice = [&](const QString &name, LayoutViewKind kind, const QString &arg = {}, Id level = 0, bool title = true) {
         LayoutView v;
         v.kind = kind, v.arg = arg, v.level = level, v.showTitle = title;
-        choices.push_back({name, v});
+        choices.push_back({name, group, v});
     };
-    // What is on screen comes first.
-    const QString tab = m_viewTabs ? m_viewTabs->tabData(m_viewTabs->currentIndex()).toString() : QString();
-    int current = -1;
     const bool many = p.levels().size() > 1;
-    auto planKinds = std::vector<std::pair<LayoutViewKind, QString>>{
+    const std::vector<std::pair<LayoutViewKind, QString>> planKinds = {
         {LayoutViewKind::Plan, tr("floor plan")}, {LayoutViewKind::Framing, tr("framing plan")}, {LayoutViewKind::Plumbing, tr("plumbing plan")},
         {LayoutViewKind::Hvac, tr("heating and cooling plan")}, {LayoutViewKind::Electrical, tr("electrical plan")}};
+    group = tr("Plans");
     for (const auto &[kind, what] : planKinds)
-        for (const Level &l : p.levels()) {
-            const QString name = many ? QStringLiteral("%1 %2").arg(l.name, what) : what.left(1).toUpper() + what.mid(1);
-            LayoutViewKind onScreen = LayoutViewKind::Plan;
-            switch (m_scene->mode()) {
-            case PlanMode::Framing: onScreen = LayoutViewKind::Framing; break;
-            case PlanMode::Plumbing: onScreen = LayoutViewKind::Plumbing; break;
-            case PlanMode::Hvac: onScreen = LayoutViewKind::Hvac; break;
-            default: onScreen = m_scene->showWiring() ? LayoutViewKind::Electrical : LayoutViewKind::Plan; break;
-            }
-            if ((tab == QLatin1String("plan") || tab == QLatin1String("plan3d")) && kind == onScreen && l.id == p.activeLevel() &&
-                m_scene->mode() != PlanMode::Site && m_scene->mode() != PlanMode::Foundation)
-                current = int(choices.size());
-            choice(name, kind, {}, l.id);
-        }
-    if (tab.startsWith(QLatin1String("plan")) && m_scene->mode() == PlanMode::Site)
-        current = int(choices.size());
+        for (const Level &l : p.levels())
+            choice(many ? (l.name.endsWith(QLatin1String("floor"), Qt::CaseInsensitive) && what.startsWith(QLatin1String("floor "))
+                               ? QStringLiteral("%1 %2").arg(l.name, what.mid(6))  // "First floor plan"
+                               : QStringLiteral("%1 %2").arg(l.name, what))
+                        : what.left(1).toUpper() + what.mid(1),
+                   kind, {}, l.id);
     choice(tr("Site plan"), LayoutViewKind::Site);
-    if (tab.startsWith(QLatin1String("plan")) && m_scene->mode() == PlanMode::Foundation)
-        current = int(choices.size());
     choice(tr("Foundation plan"), LayoutViewKind::Foundation);
-    if (tab == QLatin1String("3d"))
-        current = int(choices.size());
-    choice(tr("3D view"), LayoutViewKind::Picture3D, {}, 0, false);
+    group = tr("Elevations and sections");
     for (const auto &[f, name] : {std::pair{"S", tr("Front elevation")}, std::pair{"E", tr("Right elevation")}, std::pair{"N", tr("Back elevation")},
-                                  std::pair{"W", tr("Left elevation")}}) {
-        if (tab == QStringLiteral("elev:") + QLatin1String(f))
-            current = int(choices.size());
+                                  std::pair{"W", tr("Left elevation")}})
         choice(name, LayoutViewKind::Elevation, QString::fromLatin1(f));
-    }
-    if (tab == QLatin1String("section"))
-        current = int(choices.size());
     choice(tr("Building section"), LayoutViewKind::Section);
     choice(tr("Typical wall section"), LayoutViewKind::WallSection);
+    choice(tr("3D view"), LayoutViewKind::Picture3D, {}, 0, false);
+    group = tr("Kitchen and bath walls");
     const auto interiors = interiorElevations(p);
     for (size_t i = 0; i < interiors.size(); ++i)
-        choice(tr("Interior elevation: %1").arg(interiors[i].title), LayoutViewKind::Interior, QString::number(i), 0, false);
+        choice(interiors[i].title, LayoutViewKind::Interior, QString::number(i), 0, false);
+    group = tr("Schedules, lists and notes");
     for (const auto &[key, name] : schedulePartNames())
         choice(name, LayoutViewKind::Schedules, key);
     choice(tr("All schedules"), LayoutViewKind::Schedules);
     choice(tr("Materials list"), LayoutViewKind::Materials, {}, 0, false);
     choice(tr("General notes"), LayoutViewKind::Notes, {}, 0, false);
+    group = tr("Construction details");
     QStringList details = detailsOnSheets(p);
     for (const QString &id : suggestedDetails(p))
         if (!details.contains(id))
             details << id;
     for (const QString &id : details)
         if (const DetailInfo *d = detailInfo(id))
-            choice(tr("Detail %1  %2").arg(d->id, d->title), LayoutViewKind::Detail, id);
+            choice(QStringLiteral("%1  %2").arg(d->id, d->title), LayoutViewKind::Detail, id);
+
+    // What is on screen comes first, picked.
+    LayoutView screenView;
+    QString screenName;
+    int current = -1;
+    if (viewOnScreen(screenView, screenName))
+        for (size_t i = 0; i < choices.size() && current < 0; ++i)
+            if (layoutSameDrawing(p, choices[i].view, screenView))
+                current = int(i);
 
     QDialog dialog(this);
     dialog.setWindowTitle(tr("Send to plan set"));
-    auto *form = new QFormLayout(&dialog);
-    auto *what = new QComboBox(&dialog);
-    for (const Choice &c : choices)
-        what->addItem(c.name);
-    what->setCurrentIndex(std::max(0, current));
-    what->setMaxVisibleItems(24);
-    form->addRow(tr("Send"), what);
+    dialog.resize(620, 640);
+    auto *col = new QVBoxLayout(&dialog);
+    auto *intro = new QLabel(tr("Pick a drawing to put on a sheet. A <b>✓</b> means it is already in the plan set, on the sheet shown."), &dialog);
+    intro->setWordWrap(true);
+    col->addWidget(intro);
+    auto *find = new QLineEdit(&dialog);
+    find->setPlaceholderText(tr("Find a drawing…"));
+    find->setClearButtonEnabled(true);
+    col->addWidget(find);
+    auto *list = new QTreeWidget(&dialog);
+    list->setColumnCount(2);
+    list->setHeaderLabels({tr("Drawing"), tr("In the plan set")});
+    list->setRootIsDecorated(false);
+    list->setUniformRowHeights(true);
+    list->setAlternatingRowColors(false);
+    list->header()->setStretchLastSection(false);
+    list->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    list->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    const QColor placedColor(0x9c, 0xc5, 0x9a), muted(0x8a, 0x84, 0x7c);
+    std::map<QString, QTreeWidgetItem *> groups;
+    QTreeWidgetItem *currentItem = nullptr;
+    for (size_t i = 0; i < choices.size(); ++i) {
+        const Choice &c = choices[i];
+        QTreeWidgetItem *&g = groups[c.group];
+        if (!g) {
+            g = new QTreeWidgetItem(list, {c.group});
+            g->setFlags(Qt::ItemIsEnabled);
+            QFont f = g->font(0);
+            f.setBold(true);
+            g->setFont(0, f);
+            g->setFirstColumnSpanned(true);
+            g->setExpanded(true);
+        }
+        const QString where = layoutDrawingSheets(p, c.view);
+        auto *item = new QTreeWidgetItem(g, {int(i) == current ? tr("%1   (on screen)").arg(c.name) : c.name,
+                                             where.isEmpty() ? tr("Not yet") : tr("✓ %1").arg(where)});
+        item->setData(0, Qt::UserRole, int(i));
+        item->setForeground(1, where.isEmpty() ? muted : placedColor);
+        if (int(i) == current) {
+            QFont f = item->font(0);
+            f.setBold(true);
+            item->setFont(0, f);
+            currentItem = item;
+        }
+    }
+    col->addWidget(list, 1);
+    auto *status = new QLabel(&dialog);
+    status->setWordWrap(true);
+    status->setTextFormat(Qt::RichText);
+    auto *showIt = new QPushButton(tr("Go to it"), &dialog);
+    auto *statusRow = new QHBoxLayout;
+    statusRow->addWidget(status, 1);
+    statusRow->addWidget(showIt);
+    col->addLayout(statusRow);
+
+    auto *form = new QFormLayout;
     auto *where = new QComboBox(&dialog);
     where->addItem(tr("A new sheet at the end"), -1);
     const LayoutSettings &layout = p.layout;
-    for (size_t i = 0; i < layout.sheets.size(); ++i)
-        where->addItem(QStringLiteral("%1   %2").arg(layout.sheets[i].number, layout.sheets[i].title), int(i));
-    form->addRow(tr("To"), where);
+    for (size_t i = 0; i < layout.sheets.size(); ++i) {
+        const int n = int(layout.sheets[i].views.size());
+        where->addItem(n ? tr("%1   %2   (%n drawing(s))", nullptr, n).arg(layout.sheets[i].number, layout.sheets[i].title)
+                         : tr("%1   %2   (empty)").arg(layout.sheets[i].number, layout.sheets[i].title),
+                       int(i));
+    }
+    form->addRow(tr("Put it on"), where);
     auto *title = new QLineEdit(&dialog);
     form->addRow(tr("New sheet's title"), title);
     auto *scale = new QComboBox(&dialog);
@@ -3659,36 +3955,101 @@ void MainWindow::sendToPlanSet()
     for (size_t i = 0; i < scales.size(); ++i)
         scale->addItem(scales[i].label, int(i));
     form->addRow(tr("Scale"), scale);
-    auto sync = [&] {
-        title->setEnabled(where->currentData().toInt() < 0);
-        title->setPlaceholderText(choices[size_t(what->currentIndex())].name);
-        const LayoutViewKind k = choices[size_t(what->currentIndex())].view.kind;
-        scale->setEnabled(k != LayoutViewKind::Picture3D && k != LayoutViewKind::Schedules && k != LayoutViewKind::Materials &&
-                          k != LayoutViewKind::Notes);
-    };
-    connect(what, &QComboBox::currentIndexChanged, &dialog, sync);
-    connect(where, &QComboBox::currentIndexChanged, &dialog, sync);
-    sync();
+    col->addLayout(form);
     if (layout.sheets.empty()) {
-        auto *note = new QLabel(tr("The plan set is laid out first, then this goes on a sheet of its own after the others."), &dialog);
+        auto *note = new QLabel(tr("The plan set has no sheets yet. It is laid out first, then this goes on a sheet of its own after the others."), &dialog);
         note->setWordWrap(true);
-        form->addRow(note);
+        col->addWidget(note);
     }
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-    buttons->button(QDialogButtonBox::Ok)->setText(tr("Send"));
+    QPushButton *ok = buttons->button(QDialogButtonBox::Ok);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    form->addRow(buttons);
-    if (dialog.exec() != QDialog::Accepted)
+    col->addWidget(buttons);
+
+    auto picked = [list]() -> int {
+        const QTreeWidgetItem *it = list->currentItem();
+        return it && it->data(0, Qt::UserRole).isValid() ? it->data(0, Qt::UserRole).toInt() : -1;
+    };
+    constexpr int kShowIt = 2;
+    auto sync = [&] {
+        const int i = picked();
+        ok->setEnabled(i >= 0);
+        const int sheet = where->currentData().toInt();
+        title->setEnabled(sheet < 0);
+        ok->setText(sheet < 0 ? tr("Send to a new sheet") : tr("Send to %1").arg(layout.sheets[size_t(sheet)].number));
+        if (i < 0) {
+            status->setText(tr("Pick a drawing above."));
+            showIt->hide();
+            return;
+        }
+        const Choice &c = choices[size_t(i)];
+        title->setPlaceholderText(c.name);
+        const LayoutViewKind k = c.view.kind;
+        scale->setEnabled(k != LayoutViewKind::Picture3D && k != LayoutViewKind::Schedules && k != LayoutViewKind::Materials &&
+                          k != LayoutViewKind::Notes);
+        const QString on = layoutDrawingSheets(p, c.view);
+        if (on.isEmpty()) {
+            status->setText(tr("<b>%1</b> is not in the plan set yet.").arg(c.name.toHtmlEscaped()));
+            showIt->hide();
+        } else {
+            status->setText(tr("<span style='color:%1'>✓</span> <b>%2</b> is already on sheet %3. Sending it again adds a second copy.")
+                                .arg(placedColor.name(), c.name.toHtmlEscaped(), on.toHtmlEscaped()));
+            showIt->show();
+        }
+    };
+    connect(list, &QTreeWidget::currentItemChanged, &dialog, sync);
+    connect(list, &QTreeWidget::itemDoubleClicked, &dialog, [&](QTreeWidgetItem *it) {
+        if (it && it->data(0, Qt::UserRole).isValid())
+            dialog.accept();
+    });
+    connect(where, &QComboBox::currentIndexChanged, &dialog, sync);
+    connect(showIt, &QPushButton::clicked, &dialog, [&] { dialog.done(kShowIt); });
+    connect(find, &QLineEdit::textChanged, &dialog, [&](const QString &text) {
+        const QString needle = text.trimmed();
+        for (int g = 0; g < list->topLevelItemCount(); ++g) {
+            QTreeWidgetItem *gi = list->topLevelItem(g);
+            int shown = 0;
+            for (int c = 0; c < gi->childCount(); ++c) {
+                const bool match = needle.isEmpty() || gi->child(c)->text(0).contains(needle, Qt::CaseInsensitive);
+                gi->child(c)->setHidden(!match);
+                shown += match;
+            }
+            gi->setHidden(shown == 0);
+        }
+    });
+    if (currentItem) {
+        list->setCurrentItem(currentItem);
+        list->scrollToItem(currentItem, QAbstractItemView::PositionAtCenter);
+    } else if (list->topLevelItemCount() && list->topLevelItem(0)->childCount()) {
+        list->setCurrentItem(list->topLevelItem(0)->child(0));
+    }
+    sync();
+    list->setFocus();
+    const int result = dialog.exec();
+    const int i = picked();
+    if (i < 0)
         return;
-    LayoutView v = choices[size_t(what->currentIndex())].view;
+    if (result == kShowIt) {
+        showOnPlanSet(choices[size_t(i)].view);
+        return;
+    }
+    if (result != QDialog::Accepted)
+        return;
+    LayoutView v = choices[size_t(i)].view;
     if (scale->isEnabled())
         v.scale = scale->currentData().toInt();
     const int sheet = where->currentData().toInt();
-    const QString newTitle = title->text().trimmed().isEmpty() ? choices[size_t(what->currentIndex())].name : title->text().trimmed();
+    const QString newTitle = title->text().trimmed().isEmpty() ? choices[size_t(i)].name : title->text().trimmed();
     if (LayoutTab *t = planSetTab()) {
         t->showPlanSet();
         t->sendView(v, sheet, newTitle);
+        const LayoutSettings &after = m_doc->project().layout;
+        const int at = t->currentSheet();
+        if (at >= 0 && at < int(after.sheets.size()))
+            statusBar()->showMessage(tr("%1 is on sheet %2 %3 now, selected. Drag it to move it, or its corner to resize it.")
+                                         .arg(choices[size_t(i)].name, after.sheets[size_t(at)].number, after.sheets[size_t(at)].title),
+                                     12000);
     }
 }
 
@@ -3724,12 +4085,15 @@ QString MainWindow::displayName() const
 
 void MainWindow::updateTitle()
 {
+    if (!m_doc->filePath().isEmpty() && !m_doc->isModified())
+        recent::note(m_doc->filePath());  // saved or opened: to the top of File > Open recent
     setWindowTitle(QStringLiteral("%1[*] — HewnHome").arg(displayName()));
     setWindowModified(m_doc->isModified());
 }
 
 bool MainWindow::confirmDiscard()
 {
+    saveViewState();  // the plan may be closing: remember where you were in it
     if (!m_doc->isModified())
         return true;
     const auto answer = QMessageBox::question(this, tr("Save changes?"),
@@ -3797,6 +4161,8 @@ bool MainWindow::newProject(bool atStartup)
     NewProjectDialog dialog(this, atStartup);
     if (dialog.exec() != QDialog::Accepted)
         return false;
+    if (!dialog.openPath().isEmpty())
+        return openRecent(dialog.openPath());  // a recent project, picked instead of a new one
     if (dialog.type() == ProjectType::PoleBarn)
         return startNewBarn(dialog.barnOptions());
     NewHouseOptions options = dialog.houseOptions();
@@ -3884,6 +4250,8 @@ bool MainWindow::openFile(const QString &path)
         return false;
     }
     m_view->zoomToFit();
+    recent::note(path);
+    restoreViewState();  // back to the floor, view and zoom it was left at
     return true;
 }
 
@@ -4244,13 +4612,28 @@ void MainWindow::createViewTabs()
     }
     add->setMenu(menu);
     tabRow->addWidget(add);
-    // Whatever is on screen, onto a sheet.
-    auto *sendButton = new QToolButton(central);
-    sendButton->setText(tr("Send to plan set"));
-    sendButton->setToolTip(tr("Put this view on a sheet of the plan set (Ctrl+Alt+L)"));
-    sendButton->setAutoRaise(true);
-    connect(sendButton, &QToolButton::clicked, this, &MainWindow::sendToPlanSet);
-    tabRow->addWidget(sendButton);
+    // Whatever is on screen, onto a sheet. It says when the view is in the plan set already
+    // (and which sheet), and then goes there instead.
+    m_sendButton = new QToolButton(central);
+    m_sendButton->setObjectName(QStringLiteral("sendToPlanSet"));
+    m_sendButton->setPopupMode(QToolButton::MenuButtonPopup);
+    m_sendButton->setMenu(new QMenu(m_sendButton));
+    m_sendButton->setStyleSheet(QStringLiteral(
+        "QToolButton#sendToPlanSet { padding: 3px 10px; border-radius: 5px; border: 1px solid %1; background: %2; color: %3; font-weight: 600; }"
+        "QToolButton#sendToPlanSet:hover { background: %4; }"
+        "QToolButton#sendToPlanSet[placed=\"true\"] { background: transparent; color: #9cc59a; border-color: #4f6b4e; font-weight: normal; }"
+        "QToolButton#sendToPlanSet[placed=\"true\"]:hover { background: #24301f; }"
+        "QToolButton#sendToPlanSet::menu-button { border-left: 1px solid rgba(0,0,0,0.25); width: 16px; }")
+                                    .arg(theme().accent.name(), theme().accent.name(), theme().accentText.name(), theme().accentHover.name()));
+    connect(m_sendButton, &QToolButton::clicked, this, [this] {
+        LayoutView v;
+        QString name;
+        if (viewOnScreen(v, name) && !layoutFindDrawing(m_doc->project(), v).empty())
+            showOnPlanSet(v);
+        else
+            sendToPlanSet();
+    });
+    tabRow->addWidget(m_sendButton);
     tabRow->addStretch(1);
     column->addLayout(tabRow);
     m_viewStack = new QStackedWidget(central);
@@ -4259,6 +4642,7 @@ void MainWindow::createViewTabs()
     setCentralWidget(central);
 
     connect(m_viewTabs, &QTabBar::currentChanged, this, &MainWindow::showViewTab);
+    connect(m_viewTabs, &QTabBar::currentChanged, this, &MainWindow::refreshSendButton);
     connect(m_viewTabs, &QTabBar::tabCloseRequested, this, [this](int index) {
         if (m_viewTabs->count() <= 1)
             return;  // keep one view open
@@ -4363,8 +4747,15 @@ void MainWindow::showViewTab(int index)
             const QString f = kind.mid(5);
             const Facing facing = f == QLatin1String("N") ? Facing::North : f == QLatin1String("E") ? Facing::East
                                   : f == QLatin1String("W") ? Facing::West : Facing::South;
-            render = [this, facing](QSize size, qreal dpr) {
+            // The last elevation drawn and where, so a click can find the part under it.
+            struct Drawn {
+                Elevation e;
+                QRectF target;
+            };
+            auto drawn = std::make_shared<Drawn>();
+            render = [this, facing, drawn](QSize size, qreal dpr) {
                 const Project &p = m_doc->project();
+                drawn->e = Elevation{};
                 QPixmap pm(size * dpr);
                 pm.setDevicePixelRatio(dpr);
                 pm.fill(Qt::white);
@@ -4383,10 +4774,51 @@ void MainWindow::showViewTab(int index)
                 const double drawW = (e.width() + 2 * ground) * k + 170;
                 const QPointF origin((size.width() - drawW) / 2 + ground * k, size.height() - 40 - e.height() * k);
                 paintElevation(painter, origin, k, e, p, 9);
+                drawn->e = e;
+                drawn->target = QRectF(origin, QSizeF(e.width() * k, e.height() * k));
                 return pm;
             };
+            // The paint tool, eyedropper and right-click colour menu work on the drawing too.
+            auto pickAt = [this, drawn](QPointF pos) {
+                View3D::Pick pick;
+                const Elevation &e = drawn->e;
+                if (e.empty() || drawn->target.isEmpty() || !drawn->target.contains(pos))
+                    return pick;
+                const int x = int((pos.x() - drawn->target.left()) / drawn->target.width() * e.image.width());
+                const int y = int((pos.y() - drawn->target.top()) / drawn->target.height() * e.image.height());
+                const int s = e.surfaceAt(x, y);
+                if (s < 0)
+                    return pick;
+                pick.hit = true;
+                pick.surface = Surface(s);
+                // Seen from outside: well away from any room, so it paints the outside.
+                pick.point = pick.cameraSide = {0, 0, -1e9};
+                pick.color = surfaceColor(pick.surface, m_doc->project().exterior);
+                return pick;
+            };
+            auto *tab = new DrawingTab(m_doc, render, m_viewStack);
+            tab->setMouseHandlers(
+                [this, pickAt](QPointF pos, QPoint global, Qt::MouseButton button) {
+                    const bool menu = button == Qt::RightButton;
+                    if (!menu && (button != Qt::LeftButton || m_view3d->colorTool() == View3D::ColorTool::Off))
+                        return;
+                    const View3D::Pick pick = pickAt(pos);
+                    if (pick.hit)
+                        surfaceClicked(pick, global, menu);
+                },
+                [this, pickAt](QPointF pos) {
+                    if (m_view3d->colorTool() == View3D::ColorTool::Off)
+                        return QString();
+                    const View3D::Pick pick = pickAt(pos);
+                    return pick.hit ? paintHoverText(pick) : QString();
+                });
+            // Esc puts the paint tool or eyedropper down here too.
+            auto *esc = new QShortcut(QKeySequence(Qt::Key_Escape), tab, nullptr, nullptr, Qt::WidgetShortcut);
+            connect(esc, &QShortcut::activated, this, [this] { m_view3d->setColorTool(View3D::ColorTool::Off); });
+            page = tab;
         }
-        page = new DrawingTab(m_doc, render, m_viewStack);
+        if (!page)
+            page = new DrawingTab(m_doc, render, m_viewStack);
         m_viewStack->addWidget(page);
         m_drawingPages[kind] = page;
     }

@@ -28,6 +28,7 @@
 #include "foundation.h"
 #include "mep.h"
 #include "planset.h"
+#include "projectinfo.h"
 #include "roof.h"
 #include "finishes.h"
 #include "geometry.h"
@@ -75,64 +76,193 @@ void paintRichTitleBlock(QPainter &painter, const QRectF &printable, const QStri
 }
 } // namespace
 
+QStringList planSetStatuses()
+{
+    return {QObject::tr("PRELIMINARY - NOT FOR CONSTRUCTION"), QObject::tr("FOR REVIEW"), QObject::tr("ISSUED FOR PERMIT"),
+            QObject::tr("ISSUED FOR BID"), QObject::tr("ISSUED FOR CONSTRUCTION"), QObject::tr("AS BUILT")};
+}
+
 void paintPlanSetTitleBlock(QPainter &painter, const QRectF &block, const hewn::PlanSetSettings &ps, const QString &jobTitle,
-                            const QString &number, const QString &sheetTitle, const QString &scaleCaption, const QString &scale)
+                            const QString &number, const QString &sheetTitle, const QString &scaleCaption, const QString &scale,
+                            const TitleBlockExtras &extras)
 {
     const QString date = ps.date.trimmed().isEmpty() ? QDate::currentDate().toString(QStringLiteral("MMM d, yyyy")) : ps.date.trimmed();
-    const double widths[] = {0.22, 0.30, 0.22, 0.15, 0.11};
     // Laid out for a block 72 points high; a block of another height scales it all.
     const double k = block.height() / kTitleBlockHeight;
     painter.save();
     painter.translate(block.topLeft());
     painter.scale(k, k);
     const QRectF b(0, 0, block.width() / k, kTitleBlockHeight);
-    painter.setPen(QPen(Qt::black, 1.2));
+    const QPen heavy(Qt::black, 1.4), light(Qt::black, 0.5);
+    // Columns: firm, project, revisions, key plan, stamp, sheet, number. The key plan and
+    // the stamp box are square; the rest share what is left.
+    const bool key = ps.keyPlan && bool(extras.keyPlan);
+    const double square = kTitleBlockHeight;
+    const double flex = b.width() - (key ? square : 0) - (ps.stampBox ? square : 0);
+    double x = 0;
+    auto take = [&](double w) {
+        const QRectF r(x, 0, w, b.height());
+        x += w;
+        return r;
+    };
+    const QRectF firmC = take(flex * 0.17), projC = take(flex * 0.28), revC = take(flex * 0.21);
+    const QRectF keyC = key ? take(square) : QRectF(x, 0, 0, b.height());
+    const QRectF stampC = ps.stampBox ? take(square) : QRectF(x, 0, 0, b.height());
+    const QRectF sheetC = take(flex * 0.21), numC = QRectF(x, 0, b.right() - x, b.height());
     painter.setBrush(Qt::NoBrush);
+    painter.setPen(light);
+    for (const QRectF &c : {firmC, projC, revC, keyC, stampC, sheetC})
+        if (c.width() > 0)
+            painter.drawLine(c.topRight(), c.bottomRight());
+    painter.setPen(heavy);
     painter.drawRect(b);
-    double x = b.left();
-    std::vector<QRectF> cells;
-    for (double w : widths) {
-        cells.emplace_back(x, b.top(), b.width() * w, b.height());
-        x += b.width() * w;
-        if (x < b.right() - 1)
-            painter.drawLine(QPointF(x, b.top()), QPointF(x, b.bottom()));
-    }
-    auto text = [&](const QRectF &cell, double top, double size, bool bold, const QString &t, Qt::Alignment align = Qt::AlignLeft) {
-        QFont f = painter.font();
+    painter.drawLine(numC.topLeft(), numC.bottomLeft());
+
+    QFont base = painter.font();
+    auto font = [&](double size, bool bold) {
+        QFont f = base;
         f.setPointSizeF(size);
         f.setBold(bold);
-        painter.setFont(f);
-        const QFontMetricsF fm(f);
-        painter.drawText(QRectF(cell.left() + 8, cell.top() + top, cell.width() - 16, size * 1.5), align | Qt::AlignVCenter,
-                         fm.elidedText(t, Qt::ElideRight, cell.width() - 16));
+        return f;
     };
-    // Who drew it.
-    text(cells[0], 5, 6.5, false, QObject::tr("DRAWN BY"));
-    text(cells[0], 15, 11, true, ps.company.isEmpty() ? QObject::tr("HewnHome") : ps.company);
-    text(cells[0], 33, 8, false, ps.designer);
-    text(cells[0], 46, 8, false, ps.contact);
-    // The job.
-    text(cells[1], 5, 6.5, false, QObject::tr("PROJECT"));
-    text(cells[1], 15, 11, true, ps.projectName.isEmpty() ? jobTitle : ps.projectName);
-    text(cells[1], 33, 8, false, ps.address);
-    text(cells[1], 46, 8, false, ps.client.isEmpty() ? QString() : QObject::tr("For %1").arg(ps.client));
+    // Text in a cell from `top`, `size` points, shrunk down to `minSize` to fit the width before it is cut short.
+    auto text = [&](const QRectF &cell, double top, double size, bool bold, const QString &t, Qt::Alignment align = Qt::AlignLeft,
+                    double minSize = 0) {
+        const double w = cell.width() - 12;
+        double sz = size;
+        if (minSize > 0)
+            while (sz > minSize && QFontMetricsF(font(sz, bold)).horizontalAdvance(t) > w)
+                sz -= 0.5;
+        const QFont f = font(sz, bold);
+        painter.setFont(f);
+        painter.setPen(Qt::black);
+        painter.drawText(QRectF(cell.left() + 6, cell.top() + top, w, sz * 1.45), align | Qt::AlignVCenter,
+                         QFontMetricsF(f).elidedText(t, Qt::ElideRight, w));
+    };
+    auto caption = [&](const QRectF &cell, double top, const QString &t) {
+        const QFont f = font(5.2, false);
+        painter.setFont(f);
+        painter.setPen(QColor(70, 70, 70));
+        painter.drawText(QRectF(cell.left() + 6, cell.top() + top, cell.width() - 12, 8), Qt::AlignLeft | Qt::AlignVCenter, t);
+    };
+
+    // The firm.
+    caption(firmC, 4, QObject::tr("DRAWN BY"));
+    text(firmC, 13, 12, true, ps.company.isEmpty() ? QObject::tr("HewnHome") : ps.company, Qt::AlignLeft, 7);
+    text(firmC, 33, 7.5, false, ps.designer);
+    text(firmC, 45, 7.5, false, ps.contact);
+    // The job, large.
+    caption(projC, 4, QObject::tr("PROJECT"));
+    text(projC, 12, 17, true, (ps.projectName.isEmpty() ? jobTitle : ps.projectName).toUpper(), Qt::AlignLeft, 9);
+    text(projC, 37, 8, false, ps.address);
+    text(projC, 49, 8, false, ps.client.isEmpty() ? QString() : QObject::tr("For %1").arg(ps.client));
+    // Revisions: the latest four, with blank lines below for the ones to come.
+    caption(revC, 4, QObject::tr("REVISIONS"));
+    {
+        std::vector<hewn::Revision> revs;
+        if (extras.project)
+            revs = extras.project->info.revisions;
+        if (revs.empty() && !ps.revision.trimmed().isEmpty())
+            revs.push_back({ps.revision.trimmed(), ps.date.trimmed(), QString()});
+        if (revs.size() > 4)
+            revs.erase(revs.begin(), revs.end() - 4);
+        const double top = 13, rowH = 11.4, noW = 20, dateW = std::min(54.0, revC.width() * 0.3);
+        painter.setPen(light);
+        for (int i = 0; i <= 4; ++i)
+            painter.drawLine(QPointF(revC.left() + 4, top + rowH * (i + 1) - 1), QPointF(revC.right() - 4, top + rowH * (i + 1) - 1));
+        painter.drawLine(QPointF(revC.left() + 4 + noW, top + 1), QPointF(revC.left() + 4 + noW, b.bottom() - 4));
+        painter.drawLine(QPointF(revC.left() + 4 + noW + dateW, top + 1), QPointF(revC.left() + 4 + noW + dateW, b.bottom() - 4));
+        auto cellText = [&](double cx, double w, int row, const QString &t, bool head) {
+            const QFont f = font(head ? 5 : 6.5, head);
+            painter.setFont(f);
+            painter.setPen(Qt::black);
+            painter.drawText(QRectF(cx + 2, top + rowH * row, w - 4, rowH - 1), Qt::AlignLeft | Qt::AlignVCenter,
+                             QFontMetricsF(f).elidedText(t, Qt::ElideRight, w - 4));
+        };
+        const double x0 = revC.left() + 4, descW = revC.right() - 4 - (x0 + noW + dateW);
+        cellText(x0, noW, 0, QObject::tr("NO."), true);
+        cellText(x0 + noW, dateW, 0, QObject::tr("DATE"), true);
+        cellText(x0 + noW + dateW, descW, 0, QObject::tr("DESCRIPTION"), true);
+        for (size_t i = 0; i < revs.size(); ++i) {
+            const hewn::Revision &r = revs[revs.size() - 1 - i];  // newest at the top
+            cellText(x0, noW, int(i) + 1, r.number, false);
+            cellText(x0 + noW, dateW, int(i) + 1, r.date, false);
+            cellText(x0 + noW + dateW, descW, int(i) + 1, r.description, false);
+        }
+    }
+    // Key plan.
+    if (key) {
+        caption(keyC, 4, QObject::tr("KEY PLAN"));
+        painter.save();
+        extras.keyPlan(painter, keyC.adjusted(8, 14, -8, -6));
+        painter.restore();
+    }
+    // A box for an engineer's or architect's stamp.
+    if (ps.stampBox) {
+        const QRectF box = stampC.adjusted(5, 5, -5, -5);
+        QPen dash(QColor(150, 150, 150), 0.5, Qt::DashLine);
+        painter.setPen(dash);
+        painter.drawRect(box);
+        const QFont f = font(4.8, false);
+        painter.setFont(f);
+        painter.setPen(QColor(140, 140, 140));
+        painter.drawText(box, Qt::AlignCenter | Qt::TextWordWrap, QObject::tr("ENGINEER /\nARCHITECT\nSTAMP"));
+    }
     // This sheet.
-    text(cells[2], 5, 6.5, false, QObject::tr("SHEET"));
-    text(cells[2], 17, 11, true, sheetTitle);
-    text(cells[2], 40, 6.5, false, scaleCaption.toUpper());
-    text(cells[2], 50, 8, false, scale);
-    // Date and revision.
-    text(cells[3], 5, 6.5, false, QObject::tr("DATE"));
-    text(cells[3], 15, 9, true, date);
-    text(cells[3], 36, 6.5, false, QObject::tr("REVISION"));
-    text(cells[3], 46, 9, true, ps.revision.isEmpty() ? QObject::tr("Issued") : ps.revision);
+    caption(sheetC, 4, QObject::tr("SHEET TITLE"));
+    {
+        double sz = 11;
+        QFont f = font(sz, true);
+        const QRectF titleBox(sheetC.left() + 6, 12, sheetC.width() - 12, 26);
+        while (sz > 7 && QFontMetricsF(f).boundingRect(titleBox, Qt::TextWordWrap, sheetTitle.toUpper()).height() > titleBox.height()) {
+            sz -= 0.5;
+            f = font(sz, true);
+        }
+        painter.setFont(f);
+        painter.setPen(Qt::black);
+        painter.drawText(titleBox, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextWordWrap, sheetTitle.toUpper());
+        painter.setPen(light);
+        painter.drawLine(QPointF(sheetC.left(), 41), QPointF(sheetC.right(), 41));
+        const double half = sheetC.width() / 2;
+        const QRectF left(sheetC.left(), 41, half, 31), right(sheetC.left() + half, 41, half, 31);
+        painter.drawLine(QPointF(right.left(), 41), QPointF(right.left(), b.bottom()));
+        caption(left, 3, scaleCaption.toUpper());
+        text(left, 12, 7.5, true, scale, Qt::AlignLeft, 5.5);
+        caption(right, 3, QObject::tr("DATE"));
+        text(right, 12, 7.5, true, date, Qt::AlignLeft, 5.5);
+    }
     // The sheet number, big, where it is found when flipping through a set.
-    text(cells[4], 5, 6.5, false, QObject::tr("SHEET NO."));
-    QFont big = painter.font();
-    big.setPointSizeF(number.size() > 5 ? 13 : 22);
-    big.setBold(true);
-    painter.setFont(big);
-    painter.drawText(cells[4].adjusted(4, 14, -4, -4), Qt::AlignCenter, number);
+    caption(numC, 4, QObject::tr("SHEET"));
+    {
+        double sz = 30;
+        QFont f = font(sz, true);
+        while (sz > 11 && QFontMetricsF(f).horizontalAdvance(number) > numC.width() - 10) {
+            sz -= 1;
+            f = font(sz, true);
+        }
+        painter.setFont(f);
+        painter.setPen(Qt::black);
+        painter.drawText(QRectF(numC.left() + 3, 11, numC.width() - 6, 46), Qt::AlignCenter, number);
+        if (extras.sheets > 0) {
+            painter.setFont(font(6, false));
+            painter.drawText(QRectF(numC.left(), 56, numC.width(), 12), Qt::AlignCenter,
+                             QObject::tr("%1 OF %2").arg(extras.sheet).arg(extras.sheets));
+        }
+    }
+    // The status, in a band just above the block over the sheet's title and number.
+    if (!ps.status.trimmed().isEmpty()) {
+        const QRectF band(sheetC.left(), -12.5, numC.right() - sheetC.left(), 11);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(Qt::black);
+        painter.drawRect(band);
+        QFont f = font(7.5, true);
+        f.setLetterSpacing(QFont::AbsoluteSpacing, 0.8);
+        while (f.pointSizeF() > 4.5 && QFontMetricsF(f).horizontalAdvance(ps.status.trimmed().toUpper()) > band.width() - 8)
+            f.setPointSizeF(f.pointSizeF() - 0.25);
+        painter.setFont(f);
+        painter.setPen(Qt::white);
+        painter.drawText(band, Qt::AlignCenter, ps.status.trimmed().toUpper());
+    }
     painter.restore();
 }
 
@@ -412,6 +542,115 @@ QString coverProjectDataHtml(const hewn::Project &p)
             row(QObject::tr("Lot coverage"), QStringLiteral("%1%").arg(std::abs(hewn::area(plan.footprint)) / lot * 100, 0, 'f', 1));
     }
     return html + QStringLiteral("</table>");
+}
+
+QString coverDataBlockHtml(const hewn::Project &p)
+{
+    const QString blank = QStringLiteral("________________");
+    QString html = QStringLiteral("<div style='font-size: 7.5pt'>");
+    auto heading = [&](const QString &h) {
+        html += QStringLiteral("<p style='font-size: 9pt; margin-top: 8px; margin-bottom: 3px'><b>%1</b></p>"
+                               "<table cellspacing='0' cellpadding='1.5' width='100%' style='border-top: 1px solid #000'>")
+                    .arg(esc(h));
+    };
+    auto row = [&](const QString &k, const QString &v, bool showBlank = false) {
+        if (v.isEmpty() && !showBlank)
+            return;
+        html += QStringLiteral("<tr><td width='48%'>%1</td><td><b>%2</b></td></tr>").arg(esc(k.toUpper()), v.isEmpty() ? blank : esc(v));
+    };
+    auto info = [&](const char *key) {
+        for (const hewn::InfoField &f : hewn::projectInfoFields())
+            if (qstrcmp(f.key, key) == 0)
+                return hewn::projectInfoValue(p, f);
+        return QString();
+    };
+    // The job.
+    heading(QObject::tr("PROJECT DATA"));
+    row(QObject::tr("Owner"), !p.planSet.client.isEmpty() ? p.planSet.client : info("owner"), true);
+    row(QObject::tr("Site address"), (info("address") + QLatin1Char(' ') + info("cityStateZip")).trimmed(), true);
+    row(QObject::tr("Parcel / APN"), info("parcel"), true);
+    row(QObject::tr("Jurisdiction"), info("jurisdiction"), true);
+    int beds = 0;
+    double baths = 0;
+    for (const hewn::Room &r : p.rooms()) {
+        const auto t = hewn::roomTypeOf(r);
+        beds += t == hewn::RoomType::Bedroom;
+        if (t == hewn::RoomType::Bathroom)
+            baths += r.name.contains(QLatin1String("powder"), Qt::CaseInsensitive) || r.name.contains(QLatin1String("half"), Qt::CaseInsensitive)
+                         ? 0.5 : 1.0;
+    }
+    if (beds)
+        row(QObject::tr("Bedrooms / baths"), QStringLiteral("%1 / %2").arg(beds).arg(baths));
+    row(QObject::tr("Stories"), QString::number(std::max<size_t>(1, p.levels().size())));
+    row(QObject::tr("Foundation"), hewn::foundationKindName(p.foundation.kind));
+    if (p.roof.enabled)
+        row(QObject::tr("Roof"), QObject::tr("%1, %2 in 12, %3").arg(hewn::roofStyleName(p.roof.style)).arg(p.roof.pitch)
+                                     .arg(p.roof.framing == hewn::RoofFraming::Trusses ? QObject::tr("trusses") : QObject::tr("rafters")));
+    html += QStringLiteral("</table>");
+    // The code and the loads it is designed for.
+    heading(QObject::tr("CODE AND DESIGN LOADS"));
+    row(QObject::tr("Code"), info("codeEdition"), true);
+    row(QObject::tr("Occupancy"), info("occupancy"), true);
+    row(QObject::tr("Construction type"), info("constructionType"), true);
+    row(QObject::tr("Climate zone"), info("climateZone"), true);
+    row(QObject::tr("Floor live load"), QObject::tr("40 psf (30 psf sleeping rooms)"));
+    row(QObject::tr("Roof dead load"), QObject::tr("15 psf"));
+    row(QObject::tr("Ground snow load"), info("snowLoad"), true);
+    row(QObject::tr("Wind speed"), info("windSpeed"), true);
+    row(QObject::tr("Seismic design category"), info("seismicCategory"), true);
+    row(QObject::tr("Frost depth"), info("frostDepth"), true);
+    row(QObject::tr("Framing lumber"), info("lumber"));
+    html += QStringLiteral("</table>");
+    // Areas.
+    heading(QObject::tr("AREA TABLE"));
+    const hewn::AreaSummary areas = hewn::areaSummary(p);
+    auto sq = [&](double mm2) { return hewn::units::formatArea(mm2, p.unitSystem); };
+    for (const hewn::AreaLine &a : areas.floors)
+        row(QObject::tr("%1 (heated)").arg(a.name), sq(a.area));
+    row(QObject::tr("Total heated area"), sq(areas.living));
+    if (areas.garage > 0)
+        row(QObject::tr("Garage"), sq(areas.garage));
+    if (areas.porches > 0)
+        row(QObject::tr("Covered porches"), sq(areas.porches));
+    if (areas.decks > 0)
+        row(QObject::tr("Decks"), sq(areas.decks));
+    row(QObject::tr("Total"), sq(areas.living + areas.garage + areas.porches + areas.decks));
+    if (p.site.placed) {
+        const double lot = p.site.lotWidth * p.site.lotDepth;
+        row(QObject::tr("Lot area"), sq(lot));
+        const hewn::SitePlan plan = hewn::sitePlan(p);
+        if (lot > 0 && plan.footprint.size() >= 3)
+            row(QObject::tr("Lot coverage"), QStringLiteral("%1%").arg(std::abs(hewn::area(plan.footprint)) / lot * 100, 0, 'f', 1));
+    }
+    return html + QStringLiteral("</table></div>");
+}
+
+QString notesInColumnsHtml(const QString &heading, const QStringList &notes, int columns, double fontPt)
+{
+    columns = std::clamp(columns, 1, 4);
+    // Split by length, so the columns come out about even.
+    int total = 0;
+    for (const QString &n : notes)
+        total += int(n.size()) + 40;
+    QString html = QStringLiteral("<div style='font-size: %1pt'><p style='font-size: %2pt; margin-bottom: 4px'><b>%3</b></p>"
+                                  "<table cellspacing='0' cellpadding='0' width='100%'><tr>")
+                       .arg(fontPt)
+                       .arg(fontPt * 1.25)
+                       .arg(esc(heading));
+    int i = 0;
+    for (int c = 0; c < columns; ++c) {
+        html += QStringLiteral("<td width='%1%' valign='top' style='padding-right: 10px'>").arg(100 / columns);
+        int used = 0;
+        while (i < notes.size() && (c == columns - 1 || used < total / columns)) {
+            used += int(notes[i].size()) + 40;
+            html += QStringLiteral("<p style='margin-left: 16px; text-indent: -16px; margin-bottom: 3px'>%1.&nbsp;&nbsp;%2</p>")
+                        .arg(i + 1)
+                        .arg(esc(notes[i]));
+            ++i;
+        }
+        html += QStringLiteral("</td>");
+    }
+    return html + QStringLiteral("</tr></table></div>");
 }
 
 namespace {

@@ -102,8 +102,12 @@ std::vector<ScheduleEntry> schedule(const Project &p, OpeningKind kind)
                     notes << QStringLiteral("Insulated overhead door with opener");
                 else if (exterior)
                     notes << QStringLiteral("Exterior, insulated, weatherstripped, keyed lock");
-                if (o.doorStyle == DoorStyle::Sliding && exterior)
+                if (doorHasGlass(o) && o.doorStyle != DoorStyle::Garage)
                     notes << QStringLiteral("Tempered glass");
+                if (isBarnDoor(o.doorStyle))
+                    notes << QStringLiteral("Barn door track and hardware; blocking in the wall above for the track");
+                if (o.doorStyle == DoorStyle::FoldingPatio)
+                    notes << QStringLiteral("Folding panels stack to one side; level sill and header must not deflect");
             } else {
                 if (o.sill < units::inches(18) || wet)
                     notes << QStringLiteral("Tempered glass");
@@ -262,13 +266,21 @@ std::pair<double, double> roughOpening(const Opening &o, bool exterior)
     case DoorStyle::Bifold: return {o.width + in / 2, o.height + 1.5 * in};
     case DoorStyle::Sliding: return {o.width + in / 2, o.height + in / 2};
     case DoorStyle::Garage: return {o.width, o.height + 1.5 * in};
+    case DoorStyle::Dutch: return {o.width + (exterior ? 2.5 : 2) * in, o.height + 2.5 * in};
+    case DoorStyle::EntrySidelights: return {o.width + 2 * in, o.height + 2.5 * in};
+    case DoorStyle::DoublePocket: return {2 * o.width + in, o.height + 4.5 * in};
+    case DoorStyle::MultiSlide:
+    case DoorStyle::FoldingPatio: return {o.width + in / 2, o.height + in / 2};
+    // A barn door hangs on the wall face: the opening is a cased opening.
+    case DoorStyle::Barn:
+    case DoorStyle::DoubleBarn: return {o.width + 2 * in, o.height + 2 * in};
     default: return {o.width + 2 * in, o.height + 2.5 * in};
     }
 }
 
 QString doorHanding(const Project &p, const Opening &o)
 {
-    if (o.kind != OpeningKind::Door || (o.doorStyle != DoorStyle::Hinged && o.doorStyle != DoorStyle::Double))
+    if (o.kind != OpeningKind::Door || !isSwingDoor(o.doorStyle))
         return {};
     const Wall *w = p.wall(o.wallId);
     if (!w)

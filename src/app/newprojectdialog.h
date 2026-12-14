@@ -35,6 +35,10 @@ public:
     void next();
     void back();
 
+    // A recent project picked to open instead of starting a new one (empty if none).
+    QString openPath() const { return m_openPath; }
+    void openRecent(int row);  // for tests: picks that row of the recent list and opens it
+
     // Whether to offer it when HewnHome starts with nothing to open (on by default).
     static bool showAtStartup();
 
@@ -53,6 +57,8 @@ private:
     QAbstractButton *m_houseButton = nullptr, *m_barnButton = nullptr;
     QLineEdit *m_name = nullptr;
     QCheckBox *m_atStartup = nullptr;
+    QListWidget *m_recent = nullptr;
+    QString m_openPath;
     // Step 2, house and barn
     QStackedWidget *m_startPages = nullptr;
     QButtonGroup *m_houseStart = nullptr, *m_barnStart = nullptr;

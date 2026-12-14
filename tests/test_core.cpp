@@ -1,5 +1,8 @@
 #include <QJsonDocument>
 #include "cabinets.h"
+#include "openingmesh.h"
+#include "mesh.h"
+#include "serialization.h"
 #include "bonusroom.h"
 #include "ceiling.h"
 #include "ceiling.h"
@@ -191,6 +194,105 @@ private slots:
         QVERIFY(ext.thickness > in.thickness);
         QCOMPARE(units::formatLength(ext.height), QStringLiteral("9' 0\""));
         QCOMPARE(p.layers().size(), size_t(15));
+    }
+
+    // Every door and window style, design, grid pattern, casing and shutter
+    // builds something in 3D, keeps its looks through a save and load, and is
+    // offered in the pickers.
+    void everyOpeningStyleBuildsAndSaves()
+    {
+        QCOMPARE(doorStyleOrder().size(), size_t(kLastDoorStyle) + 1);
+        QCOMPARE(windowStyleOrder().size(), size_t(kLastWindowStyle) + 1);
+        Project p;
+        const Wall w = p.makeWall({0, 0}, {units::feet(20), 0});
+        p.addWall(w);
+        auto triangles = [&](const Opening &o) {
+            Mesh m;
+            addOpeningUnit(m, w, o);
+            addOpeningOutsideTrim(m, w, o, {0, -1});
+            for (const Triangle &t : m.triangles)
+                for (const Vec3 &v : t.p)
+                    if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z))
+                        return -1;
+            return int(m.triangles.size());
+        };
+        for (DoorStyle st : doorStyleOrder())
+            for (int d = 0; d <= int(kLastDoorDesign); ++d) {
+                Opening o = p.makeOpening(w.id, OpeningKind::Door, units::feet(10));
+                setDoorStyle(o, st, p.defaults);
+                o.doorDesign = DoorDesign(d);
+                o.grids = d % 2;
+                QVERIFY2(triangles(o) > 0, qPrintable(doorStyleName(st) + QLatin1Char(' ') + doorDesignName(DoorDesign(d))));
+            }
+        for (int g = 0; g <= int(kLastGarageDesign); ++g) {
+            Opening o = p.makeOpening(w.id, OpeningKind::Door, units::feet(10));
+            setDoorStyle(o, DoorStyle::Garage, p.defaults);
+            o.garageDesign = GarageDesign(g);
+            QVERIFY(triangles(o) > 0);
+        }
+        for (WindowStyle st : windowStyleOrder())
+            for (int g = 0; g <= int(kLastGridPattern); ++g)
+                for (int c = 0; c <= int(kLastCasingStyle); ++c) {
+                    Opening o = p.makeOpening(w.id, OpeningKind::Window, units::feet(10));
+                    o.windowStyle = st;
+                    o.grids = true;
+                    o.gridPattern = GridPattern(g);
+                    o.casing = CasingStyle(c);
+                    o.shutters = ShutterStyle(c % (int(kLastShutterStyle) + 1));
+                    QVERIFY2(triangles(o) > 0, qPrintable(windowStyleName(st)));
+                }
+        // A barn door switches to planks; leaving barn doors puts the panels back.
+        Opening barn = p.makeOpening(w.id, OpeningKind::Door, units::feet(4));
+        setDoorStyle(barn, DoorStyle::Barn, p.defaults);
+        QCOMPARE(barn.doorDesign, DoorDesign::BarnZ);
+        setDoorStyle(barn, DoorStyle::Hinged, p.defaults);
+        QCOMPARE(barn.doorDesign, DoorDesign::Panel);
+        // An entry's leaf is what's left between the sidelights.
+        Opening entry = p.makeOpening(w.id, OpeningKind::Door, units::feet(14));
+        setDoorStyle(entry, DoorStyle::EntrySidelights, p.defaults);
+        QCOMPARE(entry.width, units::inches(64));
+        QCOMPARE(doorLeafWidth(entry), units::inches(36));
+        QVERIFY(doorHasGlass(entry));
+        p.addOpening(barn);
+        p.addOpening(entry);
+
+        Opening win = p.makeOpening(w.id, OpeningKind::Window, units::feet(8));
+        win.windowStyle = WindowStyle::ArchTop;
+        win.grids = true;
+        win.gridPattern = GridPattern::Prairie;
+        win.casing = CasingStyle::Craftsman;
+        win.shutters = ShutterStyle::Louvered;
+        p.addOpening(win);
+        Opening garage = p.makeOpening(w.id, OpeningKind::Door, units::feet(16));
+        setDoorStyle(garage, DoorStyle::Garage, p.defaults);
+        garage.garageDesign = GarageDesign::CarriageHouse;
+        p.addOpening(garage);
+
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("styles.hewn"));
+        QString error;
+        QVERIFY2(saveProject(p, path, &error), qPrintable(error));
+        Project loaded;
+        QVERIFY2(loadProject(path, loaded, &error), qPrintable(error));
+        QCOMPARE(loaded.opening(barn.id)->doorStyle, DoorStyle::Hinged);
+        QCOMPARE(loaded.opening(entry.id)->doorStyle, DoorStyle::EntrySidelights);
+        const Opening *lw = loaded.opening(win.id);
+        QCOMPARE(lw->windowStyle, WindowStyle::ArchTop);
+        QCOMPARE(lw->gridPattern, GridPattern::Prairie);
+        QCOMPARE(lw->casing, CasingStyle::Craftsman);
+        QCOMPARE(lw->shutters, ShutterStyle::Louvered);
+        QCOMPARE(loaded.opening(garage.id)->garageDesign, GarageDesign::CarriageHouse);
+
+        // Awnings and hoppers don't count as a way out of a bedroom; a big single hung does.
+        Opening awning = p.makeOpening(w.id, OpeningKind::Window, units::feet(4));
+        awning.windowStyle = WindowStyle::Awning;
+        awning.width = units::inches(48);
+        awning.height = units::inches(48);
+        awning.sill = units::inches(24);
+        QVERIFY(!meetsEgress(awning));
+        awning.windowStyle = WindowStyle::SingleHung;
+        awning.height = units::inches(72);
+        QVERIFY(meetsEgress(awning));
     }
 
     void saveAndLoadRoundTrip()
@@ -1000,6 +1102,83 @@ private slots:
         QVERIFY(distance(stopped, beside) > 1000.0);  // got right up to the wall
     }
 
+    void walkUpAndDownStairs()
+    {
+        const Project p = buildTemplate(StarterTemplate::TwoStory);
+        QVERIFY(!p.stairs().empty());
+        const Stair &s = p.stairs().front();
+        const Id ground = s.level;
+        const Level *above = levelAbove(p, ground);
+        QVERIFY(above);
+        // A step back from the bottom tread, walking up the flight.
+        Vec2 at = s.start - s.direction * 600.0;
+        Id level = ground;
+        QVERIFY(!walkBlocked(p, level, at));
+        double highest = 0;
+        for (int i = 0; i < 400 && level == ground; ++i) {
+            at = walkMove(p, level, at, at + s.direction * 50.0);
+            if (level == ground)
+                highest = std::max(highest, walkStairHeight(p, level, at));
+        }
+        QCOMPARE(level, above->id);  // off the top onto the floor above
+        QVERIFY(highest > above->elevation - p.level(ground)->elevation - units::inches(16));
+        QVERIFY(!walkOverStairHole(p, level, at));
+        // Turn round and walk back down: into the hole, onto the stair, down to the bottom.
+        bool wentDown = false;
+        for (int i = 0; i < 400; ++i) {
+            at = walkMove(p, level, at, at - s.direction * 50.0);
+            if (level == ground) {
+                wentDown = true;
+                if (walkStairHeight(p, level, at) <= 0)
+                    break;
+            }
+        }
+        QVERIFY(wentDown);
+        QCOMPARE(walkStairHeight(p, level, at), 0.0);
+        // Page Down from somewhere upstairs lands in a room on the ground floor.
+        const Vec2 landed = walkLanding(p, ground, Vec2{-1e5, -1e5});
+        QVERIFY(std::any_of(p.rooms().begin(), p.rooms().end(),
+                            [&](const Room &r) { return r.level == ground && containsPoint(r.boundary, landed); }));
+    }
+
+    void walkingOpensDoorsAndTrimsRooms()
+    {
+        const Project p = buildTemplate(StarterTemplate::Ranch);
+        MeshOptions open;
+        open.openDoors = true;
+        const Mesh shut = buildMesh(p, 0, {}), walking = buildMesh(p, 0, open);
+        auto count = [](const Mesh &m, Surface s) {
+            return std::count_if(m.triangles.begin(), m.triangles.end(), [&](const Triangle &t) { return t.surface == s; });
+        };
+        QVERIFY(count(shut, Surface::Glass) > 0);
+        QCOMPARE(count(walking, Surface::Glass), count(shut, Surface::Glass));
+        // A hinged door shut lies along its wall; open, a slab stands square to it.
+        for (const Opening &o : p.openings()) {
+            if (o.kind != OpeningKind::Door || o.doorStyle != DoorStyle::Hinged)
+                continue;
+            const Wall *w = p.wall(o.wallId);
+            const Vec2 dir = (w->end - w->start).normalized();
+            const Vec2 mid = w->start + dir * o.offset;
+            auto across = [&](const Mesh &m) {
+                // The biggest stretch, across the wall, of door-slab corners near this doorway.
+                double most = 0;
+                for (const Triangle &t : m.triangles)
+                    if (t.surface == Surface::Trim && t.color == (w->kind == WallKind::Exterior ? 0x6e4a2fu : 0xf3f1ebu))
+                        for (const Vec3 &v : t.p)
+                            if (distance(Vec2{v.x, v.y}, mid) < o.width * 1.5)
+                                most = std::max(most, std::abs(dot(Vec2{v.x, v.y} - mid, dir.perpendicular())));
+                return most;
+            };
+            QVERIFY(across(walking) > across(shut) + o.width * 0.5);
+            break;
+        }
+        // Baseboard and casings inside: painted trim boards low on the inside faces.
+        const auto low = std::count_if(shut.triangles.begin(), shut.triangles.end(), [](const Triangle &t) {
+            return t.surface == Surface::Trim && t.color == 0xf4f2ecu && t.p[0].z < units::inches(4) + 1;
+        });
+        QVERIFY(low > 100);
+    }
+
     void remodelPhases()
     {
         Project p = buildTemplate(StarterTemplate::Ranch);
@@ -1748,6 +1927,78 @@ private slots:
         // Trusses bear on the top plate: the roof sits a heel above it at the wall face.
         QVERIFY(r.heel > units::inches(6) && r.heel < units::inches(10));
         QVERIFY(std::abs(r.eaveHeight - (units::feet(9) + r.heel - units::inches(6))) < 0.01);
+    }
+
+    void ridgeCapOnShingleRidgesAndHips()
+    {
+        Project p;
+        const double f = units::feet(1);
+        addLoop(p, {{0, 0}, {40 * f, 0}, {40 * f, 30 * f}, {0, 30 * f}});
+        p.roof.enabled = true;
+        // A hip roof: capped along the ridge and all four hips, on the roof surface.
+        RoofModel r = buildRoof(p);
+        std::vector<RidgeCapRun> runs = ridgeCapRuns(r);
+        QCOMPARE(runs.size(), size_t(5));
+        double total = 0, lines = 0;
+        for (const RidgeCapRun &c : runs) {
+            total += c.length();
+            double z = 0;
+            QVERIFY(roofHeightAt(r, {(c.a.x + c.b.x) / 2, (c.a.y + c.b.y) / 2}, z));
+            QVERIFY(std::abs(z - (c.a.z + c.b.z) / 2) < 1.0);
+        }
+        for (double l : r.lineLengths)
+            lines += l;
+        QVERIFY(std::abs(total - lines) < 1.0);
+        QCOMPARE(std::count_if(runs.begin(), runs.end(), [](const RidgeCapRun &c) { return c.kind == RoofLineKind::Hip; }), 4L);
+        // It stands on the roof in 3D, above the field shingles.
+        Mesh m;
+        addRidgeCapToMesh(r, m);
+        QVERIFY(!m.triangles.empty());
+        for (const Triangle &t : m.triangles)
+            for (const Vec3 &v : t.p) {
+                double z = 0;
+                if (roofHeightAt(r, {v.x, v.y}, z))
+                    QVERIFY(v.z > z - 1.0);
+            }
+
+        // An L: the valley is not capped.
+        Project l;
+        addLoop(l, {{0, 0}, {40 * f, 0}, {40 * f, 20 * f}, {20 * f, 20 * f}, {20 * f, 40 * f}, {0, 40 * f}});
+        l.roof.enabled = true;
+        r = buildRoof(l);
+        runs = ridgeCapRuns(r);
+        const auto kinds = roofLineKinds(r);
+        QVERIFY(std::count(kinds.begin(), kinds.end(), RoofLineKind::Valley) > 0);
+        QCOMPARE(long(runs.size()), long(std::count_if(kinds.begin(), kinds.end(), [](RoofLineKind k) { return k != RoofLineKind::Valley; })));
+
+        // A gambrel's slope breaks are not ridges.
+        p.roof.style = RoofStyle::Gambrel;
+        r = buildRoof(p);
+        runs = ridgeCapRuns(r);
+        for (const RidgeCapRun &c : runs)
+            QVERIFY(std::abs(c.a.z - r.ridgeHeight) < 1.0 || c.kind == RoofLineKind::Hip);
+
+        // The materials list counts bundles of cap for shingles only.
+        p.roof.style = RoofStyle::Hip;
+        auto capLine = [](const Project &q) {
+            for (const MaterialLine &m : materialsList(q))
+                if (m.item.startsWith(QLatin1String("Hip and ridge cap shingles")))
+                    return m;
+            return MaterialLine{};
+        };
+        const MaterialLine cap = capLine(p);
+        QCOMPARE(cap.unit, QStringLiteral("bundles"));
+        QCOMPARE(cap.quantity, std::ceil(lines / units::feet(1) * 1.1 / kRidgeCapFeetPerBundle));
+        QVERIFY(cap.note.contains(QLatin1String("lin ft of hips")));
+        QVERIFY(typicalUnitPrice(cap) > 0);
+        auto roofTriangles = [](const Project &q) {
+            const Mesh mesh = buildMesh(q);
+            return std::count_if(mesh.triangles.begin(), mesh.triangles.end(), [](const Triangle &t) { return t.surface == Surface::Roof; });
+        };
+        const auto shingled = roofTriangles(p);
+        p.exterior.roofing = RoofingKind::StandingSeamMetal;
+        QVERIFY(roofTriangles(p) < shingled);  // no shingle cap on a metal roof
+        QVERIFY(capLine(p).item.isEmpty());
     }
 
     void hipRoofOnLShapeCoversItOnce()
@@ -3222,6 +3473,44 @@ private slots:
         QVERIFY(back.roof.eaveReturn == EaveReturn::BirdBox);
     }
 
+    // A gable's siding and its painted back used to share a plane, and with no
+    // face culling they fought for the depth buffer: the wall colour flashed
+    // white through the siding as the camera turned. The siding faces out and
+    // the back sits behind it.
+    void gableEndsFaceOutWithBackBehind()
+    {
+        const double f = units::feet(1);
+        for (RoofStyle style : {RoofStyle::Gable, RoofStyle::DutchHip, RoofStyle::Gambrel}) {
+            Project p;
+            addLoop(p, {{0, 0}, {40 * f, 0}, {40 * f, 30 * f}, {0, 30 * f}});
+            p.roof.enabled = true;
+            p.roof.style = style;
+            const RoofModel r = buildRoof(p);
+            QVERIFY(!r.gableEnds.empty());
+            for (const auto &t : r.gableEnds) {
+                const Vec3 n = cross(t[1] - t[0], t[2] - t[0]);
+                const Vec3 c = (t[0] + t[1] + t[2]) * (1.0 / 3);
+                QVERIFY2(n.x * (c.x - 20 * f) + n.y * (c.y - 15 * f) > 0, qPrintable(roofStyleName(style)));
+            }
+            Mesh m;
+            addRoofToMesh(r, m);
+            size_t sided = 0;
+            for (size_t i = 0; i + 1 < m.triangles.size(); ++i) {
+                const Triangle &a = m.triangles[i], &b = m.triangles[i + 1];
+                if (a.surface != Surface::Siding || b.surface != Surface::Wall)
+                    continue;
+                ++sided;
+                const Vec3 n = normalize(a.normal);
+                for (const Vec3 &v : b.p) {
+                    const Vec3 d = v - a.p[0];
+                    const double behind = -(d.x * n.x + d.y * n.y + d.z * n.z);
+                    QVERIFY2(behind > 5.0 && behind < 30.0, qPrintable(QString::number(behind)));
+                }
+            }
+            QCOMPARE(sided, r.gableEnds.size());
+        }
+    }
+
     void gableDirectionAndStraightWalls()
     {
         Project p;
@@ -4021,9 +4310,22 @@ private slots:
         p.layout.tmpl.dimensionColor = QStringLiteral("#1f4e9a");
         p.layout.sheets.front().views.front().panX = 1.5;
         p.layout.sheets.front().views.front().scale = 6;
+        p.layout.sheets.front().views.front().clientColour = true;
+        p.layout.tmpl.drafterWeights = false;
+        p.layout.tmpl.wallPoche = false;
+        p.layout.tmpl.dimensionMark = 2;
+        p.layout.tmpl.dimensionTextAbove = false;
+        p.layout.tmpl.fixedTextHeights = false;
+        p.layout.tmpl.materialCallouts = false;
+        p.layout.tmpl.pdfLayers = false;
+        p.planSet.status = QStringLiteral("ISSUED FOR PERMIT");
+        p.planSet.keyPlan = false;
+        p.planSet.stampBox = false;
+        p.planSet.coverCamera = {1, 2, 3, -120, 18, 22.5};
         Project q;
         QVERIFY(fromJson(toJson(p), q));
         QVERIFY(q.layout == p.layout);
+        QVERIFY(q.planSet == p.planSet);
         QString paper;
         bool landscape = false;
         const LayoutTemplate t = layoutTemplateFromJson(layoutTemplateToJson(p.layout.tmpl, QStringLiteral("ansiD"), true), &paper, &landscape);

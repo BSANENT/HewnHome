@@ -1,4 +1,5 @@
 #include "planview.h"
+#include "similar.h"
 #include "openingsizes.h"
 
 #include "builtins.h"
@@ -91,6 +92,10 @@ void PlanView::setTool(Tool tool)
         m_lastTool = m_tool;  // Space or Enter in Select brings it back
     m_connectFirst = 0;
     m_splitRoom = 0;
+    m_splitWall = 0;
+    clearWallSplitPreview();
+    m_cornerGuide.reset();
+    showCornerGuide();
     m_bumpWall = 0;
     cancelTool();
     emit cursorInfo({});
@@ -200,6 +205,8 @@ QString PlanView::hintForTool() const
         return draftingHint();
     case Tool::BumpOut:
         return bumpHint();
+    case Tool::SplitWall:
+        return splitWallHint();  // planviewsplit.cpp
     case Tool::MatchProperties: {
         const Project &p = m_doc->project();
         if (const Wall *w = p.wall(m_matchSource))
@@ -215,6 +222,9 @@ QString PlanView::hintForTool() const
     }
     case Tool::Beam:
         return beamHint();  // planviewbeams.cpp
+    case Tool::Measure:
+        return m_measureStart && !m_measureEnd ? tr("Click the second point. Nothing is added to the plan.")
+                                               : tr("Tape measure: click two points to measure between them. Nothing is added to the plan; Esc clears it.");
     case Tool::ElevationCamera:
         return m_anchor ? tr("Point the way to look and click. Everything behind you is cut away.")
                         : tr("Click where to stand for an elevation: outside the house, or inside it for a cut-away view.");
@@ -225,7 +235,7 @@ QString PlanView::hintForTool() const
 bool PlanView::isDrawingTool() const
 {
     return isWallTool() || isRectTool() || isPolygonTool() || m_tool == Tool::Stairs ||
-           m_tool == Tool::Dimension || m_tool == Tool::ElevationCamera || m_tool == Tool::Beam;
+           m_tool == Tool::Dimension || m_tool == Tool::ElevationCamera || m_tool == Tool::Beam || m_tool == Tool::Measure;
 }
 
 bool PlanView::drawsLines() const
@@ -251,6 +261,8 @@ const Vec2 *PlanView::angleAnchor() const
     // is the point a curve bends through.
     if (isWallTool() && m_wallShape == WallShape::Arc && m_arcSecond)
         return nullptr;
+    if (m_tool == Tool::Measure)
+        return nullptr;  // the tape measure goes point to point, with no angle steps
     return drawsLines() && m_anchor ? &*m_anchor : nullptr;
 }
 
@@ -273,6 +285,7 @@ SnapSettings PlanView::baseSnap() const
 
 SnapResult PlanView::snap(QPointF viewPos, const Vec2 *anchor) const
 {
+    m_cornerGuide.reset();
     SnapResult r = snapUnlocked(viewPos, anchor);
     // Keep straight holds with snapping off too: a wall drawn a little off
     // square is square, until the mouse is clearly off at an angle.
@@ -292,6 +305,7 @@ SnapResult PlanView::snap(QPointF viewPos, const Vec2 *anchor) const
                 r = {on, SnapKind::Angle};
         }
     }
+    applyCornerGuide(r, viewPos, anchor);  // planviewguides.cpp
     return r;
 }
 
@@ -308,7 +322,8 @@ SnapResult PlanView::snapUnlocked(QPointF viewPos, const Vec2 *anchor) const
     if (isPolygonTool() && m_points.size() >= 3 && distance(raw, m_points.front()) <= s.tolerance)
         return {m_points.front(), SnapKind::Endpoint};
     const Project &proj = m_doc->project();
-    const bool measuring = m_tool == Tool::Dimension || m_tool == Tool::Point || m_tool == Tool::Note || m_tool == Tool::MovePoints;
+    const bool measuring = m_tool == Tool::Dimension || m_tool == Tool::Point || m_tool == Tool::Note || m_tool == Tool::MovePoints ||
+                           m_tool == Tool::Measure;
     if (measuring) {
         // Reference points first, then the corners of the walls, then the centre of a fixture.
         if (const Id pt = pointAt(proj, raw, s.tolerance * 1.5))
@@ -399,6 +414,8 @@ void PlanView::cancelTool()
     m_dimEnd.reset();
     m_points.clear();
     clearPreview();
+    updateEntryLabel();
+    clearMeasure();
     emit hintChanged(hintForTool());
 }
 
@@ -867,7 +884,8 @@ std::optional<Opening> PlanView::openingAt(const Vec2 &p, QString *problem)
         const double across = dot(p - c, side), along = dot(p - c, dir);
         if (std::abs(across) > units::inches(0.5))
             o.swingFlipped = across < 0;
-        if (o.doorStyle == DoorStyle::Hinged && std::abs(along) > units::inches(2))
+        if ((o.doorStyle == DoorStyle::Hinged || o.doorStyle == DoorStyle::Dutch || o.doorStyle == DoorStyle::EntrySidelights ||
+             o.doorStyle == DoorStyle::Barn || o.doorStyle == DoorStyle::FoldingPatio) && std::abs(along) > units::inches(2))
             o.hingeAtEnd = along > 0;
     }
     return o;
@@ -922,7 +940,7 @@ void PlanView::placeOpening(const Vec2 &p)
     QString problem;
     const std::optional<Opening> o = openingAt(p, &problem);
     if (!o) {
-        emit hintChanged(problem);
+        explainClick(problem);
         return;
     }
     clearPreview();
@@ -964,6 +982,8 @@ void PlanView::contextMenuEvent(QContextMenuEvent *event)
 void PlanView::mousePressEvent(QMouseEvent *event)
 {
     m_lastPressPos = event->pos();
+    if (m_inlineEdit && event->type() != QEvent::MouseButtonDblClick)
+        m_inlineEdit->setObjectName(QStringLiteral("cancelled"));  // a click away leaves a double-click box as it was
     if (event->button() == Qt::MiddleButton || (event->button() == Qt::LeftButton && m_spaceDown)) {
         m_spacePanned = m_spaceDown;
         m_panning = true;
@@ -979,8 +999,19 @@ void PlanView::mousePressEvent(QMouseEvent *event)
         return;  // posts and girders under a framed floor
     if (m_scene->mode() == PlanMode::Site && event->button() == Qt::LeftButton && sitePress(event))
         return;  // trees, shrubs and landscape lights (planviewsite.cpp)
-    if (m_scene->mode() != PlanMode::Floor)
-        return;  // the foundation and framing plans are worked out from the floor plan, not drawn
+    if (m_scene->mode() != PlanMode::Floor) {
+        // The foundation and framing plans are worked out from the floor plan, not drawn.
+        if (event->button() == Qt::LeftButton && m_tool != Tool::Select)
+            explainClick(tr("This plan is worked out from the floor plan, so nothing is drawn on it. "
+                            "Pick Floor plan in Show to draw walls, rooms, doors and windows."));
+        return;
+    }
+    if (m_tool == Tool::Select && event->button() == Qt::LeftButton && issueMarkerClick(event->pos()))
+        return;
+    if (m_tool == Tool::Measure && event->button() == Qt::LeftButton) {
+        measureClick(snap(event->position(), angleAnchor()).point);
+        return;
+    }
     if (m_tool == Tool::Select && event->button() == Qt::LeftButton && editSpanAt(event->pos()))
         return;
     if (m_tool == Tool::Select && event->button() == Qt::LeftButton && shiftClickSelect(event))
@@ -1036,6 +1067,12 @@ void PlanView::mousePressEvent(QMouseEvent *event)
     }
     if (m_tool == Tool::SplitRoom) {
         commitSplit(std::nullopt);
+        return;
+    }
+    if (m_tool == Tool::SplitWall) {
+        m_cursor = toModel(mapToScene(event->pos()));
+        updateWallSplitPreview(m_cursor);
+        commitWallSplit();
         return;
     }
     if (m_tool == Tool::MatchProperties) {
@@ -1353,7 +1390,10 @@ void PlanView::matchClick(QMouseEvent *event)
     const Hit hit = hitTest(p, toModel(mapToScene(event->pos())), kSnapPixels / transform().m11());
     const Id id = hit.kind == HitKind::Wall || hit.kind == HitKind::Corner || hit.kind == HitKind::Opening ? hit.id : 0;
     if (!id || !canMatchFrom(p, id)) {
-        emit hintChanged(m_matchSource ? hintForTool() : tr("Click a wall, door or window to copy from."));
+        if (m_matchSource)
+            explainClick(tr("Match properties copies onto walls, doors and windows. Click one, or press Esc to stop."));
+        else
+            explainClick(tr("Click a wall, door or window to copy from."));
         return;
     }
     // The first click, an Alt-click, or a click on a different kind of thing picks what to copy.
@@ -1410,6 +1450,12 @@ bool PlanView::beginDrag(QMouseEvent *event)
             return true;
         }
     const Hit hit = hitTest(m_doc->project(), p, kSnapPixels / transform().m11());
+    if (hit.kind != HitKind::None && itemLocked(m_doc->project(), hit.id)) {
+        const Layer *layer = m_doc->project().layer(itemLayer(m_doc->project(), hit.id));
+        explainClick(tr("That is on the %1 layer, which is locked. Unlock it in the Layers panel to change it.")
+                         .arg(layer ? layer->name : tr("locked")));
+        return true;  // nothing to pick or drag
+    }
     if (hit.kind == HitKind::None)
         return beginRoomEdgeDrag(event);  // a side of a room, walls or not
     // Pressing on one of several selected walls drags them all together.
@@ -1932,6 +1978,18 @@ void PlanView::selectIds(const std::vector<Id> &ids)
             item->setSelected(true);
 }
 
+void PlanView::selectSimilar()
+{
+    const auto picked = m_scene->selectedIds();
+    if (picked.empty()) {
+        explainClick(tr("Select a wall, door, window, cabinet or room first, then Select similar adds everything like it."));
+        return;
+    }
+    const auto ids = similarItems(m_doc->project(), picked);
+    selectIds(ids);
+    emit hintChanged(tr("Selected %1. Change them all at once in Details.").arg(describeItems(m_doc->project(), ids)));
+}
+
 void PlanView::applyEdit(const QString &undoText, const std::function<void(Project &)> &change)
 {
     Project before = m_doc->project();
@@ -1960,7 +2018,7 @@ void PlanView::copySelection()
     }
     m_openingClip.reset();
     if (sel.empty()) {
-        emit hintChanged(tr("Select rooms or walls to copy. A room brings its walls, doors and windows."));
+        explainClick(tr("Select rooms or walls to copy. A room brings its walls, doors and windows."));
         return;
     }
     m_clipboard = sel;
@@ -1987,8 +2045,10 @@ void PlanView::paste()
         }
         return;
     }
-    if (m_clipboard.empty())
+    if (m_clipboard.empty()) {
+        explainClick(tr("Nothing has been copied yet. Select something and Copy (Cmd+C) first."));
         return;
+    }
     // Each paste lands one step further to the right, with a 3' gap.
     const Bounds b = bounds(m_clipboard);
     ++m_pasteCount;
@@ -2038,7 +2098,7 @@ void PlanView::mirrorSelection(bool leftRight)
 {
     const Selection sel = gather(m_doc->project(), m_scene->selectedIds());
     if (sel.empty()) {
-        emit hintChanged(tr("Select what to mirror first. Select all (Cmd+A) flips the whole plan."));
+        explainClick(tr("Select what to mirror first. Select all (Cmd+A) flips the whole plan."));
         return;
     }
     const Vec2 c = bounds(sel).center();
@@ -2058,7 +2118,7 @@ void PlanView::rotateSelection(bool clockwise)
     }
     const Selection sel = gather(m_doc->project(), m_scene->selectedIds());
     if (sel.empty()) {
-        emit hintChanged(tr("Select what to rotate first. Select all (Cmd+A) turns the whole plan."));
+        explainClick(tr("Select what to rotate first. Select all (Cmd+A) turns the whole plan."));
         return;
     }
     const Vec2 c = snapToGrid(bounds(sel).center(), m_doc->project().defaults.gridSpacing);
@@ -2144,7 +2204,7 @@ void PlanView::updateHoverCursor(QPointF viewPos)
 bool PlanView::acceptsTyping() const
 {
     return (isDrawingTool() && m_anchor.has_value() && !m_dimEnd) || (m_tool == Tool::SplitRoom && m_splitRoom) ||
-           (m_tool == Tool::BumpOut && m_bumpWall);
+           (m_tool == Tool::BumpOut && m_bumpWall) || (m_tool == Tool::SplitWall && m_splitWall);
 }
 
 double PlanView::dimensionOffset(const Vec2 &cursor) const
@@ -2205,6 +2265,8 @@ bool PlanView::isTypingKey(const QKeyEvent *event) const
     if (t.size() != 1)
         return false;
     const QChar c = t.at(0);
+    if (typesLengthAndAngle() && m_angleField)
+        return QStringLiteral("0123456789.-").contains(c);  // the angle, in degrees
     // Space only counts once typing has started; otherwise it pans.
     if (c == QLatin1Char(' '))
         return !m_typed.isEmpty();
@@ -2212,7 +2274,8 @@ bool PlanView::isTypingKey(const QKeyEvent *event) const
     if (allowed.contains(c))
         return true;
     // An angle after the length: 12' 6" < 45 (degrees, counter-clockwise from the right, like CAD).
-    return drawsLines() && !m_typed.isEmpty() && (c == QLatin1Char('<') || c == QLatin1Char('@') || c == QLatin1Char(','));
+    return drawsLines() && (!m_typed.isEmpty() || typesLengthAndAngle()) &&
+           (c == QLatin1Char('<') || c == QLatin1Char('@') || c == QLatin1Char(','));
 }
 
 std::optional<Vec2> PlanView::typedPoint() const
@@ -2226,8 +2289,12 @@ std::optional<Vec2> PlanView::typedPoint() const
     const Vec2 a = *m_anchor;
     if (drawsLines()) {
         const auto [lengthText, angle] = splitTypedAngle(m_typed);
-        const auto len = units::parseLength(lengthText, system);
-        if (!len || *len <= 0)
+        // Only an angle typed (Tab, then the angle): the length follows the mouse along it.
+        const bool noLength = lengthText.trimmed().isEmpty();
+        const auto len = noLength ? std::nullopt : units::parseLength(lengthText, system);
+        if (!noLength && (!len || *len <= 0))
+            return std::nullopt;
+        if (noLength && !angle)
             return std::nullopt;
         Vec2 dir = (m_cursor - a).normalized();
         if (dir.length() == 0.0)
@@ -2237,6 +2304,16 @@ std::optional<Vec2> PlanView::typedPoint() const
                 return std::nullopt;  // an angle that isn't a number
             const double r = *angle * M_PI / 180.0;
             dir = {std::cos(r), std::sin(r)};
+        }
+        if (noLength) {
+            double along = dot(m_cursor - a, dir);
+            if (gridSnapOn()) {
+                const double grid = m_doc->project().defaults.gridSpacing;
+                along = std::round(along / grid) * grid;
+            }
+            if (along <= 0.5)
+                return std::nullopt;
+            return a + dir * along;
         }
         return a + dir * *len;
     }
@@ -2271,9 +2348,13 @@ std::pair<QString, std::optional<double>> PlanView::splitTypedAngle(const QStrin
 void PlanView::setTyped(const QString &text)
 {
     m_typed = text;
+    if (text.isEmpty())
+        m_angleField = false;
     updateEntryLabel();
     if (m_tool == Tool::SplitRoom)
         updateSplitPreview(m_cursor);
+    else if (m_tool == Tool::SplitWall)
+        updateWallSplitPreview(m_cursor);
     else if (m_tool == Tool::BumpOut)
         updateBumpPreview(m_cursor);
     else if (m_anchor)
@@ -2282,6 +2363,10 @@ void PlanView::setTyped(const QString &text)
 
 void PlanView::updateEntryLabel()
 {
+    if (typesLengthAndAngle()) {
+        showLengthAngleBox();  // planviewentry.cpp
+        return;
+    }
     if (m_typed.isEmpty()) {
         m_entry->hide();
         return;
@@ -2289,21 +2374,32 @@ void PlanView::updateEntryLabel()
     const bool split = m_tool == Tool::SplitRoom, bump = m_tool == Tool::BumpOut;
     bool bumpOk = false;
     const QString bumpWhat = bump ? bumpEntryText(&bumpOk) : QString();
-    const bool ok = bump ? bumpOk : split ? units::parseLength(m_typed, m_doc->project().unitSystem).has_value() : typedPoint().has_value();
-    const QString what = bump ? bumpWhat : split ? tr("From the side") : isRectTool() ? tr("Size") : (isWallTool() && m_arcSecond) ? (m_wallShape == WallShape::Arc ? tr("Radius") : tr("Turn °"))
+    const bool ok = bump ? bumpOk : (split || m_tool == Tool::SplitWall) ? units::parseLength(m_typed, m_doc->project().unitSystem).has_value() : typedPoint().has_value();
+    const QString what = m_tool == Tool::SplitWall ? (m_splitFromEnd ? tr("From the end") : tr("From the start"))
+                         : bump ? bumpWhat : split ? tr("From the side") : isRectTool() ? tr("Size") : (isWallTool() && m_arcSecond) ? (m_wallShape == WallShape::Arc ? tr("Radius") : tr("Turn °"))
                          : (isWallTool() && m_wallShape == WallShape::ArcFromCentre) ? tr("Radius < angle")
                          : drawsLines() ? tr("Length < angle") : tr("Length");
     m_entry->setText(ok ? QStringLiteral("%1: %2").arg(what, m_typed)
                         : QStringLiteral("%1: %2  <span style='color:#b91c1c'>?</span>").arg(what, m_typed.toHtmlEscaped()));
     m_entry->setTextFormat(ok ? Qt::PlainText : Qt::RichText);
     m_entry->adjustSize();
-    const QPoint at = mapFromScene(toScene(m_cursor)) + QPoint(18, 18);
-    m_entry->move(at);
+    placeEntryBox();
     m_entry->show();
 }
 
 bool PlanView::event(QEvent *event)
 {
+    // Tab while drawing a line switches the typing box between length and angle
+    // (rather than moving the keyboard focus out of the plan).
+    if ((event->type() == QEvent::KeyPress || event->type() == QEvent::ShortcutOverride) && typesLengthAndAngle()) {
+        auto *key = static_cast<QKeyEvent *>(event);
+        if (key->key() == Qt::Key_Tab || key->key() == Qt::Key_Backtab) {
+            if (event->type() == QEvent::KeyPress)
+                switchTypingField();
+            event->accept();
+            return true;
+        }
+    }
     // While drawing, let digits and unit letters reach keyPressEvent instead
     // of triggering single-key tool shortcuts (N for window, and so on).
     if (event->type() == QEvent::ShortcutOverride) {
@@ -2367,16 +2463,25 @@ void PlanView::mouseMoveEvent(QMouseEvent *event)
         const bool onPoint = s.kind == SnapKind::Endpoint || s.kind == SnapKind::Midpoint || s.kind == SnapKind::Opening;
         m_snapMarker->setBrush(onPoint ? QBrush(theme().selection) : Qt::NoBrush);
         m_snapMarker->setToolTip(QString::fromLatin1(snapKindName(s.kind)));
+        showCornerGuide();  // planviewguides.cpp
+        showSnapLabel(s.kind);
         m_cursor = s.point;
+        if (m_tool == Tool::Measure && m_measureStart && !m_measureEnd)
+            showMeasure(*m_measureStart, m_cursor);
         if (m_anchor) {
             updatePreview(effectivePoint());
             updateEntryLabel();
         }
-        else
+        else {
             emit cursorInfo({});
+            if (m_entry->isVisible() && m_typed.isEmpty())
+                m_entry->hide();
+        }
     } else if (m_snapMarker) {
         m_snapMarker->setVisible(false);
     }
+    if (!isDrawingTool() && m_guideLines)
+        m_guideLines->setVisible(false);
     if (m_tool == Tool::Fixture)
         showFixturePreview(toModel(mapToScene(event->pos())));
     if (m_tool == Tool::Door || m_tool == Tool::Window)
@@ -2385,6 +2490,12 @@ void PlanView::mouseMoveEvent(QMouseEvent *event)
         showPresetPreview(snap(event->position(), nullptr).point);
     if (m_tool == Tool::SplitRoom)
         updateSplitPreview(toModel(mapToScene(event->pos())));
+    if (m_tool == Tool::SplitWall) {
+        m_cursor = toModel(mapToScene(event->pos()));
+        updateWallSplitPreview(m_cursor);  // planviewsplit.cpp
+        if (!m_typed.isEmpty())
+            updateEntryLabel();
+    }
     if (m_tool == Tool::BumpOut)
         updateBumpPreview(toModel(mapToScene(event->pos())));
     QGraphicsView::mouseMoveEvent(event);
@@ -2441,7 +2552,7 @@ void PlanView::mouseDoubleClickEvent(QMouseEvent *event)
     }
     if (m_tool == Tool::Select && event->button() == Qt::LeftButton) {
         const Vec2 at = toModel(mapToScene(event->position().toPoint()));
-        if (editRoomAt(at))
+        if (editInPlaceAt(event->position().toPoint()) || editRoomAt(at))
             return;
     }
     // A quick second click on a two-click tool (stairs, rooms, dimensions...)
@@ -2559,6 +2670,10 @@ void PlanView::zoomToFit()
 
 void PlanView::deleteSelection()
 {
+    if (m_scene->selectedItems().isEmpty()) {
+        explainClick(tr("Nothing is selected. Click something (or drag a box around things) first, then Delete."));
+        return;
+    }
     // Automatic dimensions: a wall's is hidden; an outside string's turns the
     // floor's outside dimensions into dimension lines, less the deleted one.
     QStringList autoDims;
@@ -2680,14 +2795,40 @@ void PlanView::keyPressEvent(QKeyEvent *event)
         return;
     }
     if (isTypingKey(event)) {
+        if (typesLengthAndAngle()) {
+            const QChar c = event->text().at(0);
+            if (c == QLatin1Char('<') || c == QLatin1Char('@') || c == QLatin1Char(',')) {
+                m_angleField = true;  // "12' < 45" still works: the angle box takes over
+                setTypedParts(typedLengthPart(), typedAnglePart());
+            } else if (m_angleField) {
+                setTypedParts(typedLengthPart(), typedAnglePart() + c);
+            } else {
+                setTypedParts(typedLengthPart() + c, typedAnglePart());
+            }
+            return;
+        }
         setTyped(m_typed + event->text());
         return;
     }
-    if ((m_tool == Tool::SplitRoom || m_tool == Tool::BumpOut) && !m_typed.isEmpty()) {
+    if (typesLengthAndAngle() && !m_typed.isEmpty() && event->key() == Qt::Key_Backspace) {
+        // Backspace takes from the box being typed in; from an empty angle, back to the length.
+        if (m_angleField && typedAnglePart().isEmpty()) {
+            m_angleField = false;
+            setTypedParts(typedLengthPart(), {});
+        } else if (m_angleField) {
+            setTypedParts(typedLengthPart(), typedAnglePart().chopped(1));
+        } else if (!typedLengthPart().isEmpty()) {
+            setTypedParts(typedLengthPart().chopped(1), typedAnglePart());
+        }
+        return;
+    }
+    if ((m_tool == Tool::SplitRoom || m_tool == Tool::BumpOut || m_tool == Tool::SplitWall) && !m_typed.isEmpty()) {
         switch (event->key()) {
         case Qt::Key_Return:
         case Qt::Key_Enter:
-            if (m_tool == Tool::BumpOut)
+            if (m_tool == Tool::SplitWall)
+                commitWallSplit();
+            else if (m_tool == Tool::BumpOut)
                 commitBump();
             else
                 commitSplit(units::parseLength(m_typed, m_doc->project().unitSystem));
@@ -2766,10 +2907,15 @@ void PlanView::keyPressEvent(QKeyEvent *event)
     }
     switch (event->key()) {
     case Qt::Key_Escape:
+        if (m_tool == Tool::Measure && m_measureStart) {
+            clearMeasure();  // a second Esc goes back to Select
+            emit hintChanged(hintForTool());
+            return;
+        }
         if (m_anchor)
             cancelTool();
-        else if (m_tool == Tool::Fixture || m_tool == Tool::Note || m_tool == Tool::Dimension || m_tool == Tool::Point ||
-                 m_tool == Tool::TraceScale || m_tool == Tool::TraceMove)
+        else if (m_tool == Tool::Fixture || m_tool == Tool::Note || m_tool == Tool::Dimension || m_tool == Tool::Point || m_tool == Tool::Measure ||
+                 m_tool == Tool::TraceScale || m_tool == Tool::TraceMove || m_tool == Tool::SplitWall)
             setTool(Tool::Select);
         else if (m_anchor)
             cancelTool();
@@ -3166,14 +3312,14 @@ void PlanView::distributeSelection(bool acrossX)
     applyEdit(tr("Space evenly"), [&](Project &p) { moved = distributePieces(p, ids, acrossX); });
     selectIds(ids);
     if (!moved)
-        emit hintChanged(tr("Select three or more things to space evenly; the first and last stay put."));
+        explainClick(tr("Select three or more things to space evenly; the first and last stay put."));
 }
 
 void PlanView::spaceSelection(bool acrossX)
 {
     const auto ids = m_scene->selectedIds();
     if (ids.size() < 2) {
-        emit hintChanged(tr("Select two or more things to space apart."));
+        explainClick(tr("Select two or more things to space apart."));
         return;
     }
     const Project &p = m_doc->project();
@@ -3206,7 +3352,7 @@ void PlanView::offsetSelectedWall()
             wall = w;
         }
     if (!wall) {
-        emit hintChanged(tr("Select one wall to offset."));
+        explainClick(tr("Select one wall to offset."));
         return;
     }
     const Vec2 left = (wall->end - wall->start).normalized().perpendicular();
@@ -3285,7 +3431,7 @@ void PlanView::lineUpWallFaces()
             walls.push_back(id);
     const auto fit = walls.size() == 2 ? faceAlignment(p, walls[0], walls[1]) : std::nullopt;
     if (!fit) {
-        emit hintChanged(tr("Select two walls that run the same way (Shift-click the second) to line up their faces."));
+        explainClick(tr("Select two walls that run the same way (Shift-click the second) to line up their faces."));
         return;
     }
     const Wall &mv = *p.wall(fit->moving), &tg = *p.wall(fit->target);
@@ -3363,7 +3509,7 @@ void PlanView::centreSelectionBetweenWalls()
             movable.push_back(id);
     }
     if (movable.empty()) {
-        emit hintChanged(tr("Select a door, window or cabinet on a wall first, then centre it between walls."));
+        explainClick(tr("Select a door, window or cabinet on a wall first, then centre it between walls."));
         return;
     }
     applyEdit(tr("Centre between walls"), [&](Project &p) {

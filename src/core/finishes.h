@@ -31,6 +31,16 @@ FloorFinish floorFinishFromKey(const QString &key);
 unsigned floorFinishColor(FloorFinish f);  // for the 3D view
 const std::vector<ColorChoice> &wallPaintColors();
 QString wallPaintName(unsigned rgb);  // the preset's name, or "colour #rrggbb"
+// A deck of paint colours for the Colours panel, in families ("Whites and creams",
+// "Greys and greiges", "Blues", ...). Names are plain descriptions, not brand names.
+struct ColorFamily {
+    QString name;
+    std::vector<ColorChoice> colors;
+};
+const std::vector<ColorFamily> &paintFamilies();
+// The name of a colour from any of the lists above (siding, roof, trim, wall paint,
+// the paint deck), or empty if it is none of them.
+QString knownColorName(unsigned rgb);
 QString wallFinishName(WallFinish f);  // "Shiplap"
 QString wallFinishKey(WallFinish f);
 WallFinish wallFinishFromKey(const QString &key);
@@ -58,6 +68,11 @@ FloorFinish usualFloorForType(RoomType type);
 
 // "Siding: board and batten, Navy · Roofing: ... · Trim: White", for drawing notes.
 QString exteriorFinishSummary(const ExteriorFinish &finish);
+// Callouts for elevations: "Fiber cement lap siding, Warm grey", "Architectural asphalt shingles, Weathered wood",
+// "Trim and casings, White".
+QString sidingCallout(const ExteriorFinish &finish);
+QString roofingCallout(const ExteriorFinish &finish);
+QString trimCallout(const ExteriorFinish &finish);
 
 // How the finish reads in a drawing: courses (horizontal lines) or boards
 // (vertical lines) at this spacing in mm, or 0 for none.

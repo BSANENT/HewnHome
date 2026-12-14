@@ -7,8 +7,11 @@ add_library(hewn_core STATIC
   snapping.h snapping.cpp
   serialization.h serialization.cpp
   editing.h editing.cpp
+  splitjoin.h splitjoin.cpp
   selection.h selection.cpp
+  similar.h similar.cpp
   mesh.h mesh.cpp
+  openingmesh.h openingmesh.cpp
   drafting.h drafting.cpp
   planassist.h planassist.cpp
   spans.h spans.cpp
@@ -16,6 +19,9 @@ add_library(hewn_core STATIC
   manualj.h manualj.cpp
   plumbingdiagram.h plumbingdiagram.cpp
   library.h library.cpp
+  layoutmerge.h layoutmerge.cpp
+  pdfnav.h pdfnav.cpp
+  sheettools.h sheettools.cpp
   stairs.h stairs.cpp
   roof.h roof.cpp
   skeleton.h skeleton.cpp
@@ -36,6 +42,7 @@ add_library(hewn_core STATIC
   schedule.h schedule.cpp
   planset.h planset.cpp
   layout.h layout.cpp
+  keyplan.h keyplan.cpp
   layersets.h layersets.cpp
   ceiling.h ceiling.cpp
   floorcopy.h floorcopy.cpp

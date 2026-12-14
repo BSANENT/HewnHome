@@ -24,6 +24,14 @@ QString layoutViewKindKey(LayoutViewKind kind);
 LayoutViewKind layoutViewKindFromKey(const QString &key);
 QString layoutViewTitle(const Project &p, const LayoutView &v);  // its title, or the usual one
 
+// Whether two views show the same drawing (the same kind, floor and which one), wherever
+// they sit and however they are scaled. Text and pictures are never the same drawing.
+bool layoutSameDrawing(const Project &p, const LayoutView &a, const LayoutView &b);
+// Where a drawing already is on the sheets: {sheet, view} pairs in sheet order.
+std::vector<std::pair<int, int>> layoutFindDrawing(const Project &p, const LayoutView &v);
+// The numbers of the sheets it is on, joined ("A-1, A-4"); empty when it is on none.
+QString layoutDrawingSheets(const Project &p, const LayoutView &v);
+
 // The drawing area inside the border, less the title block (inches).
 struct LayoutRect { double x, y, w, h; };
 LayoutRect layoutDrawingArea(const LayoutSettings &s);
@@ -40,6 +48,8 @@ std::vector<LayoutSheet> defaultLayoutSheets(const Project &p, const LayoutSetti
 
 QJsonObject layoutTemplateToJson(const LayoutTemplate &t, const QString &paper, bool landscape);
 LayoutTemplate layoutTemplateFromJson(const QJsonObject &o, QString *paper = nullptr, bool *landscape = nullptr);
+QJsonObject layoutSheetToJson(const LayoutSheet &sheet);
+LayoutSheet layoutSheetFromJson(const QJsonObject &o);
 QJsonObject layoutToJson(const LayoutSettings &s);
 LayoutSettings layoutFromJson(const QJsonObject &o);
 

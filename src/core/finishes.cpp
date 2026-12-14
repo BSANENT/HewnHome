@@ -1,6 +1,7 @@
 #include "finishes.h"
 
 #include <QHash>
+#include <QObject>
 #include "catalog.h"
 
 #include "roof.h"
@@ -123,6 +124,27 @@ QString exteriorFinishSummary(const ExteriorFinish &f)
              rp ? rp->displayName() : roofingName(f.roofing).toLower(), roofColour, trim);
 }
 
+QString sidingCallout(const ExteriorFinish &f)
+{
+    const CatalogProduct *sp = sidingProduct(f);
+    const QString colour = sp && !productColorName(sp, f.sidingColor).isEmpty() ? productColorName(sp, f.sidingColor)
+                                                                               : colourName(sidingColors(), f.sidingColor);
+    return QStringLiteral("%1, %2").arg(sp ? sp->displayName() : sidingName(f.siding), colour);
+}
+
+QString roofingCallout(const ExteriorFinish &f)
+{
+    const CatalogProduct *rp = roofProduct(f);
+    const QString colour = rp && !productColorName(rp, f.roofColor).isEmpty() ? productColorName(rp, f.roofColor)
+                                                                             : colourName(roofColors(), f.roofColor);
+    return QStringLiteral("%1, %2").arg(rp ? rp->displayName() : roofingName(f.roofing), colour);
+}
+
+QString trimCallout(const ExteriorFinish &f)
+{
+    return QObject::tr("Trim and casings, %1").arg(f.trimColor ? colourName(trimColors(), f.trimColor) : QObject::tr("to match siding"));
+}
+
 QString floorFinishName(FloorFinish f)
 {
     switch (f) {
@@ -179,11 +201,65 @@ const std::vector<ColorChoice> &wallPaintColors()
     return c;
 }
 
+const std::vector<ColorFamily> &paintFamilies()
+{
+    static const std::vector<ColorFamily> f = {
+        {QStringLiteral("Whites and creams"),
+         {{QStringLiteral("Pure white"), 0xf6f5f1}, {QStringLiteral("Soft white"), 0xf1eee6},
+          {QStringLiteral("Alabaster"), 0xede8dc}, {QStringLiteral("Linen"), 0xe9e2d3},
+          {QStringLiteral("Ivory"), 0xf0e8d2}, {QStringLiteral("Buttercream"), 0xeedfb8},
+          {QStringLiteral("Parchment"), 0xe4d8be}, {QStringLiteral("Oat"), 0xdccfb5}}},
+        {QStringLiteral("Greys and greiges"),
+         {{QStringLiteral("Silver mist"), 0xd9dad6}, {QStringLiteral("Warm greige"), 0xd1cbbf},
+          {QStringLiteral("Pewter"), 0xb3b1aa}, {QStringLiteral("Mild grey"), 0xbcb7ac},
+          {QStringLiteral("Dove"), 0xc7c3bb}, {QStringLiteral("Stone"), 0x9e998f},
+          {QStringLiteral("Iron"), 0x4d4b48}, {QStringLiteral("Graphite"), 0x3b3c3e}}},
+        {QStringLiteral("Blues"),
+         {{QStringLiteral("Sky"), 0xc9dbe6}, {QStringLiteral("Sea glass"), 0xb9d0cc},
+          {QStringLiteral("Harbor"), 0x8da7b8}, {QStringLiteral("Denim"), 0x5e7a96},
+          {QStringLiteral("Lake"), 0x46677f}, {QStringLiteral("Deep navy"), 0x283447},
+          {QStringLiteral("Midnight"), 0x1f2733}, {QStringLiteral("Teal"), 0x3e6b6b}}},
+        {QStringLiteral("Greens"),
+         {{QStringLiteral("Celery"), 0xd8dcc0}, {QStringLiteral("Sage leaf"), 0xb2bba0},
+          {QStringLiteral("Olive"), 0x8b8a5f}, {QStringLiteral("Eucalyptus"), 0x8fa294},
+          {QStringLiteral("Fern"), 0x5f7458}, {QStringLiteral("Hunter"), 0x34503c},
+          {QStringLiteral("Evergreen"), 0x2d3b33}, {QStringLiteral("Moss"), 0x6b6a45}}},
+        {QStringLiteral("Earth tones and reds"),
+         {{QStringLiteral("Sand dune"), 0xd8c3a0}, {QStringLiteral("Khaki"), 0xb9a582},
+          {QStringLiteral("Clay"), 0xb07a5a}, {QStringLiteral("Terracotta"), 0xa65a3a},
+          {QStringLiteral("Rust"), 0x8e4a2e}, {QStringLiteral("Barn red"), 0x8c3b2e},
+          {QStringLiteral("Brick"), 0x7a3b2e}, {QStringLiteral("Saddle brown"), 0x6b4a32}}},
+        {QStringLiteral("Accents and darks"),
+         {{QStringLiteral("Mustard"), 0xc9a13f}, {QStringLiteral("Goldenrod"), 0xd9b256},
+          {QStringLiteral("Blush"), 0xe3c4b8}, {QStringLiteral("Plum"), 0x5e3d4f},
+          {QStringLiteral("Dark bronze"), 0x4b3a2c}, {QStringLiteral("Espresso"), 0x3a2c24},
+          {QStringLiteral("Soft black"), 0x2a2a2a}, {QStringLiteral("Black"), 0x1c1c1c}}},
+    };
+    return f;
+}
+
+QString knownColorName(unsigned rgb)
+{
+    for (const auto *list : {&wallPaintColors(), &sidingColors(), &trimColors(), &roofColors()})
+        for (const ColorChoice &c : *list)
+            if (c.rgb == rgb && rgb)
+                return c.name;
+    for (const ColorFamily &family : paintFamilies())
+        for (const ColorChoice &c : family.colors)
+            if (c.rgb == rgb)
+                return c.name;
+    return {};
+}
+
 QString wallPaintName(unsigned rgb)
 {
     for (const ColorChoice &c : wallPaintColors())
         if (c.rgb == rgb)
             return c.name;
+    for (const ColorFamily &family : paintFamilies())
+        for (const ColorChoice &c : family.colors)
+            if (c.rgb == rgb)
+                return c.name;
     return QStringLiteral("colour #%1").arg(rgb, 6, 16, QLatin1Char('0'));
 }
 

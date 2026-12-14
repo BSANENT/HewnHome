@@ -3,7 +3,9 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmap>
+#include <QtMath>
 #include <cmath>
+#include <vector>
 
 namespace {
 
@@ -112,6 +114,16 @@ void draw(QPainter &p, const QString &n, const QColor &c)
         h.moveTo(18, 6); h.lineTo(21, 6); h.lineTo(21, 12); h.lineTo(12, 12); h.lineTo(12, 15);
         p.drawPath(h);
         p.drawRoundedRect(QRectF(10.5, 15, 3, 7), 1, 1);
+    } else if (n == QLatin1String("eyedropper")) {
+        // A dropper: bulb up and to the right, glass tube down to a tip.
+        QPainterPath bulb;
+        bulb.addRoundedRect(QRectF(15, 2.5, 6.5, 6.5), 3.2, 3.2);
+        filled(bulb);
+        p.drawLine(QPointF(13, 8.5), QPointF(15.5, 11));    // collar
+        p.drawLine(QPointF(14.5, 9.5), QPointF(5.5, 18.5));
+        p.drawLine(QPointF(16, 11), QPointF(7, 20));
+        p.drawLine(QPointF(5.5, 18.5), QPointF(3, 21));
+        p.drawLine(QPointF(7, 20), QPointF(3, 21));
     } else if (n == QLatin1String("costs")) {
         p.drawRect(QRectF(4, 2, 16, 20));
         QFont f = p.font();
@@ -319,11 +331,76 @@ void draw(QPainter &p, const QString &n, const QColor &c)
             o.addRect(QRectF(7, 6, 10, 12));
             filled(o);
             p.drawLine(QPointF(7, 12), QPointF(17, 12));
+        } else if (k == QLatin1String("barn") || k == QLatin1String("doublebarn")) {
+            // In elevation: a track over the opening and plank leaves with a brace.
+            p.drawLine(QPointF(1.5, 4), QPointF(22.5, 4));
+            const bool pair = k == QLatin1String("doublebarn");
+            const std::vector<std::pair<double, double>> leaves =
+                pair ? std::vector<std::pair<double, double>>{{4, 11.75}, {12.25, 20}} : std::vector<std::pair<double, double>>{{6, 18}};
+            for (const auto &[x0, x1] : leaves) {
+                p.drawRect(QRectF(x0, 6, x1 - x0, 15));
+                p.drawLine(QPointF(x0, 20), QPointF(x1, 7));
+            }
+        } else if (k == QLatin1String("dutch")) {
+            // In plan: a swing like a hinged door; the leaf split across the middle.
+            stubs(5, 20);
+            p.drawLine(QPointF(5, 19), QPointF(5, 4));
+            p.drawArc(QRectF(-10, 4, 30, 30), 0 * 16, 90 * 16);
+            p.drawLine(QPointF(3, 11.5), QPointF(7, 11.5));
+        } else if (k == QLatin1String("entry")) {
+            // In plan: a door between two sidelights.
+            stubs(3, 21);
+            p.drawLine(QPointF(3, 19), QPointF(7.5, 19));
+            p.drawLine(QPointF(16.5, 19), QPointF(21, 19));
+            p.drawLine(QPointF(7.5, 19), QPointF(7.5, 10));
+            p.drawArc(QRectF(-1.5, 10, 18, 18), 0 * 16, 90 * 16);
+        } else if (k == QLatin1String("multislide")) {
+            // In plan: panels on stepped tracks.
+            stubs(2.5, 21.5);
+            for (int i = 0; i < 4; ++i)
+                p.drawLine(QPointF(2.5 + i * 4.75, 15.5 + i * 1.5), QPointF(2.5 + (i + 1) * 4.75 + 1, 15.5 + i * 1.5));
+            p.drawLine(QPointF(8, 9), QPointF(17, 9));
+            p.drawLine(QPointF(17, 9), QPointF(14.5, 7));
+            p.drawLine(QPointF(17, 9), QPointF(14.5, 11));
+        } else if (k == QLatin1String("folding")) {
+            // In plan: glass panels folding up in a zig-zag.
+            stubs(2.5, 21.5);
+            QPainterPath z;
+            z.moveTo(2.5, 19); z.lineTo(5, 12); z.lineTo(7.5, 19); z.lineTo(10, 12); z.lineTo(12.5, 19);
+            p.drawPath(z);
+            p.drawLine(QPointF(12.5, 19), QPointF(21.5, 19));
+        } else if (k == QLatin1String("doublepocket")) {
+            // In plan: two doors meeting in the middle, their pockets dotted.
+            stubs(8, 16);
+            QPen dash = pen;
+            dash.setStyle(Qt::DotLine);
+            p.setPen(dash);
+            p.drawLine(QPointF(1, 19), QPointF(7.5, 19));
+            p.drawLine(QPointF(16.5, 19), QPointF(23, 19));
+            p.setPen(pen);
+            p.drawRect(QRectF(5, 18, 6.75, 2));
+            p.drawRect(QRectF(12.25, 18, 6.75, 2));
         }
     } else if (n.startsWith(QLatin1String("window-"))) {
         // Windows in elevation.
         const QString k = n.mid(7);
-        p.drawRect(QRectF(4, 3, 16, 18));
+        if (k == QLatin1String("round")) {
+            p.drawEllipse(QPointF(12, 12), 9, 9);
+            p.drawEllipse(QPointF(12, 12), 6.5, 6.5);
+            p.drawLine(QPointF(12, 5.5), QPointF(12, 18.5));
+            p.drawLine(QPointF(5.5, 12), QPointF(18.5, 12));
+        } else if (k == QLatin1String("archtop")) {
+            QPainterPath arch;
+            arch.moveTo(4, 21); arch.lineTo(4, 11); arch.arcTo(QRectF(4, 3, 16, 16), 180, -180); arch.lineTo(20, 21); arch.closeSubpath();
+            p.drawPath(arch);
+            p.drawLine(QPointF(4, 11), QPointF(20, 11));
+            for (double a : {45.0, 90.0, 135.0}) {
+                const double r = qDegreesToRadians(a);
+                p.drawLine(QPointF(12, 11), QPointF(12 + 8 * std::cos(r), 11 - 8 * std::sin(r)));
+            }
+        } else {
+            p.drawRect(QRectF(4, 3, 16, 18));
+        }
         if (k == QLatin1String("fixed")) {
             QPainterPath g;
             g.addRect(QRectF(6.5, 5.5, 11, 13));
@@ -342,6 +419,25 @@ void draw(QPainter &p, const QString &n, const QColor &c)
             p.drawLine(QPointF(20, 3), QPointF(4, 12));
             p.drawLine(QPointF(4, 12), QPointF(20, 21));
             p.setPen(pen);
+        } else if (k == QLatin1String("awning") || k == QLatin1String("hopper")) {
+            // The hinge-side triangle: pointing up to the top hinge (awning) or down to the bottom one (hopper).
+            QPen dash = pen;
+            dash.setStyle(Qt::DashLine);
+            dash.setWidthF(1.1);
+            p.setPen(dash);
+            const bool awning = k == QLatin1String("awning");
+            const double hinge = awning ? 3 : 21, free = awning ? 21 : 3;
+            p.drawLine(QPointF(4, free), QPointF(12, hinge));
+            p.drawLine(QPointF(12, hinge), QPointF(20, free));
+            p.setPen(pen);
+        } else if (k == QLatin1String("singlehung")) {
+            p.drawLine(QPointF(4, 12), QPointF(20, 12));
+            p.drawLine(QPointF(12, 19.5), QPointF(12, 14.5));
+            p.drawLine(QPointF(12, 14.5), QPointF(10, 16.5));
+            p.drawLine(QPointF(12, 14.5), QPointF(14, 16.5));
+            QPainterPath g;
+            g.addRect(QRectF(6.5, 5.5, 11, 4));
+            filled(g);
         } else if (k == QLatin1String("doublehung")) {
             p.drawLine(QPointF(4, 12), QPointF(20, 12));
             p.drawLine(QPointF(12, 19), QPointF(12, 14.5));
@@ -493,6 +589,23 @@ void draw(QPainter &p, const QString &n, const QColor &c)
         QPainterPath head;
         head.moveTo(3, 21); head.lineTo(3.6, 16.4); head.lineTo(6.8, 18.3); head.closeSubpath();
         p.fillPath(head, c);
+    } else if (n == QLatin1String("lock")) {
+        // A padlock.
+        p.drawRoundedRect(QRectF(5, 11, 14, 10), 2, 2);
+        QPainterPath shackle;
+        shackle.moveTo(8, 11);
+        shackle.lineTo(8, 8);
+        shackle.arcTo(QRectF(8, 3, 8, 9), 180, -180);
+        shackle.lineTo(16, 11);
+        p.drawPath(shackle);
+    } else if (n == QLatin1String("measure")) {
+        // A tape measure: the case and its blade pulled out.
+        p.drawRoundedRect(QRectF(2, 7, 11, 11), 2.5, 2.5);
+        p.drawEllipse(QPointF(7.5, 12.5), 2, 2);
+        p.drawLine(QPointF(13, 15), QPointF(22, 15));
+        p.drawLine(QPointF(22, 13), QPointF(22, 17));
+        for (double x : {15.5, 18.5})
+            p.drawLine(QPointF(x, 15), QPointF(x, 13.5));
     } else if (n == QLatin1String("refpoint")) {
         p.drawEllipse(QPointF(12, 12), 5, 5);
         p.drawLine(QPointF(12, 2), QPointF(12, 22));
@@ -688,7 +801,7 @@ QIcon toolIcon(const QString &name)
     QIcon icon;
     for (qreal dpr : {1.0, 2.0}) {
         icon.addPixmap(render(name, theme().text, 24, dpr), QIcon::Normal, QIcon::Off);
-        icon.addPixmap(render(name, theme().accentText, 24, dpr), QIcon::Normal, QIcon::On);
+        icon.addPixmap(render(name, theme().accent, 24, dpr), QIcon::Normal, QIcon::On);
         icon.addPixmap(render(name, theme().mutedText, 24, dpr), QIcon::Disabled, QIcon::Off);
     }
     return icon;

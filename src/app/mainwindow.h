@@ -42,6 +42,25 @@ public:
     // the project showing, asking to save it first, and opens the new one.
     bool startNewHouse(const hewn::NewHouseOptions &options, const hewn::HouseBrief &brief = {});
     bool startNewBarn(const hewn::barn::NewBarnOptions &options);
+    // What HewnHome does when it starts with nothing to open (Settings): recover a
+    // crash, reopen the last project where you left off, or the New project window.
+    bool startup();
+    // Opens a project from the recent list, asking to save this one first.
+    bool openRecent(const QString &path);
+    // Where you left off in this plan (floor, Show, tab, zoom), kept per file.
+    void saveViewState();
+    bool restoreViewState();
+    void showSettings();
+    void showShortcuts();
+    // Hide this / show only this in the 3D right-click menu (mainwindow_ease.cpp).
+    void add3dVisibility(QMenu &menu, const View3D::Pick &pick);
+    // Lock layers: a locked layer shows but its things can't be picked or changed.
+    void setLayerLocked(hewn::Id layer, bool locked);
+    // A banner over the plan instead of a message box; with Undo after a change.
+    void showBanner(const QString &text, bool offerUndo, const QString &title = {});
+    QString bannerText() const;  // showing now, or empty (for tests)
+    // Page Up / Page Down: the floor above (+1) or below (-1).
+    void stepFloor(int step);
 
 protected:
     void closeEvent(QCloseEvent *event) override;
@@ -67,6 +86,8 @@ private:
     void repeatLastCommand();
     // Plan helpers (mainwindow_planassist.cpp).
     void createPlanAssistTools();
+    void createSplitJoinTools();  // mainwindow_splitjoin.cpp
+    void addSplitJoinMenuItems(QMenu &menu, hewn::Vec2 at);
     void applyPlanOverlays();
     void kitchenLayout();
     void bathLayout();
@@ -75,6 +96,15 @@ private:
     const hewn::Room *roomForLayout(hewn::RoomType want) const;
     // Plan reuse (mainwindow_library.cpp).
     void createLibraryTools();
+    // Easier to get around (mainwindow_ease.cpp): Open Recent, Settings, shortcuts.
+    void createEaseTools();
+    void fillRecentMenu();
+    QMenu *m_recentMenu = nullptr;
+    class QFrame *m_banner = nullptr;
+    QLabel *m_bannerText = nullptr;
+    class QPushButton *m_bannerUndo = nullptr;
+    class QTimer *m_bannerTimer = nullptr;
+    int m_bannerUndoIndex = -1;
     void saveToPlanLibrary();
     void newFromLibrary();
     void kitchenFinishes();
@@ -94,6 +124,13 @@ private:
     void createStepBar();
     void exportPlanSet();     // opens the Plan set tab
     void sendToPlanSet();     // a view onto a sheet
+    // The drawing in the view on screen, as a plan set view, with its name; false when the
+    // view on screen is not one that goes on a sheet (the plan set itself, say).
+    bool viewOnScreen(hewn::LayoutView &v, QString &name) const;
+    // Opens the plan set at the first sheet the drawing is on, with it selected.
+    void showOnPlanSet(const hewn::LayoutView &v);
+    // The button by the view tabs says whether the view on screen is in the plan set yet.
+    void refreshSendButton();
     class LayoutTab *planSetTab();  // the Plan set tab, opened
     std::vector<QImage> printPictures();
     void createFloorControls();
@@ -163,6 +200,7 @@ private:
     // View tabs: Plan + 3D, Plan, 3D, each elevation, the section. The first
     // three share the plan/3D split; the drawings have pages of their own.
     class QTabBar *m_viewTabs = nullptr;
+    QToolButton *m_sendButton = nullptr;
     class QStackedWidget *m_viewStack = nullptr;
     std::map<QString, QWidget *> m_drawingPages;
     QAction *m_show3d = nullptr;
@@ -198,6 +236,15 @@ private:
     QString surfaceTargetName(const View3D::Pick &pick) const;
     const hewn::Room *roomAt(const View3D::Pick &pick) const;
     void setPickedColour(unsigned rgb);
+    // The Colours panel (paintpanel.h): the paint tool's colour picker.
+    class PaintPanel *m_paintPanel = nullptr;
+    QDockWidget *m_paintDock = nullptr;
+    void createPaintPanel();
+    // Turns the paint tool on or off; on brings up the Colours panel and somewhere to paint.
+    void setPainting(bool on);
+    // What a click with the colour tool would do to the part picked ("Paint siding Navy").
+    QString paintHoverText(const View3D::Pick &pick) const;
+    bool elevationTabShowing() const;
     class StepBar *m_steps = nullptr;
     QMenu *m_viewMenu = nullptr;
     QAction *m_addFloorAbove = nullptr;

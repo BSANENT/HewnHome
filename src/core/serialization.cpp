@@ -161,6 +161,16 @@ QJsonObject toJson(const Project &p)
             op.insert("header", o.header);
         if (o.grids)
             op.insert("grids", true);
+        if (o.gridPattern != GridPattern::Colonial)
+            op.insert("gridPattern", int(o.gridPattern));
+        if (o.doorDesign != DoorDesign::Panel)
+            op.insert("doorDesign", int(o.doorDesign));
+        if (o.garageDesign != GarageDesign::RaisedPanel)
+            op.insert("garageDesign", int(o.garageDesign));
+        if (o.casing != CasingStyle::Standard)
+            op.insert("casing", int(o.casing));
+        if (o.shutters != ShutterStyle::None)
+            op.insert("shutters", int(o.shutters));
         if (!o.supplier.isEmpty())
             op.insert("supplier", o.supplier);
         if (!o.model.isEmpty())
@@ -584,6 +594,12 @@ QJsonObject toJson(const Project &p)
         {"details", QJsonArray::fromStringList(p.details)},
         {"detailNote", p.detailNote},
         {"layout", p.layout.sheets.empty() && p.layout == LayoutSettings{} ? QJsonValue() : QJsonValue(layoutToJson(p.layout))},
+        {"otherLayouts", [&] {
+             QJsonArray sets;
+             for (const LayoutSettings &l : p.otherLayouts)
+                 sets.append(layoutToJson(l));
+             return sets.isEmpty() ? QJsonValue() : QJsonValue(sets);
+         }()},
         {"sectionCut", p.sectionCutSet ? QJsonValue(QJsonArray{pointToJson(p.sectionCutA), pointToJson(p.sectionCutB)}) : QJsonValue()},
         {"layerSets", [&] {
              QJsonArray sets;
@@ -616,7 +632,17 @@ QJsonObject toJson(const Project &p)
              const std::pair<const char *, const QString *> fields[] = {
                  {"company", &ps.company}, {"designer", &ps.designer}, {"contact", &ps.contact},
                  {"projectName", &ps.projectName}, {"client", &ps.client}, {"address", &ps.address},
-                 {"revision", &ps.revision}, {"date", &ps.date}, {"generalNotes", &ps.generalNotes}};
+                 {"revision", &ps.revision}, {"date", &ps.date}, {"generalNotes", &ps.generalNotes}, {"status", &ps.status}};
+             if (!ps.keyPlan)
+                 o.insert("keyPlan", false);
+             if (!ps.stampBox)
+                 o.insert("stampBox", false);
+             if (ps.coverCamera.size() == 6) {
+                 QJsonArray cam;
+                 for (double v : ps.coverCamera)
+                     cam.append(v);
+                 o.insert("coverCamera", cam);
+             }
              for (const auto &[key, value] : fields)
                  if (!value->isEmpty())
                      o.insert(QLatin1String(key), *value);
@@ -735,11 +761,16 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         op.phase = phaseFrom(o["phase"]);
         // Added after the first release of format 1; missing keys keep the defaults.
         op.doorStyle = DoorStyle(std::clamp(o["doorStyle"].toInt(0), 0, int(kLastDoorStyle)));
-        op.windowStyle = WindowStyle(std::clamp(o["windowStyle"].toInt(int(WindowStyle::Sliding)), 0, int(WindowStyle::DoubleHung)));
+        op.windowStyle = WindowStyle(std::clamp(o["windowStyle"].toInt(int(WindowStyle::Sliding)), 0, int(kLastWindowStyle)));
         op.swingFlipped = o["swingFlipped"].toBool(false);
         op.hingeAtEnd = o["hingeAtEnd"].toBool(false);
         op.header = o["header"].toString();
         op.grids = o["grids"].toBool(false);
+        op.gridPattern = GridPattern(std::clamp(o["gridPattern"].toInt(0), 0, int(kLastGridPattern)));
+        op.doorDesign = DoorDesign(std::clamp(o["doorDesign"].toInt(0), 0, int(kLastDoorDesign)));
+        op.garageDesign = GarageDesign(std::clamp(o["garageDesign"].toInt(0), 0, int(kLastGarageDesign)));
+        op.casing = CasingStyle(std::clamp(o["casing"].toInt(0), 0, int(kLastCasingStyle)));
+        op.shutters = ShutterStyle(std::clamp(o["shutters"].toInt(0), 0, int(kLastShutterStyle)));
         op.supplier = o["supplier"].toString();
         op.model = o["model"].toString();
         openings.push_back(op);
@@ -1230,6 +1261,9 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         }
     }
     project.layout = json.value("layout").isObject() ? layoutFromJson(json.value("layout").toObject()) : LayoutSettings{};
+    project.otherLayouts.clear();
+    for (const QJsonValue &v : json.value("otherLayouts").toArray())
+        project.otherLayouts.push_back(layoutFromJson(v.toObject()));
     project.layerSets.clear();
     for (const QJsonValue &v : json.value("layerSets").toArray()) {
         const QJsonObject o = v.toObject();
@@ -1277,9 +1311,14 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         const std::pair<const char *, QString *> fields[] = {
             {"company", &ps.company}, {"designer", &ps.designer}, {"contact", &ps.contact},
             {"projectName", &ps.projectName}, {"client", &ps.client}, {"address", &ps.address},
-            {"revision", &ps.revision}, {"date", &ps.date}, {"generalNotes", &ps.generalNotes}};
+            {"revision", &ps.revision}, {"date", &ps.date}, {"generalNotes", &ps.generalNotes}, {"status", &ps.status}};
         for (const auto &[key, value] : fields)
             *value = o.value(QLatin1String(key)).toString();
+        ps.keyPlan = o.value("keyPlan").toBool(true);
+        ps.stampBox = o.value("stampBox").toBool(true);
+        if (const QJsonArray cam = o.value("coverCamera").toArray(); cam.size() == 6)
+            for (const QJsonValue &v : cam)
+                ps.coverCamera.push_back(v.toDouble());
         for (const QJsonValue &v : o.value("sheets").toArray()) {
             const QJsonObject so = v.toObject();
             PlanSheet sh;

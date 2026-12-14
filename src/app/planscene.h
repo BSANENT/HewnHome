@@ -17,7 +17,8 @@
 inline QPointF toScene(hewn::Vec2 p) { return {p.x, -p.y}; }
 inline hewn::Vec2 toModel(QPointF p) { return {p.x(), -p.y()}; }
 
-enum ItemData { kIdRole = 0, kKindRole = 1, kCadLayerRole = 2, kAutoDimRole = 3 };  // auto dim: "wall:<id>" or "ext:<i>"  // CAD layer: see dxfexport
+enum ItemData { kIdRole = 0, kKindRole = 1, kCadLayerRole = 2, kAutoDimRole = 3,
+                kWallFillRole = 4, kDimLengthRole = 5, kSheetLinkRole = 6 };  // sheet link: the sheet a mark points to (PDF links)  // dimension text: the length it measures, mm  // wall fill on sheets: "ext", "int", "new" (remodel), "exst", "demo"  // auto dim: "wall:<id>" or "ext:<i>"  // CAD layer: see dxfexport
 
 // Text that stays the same size on screen however far you zoom.
 class LabelItem : public QGraphicsItem {
@@ -28,12 +29,32 @@ public:
     void setLines(const QStringList &lines);
     void setBold(bool bold) { m_bold = bold; update(); }
     void setDimension(bool on) { m_dimension = on; }  // takes a sheet's dimension colour
+    // The room it names, in scene units: zoomed out, the text gets smaller to stay inside it.
+    void setFitSize(QSizeF size) { m_fit = size; }
+    bool isDimension() const { return m_dimension; }
+    // Tidy dimensions: the length the label measures (model mm). On screen, a label
+    // that no longer fits along its line when zoomed out is left off; prints keep it.
+    void setSpan(double mm) { m_span = mm; }
+    static inline bool tidy = true;
+    // Whether the label shows on a view at this zoom (pixels per mm).
+    bool fitsAtScale(double scale) const;
     const QStringList &lines() const { return m_lines; }
+    // On sheets: the text sits just above its point (a dimension's number above the line),
+    // and may be shrunk or moved to clear other things.
+    void setAbove(bool on) { prepareGeometryChange(); m_above = on; }
+    void setShrink(double k) { prepareGeometryChange(); m_shrink = k; }
+    double shrink() const { return m_shrink; }
+    // The text's size and centre offset on paper (points), as it will print.
+    QRectF paperRect() const;
 
 private:
     QStringList m_lines;
     bool m_bold = false;
     bool m_dimension = false;
+    QSizeF m_fit;
+    bool m_above = false;
+    double m_shrink = 1.0;
+    double m_span = 0;
 };
 
 // What the plan shows: the floor plan you draw on, or a drawing worked out from it.
@@ -66,8 +87,12 @@ public:
     std::optional<std::map<QString, hewn::DetailRef>> m_detailRefs;  // bubble numbers, worked out once per rebuild
     static QPainterPath stairSymbol(const hewn::Project &project, const hewn::Stair &stair, bool arrow = true);
 
-    // Used by PDF export: hide selection highlights while printing.
+    // Used by PDF export: hide selection highlights while printing. On a sheet
+    // (sheetstyle.h) it also sets drafter's line weights, wall fills and colours,
+    // and moves room names and dimension numbers clear of each other.
     void setPrintMode(bool on);
+    // PDF layers (pdflayers.h): shows only what prints on `layer`; -1 shows everything again.
+    void showPdfLayer(int layer);
     // Electrical plans: dashed switch legs from each switch to what it turns on.
     void setShowWiring(bool on) { m_showWiring = on; }
     bool showWiring() const { return m_showWiring; }
@@ -113,4 +138,17 @@ private:
     void addWiring(const hewn::Project &p);
     void addPlanOverlays(const hewn::Project &p);
     int m_overlays = 0;
+    // Sheets: see setPrintMode.
+    void applySheetStyle();
+    void clearLabels();
+    struct RoomLabel {
+        LabelItem *label;
+        QPolygonF room;  // scene
+        QPointF home;    // where the plan puts it
+        QStringList lines;
+    };
+    std::vector<RoomLabel> m_roomLabels;
+    std::vector<std::pair<QAbstractGraphicsShapeItem *, std::pair<QPen, QBrush>>> m_styled;  // what applySheetStyle changed
+    std::vector<QGraphicsItem *> m_styleItems;  // shadows and arrowheads it added
+    std::vector<QGraphicsItem *> m_pdfHidden;   // what showPdfLayer hid
 };

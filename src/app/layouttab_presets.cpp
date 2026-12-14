@@ -24,6 +24,9 @@ QWidget *LayoutTab::presetSetButton(QWidget *parent)
         QAction *a = menu->addAction(printPresetName(p), this, [this, p] { startPresetSet(int(p)); });
         a->setToolTip(printPresetDescription(p));
     }
+    menu->addSeparator();
+    menu->addAction(tr("Client presentation (kept beside this set)"), this, &LayoutTab::startClientPresentation)
+        ->setToolTip(tr("A colour plan with furniture, 3D pictures and room sizes for the owners, made as a second set so the permit set stays as it is"));
     menu->setToolTipsVisible(true);
     button->setMenu(menu);
     return button;
@@ -42,6 +45,9 @@ void LayoutTab::startPresetSet(int preset)
     if (s.sheets.empty() && s.tmpl == LayoutTemplate())
         s.tmpl = defaultTemplate(&s.paper, &s.landscape);
     s.sheets = presetLayoutSheets(p, s, which);
+    s.autoBase = {};  // not the plan set's own layout: "Lay out again" matches sheets by number
+    if (which != PrintPreset::Everything)
+        s.name = printPresetName(which);
     edit(tr("Lay out the %1").arg(printPresetName(which).toLower()), [s](LayoutSettings &l) { l = s; });
     setCurrentSheet(0);
     m_canvas->zoomToFit();

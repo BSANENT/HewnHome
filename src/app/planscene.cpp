@@ -1,4 +1,11 @@
 #include "planscene.h"
+#include "sheetstyle.h"
+#include "pdflayers.h"
+#include <QtMath>
+#include <functional>
+#include "similar.h"
+#include <QFontMetricsF>
+#include <QGraphicsView>
 #include "wallsections.h"
 
 #include "builtins.h"
@@ -36,6 +43,7 @@
 #include <QFont>
 #include <QHash>
 #include <QFontMetricsF>
+#include <QGraphicsView>
 #include <QGraphicsPathItem>
 #include <QGraphicsPolygonItem>
 #include <QPainter>
@@ -51,6 +59,30 @@ using namespace hewn;
 
 namespace {
 
+// The clear width and height of a polygon through a point: the stretch of a level
+// line and of an upright line through `at` that stays inside it.
+QSizeF clearSpanAt(const QPolygonF &poly, QPointF at)
+{
+    auto span = [&](bool across) {
+        std::vector<double> hits;
+        for (int i = 0; i < poly.size(); ++i) {
+            const QPointF a = poly.at(i), b = poly.at((i + 1) % poly.size());
+            const double a0 = across ? a.y() : a.x(), b0 = across ? b.y() : b.x();
+            const double t0 = across ? at.y() : at.x();
+            if ((a0 <= t0) == (b0 <= t0))
+                continue;
+            const double f = (t0 - a0) / (b0 - a0);
+            hits.push_back(across ? a.x() + (b.x() - a.x()) * f : a.y() + (b.y() - a.y()) * f);
+        }
+        std::sort(hits.begin(), hits.end());
+        const double c = across ? at.x() : at.y();
+        for (size_t i = 0; i + 1 < hits.size(); i += 2)
+            if (c >= hits[i] && c <= hits[i + 1])
+                return hits[i + 1] - hits[i];
+        return 0.0;
+    };
+    return {span(true) * 0.9, span(false) * 0.9};
+}
 
 QPolygonF toScene(const Polygon &poly)
 {
@@ -114,6 +146,26 @@ public:
         painter->setPen(pen());
         painter->setBrush(isSelected() && !printMode ? m_selectedFill : m_fill);
         painter->drawPolygon(polygon());
+        if (m_hatch > 0) {
+            // Diagonal hatching a fixed distance apart on paper, whatever the scale.
+            const QTransform &t = painter->worldTransform();
+            const double k = std::sqrt(std::abs(t.m11() * t.m22() - t.m12() * t.m21()));
+            if (k > 0) {
+                const double step = m_hatch / k;
+                const QRectF r = polygon().boundingRect();
+                QPainterPath clip;
+                clip.addPolygon(polygon());
+                painter->save();
+                painter->setClipPath(clip, Qt::IntersectClip);
+                QPen hp(theme().ink, SheetStyle::kHatch);
+                hp.setCosmetic(true);
+                painter->setPen(hp);
+                const double span = r.width() + r.height();
+                for (double d = -r.height(); d < r.width() + step; d += step)
+                    painter->drawLine(QPointF(r.left() + d, r.bottom()), QPointF(r.left() + d + span, r.bottom() - span));
+                painter->restore();
+            }
+        }
         Q_UNUSED(option);
     }
     void setFill(const QBrush &b)
@@ -121,10 +173,13 @@ public:
         m_fill = b;
         update();
     }
+    QBrush fill() const { return m_fill; }
+    void setHatch(double paperPoints) { m_hatch = paperPoints; update(); }  // 0: none
     static inline bool printMode = false;
 
 private:
     QBrush m_fill, m_selectedFill;
+    double m_hatch = 0;
 };
 
 // A post, pier or girder on the foundation plan: picked, it draws in the
@@ -170,22 +225,119 @@ void LabelItem::setLines(const QStringList &lines)
     m_lines = lines;
 }
 
+namespace {
+// A label's fonts and line heights: on a sheet with fixed text heights, the drafting
+// font at 1/8" for a room's name and 3/32" for the rest and for dimensions; else 11 points.
+struct LabelFonts {
+    QFont first, rest;
+    double firstH, restH;
+};
+LabelFonts labelFonts(const QFont &base, bool bold, bool dimension, double shrink)
+{
+    const SheetStyle &st = sheetStyle();
+    LabelFonts f;
+    if (st.on && st.fixedText) {
+        const double a = (dimension ? SheetStyle::kNotePt : SheetStyle::kLabelPt) * shrink, b = SheetStyle::kNotePt * shrink;
+        f.first = st.draftingFont(a, bold);
+        f.rest = st.draftingFont(b, false);
+        f.firstH = a * 1.3, f.restH = b * 1.3;
+        return f;
+    }
+    f.first = f.rest = base;
+    f.first.setPointSizeF(11 * shrink);
+    f.rest.setPointSizeF(11 * shrink);
+    f.first.setBold(bold);
+    f.rest.setBold(false);
+    f.firstH = f.restH = 16.0 * shrink;
+    return f;
+}
+} // namespace
+
+QRectF LabelItem::paperRect() const
+{
+    const LabelFonts f = labelFonts(QFont(), m_bold, m_dimension, m_shrink);
+    double w = 0, h = 0;
+    for (int i = 0; i < m_lines.size(); ++i) {
+        w = std::max(w, QFontMetricsF(i == 0 ? f.first : f.rest).horizontalAdvance(m_lines.at(i)));
+        h += i == 0 ? f.firstH : f.restH;
+    }
+    if (m_above)
+        return QRectF(-w / 2, -h - 0.5, w, h);  // the text's foot just clear of the line
+    return QRectF(-w / 2, -h / 2, w, h);
+}
+
 QRectF LabelItem::boundingRect() const
 {
     const double h = 16.0 * m_lines.size();
-    return QRectF(-130, -h / 2 - 2, 260, h + 4);
+    return QRectF(-130, -h / 2 - 2, 260, h + 4).united(paperRect().adjusted(-2, -2, 2, 2));
 }
 
-void LabelItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidget *)
+bool LabelItem::fitsAtScale(double scale) const
 {
-    QFont f = painter->font();
+    if (!tidy || m_span <= 0 || m_lines.isEmpty())
+        return true;
+    QFont f;
     f.setPointSizeF(11);
-    painter->setPen(m_dimension && DimensionColor::active() ? theme().dimension : theme().ink);
-    const double h = 16.0 * m_lines.size();
+    const double text = QFontMetricsF(f).horizontalAdvance(m_lines.front());
+    return m_span * scale >= text + 6;
+}
+
+void LabelItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidget *widget)
+{
+    // On screen (a widget to paint on; prints and PDFs have none), leave off a
+    // dimension's words when they would run past its ends.
+    if (widget && m_span > 0)
+        if (auto *view = qobject_cast<QGraphicsView *>(widget->parentWidget()))
+            if (!fitsAtScale(std::hypot(view->transform().m11(), view->transform().m12())))
+                return;
+    double shrink = m_shrink;
+    // A room's name shrinks when zooming out would spill it over the walls, down to a
+    // size that can still be read.
+    if (!m_fit.isEmpty() && widget) {
+        if (const auto *view = qobject_cast<const QGraphicsView *>(widget->parentWidget())) {
+            const double zoom = std::hypot(view->transform().m11(), view->transform().m12());
+            const LabelFonts full = labelFonts(painter->font(), m_bold, m_dimension, m_shrink);
+            double widest = 1, tall = 0;
+            for (int i = 0; i < m_lines.size(); ++i) {
+                widest = std::max(widest, QFontMetricsF(i == 0 ? full.first : full.rest).horizontalAdvance(m_lines.at(i)));
+                tall += i == 0 ? full.firstH : full.restH;
+            }
+            const double room = std::min(m_fit.width() * zoom / widest, m_fit.height() * zoom / std::max(1.0, tall));
+            shrink *= std::clamp(room, 0.68, 1.0);
+        }
+    }
+    const LabelFonts f = labelFonts(painter->font(), m_bold, m_dimension, shrink);
+    const QColor ink = m_dimension && DimensionColor::active() ? theme().dimension : theme().ink;
+    // A thin halo in the paper colour keeps names readable where roof, ceiling or
+    // dimension lines run behind them.
+    QColor halo = theme().roomFill;
+    halo.setAlpha(220);
+    double total = 0;
+    for (int i = 0; i < m_lines.size(); ++i)
+        total += i == 0 ? f.firstH : f.restH;
+    const QRectF box = paperRect();
+    double y = m_above ? box.bottom() - total : box.center().y() - total / 2;
     for (int i = 0; i < m_lines.size(); ++i) {
-        f.setBold(m_bold && i == 0);
-        painter->setFont(f);
-        const QRectF r(-130, -h / 2 + 16.0 * i, 260, 16);
+        const double h = i == 0 ? f.firstH : f.restH;
+        const QFont &font = i == 0 ? f.first : f.rest;
+        const double half = std::max(130.0, box.width());
+        const QRectF r(-half, y, 2 * half, h);
+        y += h;
+        if (m_bold) {
+            const QFontMetricsF metrics(font);
+            const QString &line = m_lines.at(i);
+            const QPointF at(-metrics.horizontalAdvance(line) / 2, r.center().y() + (metrics.ascent() - metrics.descent()) / 2);
+            QPainterPath text;
+            text.addText(at, font, line);
+            painter->save();
+            painter->setRenderHint(QPainter::Antialiasing);
+            painter->strokePath(text, QPen(halo, 3.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            painter->fillPath(text, ink);
+            painter->restore();
+            continue;
+        }
+        painter->setPen(ink);
+        painter->setFont(font);
         painter->drawText(r, Qt::AlignCenter, m_lines.at(i));
     }
 }
@@ -249,6 +401,36 @@ void PlanScene::setPrintMode(bool on)
     for (QGraphicsItem *item : m_modelItems)
         if (item->data(kKindRole).toString() == QLatin1String("screen-only"))
             item->setVisible(!on);  // clearance zones are for drawing, not for the prints
+    if (on && sheetStyle().on)
+        applySheetStyle();
+    else if (!on && (!m_styled.empty() || !m_styleItems.empty())) {
+        // Back to the screen's look.
+        for (auto &[item, look] : m_styled) {
+            item->setPen(look.first);
+            if (auto *poly = dynamic_cast<SelectablePolygon *>(item)) {
+                poly->setFill(look.second);
+                poly->setHatch(0);
+            } else {
+                item->setBrush(look.second);
+            }
+        }
+        m_styled.clear();
+        for (QGraphicsItem *item : m_styleItems) {
+            m_modelItems.erase(std::remove(m_modelItems.begin(), m_modelItems.end(), item), m_modelItems.end());
+            removeItem(item);
+            delete item;
+        }
+        m_styleItems.clear();
+        for (const RoomLabel &r : m_roomLabels) {
+            r.label->setShrink(1.0);
+            r.label->setLines(r.lines);
+            r.label->setPos(r.home);
+        }
+    }
+    // Problem badges and other on-screen helpers the plan view adds are never printed.
+    for (QGraphicsItem *item : items())
+        if (item->data(kKindRole).toString() == QLatin1String("issue"))
+            item->setOpacity(on ? 0.0 : 1.0);
     update();
 }
 
@@ -263,6 +445,10 @@ void PlanScene::rebuild(const Project &project)
     m_modelItems.clear();
     m_traceItem = nullptr;
     m_cadLayer.clear();
+    m_roomLabels.clear();
+    m_pdfHidden.clear();
+    m_styled.clear();
+    m_styleItems.clear();  // deleted with the model items
 
     if (m_mode == PlanMode::Foundation) {
         addFoundation(project);
@@ -316,6 +502,15 @@ void PlanScene::rebuild(const Project &project)
     addWallSectionMarks(project);
     m_cadLayer.clear();
 
+    // Things on a locked layer show but can't be picked.
+    bool anyLocked = false;
+    for (const Layer &l : project.layers())
+        anyLocked = anyLocked || l.locked;
+    if (anyLocked)
+        for (QGraphicsItem *item : m_modelItems)
+            if (const Id id = item->data(kIdRole).toULongLong(); id && itemLocked(project, id))
+                item->setFlag(QGraphicsItem::ItemIsSelectable, false);
+
     const std::unordered_set<Id> keep(previous.begin(), previous.end());
     for (QGraphicsItem *item : m_modelItems)
         if (keep.count(item->data(kIdRole).toULongLong()))
@@ -368,7 +563,10 @@ void PlanScene::addSectionMark(const Project &p)
         std::none_of(p.walls().begin(), p.walls().end(), [&](const Wall &w) { return w.level == p.activeLevel(); }))
         return;
     const Vec2 dir = (cut.b - cut.a).normalized(), look = dir.perpendicular();
-    const double tail = units::feet(4), r = units::inches(15);
+    // On a sheet the bubbles keep their size on paper, whatever the scale.
+    const SheetStyle &st = sheetStyle();
+    const double r = st.on && st.fixedText && st.ptPerMm > 0 ? 10.0 / st.ptPerMm : units::inches(15);
+    const double tail = r * 3.2;
     QPainterPath line, bubbles, arrows;
     for (const auto &[end, out] : {std::pair{cut.a, dir * -1.0}, std::pair{cut.b, dir}}) {
         line.moveTo(::toScene(end));
@@ -397,6 +595,11 @@ void PlanScene::addSectionMark(const Project &p)
     }
     group->setZValue(40);
     group->setData(kKindRole, QStringLiteral("sectionmark"));
+    bubbles.addPath(arrows);
+    auto *link = new QGraphicsPathItem(bubbles);  // where a PDF link jumps to the section's sheet
+    link->setPen(Qt::NoPen);
+    link->setData(kSheetLinkRole, QStringLiteral("view:section"));
+    group->addToGroup(link);
     makeHideable(group, QStringLiteral("section"),
                  QObject::tr("Section A cut: drag to move it across the house, Delete to hide section marks (Section marks layer)"));
     group->setFlag(QGraphicsItem::ItemIsMovable);
@@ -413,7 +616,8 @@ void PlanScene::addWallSectionMarks(const Project &p)
     if (types.empty() || std::none_of(types.begin(), types.end(), [&](const WallSectionType &t) { return t.markLevel == p.activeLevel(); }))
         return;
     const std::map<QString, QString> sheets = wallSectionSheets(p);
-    const double r = units::inches(12);
+    const SheetStyle &st = sheetStyle();
+    const double r = st.on && st.fixedText && st.ptPerMm > 0 ? 9.0 / st.ptPerMm : units::inches(12);
     QPen heavy(theme().ink, 2.0);
     heavy.setCosmetic(true);
     QPen thin(theme().ink, 1.0);
@@ -424,7 +628,7 @@ void PlanScene::addWallSectionMarks(const Project &p)
             continue;
         const Vec2 look = t.look.normalized(), along = look.perpendicular();
         const double half = t.markWallThickness / 2;
-        const Vec2 outEnd = t.markAt - look * (half + units::inches(14)), inEnd = t.markAt + look * (half + units::inches(6));
+        const Vec2 outEnd = t.markAt - look * (half + r * 1.15), inEnd = t.markAt + look * (half + r * 0.5);
         QPainterPath line, bubble, fill;
         line.moveTo(::toScene(outEnd));
         line.lineTo(::toScene(inEnd));
@@ -453,6 +657,12 @@ void PlanScene::addWallSectionMarks(const Project &p)
         }
         group->setZValue(40);
         group->setData(kKindRole, QStringLiteral("sectionmark"));
+        if (sheet != sheets.end()) {
+            auto *link = new QGraphicsPathItem(bubble);  // where a PDF link jumps to the section's sheet
+            link->setPen(Qt::NoPen);
+            link->setData(kSheetLinkRole, sheet->second);
+            group->addToGroup(link);
+        }
         group->setToolTip(QObject::tr("Wall section %1: %2").arg(letter, t.title));
         track(group);
     }
@@ -732,8 +942,11 @@ void PlanScene::addRooms(const Project &p)
         auto *label = new LabelItem(lines);
         label->setBold(true);
         label->setPos(::toScene(labelPoint(r.boundary)));
+        label->setFitSize(clearSpanAt(toScene(r.boundary), label->pos()));
         label->setZValue(25);  // above walls so names stay readable
+        label->setData(kKindRole, QStringLiteral("roomlabel"));
         track(label);
+        m_roomLabels.push_back({label, toScene(r.boundary), label->pos(), lines});
     }
 }
 
@@ -749,6 +962,8 @@ void PlanScene::addWalls(const Project &p)
     std::vector<QPainterPath> pieces[2];  // new, existing
     QPen dashed(theme().ink, 1.2, Qt::DashLine);
     dashed.setCosmetic(true);
+    const bool remodel = std::any_of(p.walls().begin(), p.walls().end(),
+                                     [&](const Wall &w) { return p.onActiveLevel(w) && w.phase != Phase::New; });
     for (const Wall &w : p.walls()) {
         if (!p.onActiveLevel(w))
             continue;
@@ -758,6 +973,12 @@ void PlanScene::addWalls(const Project &p)
                                                          : QBrush(theme().wallFill);
         auto *item = new SelectablePolygon(poly, fill, theme().selection);
         item->setZValue(w.phase == Phase::Demolish ? 9 : 10);
+        // How a sheet fills it: by type, or on a remodel by what happens to it.
+        item->setData(kWallFillRole, w.phase == Phase::Demolish ? QStringLiteral("demo")
+                                     : w.phase == Phase::Existing ? QStringLiteral("exst")
+                                     : remodel                    ? QStringLiteral("new")
+                                     : w.kind == WallKind::Exterior ? QStringLiteral("ext")
+                                                                    : QStringLiteral("int"));
         QString tip = QObject::tr("%1 wall, %2 long")
                           .arg(w.kind == WallKind::Exterior ? QObject::tr("Exterior") : QObject::tr("Interior"),
                                units::formatLength(w.length(), p.unitSystem));
@@ -904,8 +1125,34 @@ QPainterPath PlanScene::openingSymbol(const Wall &w, const Opening &o)
             line(path, a - n * half, a - n * half + (dir * 0.7 - n * 0.7) * (o.width * 0.6));
             break;
         case WindowStyle::DoubleHung:
+        case WindowStyle::SingleHung:
             line(path, a + n * (half / 4), b + n * (half / 4));
             line(path, a - n * (half / 4), b - n * (half / 4));
+            break;
+        case WindowStyle::Awning:
+        case WindowStyle::Hopper: {
+            // The glass, and the sash tipped open (out at the bottom for an awning,
+            // in at the top for a hopper) dashed across the middle.
+            line(path, a, b);
+            const Vec2 tip = (o.windowStyle == WindowStyle::Awning ? n * -1.0 : n) * (half + units::inches(4));
+            for (double s = 0; s < o.width; s += units::inches(4)) {
+                const double e = std::min(s + units::inches(2), o.width);
+                line(path, a + dir * s + tip, a + dir * e + tip);
+            }
+            line(path, a, a + tip);
+            line(path, b, b + tip);
+            break;
+        }
+        case WindowStyle::ArchTop:
+            // The glass, with a second line for the arch's frame above the cut.
+            line(path, a, b);
+            line(path, a + n * (half / 2), b + n * (half / 2));
+            break;
+        case WindowStyle::Round:
+            // A round window cut through its middle: glass, and the curve of its frame shown by short ticks.
+            line(path, a, b);
+            line(path, a + n * (half / 2), a - n * (half / 2));
+            line(path, b + n * (half / 2), b - n * (half / 2));
             break;
         }
         return path;
@@ -942,6 +1189,91 @@ QPainterPath PlanScene::openingSymbol(const Wall &w, const Opening &o)
         else
             swing(path, a, dir, out, o.width);
         break;
+    case DoorStyle::Dutch: {
+        // Swings like a hinged door; a short line across the leaf marks the split.
+        const Vec2 hinge = o.hingeAtEnd ? b : a;
+        const Vec2 along = o.hingeAtEnd ? dir * -1.0 : dir;
+        swing(path, hinge, along, out, o.width);
+        const Vec2 mid = hinge + out * (o.width * 0.5);
+        line(path, mid - along * units::inches(3), mid + along * units::inches(3));
+        break;
+    }
+    case DoorStyle::EntrySidelights: {
+        // The door in the middle, and glass in each sidelight.
+        const double sl = sidelightWidth(o), leaf = doorLeafWidth(o);
+        const Vec2 l0 = a + dir * sl, l1 = b - dir * sl;
+        if (o.hingeAtEnd)
+            swing(path, l1, dir * -1.0, out, leaf);
+        else
+            swing(path, l0, dir, out, leaf);
+        line(path, a, l0);
+        line(path, l1, b);
+        for (const Vec2 m : {l0, l1})
+            line(path, m + n * half, m - n * half);
+        break;
+    }
+    case DoorStyle::MultiSlide: {
+        // Panels on stepped tracks across the wall's thickness.
+        const int panels = std::clamp(int(std::lround(o.width / units::inches(40))), 3, 6);
+        const double each = o.width / panels;
+        for (int i = 0; i < panels; ++i) {
+            const double off = -half * 0.7 + (panels > 1 ? 1.4 * half * i / (panels - 1) : 0.0);
+            line(path, a + dir * (i * each - (i ? units::inches(1.5) : 0.0)) + n * off,
+                 a + dir * ((i + 1) * each + (i + 1 < panels ? units::inches(1.5) : 0.0)) + n * off);
+        }
+        break;
+    }
+    case DoorStyle::FoldingPatio: {
+        // Panels folding out in a zig-zag, stacked toward one jamb.
+        const int panels = std::clamp(int(std::lround(o.width / units::inches(32))), 3, 8);
+        const double each = o.width / panels;
+        const Vec2 from = o.hingeAtEnd ? b : a, along = o.hingeAtEnd ? dir * -1.0 : dir;
+        const double fold = each * 0.6;  // how far each panel stands out when half folded
+        Vec2 p = from;
+        for (int i = 0; i < panels; ++i) {
+            const Vec2 q = from + along * (each * 0.8 * (i + 1)) + (i % 2 == 0 ? out * fold : Vec2{0, 0});
+            line(path, p, q);
+            p = q;
+        }
+        break;
+    }
+    case DoorStyle::DoublePocket: {
+        // Two doors meeting in the middle, each with its pocket dashed.
+        line(path, a + dir * (o.width * 0.1), c - dir * units::inches(0.5));
+        line(path, c + dir * units::inches(0.5), b - dir * (o.width * 0.1));
+        for (const auto &[end, away] : {std::pair{a, dir * -1.0}, std::pair{b, dir}})
+            for (double s = 0; s < o.width / 2; s += units::inches(4)) {
+                const double e = std::min(s + units::inches(2), o.width / 2);
+                line(path, end + away * s, end + away * e);
+            }
+        break;
+    }
+    case DoorStyle::Barn:
+    case DoorStyle::DoubleBarn: {
+        // The leaf on the face of the wall over the opening, and where it rolls to dashed.
+        const double face = half + units::inches(1.5), over = units::inches(2);
+        const Vec2 f = out * face;
+        line(path, a - dir * over + f, b + dir * over + f);
+        line(path, a - dir * over + f + out * units::inches(1.5), b + dir * over + f + out * units::inches(1.5));
+        auto parked = [&](Vec2 from, Vec2 to) {
+            const double len = distance(from, to);
+            const Vec2 d = (to - from).normalized();
+            for (double s = 0; s < len; s += units::inches(4)) {
+                const double e = std::min(s + units::inches(2), len);
+                line(path, from + d * s + f, from + d * e + f);
+            }
+        };
+        const double w = o.width + 2 * over;
+        if (o.doorStyle == DoorStyle::DoubleBarn) {
+            parked(a - dir * over, a - dir * (over + w / 2));
+            parked(b + dir * over, b + dir * (over + w / 2));
+        } else if (o.hingeAtEnd) {
+            parked(b + dir * over, b + dir * (over + w));
+        } else {
+            parked(a - dir * over, a - dir * (over + w));
+        }
+        break;
+    }
     case DoorStyle::Double:
         swing(path, a, dir, out, o.width / 2);
         swing(path, b, dir * -1.0, out, o.width / 2);
@@ -2731,6 +3063,8 @@ QPainterPath PlanScene::noteText(const Annotation &note)
 {
     // Text as outlines in model units, so it scales and prints like the drawing.
     QFont font;
+    if (sheetStyle().on && sheetStyle().fixedText)
+        font.setFamily(sheetStyle().font);
     font.setPixelSize(100);
     const QFontMetricsF fm(font);
     const QStringList lines = note.text.split(QLatin1Char('\n'));
@@ -2739,7 +3073,10 @@ QPainterPath PlanScene::noteText(const Annotation &note)
         const double w = fm.horizontalAdvance(lines[i]);
         path.addText(-w / 2, fm.ascent() + i * fm.lineSpacing(), font, lines[i]);
     }
-    const double scale = kNoteTextHeight / fm.lineSpacing();
+    // On a sheet with fixed text heights, notes print 3/32" high at any scale.
+    const SheetStyle &st = sheetStyle();
+    const double height = st.on && st.fixedText && st.ptPerMm > 0 ? SheetStyle::kNotePt * 1.3 / st.ptPerMm : kNoteTextHeight;
+    const double scale = height / fm.lineSpacing();
     const QPointF at = ::toScene(note.start);
     QTransform t;
     t.translate(at.x(), at.y());
@@ -3263,8 +3600,10 @@ void PlanScene::addOpenings(const Project &p)
                     strong.moveTo(::toScene(hinge));
                     strong.lineTo(::toScene(hinge + out * len));
                 };
-                if (o.doorStyle == DoorStyle::Hinged)
+                if (o.doorStyle == DoorStyle::Hinged || o.doorStyle == DoorStyle::Dutch)
                     leaf(o.hingeAtEnd ? b : a, o.width);
+                else if (o.doorStyle == DoorStyle::EntrySidelights)
+                    leaf(o.hingeAtEnd ? b - dir * sidelightWidth(o) : a + dir * sidelightWidth(o), doorLeafWidth(o));
                 else if (o.doorStyle == DoorStyle::Double) {
                     leaf(a, o.width / 2);
                     leaf(b, o.width / 2);
@@ -3333,37 +3672,75 @@ void makeDimensionSelectable(QGraphicsItemGroup *g, Vec2 a, Vec2 b, double offse
 QGraphicsItemGroup *PlanScene::makeDimension(Vec2 a, Vec2 b, double offset, const QString &text)
 {
     auto *group = new QGraphicsItemGroup;
+    group->setData(kCadLayerRole, QStringLiteral("A-ANNO-DIMS"));
     const Vec2 dir = (b - a).normalized();
     const Vec2 n = dir.perpendicular();
     const Vec2 a2 = a + n * offset;
     const Vec2 b2 = b + n * offset;
+    // On a sheet whose scale is known, the marks keep their size on paper.
+    const SheetStyle &st = sheetStyle();
+    const bool paper = st.on && st.ptPerMm > 0;
+    auto mm = [&](double points, double usual) { return paper ? points / st.ptPerMm : usual; };
 
     QPen pen(theme().dimension, 1.0);
     pen.setCosmetic(true);
 
     QPainterPath path;
-    // Extension lines from the wall to the dimension line.
-    const double gap = offset > 0 ? 50.0 : -50.0;
-    const double over = offset > 0 ? 75.0 : -75.0;
+    // Extension lines from the wall to the dimension line: a small gap at the wall, a little past the line.
+    const double side = offset > 0 ? 1.0 : -1.0;
+    const double gap = side * mm(2.0, 50.0);
+    const double over = side * mm(3.0, 75.0);
     path.moveTo(::toScene(a + n * gap));
     path.lineTo(::toScene(a + n * (offset + over)));
     path.moveTo(::toScene(b + n * gap));
     path.lineTo(::toScene(b + n * (offset + over)));
-    // The dimension line with 45-degree ticks, the usual architectural style.
     path.moveTo(::toScene(a2));
     path.lineTo(::toScene(b2));
-    const Vec2 tick = (dir + n).normalized() * 60.0;
-    for (Vec2 e : {a2, b2}) {
-        path.moveTo(::toScene(e - tick));
-        path.lineTo(::toScene(e + tick));
+    QPainterPath solid;  // arrowheads and dots
+    const int mark = st.on ? st.mark : 0;
+    if (mark == 1) {
+        // Arrows pointing out to the extension lines.
+        const double len = mm(5.0, 120.0), half = len * 0.28;
+        for (auto [e, in] : {std::pair{a2, dir}, std::pair{b2, dir * -1.0}}) {
+            QPolygonF head;
+            head << ::toScene(e) << ::toScene(e + in * len + n * half) << ::toScene(e + in * len - n * half);
+            solid.addPolygon(head);
+            solid.closeSubpath();
+        }
+    } else if (mark == 2) {
+        const double r = mm(1.3, 35.0);
+        for (Vec2 e : {a2, b2})
+            solid.addEllipse(::toScene(e), r, r);
+    } else {
+        // 45-degree ticks, the usual architectural style.
+        const Vec2 tick = (dir + n).normalized() * mm(3.0, 60.0);
+        for (Vec2 e : {a2, b2}) {
+            path.moveTo(::toScene(e - tick));
+            path.lineTo(::toScene(e + tick));
+        }
     }
     auto *line = new QGraphicsPathItem(path);
     line->setPen(pen);
     group->addToGroup(line);
+    if (!solid.isEmpty()) {
+        auto *heads = new QGraphicsPathItem(solid);
+        heads->setPen(Qt::NoPen);
+        heads->setBrush(theme().dimension);
+        heads->setData(kKindRole, QStringLiteral("dimmark"));
+        group->addToGroup(heads);
+    }
 
     auto *label = new LabelItem({text});
     label->setDimension(true);
-    label->setPos(::toScene((a2 + b2) * 0.5 + n * (offset > 0 ? 120.0 : -120.0)));
+    label->setData(kKindRole, QStringLiteral("dimtext"));
+    label->setSpan(distance(a, b));
+    label->setData(kDimLengthRole, distance(a, b));  // its length, to fit the number between the marks
+    if (st.on && st.textAbove) {
+        label->setAbove(true);
+        label->setPos(::toScene((a2 + b2) * 0.5));
+    } else {
+        label->setPos(::toScene((a2 + b2) * 0.5 + n * (offset > 0 ? 120.0 : -120.0)));
+    }
     // Written along the line, readable from the bottom or the right, as on drawings.
     double angle = std::atan2(-dir.y, dir.x) * 180.0 / M_PI;
     if (angle > 90.5)
@@ -3557,5 +3934,304 @@ void PlanScene::addCurveDimensions(const Project &p, bool outsideStrings)
         group->setZValue(20);
         group->setAcceptedMouseButtons(Qt::NoButton);
         track(group);
+    }
+}
+
+// ---------------------------------------------------------------- sheets
+
+namespace {
+
+// Every item under `item`, itself included, with the CAD layer it falls on.
+void eachStyled(QGraphicsItem *item, const QString &inherited, const std::function<void(QGraphicsItem *, const QString &)> &fn)
+{
+    const QString own = item->data(kCadLayerRole).toString();
+    const QString layer = own.isEmpty() ? inherited : own;
+    fn(item, layer);
+    for (QGraphicsItem *child : item->childItems())
+        eachStyled(child, layer, fn);
+}
+
+// A drafter's pen weight for what is on a CAD layer.
+double weightFor(const QString &layer)
+{
+    if (layer == QLatin1String("A-WALL"))
+        return SheetStyle::kHeavy;
+    if (layer == QLatin1String("A-WALL-EXST") || layer == QLatin1String("A-DOOR") || layer == QLatin1String("A-GLAZ") ||
+        layer == QLatin1String("A-FLOR-STRS"))
+        return SheetStyle::kMedium;
+    if (layer == QLatin1String("A-ANNO-DIMS") || layer == QLatin1String("I-FURN") || layer == QLatin1String("A-ANNO-REFR") ||
+        layer == QLatin1String("A-AREA-BNDY"))
+        return SheetStyle::kFine;
+    if (layer == QLatin1String("A-FLOR-PATT"))
+        return SheetStyle::kHatch;
+    return SheetStyle::kLight;
+}
+
+// A soft colour for a room on a client sheet, by what the room is.
+QColor clientRoomColour(const QString &name)
+{
+    const QString n = name.toLower();
+    auto has = [&](std::initializer_list<const char *> words) {
+        return std::any_of(words.begin(), words.end(), [&](const char *w) { return n.contains(QLatin1String(w)); });
+    };
+    if (has({"kitchen", "pantry", "dining", "breakfast", "nook"}))
+        return QColor(0xf6, 0xe7, 0xc8);  // warm sand
+    if (has({"bath", "powder", "laundry", "mud", "utility", "wc"}))
+        return QColor(0xd6, 0xea, 0xf0);  // pale blue
+    if (has({"bed", "suite", "nursery", "guest"}))
+        return QColor(0xe3, 0xe8, 0xd5);  // sage
+    if (has({"living", "family", "great", "den", "office", "study", "bonus", "rec"}))
+        return QColor(0xf3, 0xde, 0xcf);  // blush
+    if (has({"garage", "shop", "storage", "mech"}))
+        return QColor(0xe6, 0xe4, 0xe0);  // warm grey
+    if (has({"porch", "deck", "patio"}))
+        return QColor(0xea, 0xe2, 0xd2);
+    return QColor(0xf1, 0xec, 0xe3);  // halls, closets, stairs: cream
+}
+
+} // namespace
+
+void PlanScene::applySheetStyle()
+{
+    const SheetStyle &st = sheetStyle();
+    const double ptPerMm = st.ptPerMm;
+    auto remember = [&](QAbstractGraphicsShapeItem *item) {
+        const QBrush brush = dynamic_cast<SelectablePolygon *>(item) ? static_cast<SelectablePolygon *>(item)->fill() : item->brush();
+        m_styled.push_back({item, {item->pen(), brush}});
+    };
+    const bool remodel = std::any_of(m_modelItems.begin(), m_modelItems.end(), [](QGraphicsItem *i) {
+        const QString f = i->data(kWallFillRole).toString();
+        return f == QLatin1String("exst") || f == QLatin1String("demo");
+    });
+    QPainterPath walls;  // what room names keep clear of
+    walls.setFillRule(Qt::WindingFill);
+    QPainterPath wallShadow;
+    wallShadow.setFillRule(Qt::WindingFill);
+    std::vector<QRectF> stairs, fittings, marks;
+    const std::vector<QGraphicsItem *> items = m_modelItems;
+    for (QGraphicsItem *top : items) {
+        eachStyled(top, QString(), [&](QGraphicsItem *item, const QString &layer) {
+            auto *shape = dynamic_cast<QAbstractGraphicsShapeItem *>(item);
+            if (!shape)
+                return;
+            const QString fill = item->data(kWallFillRole).toString();
+            if (!fill.isEmpty()) {
+                auto *poly = dynamic_cast<SelectablePolygon *>(item);
+                walls.addPolygon(poly ? poly->polygon() : QPolygonF());
+                if (st.clientColour && fill != QLatin1String("demo") && poly)
+                    wallShadow.addPolygon(poly->polygon());
+                if (poly && (st.poche || st.clientColour)) {
+                    remember(shape);
+                    // Solid exterior walls, lighter interior ones; on a remodel new work is
+                    // hatched and existing walls are outlined only.
+                    if (st.clientColour)
+                        poly->setFill(fill == QLatin1String("int") ? QColor(0x6b, 0x66, 0x60) : QColor(0x45, 0x40, 0x3b));
+                    else if (fill == QLatin1String("ext"))
+                        poly->setFill(QColor(0x40, 0x40, 0x40));
+                    else if (fill == QLatin1String("int"))
+                        poly->setFill(QColor(0x9a, 0x9a, 0x9a));
+                    else if (fill == QLatin1String("new")) {
+                        poly->setFill(Qt::white);
+                        poly->setHatch(3.0);
+                    } else if (fill == QLatin1String("exst")) {
+                        poly->setFill(Qt::white);
+                    }
+                    Q_UNUSED(remodel);
+                }
+                return;
+            }
+            if (st.clientColour && item->data(kKindRole).isNull() && layer == QLatin1String("A-AREA-IDEN")) {
+                if (auto *poly = dynamic_cast<SelectablePolygon *>(item)) {
+                    // Rooms in soft colours by what they are; the name is on the room's label.
+                    QString name;
+                    for (const RoomLabel &r : m_roomLabels)
+                        if (r.room == poly->polygon())
+                            name = r.lines.value(0);
+                    remember(shape);
+                    poly->setFill(clientRoomColour(name));
+                }
+            }
+            if (top->data(kKindRole).toString() == QLatin1String("sectionmark") || layer == QLatin1String("A-ANNO-SYMB"))
+                marks.push_back(item->sceneBoundingRect());
+            if (layer == QLatin1String("A-FLOR-STRS"))
+                stairs.push_back(item->sceneBoundingRect());
+            else if (layer == QLatin1String("A-FLOR-CASE") || layer.startsWith(QLatin1String("P-")))
+                fittings.push_back(item->sceneBoundingRect());
+            if (!st.weights)
+                return;
+            QPen pen = shape->pen();
+            if (pen.style() == Qt::NoPen || !pen.isCosmetic())
+                return;
+            remember(shape);
+            pen.setWidthF(weightFor(layer));
+            if (layer == QLatin1String("A-FLOR-PATT"))
+                pen.setColor(QColor(150, 150, 150));  // floor patterns stay in the background
+            shape->setPen(pen);
+        });
+    }
+    // Client sheets: a soft shadow down and to the right of the walls.
+    if (st.clientColour && !wallShadow.isEmpty() && ptPerMm > 0) {
+        const double off = 2.2 / ptPerMm;
+        auto *shadow = new QGraphicsPathItem(wallShadow.translated(off, off));
+        shadow->setPen(Qt::NoPen);
+        shadow->setBrush(QColor(60, 50, 40, 55));
+        shadow->setZValue(9.5);
+        shadow->setData(kCadLayerRole, QStringLiteral("A-WALL-PATT"));
+        addItem(shadow);
+        m_modelItems.push_back(shadow);
+        m_styleItems.push_back(shadow);
+    }
+    if (!(st.fixedText && ptPerMm > 0))
+        return;
+
+    // Room names: moved, shrunk or cut to the name alone so they clear the walls,
+    // the stairs, the cabinets and each other.
+    std::vector<QRectF> placed;
+    auto sceneRect = [&](LabelItem *label, QPointF at) {
+        const QRectF r = label->paperRect();
+        return QRectF(at + r.topLeft() / ptPerMm, r.size() / ptPerMm);
+    };
+    auto clear = [&](const QRectF &r, const QPolygonF &room, bool strict) {
+        for (QPointF c : {r.topLeft(), r.topRight(), r.bottomLeft(), r.bottomRight()})
+            if (!room.containsPoint(c, Qt::OddEvenFill))
+                return false;
+        if (walls.intersects(r))
+            return false;
+        for (const QRectF &o : placed)
+            if (o.intersects(r))
+                return false;
+        for (const QRectF &o : stairs)
+            if (o.intersects(r))
+                return false;
+        if (strict)
+            for (const QRectF &o : fittings)
+                if (o.intersects(r))
+                    return false;
+        return true;
+    };
+    // Smaller rooms first: they have the fewest places to go.
+    std::vector<RoomLabel *> order;
+    for (RoomLabel &r : m_roomLabels)
+        order.push_back(&r);
+    std::sort(order.begin(), order.end(), [](const RoomLabel *a, const RoomLabel *b) {
+        const QRectF ra = a->room.boundingRect(), rb = b->room.boundingRect();
+        return ra.width() * ra.height() < rb.width() * rb.height();
+    });
+    for (RoomLabel *r : order) {
+        LabelItem *label = r->label;
+        if (!label->isVisible())
+            continue;
+        bool done = false;
+        for (int attempt = 0; attempt < 6 && !done; ++attempt) {
+            // Full size, then smaller, then the name alone.
+            const bool nameOnly = attempt >= 4;
+            label->setLines(nameOnly ? QStringList{r->lines.value(0)} : r->lines);
+            label->setShrink(attempt % 2 == 0 ? 1.0 : 0.8);
+            const bool strict = attempt < 2;
+            const QRectF home = sceneRect(label, r->home);
+            const double step = std::max(home.height() / 3, 1.0);
+            const QRectF box = r->room.boundingRect();
+            std::vector<QPointF> tries;
+            for (double dx = -box.width(); dx <= box.width(); dx += step)
+                for (double dy = -box.height(); dy <= box.height(); dy += step)
+                    tries.push_back(r->home + QPointF(dx, dy));
+            std::sort(tries.begin(), tries.end(), [&](QPointF a, QPointF b) {
+                const QPointF da = a - r->home, db = b - r->home;
+                return da.x() * da.x() + 2 * da.y() * da.y() < db.x() * db.x() + 2 * db.y() * db.y();
+            });
+            for (QPointF at : tries) {
+                const QRectF rect = sceneRect(label, at);
+                if (clear(rect, r->room, strict)) {
+                    label->setPos(at);
+                    placed.push_back(rect);
+                    done = true;
+                    break;
+                }
+            }
+        }
+        if (!done) {
+            // Nowhere clear: the name alone, small, where the plan put it.
+            label->setLines({r->lines.value(0)});
+            label->setShrink(0.7);
+            label->setPos(r->home);
+            placed.push_back(sceneRect(label, r->home));
+        }
+    }
+    // Dimension numbers: smaller where the space between the marks is short, and
+    // lifted clear where they would run into a neighbour.
+    std::vector<QPolygonF> numbers;
+    for (QGraphicsItem *top : items)
+        eachStyled(top, QString(), [&](QGraphicsItem *item, const QString &) {
+            auto *label = dynamic_cast<LabelItem *>(item);
+            if (!label || !label->isDimension() || !label->isVisible())
+                return;
+            const double room = label->data(kDimLengthRole).toDouble() * ptPerMm - 4;
+            const double w = label->paperRect().width();
+            if (room > 0 && w > room)
+                label->setShrink(std::max(0.75, room / w));
+            auto outline = [&] {
+                const QRectF r = label->paperRect();
+                QTransform t;
+                t.translate(label->scenePos().x(), label->scenePos().y());
+                t.rotate(label->rotation());
+                t.scale(1 / ptPerMm, 1 / ptPerMm);
+                return t.map(QPolygonF(r));
+            };
+            // Along the line first, then up a line, until it is clear of the other numbers,
+            // the room names and the section and detail marks.
+            const QPointF home = label->pos();
+            const double a = qDegreesToRadians(label->rotation());
+            const QPointF along(std::cos(a), std::sin(a)), up(std::sin(a), -std::cos(a));
+            const double sw = label->paperRect().width() / ptPerMm, sh = label->paperRect().height() / ptPerMm;
+            auto hit = [&](const QPolygonF &mine) {
+                const QRectF box = mine.boundingRect();
+                return std::any_of(numbers.begin(), numbers.end(), [&](const QPolygonF &o) { return o.intersects(mine); }) ||
+                       std::any_of(placed.begin(), placed.end(), [&](const QRectF &o) { return o.intersects(box); }) ||
+                       std::any_of(marks.begin(), marks.end(), [&](const QRectF &o) { return o.intersects(box); });
+            };
+            QPolygonF mine = outline();
+            bool ok = !hit(mine);
+            for (int lift = 0; lift < 2 && !ok; ++lift)
+                for (double slide : {0.0, 0.7, -0.7, 1.3, -1.3}) {
+                    if (lift == 0 && slide == 0.0)
+                        continue;
+                    label->setPos(home + along * (sw * slide) + up * (sh * lift));
+                    mine = outline();
+                    if ((ok = !hit(mine)))
+                        break;
+                }
+            if (!ok) {
+                label->setPos(home);
+                mine = outline();
+            }
+            numbers.push_back(mine);
+        });
+}
+
+void PlanScene::showPdfLayer(int layer)
+{
+    for (QGraphicsItem *item : m_pdfHidden)
+        item->setVisible(true);
+    m_pdfHidden.clear();
+    if (layer < 0)
+        return;
+    for (QGraphicsItem *item : m_modelItems) {
+        if (!item->isVisible())
+            continue;
+        QString cad = item->data(kCadLayerRole).toString();
+        if (cad.isEmpty())
+            for (QGraphicsItem *child : item->childItems())
+                if (!(cad = child->data(kCadLayerRole).toString()).isEmpty())
+                    break;
+        const bool text = dynamic_cast<LabelItem *>(item) != nullptr;
+        PdfLayer on = pdfLayerForCadLayer(cad, text);
+        if (item->data(kKindRole).toString() == QLatin1String("wiring"))
+            on = PdfLayer::Electrical;
+        else if (item->data(kKindRole).toString() == QLatin1String("sectionmark"))
+            on = PdfLayer::Notes;
+        if (int(on) != layer) {
+            item->setVisible(false);
+            m_pdfHidden.push_back(item);
+        }
     }
 }

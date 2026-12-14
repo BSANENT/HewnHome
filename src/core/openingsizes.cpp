@@ -137,8 +137,13 @@ SizeFamily sizeFamily(const Opening &o)
     if (o.kind == OpeningKind::Window)
         return SizeFamily::HouseWindow;
     switch (o.doorStyle) {
-    case DoorStyle::Double: return SizeFamily::HouseDoubleDoor;
-    case DoorStyle::Sliding: return SizeFamily::PatioDoor;
+    case DoorStyle::Double:
+    case DoorStyle::DoubleBarn:
+    case DoorStyle::DoublePocket:
+    case DoorStyle::EntrySidelights: return SizeFamily::HouseDoubleDoor;
+    case DoorStyle::Sliding:
+    case DoorStyle::MultiSlide:
+    case DoorStyle::FoldingPatio: return SizeFamily::PatioDoor;
     case DoorStyle::Garage: return SizeFamily::GarageDoor;
     default: return SizeFamily::HouseDoor;
     }

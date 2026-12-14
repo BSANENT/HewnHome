@@ -1,6 +1,7 @@
 #include "walk.h"
 
 #include "roof.h"
+#include "stairs.h"
 
 #include <algorithm>
 #include <cmath>
@@ -75,7 +76,83 @@ bool walkBlocked(const Project &p, Id level, Vec2 at, double radius)
         if (!doorway)
             return true;
     }
+    // The guard rail round a stair's hole in this floor.
+    for (const StairOpening &o : floorOpenings(p, level))
+        for (const Segment &g : o.guards)
+            if (distance(at, closestPointOnSegment(at, g.a, g.b)) < radius * 0.6)
+                return true;
     return false;
+}
+
+double walkStairHeight(const Project &p, Id level, Vec2 at, double *rise, double *riser)
+{
+    double best = 0;
+    bool on = false;
+    for (const Stair &s : p.stairs()) {
+        if (s.level != level)
+            continue;
+        const StairLayout layout = layoutStair(p, s);
+        for (const StairStep &step : layout.steps)
+            if (step.top > best && step.footprint.size() >= 3 && containsPoint(step.footprint, at)) {
+                best = step.top;
+                on = true;
+                if (rise)
+                    *rise = layout.rise;
+                if (riser)
+                    *riser = layout.riser;
+            }
+    }
+    return on ? best : 0.0;
+}
+
+bool walkOverStairHole(const Project &p, Id level, Vec2 at)
+{
+    for (const StairOpening &o : floorOpenings(p, level))
+        for (const Polygon &piece : o.pieces)
+            if (piece.size() >= 3 && containsPoint(piece, at))
+                return true;
+    return false;
+}
+
+Vec2 walkMove(const Project &p, Id &level, Vec2 from, Vec2 to, double radius)
+{
+    // Near the top of a stair, the next step may be onto the floor above: try it there.
+    double rise = 0, riser = 0;
+    const double h = walkStairHeight(p, level, from, &rise, &riser);
+    if (h > 0 && h >= rise - 1.5 * riser)
+        if (const Level *above = levelAbove(p, level)) {
+            // Up here you are among the upper floor's walls and the guard round the hole.
+            const Vec2 up = walkStep(p, above->id, from, to, radius);
+            if (walkStairHeight(p, level, up) > 0)
+                return up;  // still on the stair
+            if (!walkOverStairHole(p, above->id, up)) {
+                level = above->id;
+                return up;
+            }
+        }
+    const Vec2 next = walkStep(p, level, from, to, radius);
+    // Stepping into a hole in the floor puts you on the stair coming up through it.
+    if (walkOverStairHole(p, level, next))
+        if (const Level *below = p.levelBelow(level))
+            if (walkStairHeight(p, below->id, next) > 0)
+                level = below->id;
+    return next;
+}
+
+Vec2 walkLanding(const Project &p, Id level, Vec2 near)
+{
+    const Room *best = nullptr;
+    double bestDistance = 0;
+    for (const Room &r : p.rooms()) {
+        if (r.level != level || r.boundary.size() < 3)
+            continue;
+        if (containsPoint(r.boundary, near) && !walkBlocked(p, level, near) && !walkOverStairHole(p, level, near))
+            return near;
+        const double d = distance(centroid(r.boundary), near);
+        if (!best || d < bestDistance)
+            best = &r, bestDistance = d;
+    }
+    return best ? centroid(best->boundary) : near;
 }
 
 Vec2 walkStep(const Project &p, Id level, Vec2 from, Vec2 to, double radius)

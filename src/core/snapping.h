@@ -5,7 +5,7 @@
 
 namespace hewn {
 
-enum class SnapKind { None, Grid, Endpoint, OnWall, Angle, Midpoint, Face, Opening };
+enum class SnapKind { None, Grid, Endpoint, OnWall, Angle, Midpoint, Face, Opening, Guide };
 
 // A short name for what was snapped to ("end", "midpoint", "face"...), for the cursor read-out.
 const char *snapKindName(SnapKind kind);
@@ -37,6 +37,9 @@ struct SnapSettings {
     // is clearly off that line: more than straightToleranceDegrees away and
     // more than `tolerance` to the side. Past that the usual angle snap applies.
     bool keepStraight = true;
+    // Guides from any corner: when the mouse lines up across or down the plan with
+    // a wall end or face corner, the point lines up exactly and a dotted guide shows.
+    bool cornerGuides = true;
     double straightToleranceDegrees = 7.0;
     // Angle steps count from this angle (0: east). A wall's own angle, say.
     double angleBaseDegrees = 0.0;
@@ -71,5 +74,19 @@ Vec2 projectOnOrtho(Vec2 anchor, Vec2 toward, Vec2 p, double stepDegrees, double
 // is an angle tried first (a dragged wall's own line).
 std::optional<double> straightBase(const Project &project, Vec2 anchor, Vec2 raw, const SnapSettings &settings,
                                    const double *preferDegrees = nullptr);
+
+// Guides from any corner (cornerGuides): `snapped` is where the usual snaps put
+// the mouse at `raw`. When it lines up across or down the plan with a wall end
+// or face corner on the active floor (or one of `extra`, such as the first corner
+// of the run being drawn) within the tolerance, the point moves onto that line:
+// where the line from `anchor` crosses it when `onLine` (a wall held straight or
+// at an angle), or else where two guides cross, or straight across onto one.
+// `from` holds the corners the guides run from.
+struct CornerGuide {
+    Vec2 point;
+    std::vector<Vec2> from;
+};
+std::optional<CornerGuide> cornerGuide(const Project &project, Vec2 raw, Vec2 snapped, const SnapSettings &settings,
+                                       const Vec2 *anchor, bool onLine, const std::vector<Vec2> &extra = {});
 
 } // namespace hewn

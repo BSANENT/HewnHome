@@ -5,12 +5,14 @@
 #include "walk.h"
 #include "finishes.h"
 #include "catalog.h"
+#include "roof.h"
 
 #include <QKeyEvent>
 #include <QOpenGLFramebufferObject>
 
 #include <QMouseEvent>
 #include <QSurfaceFormat>
+#include <QToolTip>
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
@@ -27,6 +29,7 @@ struct Vertex {
     float nx, ny, nz;
     float r, g, b;
     float tk, tc, tb, ts;  // texture: kind, course and board spacing (metres), staggered
+    float inside;          // 1 on a surface inside the house (lit as a room when walking)
 };
 
 // Textures drawn in the shader from world position, so they need no images.
@@ -50,6 +53,8 @@ TexParams texFor(const Triangle &t, const ExteriorFinish &ext)
         default: return pattern(TexGrooves, sidingPattern(ext));
         }
     case Surface::Roof:
+        if (t.finish == hewn::kRidgeCapFinish)
+            return {TexStucco, 0, 0, 0};  // cap shingles: plain granules, no field courses
         if (ext.roofing == RoofingKind::StandingSeamMetal)
             return pattern(TexSeams, roofingPattern(ext));
         return pattern(TexShingles, roofingPattern(ext));
@@ -95,6 +100,7 @@ layout(location = 0) in vec3 position;
 layout(location = 1) in vec3 normal;
 layout(location = 2) in vec3 colour;
 layout(location = 3) in vec4 tex;
+layout(location = 4) in float inside;
 uniform mat4 mvp;
 uniform mat4 lightMvp;
 out vec3 vNormal;
@@ -102,13 +108,44 @@ out vec3 vColour;
 out vec3 vWorld;
 out vec4 vLight;
 out vec4 vTex;
+out float vInside;
 void main() {
     vTex = tex;
+    vInside = inside;
     vNormal = normal;
     vColour = colour;
     vWorld = position;
     vLight = lightMvp * vec4(position, 1.0);
     gl_Position = mvp * vec4(position, 1.0);
+}
+)";
+
+// The sky: a full-screen triangle behind everything, coloured by the height of
+// the view ray through each pixel, from the hazy horizon up to a deeper blue.
+const char *kSkyVertexShader = R"(#version 410 core
+out vec2 ndc;
+void main() {
+    vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0);
+    ndc = p;
+    gl_Position = vec4(p, 1.0, 1.0);
+}
+)";
+
+const char *kSkyFragmentShader = R"(#version 410 core
+in vec2 ndc;
+uniform mat4 inverseViewProjection;
+uniform vec3 horizon;
+uniform vec3 zenith;
+uniform vec3 below;
+out vec4 fragColour;
+void main() {
+    vec4 near = inverseViewProjection * vec4(ndc, -1.0, 1.0);
+    vec4 far = inverseViewProjection * vec4(ndc, 1.0, 1.0);
+    vec3 dir = normalize(far.xyz / far.w - near.xyz / near.w);
+    float up = dir.z;
+    vec3 c = up >= 0.0 ? mix(horizon, zenith, pow(clamp(up, 0.0, 1.0), 0.55))
+                       : mix(horizon, below, smoothstep(0.0, 0.25, -up));
+    fragColour = vec4(c, 1.0);
 }
 )";
 
@@ -118,10 +155,14 @@ in vec3 vColour;
 in vec3 vWorld;
 in vec4 vLight;
 in vec4 vTex;
+in float vInside;
 uniform vec3 lightDir;
 uniform vec3 eye;
 uniform vec3 skyColour;
 uniform float shadowOn;
+uniform float glassPass;
+uniform float interior;  // walking: rooms get their own light
+uniform float soft;
 uniform sampler2DShadow shadowMap;
 out vec4 fragColour;
 float sunlit() {
@@ -220,6 +261,8 @@ vec3 textured(vec3 c, vec3 n, vec3 p) {
         }
         return c * k;
     }
+    if (kind == 11 && soft > 0.5)  // a rendering's lawn: one soft green, barely varied, nothing repeating
+        return c * vec3(0.90, 1.0, 0.86) * (0.97 + 0.06 * noise(uv * 0.03));
     if (kind == 11) {  // grass: patches of greener and drier turf, and blades up close
         float px = max(fwidth(uv.x), 1e-5);
         float patches = noise(uv * 0.12) * 0.55 + noise(uv * 0.5) * 0.30 + noise(uv * 2.2) * 0.15;
@@ -229,10 +272,34 @@ vec3 textured(vec3 c, vec3 n, vec3 p) {
         float clumps = noise(uv * 9.0);
         return g * (1.0 + (blades - 0.5) * 0.45 * fade + (clumps - 0.5) * 0.16);
     }
-    if (kind == 12) return c * 1.55;  // ceilings: no sun reaches them, but rooms bounce light up
+    if (kind == 12) return interior > 0.5 && vInside > 0.5 ? c * 1.10 : c * 1.55;  // ceilings: no sun reaches them, but rooms bounce light up
     return c;
 }
+// Window glass, drawn after everything else and blended over it: mostly clear
+// head-on, more of the sky reflected at a glancing angle (Fresnel), and a glint of sun.
+vec4 glass(vec3 n, vec3 L) {
+    vec3 V = normalize(eye - vWorld);
+    // A pane is a thin box: only its face toward the eye, so it isn't tinted twice.
+    if (dot(n, V) < 0.0)
+        discard;
+    float cosT = clamp(dot(n, V), 0.0, 1.0);
+    float fresnel = 0.04 + 0.96 * pow(1.0 - cosT, 5.0);
+    vec3 R = reflect(-V, n);
+    vec3 refl = mix(vec3(0.42, 0.44, 0.40), skyColour * 1.08, smoothstep(-0.15, 0.25, R.z));
+    float lit = shadowOn > 0.5 ? sunlit() : 1.0;
+    float spec = pow(max(dot(R, L), 0.0), 180.0) * lit * 1.4;
+    vec3 tint = vColour;
+    float a = 0.12 + 0.62 * fresnel;
+    vec3 c = mix(tint * 0.45 + refl * 0.30, refl, fresnel) + vec3(spec);
+    a = min(0.95, a + spec * 0.6);
+    float fog = clamp((length(eye - vWorld) - 80.0) / 500.0, 0.0, 0.5);
+    return vec4(mix(c, skyColour, fog), a);
+}
 void main() {
+    if (glassPass > 0.5) {
+        fragColour = glass(normalize(vNormal), normalize(lightDir));
+        return;
+    }
     vec3 n = normalize(vNormal);
     // Thin walls are single faces: light whichever side faces the camera.
     if (dot(n, eye - vWorld) < 0.0)
@@ -240,10 +307,24 @@ void main() {
     vec3 L = normalize(lightDir);
     float sun = max(dot(n, L), 0.0);
     if (shadowOn > 0.5 && sun > 0.0)
-        sun *= sunlit();
+        sun *= soft > 0.5 ? mix(1.0, sunlit(), 0.55) : sunlit();
     vec3 ambient = mix(vec3(0.40, 0.38, 0.35), vec3(0.62, 0.70, 0.80), 0.5 + 0.5 * n.z);
-    vec3 c = textured(vColour, normalize(vNormal), vWorld) * (ambient * 0.78 + vec3(1.0, 0.95, 0.86) * sun * 0.82);
-    float fog = clamp((length(eye - vWorld) - 80.0) / 500.0, 0.0, 0.5);
+    // Soft (pictures for the plan set): more light from the sky and less from the sun, so shadows are gentle.
+    vec3 light = soft > 0.5 ? ambient * 1.02 + vec3(1.0, 0.97, 0.90) * sun * 0.58 : ambient * 0.78 + vec3(1.0, 0.95, 0.86) * sun * 0.82;
+    if (interior > 0.5 && vInside > 0.5) {
+        // Inside, walking: daylight bounced round the room and the lights on. A warm, even
+        // light, a little brighter on floors, and a soft fill from where you stand so
+        // corners and edges still read.
+        vec3 V = normalize(eye - vWorld);
+        // The light leans a little one way, so walls meeting at a corner differ.
+        float lean = 0.07 * dot(n, normalize(vec3(0.55, 0.35, 0.0)));
+        vec3 room = vec3(0.86, 0.84, 0.80) * (0.78 + 0.10 * n.z + lean);
+        float fill = 0.16 * max(dot(n, V), 0.0);
+        light = room + vec3(fill) + vec3(1.0, 0.95, 0.86) * sun * 0.70;
+    }
+    vec3 c = textured(vColour, normalize(vNormal), vWorld) * light;
+    float dist = length(eye - vWorld);
+    float fog = clamp((dist - 80.0) / 500.0, 0.0, 0.5) + 0.5 * smoothstep(250.0, 1400.0, dist);
     fragColour = vec4(mix(c, skyColour, fog), 1.0);
 }
 )";
@@ -302,6 +383,7 @@ View3D::~View3D()
     if (m_shadowTex)
         glDeleteTextures(1, &m_shadowTex);
     m_depthProgram.reset();
+    m_skyProgram.reset();
     m_vbo.destroy();
     m_vao.destroy();
     m_program.reset();
@@ -319,13 +401,36 @@ void View3D::initializeGL()
     m_depthProgram->addShaderFromSourceCode(QOpenGLShader::Vertex, kDepthVertexShader);
     m_depthProgram->addShaderFromSourceCode(QOpenGLShader::Fragment, kDepthFragmentShader);
     m_depthProgram->link();
+    m_skyProgram = std::make_unique<QOpenGLShaderProgram>();
+    m_skyProgram->addShaderFromSourceCode(QOpenGLShader::Vertex, kSkyVertexShader);
+    m_skyProgram->addShaderFromSourceCode(QOpenGLShader::Fragment, kSkyFragmentShader);
+    m_skyProgram->link();
     m_vao.create();
     m_vbo.create();
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_MULTISAMPLE);
 }
 
-void View3D::resizeGL(int, int) {}
+void View3D::resizeGL(int, int)
+{
+    // A view that was framed while it was still squeezed (a hidden tab, a splitter
+    // laying out) would leave the house a speck in the distance. Frame it again for
+    // the real size, unless the camera has been moved since.
+    if (m_autoFit && m_yaw == m_fitYaw && m_pitch == m_fitPitch && m_distance == m_fitDistance && m_target == m_fitTarget
+        && !m_mesh.empty()) {
+        fitCamera();
+        rememberAutoFit();
+    }
+}
+
+void View3D::rememberAutoFit()
+{
+    m_autoFit = true;
+    m_fitYaw = m_yaw;
+    m_fitPitch = m_pitch;
+    m_fitDistance = m_distance;
+    m_fitTarget = m_target;
+}
 
 void View3D::rebuild()
 {
@@ -338,8 +443,11 @@ void View3D::rebuild()
     {
         MeshOptions options = m_options;
         options.landscape = true;  // trees and shrubs from the site plan
+        options.openDoors = m_walking;  // walking through, the doors stand open
         m_mesh = buildMesh(p, (m_walking || m_allLevels) && !p.levels().empty() ? p.levels().back().id : p.activeLevel(), options);
     }
+    if (anySurfaceHidden())
+        std::erase_if(m_mesh.triangles, [this](const Triangle &t) { return !surfaceShown(t.surface); });
     if (m_fitPending && !m_mesh.empty()) {
         fitCamera();
         m_fitPending = false;
@@ -347,9 +455,50 @@ void View3D::rebuild()
             m_yaw = m_pendingYaw;
             m_pitch = m_pendingPitch;
             m_distance *= m_pendingZoom;
+        } else {
+            rememberAutoFit();
         }
     }
     m_pendingZoom = 0;
+}
+
+// Trim and fascia go together, as they are named together in the 3D menu.
+static int surfaceGroup(Surface s) { return s == Surface::Fascia ? int(Surface::Trim) : int(s); }
+
+bool View3D::surfaceShown(Surface s) const
+{
+    const int g = surfaceGroup(s);
+    if (m_onlySurface >= 0)
+        return g == m_onlySurface;
+    return std::find(m_hiddenSurfaces.begin(), m_hiddenSurfaces.end(), g) == m_hiddenSurfaces.end();
+}
+
+void View3D::hideSurface(Surface s)
+{
+    if (m_onlySurface >= 0) {
+        // Hiding the one kind showing brings everything else back instead.
+        m_onlySurface = -1;
+        m_hiddenSurfaces.clear();
+    }
+    m_hiddenSurfaces.push_back(surfaceGroup(s));
+    m_dirty = true;
+    update();
+}
+
+void View3D::showOnlySurface(Surface s)
+{
+    m_hiddenSurfaces.clear();
+    m_onlySurface = surfaceGroup(s);
+    m_dirty = true;
+    update();
+}
+
+void View3D::showAllSurfaces()
+{
+    m_hiddenSurfaces.clear();
+    m_onlySurface = -1;
+    m_dirty = true;
+    update();
 }
 
 void View3D::resetCamera()
@@ -403,21 +552,44 @@ void View3D::fitCamera()
         m_distance = float(std::max(4.0, radius / std::sin(std::min(halfV, halfH)) * 1.05));
     }
     m_yaw = -125.0f;  // from the front-left, looking in
-    m_pitch = 28.0f;
+    m_pitch = 16.0f;  // low enough to see the horizon and the sky behind the roof
 }
 
 void View3D::upload()
 {
     std::vector<Vertex> verts;
     verts.reserve(m_mesh.triangles.size() * 3 + 6);
-    for (const Triangle &t : m_mesh.triangles) {
-        const QVector3D c = t.color ? rgbVec(t.color) : colourFor(t.surface, m_doc->project().exterior);
-        const TexParams tx = texFor(t, m_doc->project().exterior);
+    // Walking, surfaces inside the rooms are lit as rooms. A face is inside when a
+    // step off it, along its normal, is in a room on the plan (roofs and siding never are).
+    const Project &project = m_doc->project();
+    std::vector<std::pair<Polygon, std::pair<double, double>>> rooms;  // outline, floor and ceiling heights
+    if (m_walking && !m_meshSource)
+        for (const Room &r : project.rooms())
+            if (const Level *l = project.level(r.level); l && r.boundary.size() >= 3 && r.type != RoomType::Porch)
+                rooms.push_back({r.boundary, {l->elevation - 400.0, l->elevation + l->height + 5000.0}});  // vaults rise into the roof
+    auto inside = [&](const Triangle &t) {
+        if (rooms.empty() || t.surface == Surface::Roof || t.surface == Surface::Siding || t.surface == Surface::Fascia)
+            return false;
+        const Vec3 c = (t.p[0] + t.p[1] + t.p[2]) * (1.0 / 3.0) + t.normal * 60.0;
+        for (const auto &[outline, z] : rooms)
+            if (c.z > z.first && c.z < z.second && containsPoint(outline, {c.x, c.y}))
+                return true;
+        return false;
+    };
+    auto add = [&](const Triangle &t) {
+        const QVector3D c = t.color ? rgbVec(t.color) : colourFor(t.surface, project.exterior);
+        const TexParams tx = texFor(t, project.exterior);
+        const float in = inside(t) ? 1.f : 0.f;
         for (const Vec3 &p : t.p)
             verts.push_back({float(p.x) * kMm, float(p.y) * kMm, float(p.z) * kMm, float(t.normal.x),
                              float(t.normal.y), float(t.normal.z), c.x(), c.y(), c.z(), tx.kind, tx.courses,
-                             tx.boards, tx.staggered});
-    }
+                             tx.boards, tx.staggered, in});
+    };
+    // Glass goes last, after the ground: it is blended over the rest, and casts no
+    // shadow, so the sun comes in through the windows.
+    for (const Triangle &t : m_mesh.triangles)
+        if (t.surface != Surface::Glass)
+            add(t);
     // A ground plane around the house.
     m_groundFirst = int(verts.size());
     const float pad = 15.0f;
@@ -429,7 +601,19 @@ void View3D::upload()
     const float gz = float(m_mesh.groundZ) * kMm - 0.002f;
     if (!m_mesh.slope.on) {
         for (auto [x, y] : {std::pair{x0, y0}, {x1, y0}, {x1, y1}, {x0, y0}, {x1, y1}, {x0, y1}})
-            verts.push_back({x, y, gz, 0, 0, 1, g.x(), g.y(), g.z(), float(TexGrass), 0, 0, 0});
+            verts.push_back({x, y, gz, 0, 0, 1, g.x(), g.y(), g.z(), float(TexGrass), 0, 0, 0, 0});
+        // And on out to the horizon, so the house sits in a landscape that fades into
+        // the haze instead of on a square of turf floating in the sky.
+        const float far = 1500.0f;
+        const float X0 = x0 - far, Y0 = y0 - far, X1 = x1 + far, Y1 = y1 + far;
+        auto quad = [&](float ax, float ay, float bx, float by) {
+            for (auto [x, y] : {std::pair{ax, ay}, {bx, ay}, {bx, by}, {ax, ay}, {bx, by}, {ax, by}})
+                verts.push_back({x, y, gz, 0, 0, 1, g.x(), g.y(), g.z(), float(TexGrass), 0, 0, 0, 0});
+        };
+        quad(X0, Y0, X1, y0);  // in front
+        quad(X0, y1, X1, Y1);  // behind
+        quad(X0, y0, x0, y1);  // left
+        quad(x1, y0, X1, y1);  // right
     } else {
         // A walkout or split level: the ground falls across the house. Strips across the
         // fall, broken where the slope starts and ends so the creases fall on the house.
@@ -457,10 +641,15 @@ void View3D::upload()
             if (n.z() < 0)
                 n = -n;
             for (const QVector3D &v : {a, b, c, a, c, e})
-                verts.push_back({v.x(), v.y(), v.z(), n.x(), n.y(), n.z(), g.x(), g.y(), g.z(), float(TexGrass), 0, 0, 0});
+                verts.push_back({v.x(), v.y(), v.z(), n.x(), n.y(), n.z(), g.x(), g.y(), g.z(), float(TexGrass), 0, 0, 0, 0});
         }
     }
     m_groundCount = int(verts.size()) - m_groundFirst;
+    m_glassFirst = int(verts.size());
+    for (const Triangle &t : m_mesh.triangles)
+        if (t.surface == Surface::Glass)
+            add(t);
+    m_glassCount = int(verts.size()) - m_glassFirst;
     m_vertexCount = int(verts.size());
 
     m_vao.bind();
@@ -471,10 +660,12 @@ void View3D::upload()
     m_program->enableAttributeArray(1);
     m_program->enableAttributeArray(2);
     m_program->enableAttributeArray(3);
+    m_program->enableAttributeArray(4);
     m_program->setAttributeBuffer(0, GL_FLOAT, offsetof(Vertex, px), 3, sizeof(Vertex));
     m_program->setAttributeBuffer(1, GL_FLOAT, offsetof(Vertex, nx), 3, sizeof(Vertex));
     m_program->setAttributeBuffer(2, GL_FLOAT, offsetof(Vertex, r), 3, sizeof(Vertex));
     m_program->setAttributeBuffer(3, GL_FLOAT, offsetof(Vertex, tk), 4, sizeof(Vertex));
+    m_program->setAttributeBuffer(4, GL_FLOAT, offsetof(Vertex, inside), 1, sizeof(Vertex));
     m_vao.release();
 }
 
@@ -482,7 +673,7 @@ QVector3D View3D::eyePosition() const
 {
     if (m_walking) {
         const Level *l = m_doc->project().level(m_walkLevel);
-        const double z = (l ? l->elevation : 0.0) + kEyeHeight;
+        const double z = (l ? l->elevation : 0.0) + kEyeHeight + m_walkLift;
         return QVector3D(float(m_walkPos.x), float(m_walkPos.y), float(z)) * kMm;
     }
     const float yaw = qDegreesToRadians(m_yaw), pitch = qDegreesToRadians(m_pitch);
@@ -596,21 +787,52 @@ void View3D::drawScene(GLuint target, int w, int h)
 
     glBindFramebuffer(GL_FRAMEBUFFER, target);
     glViewport(0, 0, w, h);
-    const QColor sky = theme().sky;
+    // Pictures for the plan set: a paler sky, like a rendering's.
+    const QColor sky = m_soft ? QColor::fromRgbF(theme().sky.redF() * 0.45 + 0.55, theme().sky.greenF() * 0.45 + 0.55,
+                                                 theme().sky.blueF() * 0.45 + 0.55)
+                              : theme().sky;
     glClearColor(sky.redF(), sky.greenF(), sky.blueF(), 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    const QMatrix4x4 viewProjection = projectionMatrix(float(w) / std::max(1, h)) * viewMatrix();
+    if (m_skyProgram && m_skyProgram->isLinked()) {
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(GL_FALSE);
+        m_skyProgram->bind();
+        m_skyProgram->setUniformValue("inverseViewProjection", viewProjection.inverted());
+        m_skyProgram->setUniformValue("horizon", QVector3D(sky.redF(), sky.greenF(), sky.blueF()));
+        m_skyProgram->setUniformValue("zenith", QVector3D(0.42f, 0.62f, 0.85f));
+        m_skyProgram->setUniformValue("below", QVector3D(0.80f, 0.80f, 0.78f));
+        m_vao.bind();
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        m_vao.release();
+        glDepthMask(GL_TRUE);
+        glEnable(GL_DEPTH_TEST);
+    }
     m_program->bind();
-    m_program->setUniformValue("mvp", projectionMatrix(float(w) / std::max(1, h)) * viewMatrix());
+    m_program->setUniformValue("mvp", viewProjection);
     m_program->setUniformValue("lightMvp", lightMvp);
     m_program->setUniformValue("lightDir", L);
     m_program->setUniformValue("eye", eyePosition());
     m_program->setUniformValue("skyColour", QVector3D(sky.redF(), sky.greenF(), sky.blueF()));
     m_program->setUniformValue("shadowOn", m_shadows ? 1.0f : 0.0f);
+    m_program->setUniformValue("glassPass", 0.0f);
+    m_program->setUniformValue("interior", m_walking ? 1.0f : 0.0f);
+    m_program->setUniformValue("soft", m_soft ? 1.0f : 0.0f);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, m_shadowTex);
     m_program->setUniformValue("shadowMap", 0);
     m_vao.bind();
-    glDrawArrays(GL_TRIANGLES, 0, m_showGround ? m_vertexCount : m_groundFirst);
+    glDrawArrays(GL_TRIANGLES, 0, m_showGround ? m_glassFirst : m_groundFirst);
+    // Then the glass, see-through: blended over what is behind it, without hiding it from later panes.
+    if (m_glassCount > 0) {
+        m_program->setUniformValue("glassPass", 1.0f);
+        glEnable(GL_BLEND);
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        glDepthMask(GL_FALSE);
+        glDrawArrays(GL_TRIANGLES, m_glassFirst, m_glassCount);
+        glDepthMask(GL_TRUE);
+        glDisable(GL_BLEND);
+    }
     m_vao.release();
 }
 
@@ -671,14 +893,26 @@ std::vector<QImage> View3D::presentationImages(QSize size)
         upload();
         m_dirty = false;
     }
+    m_soft = true;
     fitCamera();
     m_distance *= 0.72f;
     m_pitch = 16.0f;
+    const float backYaw = m_yaw + 180.0f;
+    const std::vector<double> &cover = m_doc->project().planSet.coverCamera;
+    if (cover.size() == 6) {
+        // The view chosen for the cover.
+        m_target = QVector3D(float(cover[0]), float(cover[1]), float(cover[2]));
+        m_yaw = float(cover[3]), m_pitch = float(cover[4]), m_distance = float(cover[5]);
+    }
     drawScene(fbo.handle(), size.width(), size.height());
     out.push_back(fbo.toImage());
-    m_yaw += 180.0f;  // the back corner
+    fitCamera();
+    m_distance *= 0.72f;
+    m_pitch = 16.0f;
+    m_yaw = backYaw;  // the back corner
     drawScene(fbo.handle(), size.width(), size.height());
     out.push_back(fbo.toImage());
+    m_soft = false;
     doneCurrent();
     m_target = target;
     m_yaw = yaw;
@@ -702,6 +936,31 @@ void View3D::startWalk()
     m_walkLevel = pose.level;
     m_walkYaw = float(qRadiansToDegrees(std::atan2(pose.facing.y, pose.facing.x)));
     m_walkPitch = 0;
+    m_walkLift = 0;
+}
+
+// Up or down the stairs: the eye follows the treads, easing from one to the next.
+void View3D::followStairs(double dt)
+{
+    const double target = walkStairHeight(m_doc->project(), m_walkLevel, m_walkPos);
+    const double k = dt <= 0 ? 1.0 : std::min(1.0, dt * 10.0);
+    m_walkLift += (target - m_walkLift) * k;
+    if (std::abs(target - m_walkLift) < 1.0)
+        m_walkLift = target;
+}
+
+void View3D::walkTo(Vec2 to, double dt)
+{
+    const Id before = m_walkLevel;
+    const Project &p = m_doc->project();
+    m_walkPos = walkMove(p, m_walkLevel, m_walkPos, to);
+    if (m_walkLevel != before) {
+        // Onto another floor: keep the eye where it was, measured from the new floor.
+        const Level *a = p.level(before), *b = p.level(m_walkLevel);
+        if (a && b)
+            m_walkLift += a->elevation - b->elevation;
+    }
+    followStairs(dt);
 }
 
 void View3D::setWalking(bool on)
@@ -734,14 +993,23 @@ void View3D::changeWalkFloor(int step)
             m_walkLevel = levels[size_t(j)].id;
             break;
         }
+    // Land somewhere you can stand: in a room, clear of walls and stair holes.
+    m_walkPos = walkLanding(m_doc->project(), m_walkLevel, m_walkPos);
+    m_walkLift = 0;
+    followStairs(0);
     update();
 }
 
 void View3D::walkTick()
 {
     const double dt = std::min(0.1, m_walkClock.restart() / 1000.0);
-    if (m_keys.isEmpty())
+    if (m_keys.isEmpty()) {
+        if (std::abs(walkStairHeight(m_doc->project(), m_walkLevel, m_walkPos) - m_walkLift) > 0.5) {
+            followStairs(dt);
+            update();
+        }
         return;
+    }
     const bool run = m_keys.contains(Qt::Key_Shift);
     const double speed = (run ? 3.0 : 1.4) * 1000.0 * dt;  // mm this tick
     const double yaw = qDegreesToRadians(double(m_walkYaw));
@@ -760,7 +1028,9 @@ void View3D::walkTick()
     if (m_keys.contains(Qt::Key_Right))
         m_walkYaw -= float(90.0 * dt);
     if (move.length() > 1e-6)
-        m_walkPos = walkStep(m_doc->project(), m_walkLevel, m_walkPos, m_walkPos + move.normalized() * speed);
+        walkTo(m_walkPos + move.normalized() * speed, dt);
+    else
+        followStairs(dt);
     update();
 }
 
@@ -829,6 +1099,9 @@ void View3D::setColorTool(ColorTool tool)
     if (m_colorTool == tool)
         return;
     m_colorTool = tool;
+    setMouseTracking(tool != ColorTool::Off);
+    if (tool == ColorTool::Off)
+        QToolTip::hideText();
     emit colorToolChanged(tool);
     setCursor(tool == ColorTool::Eyedropper ? Qt::CrossCursor
               : tool == ColorTool::Paint    ? Qt::PointingHandCursor
@@ -902,6 +1175,11 @@ void View3D::mouseMoveEvent(QMouseEvent *event)
     m_lastMouse = event->pos();
     if ((event->pos() - m_pressPos).manhattanLength() > 4)
         m_dragged = true;
+    if (event->buttons() == Qt::NoButton) {
+        if (m_colorTool != ColorTool::Off && !m_walking)
+            showHoverTip(event->position(), event->globalPosition().toPoint());
+        return;
+    }
     if (m_walking) {
         if (event->buttons() & Qt::LeftButton) {
             m_walkYaw -= d.x() * 0.25f;
@@ -925,13 +1203,27 @@ void View3D::mouseMoveEvent(QMouseEvent *event)
     update();
 }
 
+void View3D::showHoverTip(QPointF pos, QPoint globalPos)
+{
+    // Picking walks every triangle, so on a big house look at most every 40 ms.
+    if (m_hoverClock.isValid() && m_hoverClock.elapsed() < 40)
+        return;
+    m_hoverClock.restart();
+    const Pick pick = pickAt(pos);
+    const QString text = pick.hit && m_hoverText ? m_hoverText(pick) : QString();
+    if (text.isEmpty())
+        QToolTip::hideText();
+    else
+        QToolTip::showText(globalPos + QPoint(16, 20), text, this);
+}
+
 void View3D::wheelEvent(QWheelEvent *event)
 {
     if (m_walking) {
         // Scrolling steps forward or back.
         const double yaw = qDegreesToRadians(double(m_walkYaw));
         const double step = event->angleDelta().y() * 2.0;
-        m_walkPos = walkStep(m_doc->project(), m_walkLevel, m_walkPos, m_walkPos + Vec2{std::cos(yaw), std::sin(yaw)} * step);
+        walkTo(m_walkPos + Vec2{std::cos(yaw), std::sin(yaw)} * step, 0);
         update();
         return;
     }

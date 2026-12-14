@@ -138,10 +138,50 @@ enum class OpeningKind { Door, Window };
 // height), a pass-through (counter height up to head height) and a niche (a
 // recess into one face of the wall, not through it). New styles go at the end:
 // files store the number.
-enum class DoorStyle { Hinged, Double, Sliding, Pocket, Bifold, Garage, Cased, PassThrough, Niche };
-constexpr DoorStyle kLastDoorStyle = DoorStyle::Niche;
+enum class DoorStyle { Hinged, Double, Sliding, Pocket, Bifold, Garage, Cased, PassThrough, Niche,
+                       Barn, DoubleBarn, Dutch, EntrySidelights, MultiSlide, FoldingPatio, DoublePocket };
+constexpr DoorStyle kLastDoorStyle = DoorStyle::DoublePocket;
 inline bool isDoorless(DoorStyle s) { return s == DoorStyle::Cased || s == DoorStyle::PassThrough || s == DoorStyle::Niche; }
-enum class WindowStyle { Fixed, Sliding, Casement, DoubleHung };
+// Doors with a leaf that swings on hinges: they get a swing arc, handing and a knob.
+inline bool isSwingDoor(DoorStyle s)
+{
+    return s == DoorStyle::Hinged || s == DoorStyle::Double || s == DoorStyle::Dutch || s == DoorStyle::EntrySidelights;
+}
+// Doors that slide on a track on the face of the wall (barn doors).
+inline bool isBarnDoor(DoorStyle s) { return s == DoorStyle::Barn || s == DoorStyle::DoubleBarn; }
+// Doors that are mostly glass in their own frames: patio sliders and folding glass walls.
+inline bool isPatioDoor(DoorStyle s) { return s == DoorStyle::Sliding || s == DoorStyle::MultiSlide || s == DoorStyle::FoldingPatio; }
+// The order styles are offered in pickers: alike styles together, doorless openings last.
+const std::vector<DoorStyle> &doorStyleOrder();
+
+// New styles go at the end: files store the number.
+enum class WindowStyle { Fixed, Sliding, Casement, DoubleHung, Awning, Hopper, SingleHung, ArchTop, Round };
+constexpr WindowStyle kLastWindowStyle = WindowStyle::Round;
+const std::vector<WindowStyle> &windowStyleOrder();
+
+// How a door leaf looks (hinged, pocket, barn, bifold and Dutch doors).
+enum class DoorDesign { Panel, Flush, SixPanel, Shaker, Craftsman, HalfGlass, FullGlass, Louvered, BarnZ, BarnX };
+constexpr DoorDesign kLastDoorDesign = DoorDesign::BarnX;
+QString doorDesignName(DoorDesign d);
+// How an overhead garage door looks.
+enum class GarageDesign { RaisedPanel, Flush, CarriageHouse, WindowsTop, FullView };
+constexpr GarageDesign kLastGarageDesign = GarageDesign::FullView;
+QString garageDesignName(GarageDesign d);
+// The pattern of grilles when a window or glass door has grids.
+enum class GridPattern { Colonial, Prairie, TopOnly, Craftsman, Diamond };
+constexpr GridPattern kLastGridPattern = GridPattern::Diamond;
+QString gridPatternName(GridPattern g);
+// Outside trim around a door or window.
+enum class CasingStyle { Standard, Narrow, Wide, Craftsman, None };
+constexpr CasingStyle kLastCasingStyle = CasingStyle::None;
+QString casingStyleName(CasingStyle c);
+// Width of the side casings, and of the head casing (which can be taller).
+double casingWidth(CasingStyle c);
+double casingHeadHeight(CasingStyle c);
+// Shutters beside a window, on the outside.
+enum class ShutterStyle { None, Louvered, Panel, BoardAndBatten };
+constexpr ShutterStyle kLastShutterStyle = ShutterStyle::BoardAndBatten;
+QString shutterStyleName(ShutterStyle s);
 
 QString doorStyleName(DoorStyle s);
 QString windowStyleName(WindowStyle s);
@@ -167,7 +207,12 @@ struct Opening {
     bool swingFlipped = false;  // hinged doors: swing to the other side of the wall
     bool hingeAtEnd = false;    // hinged doors: hinge on the other jamb
     QString header;             // header over the opening (see headerOptions); empty: sized from the span table
-    bool grids = false;         // windows: grilles (muntins) dividing the glass
+    bool grids = false;         // windows and glass doors: grilles (muntins) dividing the glass
+    GridPattern gridPattern = GridPattern::Colonial;
+    DoorDesign doorDesign = DoorDesign::Panel;
+    GarageDesign garageDesign = GarageDesign::RaisedPanel;
+    CasingStyle casing = CasingStyle::Standard;
+    ShutterStyle shutters = ShutterStyle::None;  // windows only
     QString supplier;           // who it's ordered from; empty: the project's window or door supplier
     QString model;              // the supplier's product or series name
 };
@@ -184,6 +229,14 @@ inline double openingBottom(const Opening &o)
 void setDoorStyle(Opening &o, DoorStyle style, const Defaults &defaults);
 // A niche's depth into the wall from its open face: a stud bay, less 1/2" for the back.
 double nicheDepth(const Wall &w);
+// An entry door with sidelights: the width of each glass sidelight (the door
+// leaf is the rest, in the middle). 0 for other styles.
+double sidelightWidth(const Opening &o);
+// The swinging or sliding leaf's span along the wall, from the opening's centre:
+// the whole width for most doors, less the sidelights for an entry.
+inline double doorLeafWidth(const Opening &o) { return o.width - 2 * sidelightWidth(o); }
+// Whether a door has glass you can see through: patio doors, and leaves with a glass design.
+bool doorHasGlass(const Opening &o);
 
 enum class FloorFinish { VinylPlank, Hardwood, Laminate, Carpet, Tile, Concrete };
 
@@ -705,6 +758,11 @@ struct PlanSetSettings {
     QString revision, date;               // date empty: the day it is printed
     QString generalNotes;                 // empty: the standard notes
     std::vector<PlanSheet> sheets;        // empty: the usual set for this house
+    QString status;                       // a stamp on every sheet: "PRELIMINARY - NOT FOR CONSTRUCTION", "ISSUED FOR PERMIT"; empty: none
+    bool keyPlan = true;                  // a small key plan in the title block showing what the sheet covers
+    bool stampBox = true;                 // a box in the title block for an engineer's or architect's stamp
+    // The 3D camera for the cover picture: target x, y, z (metres), yaw, pitch (degrees), distance (metres); empty: the front corner.
+    std::vector<double> coverCamera;
     bool operator==(const PlanSetSettings &) const = default;
 };
 
@@ -740,8 +798,10 @@ enum class LayoutViewKind { Plan, Site, Foundation, Framing, Plumbing, Hvac, Ele
                             // of the materials list, the job's name across the top of a cover, its project data.
                             Interior, WallFraming, Materials, JobTitle, ProjectData,
                             // A plumbing riser diagram: arg "dwv" or "water".
-                            PlumbingRiser };
-constexpr LayoutViewKind kLastLayoutViewKind = LayoutViewKind::PlumbingRiser;
+                            PlumbingRiser,
+                            // A table of a floor's rooms with their sizes and areas (client sheets).
+                            RoomSizes };
+constexpr LayoutViewKind kLastLayoutViewKind = LayoutViewKind::RoomSizes;
 struct LayoutView {
     LayoutViewKind kind = LayoutViewKind::Plan;
     Id level = 0;        // plans: which floor (0: the first)
@@ -755,12 +815,24 @@ struct LayoutView {
     QString customScale; // a scale typed in, like 3/32" = 1'-0", 1" = 40' or 1:75; overrides `scale`
     int page = -1;       // schedules and the materials list: the page shown when it runs long (from 0); -1: shrink to fit
     QString layerSet;    // plans: the layer set it shows (layersets.h); empty: the layers showing on screen
+    bool clientColour = false;  // plans: soft room colours, furniture and shadows, for the owner rather than the builder
     bool operator==(const LayoutView &) const = default;
 };
 struct LayoutSheet {
     QString number, title;  // "A1", "Floor plan"
     std::vector<LayoutView> views;
+    // Which automatic sheet this is ("plan:12#1"), so laying the set out again
+    // can find it and keep your changes to it; empty for sheets you added.
+    QString autoKey;
     bool operator==(const LayoutSheet &) const = default;
+};
+// The sheets as they were last laid out automatically, and the drawing area
+// they were laid out in: what "Lay out again" compares your sheets with to
+// see what you changed (layoutmerge.h).
+struct LayoutBase {
+    std::vector<LayoutSheet> sheets;
+    double x = 0, y = 0, w = 0, h = 0;
+    bool operator==(const LayoutBase &) const = default;
 };
 // Where the title block goes: a strip down the right, along the bottom, or a
 // header across the top (job name, sheet title, logo) with the sheet number
@@ -788,6 +860,14 @@ struct LayoutTemplate {
     int numberDigits = 1;             // sheet numbers: A1 (1) or A01 (2)
     QString dimensionColor;           // dimensions in the drawings on the sheets; empty: the usual dark grey
     bool titleBubbles = true;         // view titles with a numbered bubble and a heavy rule; false: plain underlined
+    // How the drawings on the sheets are drafted (see sheetstyle.h in the app).
+    bool drafterWeights = true;       // heavy cut walls, medium doors and fixtures, fine dimensions and hatching
+    bool wallPoche = true;            // walls filled by type: solid, hatched new work and outlined existing work on remodels
+    int dimensionMark = 0;            // dimension ends: 0 slash ticks, 1 arrows, 2 dots
+    bool dimensionTextAbove = true;   // dimension numbers sit above the line, not across it
+    bool fixedTextHeights = true;     // text the same size on paper at any scale: 3/32" notes, 1/8" labels, 1/4" titles
+    bool materialCallouts = true;     // elevations name their materials with arrows
+    bool pdfLayers = true;            // PDFs carry layers (dimensions, electrical, furniture...) a viewer can turn off
     bool operator==(const LayoutTemplate &) const = default;
 };
 struct LayoutSettings {
@@ -795,6 +875,8 @@ struct LayoutSettings {
     bool landscape = true;
     LayoutTemplate tmpl;
     std::vector<LayoutSheet> sheets;          // empty: not laid out yet
+    QString name;                             // the set's name ("Permit set"); empty: "Plan set"
+    LayoutBase autoBase;                      // the sheets as last laid out automatically
     bool operator==(const LayoutSettings &) const = default;
 };
 
@@ -888,6 +970,9 @@ public:
     ProjectInfo info;
     ContractData contract;  // energy, bid, contract plan and job folder (contractdata.h)
     LayoutSettings layout;
+    // Other sets of sheets kept alongside `layout` (a client presentation beside
+    // the permit set); the Plan set tab swaps one in to work on it.
+    std::vector<LayoutSettings> otherLayouts;
     StoryPoleSettings storyPole;
     PlanDimensionSettings planDims;
     // Saved layer sets: a name and the layers it hides (layers added later show).
@@ -1034,6 +1119,9 @@ public:
     const Room *room(Id id) const;
     const Layer *layer(Id id) const;
     bool isLayerVisible(Id id) const;
+    // A locked layer shows but its things can't be picked or changed on the plan.
+    bool setLayerLocked(Id id, bool locked);
+    bool isLayerLocked(Id id) const;
 
     // Openings hosted by a wall, used when a wall is deleted and restored.
     std::vector<Opening> openingsOnWall(Id wallId) const;

@@ -67,6 +67,7 @@ struct MeshOptions {
     bool furniture = true;  // cabinets, fixtures and furniture
     bool subfloor = true;   // off: the floor joists show from above
     bool landscape = false; // trees, shrubs and landscape lights from the site plan (3D views turn it on)
+    bool openDoors = false; // doors stand open (walking through the house): hinged swung back, pocket and garage doors away
 };
 
 // `upToLevel`: when set, storeys above it are left out (to look inside a lower floor).

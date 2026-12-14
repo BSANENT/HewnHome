@@ -2,6 +2,7 @@
 
 #include "foundation.h"
 #include "polebarnworkspace.h"  // LengthEdit
+#include "recentprojects.h"
 
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -109,6 +110,37 @@ NewProjectDialog::NewProjectDialog(QWidget *parent, bool atStartup) : QDialog(pa
         m_name->setPlaceholderText(tr("Smith residence, 30x40 shop… (optional)"));
         form->addRow(tr("Project name"), m_name);
         v->addLayout(form);
+        // Or carry on with one you've worked on: double-click it, or pick it and Open.
+        const QStringList recentPaths = recent::projects();
+        if (!recentPaths.isEmpty()) {
+            v->addSpacing(8);
+            v->addWidget(heading(tr("Or open a recent project")));
+            m_recent = new QListWidget;
+            m_recent->setObjectName(QStringLiteral("recentProjects"));
+            for (const QString &path : recentPaths) {
+                auto *item = new QListWidgetItem(recent::describe(path), m_recent);
+                item->setData(Qt::UserRole, path);
+                item->setToolTip(path);
+            }
+            m_recent->setMaximumHeight(m_recent->sizeHintForRow(0) * std::min<int>(int(recentPaths.size()), 5) + 8);
+            v->addWidget(m_recent);
+            auto *openRow = new QHBoxLayout;
+            auto *open = new QPushButton(tr("Open"));
+            open->setObjectName(QStringLiteral("openRecent"));
+            open->setEnabled(false);
+            openRow->addStretch();
+            openRow->addWidget(open);
+            v->addLayout(openRow);
+            auto openPicked = [this] {
+                if (QListWidgetItem *item = m_recent->currentItem()) {
+                    m_openPath = item->data(Qt::UserRole).toString();
+                    QDialog::accept();
+                }
+            };
+            connect(m_recent, &QListWidget::currentItemChanged, open, [open](QListWidgetItem *item) { open->setEnabled(item); });
+            connect(m_recent, &QListWidget::itemActivated, this, openPicked);
+            connect(open, &QPushButton::clicked, this, openPicked);
+        }
         v->addStretch();
         m_pages->addWidget(page);
         connect(house, &QToolButton::clicked, this, [this] { updatePage(); });
@@ -543,6 +575,14 @@ void NewProjectDialog::accept()
     s.setValue(kKey + QStringLiteral("eave"), b.eaveHeight);
     s.setValue(kKey + QStringLiteral("pitch"), b.pitch);
     s.setValue(kKey + QStringLiteral("barnSlab"), b.slab);
+    QDialog::accept();
+}
+
+void NewProjectDialog::openRecent(int row)
+{
+    if (!m_recent || row < 0 || row >= m_recent->count())
+        return;
+    m_openPath = m_recent->item(row)->data(Qt::UserRole).toString();
     QDialog::accept();
 }
 

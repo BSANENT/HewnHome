@@ -10,29 +10,38 @@ add_library(hewn_ui STATIC
   tutorial.h tutorial.cpp
   mainwindow_drafting.cpp
   mainwindow_planassist.cpp
+  mainwindow_splitjoin.cpp
   mainwindow_library.cpp
   mainwindow_snap.cpp
   mainwindow_layersets.cpp
+  mainwindow_ease.cpp recentprojects.h
   layersetui.h layersetui.cpp
   snappanel.h snappanel.cpp
   layouttab_presets.cpp
+  layouttab_sheets.cpp
   planscene_overlays.cpp
   planscene_ceiling.cpp
   planviewassist.cpp
+  planviewguides.cpp
+  planviewentry.cpp
+  planviewsplit.cpp
   planviewbeams.cpp
   planviewcurves.cpp
   planviewsite.cpp
   planviewquick.cpp
+  planviewinline.cpp
+  planviewfeedback.cpp
   presentationwindow.h presentationwindow.cpp
   pdfexport.h pdfexport.cpp
   materialsdialog.h materialsdialog.cpp
   finishesdialog.h finishesdialog.cpp
+  paintpanel.h paintpanel.cpp
   elevation.h elevation.cpp
   elevationsdialog.h elevationsdialog.cpp
   stepbar.h stepbar.cpp
   theme.h theme.cpp
   icons.h icons.cpp
-  propertiespanel.h propertiespanel.cpp
+  propertiespanel.h propertiespanel.cpp propertiesmulti.cpp
   view3d.h view3d.cpp
   mainwindow.h mainwindow.cpp
   sketchimport.h sketchimport.cpp
@@ -52,6 +61,9 @@ add_library(hewn_ui STATIC
   polebarncanvas.cpp polebarnedit.cpp polebarnhelpers.h
   drawingtab.h drawingtab.cpp
   layoutpaint.h layoutpaint.cpp
+  pdflinks.h pdflinks.cpp
+  sheetstyle.h sheetstyle.cpp
+  pdflayers.h pdflayers.cpp
   layouttab.h layouttab.cpp
   plansetlayout.h plansetlayout.cpp
   projectinfodialog.h projectinfodialog.cpp

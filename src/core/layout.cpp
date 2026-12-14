@@ -70,6 +70,7 @@ const KindInfo kKinds[] = {
     {LayoutViewKind::JobTitle, "jobTitle", "Job name and address"},
     {LayoutViewKind::ProjectData, "projectData", "Project data"},
     {LayoutViewKind::PlumbingRiser, "plumbingRiser", "Plumbing riser diagram"},
+    {LayoutViewKind::RoomSizes, "roomSizes", "Room sizes"},
 };
 } // namespace
 
@@ -103,7 +104,12 @@ QString layoutViewTitle(const Project &p, const LayoutView &v)
         return v.title.trimmed();
     auto levelName = [&](const QString &what) {
         const Level *l = p.level(v.level ? v.level : (p.levels().empty() ? 0 : p.levels().front().id));
-        return p.levels().size() > 1 && l ? QStringLiteral("%1 %2").arg(l->name, what) : what;
+        if (!(p.levels().size() > 1 && l))
+            return what;
+        // "First floor" and "floor plan" make "First floor plan", not "First floor floor plan".
+        if (l->name.endsWith(QLatin1String("floor"), Qt::CaseInsensitive) && what.startsWith(QLatin1String("floor "), Qt::CaseInsensitive))
+            return QStringLiteral("%1 %2").arg(l->name, what.mid(6));
+        return QStringLiteral("%1 %2").arg(l->name, what);
     };
     switch (v.kind) {
     case LayoutViewKind::Plan: return levelName(QObject::tr("floor plan"));
@@ -152,6 +158,59 @@ QString layoutViewTitle(const Project &p, const LayoutView &v)
     case LayoutViewKind::ProjectData: return {};
     default: return layoutViewKindName(v.kind);
     }
+}
+
+bool layoutSameDrawing(const Project &p, const LayoutView &a, const LayoutView &b)
+{
+    if (a.kind != b.kind || a.kind == LayoutViewKind::Text || a.kind == LayoutViewKind::Image)
+        return false;
+    switch (a.kind) {
+    case LayoutViewKind::Plan:
+    case LayoutViewKind::Framing:
+    case LayoutViewKind::Plumbing:
+    case LayoutViewKind::Hvac:
+    case LayoutViewKind::Electrical: {
+        // Floor 0 means the first floor.
+        const Id first = p.levels().empty() ? 0 : p.levels().front().id;
+        return (a.level ? a.level : first) == (b.level ? b.level : first) && a.arg == b.arg;
+    }
+    case LayoutViewKind::Elevation: return a.arg.toUpper() == b.arg.toUpper();
+    case LayoutViewKind::WallSection: {
+        // No key means the first wall section.
+        if (a.arg == b.arg)
+            return true;
+        const std::vector<WallSectionType> types = wallSectionTypes(p);
+        const QString first = types.empty() ? QString() : types.front().key;
+        return (a.arg.isEmpty() ? first : a.arg) == (b.arg.isEmpty() ? first : b.arg);
+    }
+    case LayoutViewKind::Interior:
+    case LayoutViewKind::WallFraming: return std::max(0, a.arg.toInt()) == std::max(0, b.arg.toInt());
+    case LayoutViewKind::Materials: return true;  // its pages are one list
+    default: return a.arg == b.arg;
+    }
+}
+
+std::vector<std::pair<int, int>> layoutFindDrawing(const Project &p, const LayoutView &v)
+{
+    std::vector<std::pair<int, int>> found;
+    const auto &sheets = p.layout.sheets;
+    for (size_t s = 0; s < sheets.size(); ++s)
+        for (size_t i = 0; i < sheets[s].views.size(); ++i)
+            if (layoutSameDrawing(p, sheets[s].views[i], v))
+                found.emplace_back(int(s), int(i));
+    return found;
+}
+
+QString layoutDrawingSheets(const Project &p, const LayoutView &v)
+{
+    QStringList numbers;
+    for (const auto &[sheet, view] : layoutFindDrawing(p, v)) {
+        const LayoutSheet &sh = p.layout.sheets[size_t(sheet)];
+        const QString n = sh.number.trimmed().isEmpty() ? sh.title : sh.number;
+        if (!numbers.contains(n))
+            numbers << n;
+    }
+    return numbers.join(QStringLiteral(", "));
 }
 
 LayoutRect layoutTitleBlockArea(const LayoutSettings &s)
@@ -320,6 +379,8 @@ QJsonObject viewToJson(const LayoutView &v)
         o.insert("customScale", v.customScale);
     if (!v.layerSet.isEmpty())
         o.insert("layerSet", v.layerSet);
+    if (v.clientColour)
+        o.insert("clientColour", true);
     return o;
 }
 LayoutView viewFromJson(const QJsonObject &o)
@@ -338,6 +399,7 @@ LayoutView viewFromJson(const QJsonObject &o)
     v.page = std::max(-1, o["page"].toInt(-1));
     v.customScale = o["customScale"].toString();
     v.layerSet = o["layerSet"].toString();
+    v.clientColour = o["clientColour"].toBool(false);
     return v;
 }
 } // namespace
@@ -351,7 +413,10 @@ QJsonObject layoutTemplateToJson(const LayoutTemplate &t, const QString &paper, 
                   {"showSheetList", t.showSheetList}, {"paper", paper}, {"landscape", landscape}, {"watermark", t.watermark},
                   {"watermarkOpacity", t.watermarkOpacity}, {"titleFont", t.titleFont}, {"bodyFont", t.bodyFont},
                   {"textScale", t.textScale}, {"lineColor", t.lineColor}, {"accentColor", t.accentColor}, {"lineWeight", t.lineWeight},
-                  {"numberDigits", t.numberDigits}, {"dimensionColor", t.dimensionColor}, {"titleBubbles", t.titleBubbles}};
+                  {"numberDigits", t.numberDigits}, {"dimensionColor", t.dimensionColor}, {"titleBubbles", t.titleBubbles},
+                  {"drafterWeights", t.drafterWeights}, {"wallPoche", t.wallPoche}, {"dimensionMark", t.dimensionMark},
+                  {"dimensionTextAbove", t.dimensionTextAbove}, {"fixedTextHeights", t.fixedTextHeights},
+                  {"materialCallouts", t.materialCallouts}, {"pdfLayers", t.pdfLayers}};
     if (!t.logo.isEmpty())
         o.insert("logo", QString::fromLatin1(t.logo.toBase64()));
     return o;
@@ -391,6 +456,13 @@ LayoutTemplate layoutTemplateFromJson(const QJsonObject &o, QString *paper, bool
     t.lineWeight = std::clamp(o["lineWeight"].toDouble(1.0), 0.25, 4.0);
     t.numberDigits = std::clamp(o["numberDigits"].toInt(1), 1, 3);
     t.titleBubbles = o["titleBubbles"].toBool(true);
+    t.drafterWeights = o["drafterWeights"].toBool(true);
+    t.wallPoche = o["wallPoche"].toBool(true);
+    t.dimensionMark = std::clamp(o["dimensionMark"].toInt(0), 0, 2);
+    t.dimensionTextAbove = o["dimensionTextAbove"].toBool(true);
+    t.fixedTextHeights = o["fixedTextHeights"].toBool(true);
+    t.materialCallouts = o["materialCallouts"].toBool(true);
+    t.pdfLayers = o["pdfLayers"].toBool(true);
     if (paper && o.contains("paper"))
         *paper = o["paper"].toString();
     if (landscape && o.contains("landscape"))
@@ -398,31 +470,58 @@ LayoutTemplate layoutTemplateFromJson(const QJsonObject &o, QString *paper, bool
     return t;
 }
 
+QJsonObject layoutSheetToJson(const LayoutSheet &sh)
+{
+    QJsonArray views;
+    for (const LayoutView &v : sh.views)
+        views.append(viewToJson(v));
+    QJsonObject o{{"number", sh.number}, {"title", sh.title}, {"views", views}};
+    if (!sh.autoKey.isEmpty())
+        o.insert("autoKey", sh.autoKey);
+    return o;
+}
+
+LayoutSheet layoutSheetFromJson(const QJsonObject &so)
+{
+    LayoutSheet sh;
+    sh.number = so["number"].toString();
+    sh.title = so["title"].toString();
+    sh.autoKey = so["autoKey"].toString();
+    for (const QJsonValue &vv : so["views"].toArray())
+        sh.views.push_back(viewFromJson(vv.toObject()));
+    return sh;
+}
+
 QJsonObject layoutToJson(const LayoutSettings &s)
 {
     QJsonArray sheets;
-    for (const LayoutSheet &sh : s.sheets) {
-        QJsonArray views;
-        for (const LayoutView &v : sh.views)
-            views.append(viewToJson(v));
-        sheets.append(QJsonObject{{"number", sh.number}, {"title", sh.title}, {"views", views}});
+    for (const LayoutSheet &sh : s.sheets)
+        sheets.append(layoutSheetToJson(sh));
+    QJsonObject o{{"template", layoutTemplateToJson(s.tmpl, s.paper, s.landscape)}, {"sheets", sheets}};
+    if (!s.name.isEmpty())
+        o.insert("name", s.name);
+    if (!s.autoBase.sheets.empty()) {
+        QJsonArray base;
+        for (const LayoutSheet &sh : s.autoBase.sheets)
+            base.append(layoutSheetToJson(sh));
+        o.insert("autoBase", QJsonObject{{"sheets", base}, {"area", QJsonArray{s.autoBase.x, s.autoBase.y, s.autoBase.w, s.autoBase.h}}});
     }
-    return QJsonObject{{"template", layoutTemplateToJson(s.tmpl, s.paper, s.landscape)}, {"sheets", sheets}};
+    return o;
 }
 
 LayoutSettings layoutFromJson(const QJsonObject &o)
 {
     LayoutSettings s;
     s.tmpl = layoutTemplateFromJson(o["template"].toObject(), &s.paper, &s.landscape);
-    for (const QJsonValue &sv : o["sheets"].toArray()) {
-        const QJsonObject so = sv.toObject();
-        LayoutSheet sh;
-        sh.number = so["number"].toString();
-        sh.title = so["title"].toString();
-        for (const QJsonValue &vv : so["views"].toArray())
-            sh.views.push_back(viewFromJson(vv.toObject()));
-        s.sheets.push_back(std::move(sh));
-    }
+    for (const QJsonValue &sv : o["sheets"].toArray())
+        s.sheets.push_back(layoutSheetFromJson(sv.toObject()));
+    s.name = o["name"].toString();
+    const QJsonObject base = o["autoBase"].toObject();
+    for (const QJsonValue &sv : base["sheets"].toArray())
+        s.autoBase.sheets.push_back(layoutSheetFromJson(sv.toObject()));
+    const QJsonArray area = base["area"].toArray();
+    if (area.size() == 4)
+        s.autoBase.x = area[0].toDouble(), s.autoBase.y = area[1].toDouble(), s.autoBase.w = area[2].toDouble(), s.autoBase.h = area[3].toDouble();
     return s;
 }
 

@@ -323,7 +323,7 @@ void PlanView::connectRoomsClick(Vec2 p)
     }
     const auto door = addDoorBetween(trial, a, b);
     if (!door) {
-        emit hintChanged(tr("There's no room for a door in the wall they share, or one is already there."));
+        explainClick(tr("There's no room for a door in the wall they share, or one is already there."));
         return;
     }
     std::optional<Id> made;
@@ -385,7 +385,7 @@ void PlanView::spaceOpeningsOnSelectedWall()
         else if (const Opening *o = proj.opening(id))
             wall = proj.wall(o->wallId);
     if (!wall) {
-        QMessageBox::information(this, tr("Space evenly on a wall"), tr("Select a wall (or a door or window in it) first."));
+        explainClick(tr("Select a wall (or a door or window in it) first, then Space evenly on a wall."));
         return;
     }
     const Id wallId = wall->id;
@@ -410,12 +410,12 @@ void PlanView::spaceOpeningsOnSelectedWall()
     auto fillStyles = [&] {
         style->clear();
         if (kind->currentData().toInt() == int(OpeningKind::Window)) {
-            for (WindowStyle s : {WindowStyle::DoubleHung, WindowStyle::Sliding, WindowStyle::Casement, WindowStyle::Fixed})
+            for (WindowStyle s : windowStyleOrder())
                 style->addItem(windowStyleName(s), int(s));
             style->setCurrentIndex(std::max(0, style->findData(int(like.windowStyle))));
         } else {
-            for (int s = 0; s <= int(kLastDoorStyle); ++s)
-                style->addItem(doorStyleName(DoorStyle(s)), s);
+            for (DoorStyle s : doorStyleOrder())
+                style->addItem(doorStyleName(s), int(s));
         }
     };
     fillStyles();

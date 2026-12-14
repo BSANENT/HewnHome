@@ -6,6 +6,7 @@
 #include "layersets.h"
 #include "layersetui.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
@@ -65,6 +66,26 @@ PlanSetDialog::PlanSetDialog(const Project &project, QWidget *parent) : QDialog(
     m_address = line(tr("Site address"), m_settings.address, tr("Street, city, state"));
     m_revision = line(tr("Revision"), m_settings.revision, tr("Issued"));
     m_date = line(tr("Date"), m_settings.date, tr("Today"));
+    m_status = new QComboBox(titleBox);
+    m_status->setEditable(true);
+    m_status->addItem(tr("None"), QString());
+    for (const QString &st : planSetStatuses())
+        m_status->addItem(st, st);
+    if (m_settings.status.isEmpty())
+        m_status->setCurrentIndex(0);
+    else if (const int at = m_status->findData(m_settings.status); at >= 0)
+        m_status->setCurrentIndex(at);
+    else
+        m_status->setEditText(m_settings.status);
+    m_status->setToolTip(tr("A stamp above the title block on every sheet, such as PRELIMINARY - NOT FOR CONSTRUCTION. Type your own if you like."));
+    form->addRow(tr("Status"), m_status);
+    m_keyPlan = new QCheckBox(tr("Key plan in the title block"), titleBox);
+    m_keyPlan->setChecked(m_settings.keyPlan);
+    m_keyPlan->setToolTip(tr("A small plan of the house showing which floor, side or room each sheet covers"));
+    form->addRow(QString(), m_keyPlan);
+    m_stampBox = new QCheckBox(tr("Box for an engineer's or architect's stamp"), titleBox);
+    m_stampBox->setChecked(m_settings.stampBox);
+    form->addRow(QString(), m_stampBox);
     m_notes = new QPlainTextEdit(m_settings.generalNotes, titleBox);
     m_notes->setPlaceholderText(standardGeneralNotes().join(QLatin1Char('\n')));
     m_notes->setToolTip(tr("One note a line, for the cover sheet. Leave empty for the standard notes shown."));
@@ -248,6 +269,10 @@ PlanSetSettings PlanSetDialog::settings() const
     s.address = m_address->text().trimmed();
     s.revision = m_revision->text().trimmed();
     s.date = m_date->text().trimmed();
+    const QString status = m_status->currentText().trimmed();
+    s.status = status == m_status->itemText(0) ? QString() : status;
+    s.keyPlan = m_keyPlan->isChecked();
+    s.stampBox = m_stampBox->isChecked();
     s.generalNotes = m_notes->toPlainText().trimmed();
     if (s.sheets == defaultPlanSheets(m_project))
         s.sheets.clear();
