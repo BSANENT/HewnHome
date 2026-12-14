@@ -26,6 +26,15 @@ struct Elevation {
     // On a slope (walkout or split level): the finished grade at the house's face, as
     // (across, height) points left to right. Empty on level ground.
     std::vector<std::pair<double, double>> grade;
+    // What each pixel of `image` shows: a hewn::Surface as an int, or -1 for nothing
+    // (sky, or a wall cut through). Lets a click on the drawing find the part.
+    std::vector<signed char> surfaces;
+    int surfaceAt(int x, int y) const
+    {
+        if (x < 0 || y < 0 || x >= image.width() || y >= image.height() || surfaces.size() != size_t(image.width()) * image.height())
+            return -1;
+        return surfaces[size_t(y) * image.width() + x];
+    }
     bool empty() const { return image.isNull(); }
     double width() const { return hMax - hMin; }
     double height() const { return zMax - zMin; }

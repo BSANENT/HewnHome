@@ -12,6 +12,7 @@
 
 #include <QMouseEvent>
 #include <QSurfaceFormat>
+#include <QToolTip>
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
@@ -832,6 +833,9 @@ void View3D::setColorTool(ColorTool tool)
     if (m_colorTool == tool)
         return;
     m_colorTool = tool;
+    setMouseTracking(tool != ColorTool::Off);
+    if (tool == ColorTool::Off)
+        QToolTip::hideText();
     emit colorToolChanged(tool);
     setCursor(tool == ColorTool::Eyedropper ? Qt::CrossCursor
               : tool == ColorTool::Paint    ? Qt::PointingHandCursor
@@ -905,6 +909,11 @@ void View3D::mouseMoveEvent(QMouseEvent *event)
     m_lastMouse = event->pos();
     if ((event->pos() - m_pressPos).manhattanLength() > 4)
         m_dragged = true;
+    if (event->buttons() == Qt::NoButton) {
+        if (m_colorTool != ColorTool::Off && !m_walking)
+            showHoverTip(event->position(), event->globalPosition().toPoint());
+        return;
+    }
     if (m_walking) {
         if (event->buttons() & Qt::LeftButton) {
             m_walkYaw -= d.x() * 0.25f;
@@ -926,6 +935,20 @@ void View3D::mouseMoveEvent(QMouseEvent *event)
     }
     keepCameraSane();
     update();
+}
+
+void View3D::showHoverTip(QPointF pos, QPoint globalPos)
+{
+    // Picking walks every triangle, so on a big house look at most every 40 ms.
+    if (m_hoverClock.isValid() && m_hoverClock.elapsed() < 40)
+        return;
+    m_hoverClock.restart();
+    const Pick pick = pickAt(pos);
+    const QString text = pick.hit && m_hoverText ? m_hoverText(pick) : QString();
+    if (text.isEmpty())
+        QToolTip::hideText();
+    else
+        QToolTip::showText(globalPos + QPoint(16, 20), text, this);
 }
 
 void View3D::wheelEvent(QWheelEvent *event)

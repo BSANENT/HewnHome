@@ -17,6 +17,8 @@
 #include "layoutpaint.h"
 #include "layout.h"
 #include "mainwindow.h"
+#include "drawingtab.h"
+#include "paintpanel.h"
 #include "newprojectdialog.h"
 #include "pdfexport.h"
 #include "plandims.h"
@@ -618,6 +620,90 @@ private slots:
 
     // A selected door shows its distances to the wall faces and a bar of quick
     // tools beside it: type a distance to move the door, flip it with one click.
+    // The Colours panel: picking a swatch turns the paint tool on, and a click on
+    // the siding in an elevation tab paints it; undo puts the old colour back. A
+    // typed colour code works the same way.
+    void paintFromColoursPanelOnElevation()
+    {
+        loadTemplate(StarterTemplate::Ranch);
+        auto *panel = w->findChild<PaintPanel *>();
+        QVERIFY(panel);
+        QAbstractButton *navy = nullptr;
+        for (QAbstractButton *b : panel->findChildren<QAbstractButton *>())
+            if (b->property("colourName").toString() == QLatin1String("Deep navy"))
+                navy = b;
+        QVERIFY(navy);
+        const unsigned rgb = navy->property("rgb").toUInt();
+        const unsigned before = doc->project().exterior.sidingColor;
+        QVERIFY(before != rgb);
+
+        // Open the front elevation, then pick the colour.
+        QToolButton *plus = nullptr;
+        for (QToolButton *b : w->findChildren<QToolButton *>())
+            if (b->text() == QLatin1String("+") && b->menu())
+                plus = b;
+        QVERIFY(plus);
+        QAction *front = nullptr;
+        for (QAction *a : plus->menu()->actions())
+            if (a->text().contains(QLatin1String("Front elevation")))
+                front = a;
+        QVERIFY(front);
+        front->trigger();
+        navy->click();
+        QApplication::processEvents();
+        QVERIFY(panel->isVisible());
+        QCOMPARE(panel->colour().value_or(0), rgb);
+        QAction *paint = nullptr;
+        for (QAction *a : w->findChildren<QAction *>())
+            if (a->shortcut() == QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_P))
+                paint = a;
+        QVERIFY(paint && paint->isChecked());
+
+        DrawingTab *tab = nullptr;
+        for (DrawingTab *t : w->findChildren<DrawingTab *>())
+            if (t->isVisible())
+                tab = t;
+        QVERIFY(tab);
+        QTest::qWait(400);  // the drawing renders a moment after it shows
+
+        // Click across the drawing until a click lands on the siding.
+        // The drawing stands on the ground near the bottom, walls under the roof: work up from there.
+        std::vector<QPoint> spots;
+        for (int y = tab->height() - 50; y > tab->height() / 4; y -= 8)
+            for (int x = tab->width() / 3; x < tab->width() * 2 / 3; x += 40)
+                spots.push_back(QPoint(x, y));
+        bool painted = false;
+        for (const QPoint &spot : spots) {
+            QTest::mouseClick(tab, Qt::LeftButton, {}, spot);
+            QApplication::processEvents();
+            painted = doc->project().exterior.sidingColor == rgb;
+            if (painted)
+                break;
+            if (doc->undoStack()->canUndo() && doc->undoStack()->undoText().startsWith(QLatin1String("Colour of"))) {
+                doc->undoStack()->undo();  // landed on another part
+                QTest::qWait(200);
+            }
+        }
+        QVERIFY2(painted, "no click on the front elevation painted the siding");
+        QVERIFY(doc->undoStack()->undoText().contains(QLatin1String("siding")));
+        doc->undoStack()->undo();
+        QCOMPARE(doc->project().exterior.sidingColor, before);
+
+        // A typed code picks a colour too, and shows its name.
+        auto *hex = panel->findChild<QLineEdit *>(QStringLiteral("paintHex"));
+        QVERIFY(hex);
+        hex->setText(QStringLiteral("#123456"));
+        emit hex->returnPressed();
+        QCOMPARE(panel->colour().value_or(0), 0x123456u);
+        QCOMPARE(PaintPanel::colourName(rgb), QStringLiteral("Deep navy"));
+
+        // The panel's Paint button turns painting off.
+        auto *toggle = panel->findChild<QToolButton *>(QStringLiteral("paintToggle"));
+        QVERIFY(toggle && toggle->isChecked());
+        toggle->click();
+        QVERIFY(!paint->isChecked());
+    }
+
     void doorMovesByTypedDimensionAndQuickTools()
     {
         frame({0, 0}, {ft(30), ft(20)});

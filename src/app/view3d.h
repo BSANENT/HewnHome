@@ -107,6 +107,9 @@ public:
     enum class ColorTool { Off, Eyedropper, Paint };
     void setColorTool(ColorTool tool);
     ColorTool colorTool() const { return m_colorTool; }
+    // While a colour tool is on: what a click on the part under the mouse would do
+    // ("Paint siding Navy"), shown beside the pointer. Empty: nothing to say.
+    void setHoverText(std::function<QString(const Pick &)> text) { m_hoverText = std::move(text); }
 
     // The whole finished house from the front corner and the back corner, for the plan set.
     std::vector<QImage> presentationImages(QSize size);
@@ -184,6 +187,9 @@ private:
     QPoint m_pressPos;
     bool m_dragged = false;
     ColorTool m_colorTool = ColorTool::Off;
+    std::function<QString(const Pick &)> m_hoverText;
+    QElapsedTimer m_hoverClock;
+    void showHoverTip(QPointF pos, QPoint globalPos);
     double m_sunHour = 15.0;
 
     // Walk mode: the eye in model millimetres on a floor, looking along m_walkYaw.

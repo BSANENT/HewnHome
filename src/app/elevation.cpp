@@ -70,6 +70,10 @@ QColor fillFor(Surface s, double light, const ExteriorFinish &ext)
     case Surface::Floor: base = QColor(235, 235, 232); break;
     default: base = QColor(255, 255, 255); break;
     }
+    // A colour painted onto this kind of part (a deck, railings, ...) shows here too.
+    if (s != Surface::Siding && s != Surface::Trim && s != Surface::Fascia && s != Surface::Roof)
+        if (auto it = ext.partColors.find(surfaceKey(s)); it != ext.partColors.end())
+            base = softened(it->second);
     const double k = 0.86 + 0.14 * light;
     return QColor(int(base.red() * k), int(base.green() * k), int(base.blue() * k));
 }
@@ -298,6 +302,10 @@ Elevation renderElevation(const Project &project, const ElevationCamera &camera,
         }
     }
     e.image = img;
+    for (size_t i = 0; i < surface.size(); ++i)
+        if (group[i] < 0)
+            surface[i] = -1;
+    e.surfaces = std::move(surface);
     return e;
 }
 
