@@ -80,9 +80,12 @@ void PropertiesPanel::refresh()
 
     const auto ids = m_scene->selectedIds();
     const Project &p = m_doc->project();
-    if (ids.size() != 1) {
-        showMessage(ids.empty() ? tr("Select a wall, room, door, window, stair, cabinet, deck, note or dimension to see and change its details.")
-                                : tr("%1 items selected. Select just one to change its details.").arg(ids.size()));
+    if (ids.empty()) {
+        showMessage(tr("Select a wall, room, door, window, stair, cabinet, deck, note or dimension to see and change its details."));
+        return;
+    }
+    if (ids.size() > 1) {
+        showMany(ids);
         return;
     }
     if (const Wall *w = p.wall(ids.front()))
@@ -1060,10 +1063,10 @@ QLineEdit *PropertiesPanel::lengthField(const QString &label, double mm, const Q
 {
     const auto system = m_doc->project().unitSystem;
     auto *field = new QLineEdit(units::formatLength(mm, system), m_form);
-    field->setToolTip(tr("Type a length such as 12' 6\", 36\" or 3.5m"));
+    field->setToolTip(tr("Type a length such as 12' 6\", 36\" or 3.5m, a sum such as 12' + 6\" or 10'/2, or +6\" to add to it"));
     m_layout->addRow(label, field);
     connect(field, &QLineEdit::editingFinished, this, [=, this] {
-        const auto value = units::parseLength(field->text(), system);
+        const auto value = units::parseLengthChange(field->text(), mm, system);
         if (!value || *value < minimum) {
             field->setText(units::formatLength(mm, system));  // put back the old value
             return;

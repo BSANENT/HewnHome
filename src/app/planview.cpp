@@ -1,4 +1,5 @@
 #include "planview.h"
+#include "similar.h"
 #include "openingsizes.h"
 
 #include "builtins.h"
@@ -964,6 +965,8 @@ void PlanView::contextMenuEvent(QContextMenuEvent *event)
 void PlanView::mousePressEvent(QMouseEvent *event)
 {
     m_lastPressPos = event->pos();
+    if (m_inlineEdit && event->type() != QEvent::MouseButtonDblClick)
+        m_inlineEdit->setObjectName(QStringLiteral("cancelled"));  // a click away leaves a double-click box as it was
     if (event->button() == Qt::MiddleButton || (event->button() == Qt::LeftButton && m_spaceDown)) {
         m_spacePanned = m_spaceDown;
         m_panning = true;
@@ -1932,6 +1935,18 @@ void PlanView::selectIds(const std::vector<Id> &ids)
             item->setSelected(true);
 }
 
+void PlanView::selectSimilar()
+{
+    const auto picked = m_scene->selectedIds();
+    if (picked.empty()) {
+        emit hintChanged(tr("Select a wall, door, window, cabinet or room first, then Select similar adds everything like it."));
+        return;
+    }
+    const auto ids = similarItems(m_doc->project(), picked);
+    selectIds(ids);
+    emit hintChanged(tr("Selected %1. Change them all at once in Details.").arg(describeItems(m_doc->project(), ids)));
+}
+
 void PlanView::applyEdit(const QString &undoText, const std::function<void(Project &)> &change)
 {
     Project before = m_doc->project();
@@ -2441,7 +2456,7 @@ void PlanView::mouseDoubleClickEvent(QMouseEvent *event)
     }
     if (m_tool == Tool::Select && event->button() == Qt::LeftButton) {
         const Vec2 at = toModel(mapToScene(event->position().toPoint()));
-        if (editRoomAt(at))
+        if (editInPlaceAt(event->position().toPoint()) || editRoomAt(at))
             return;
     }
     // A quick second click on a two-click tool (stairs, rooms, dimensions...)

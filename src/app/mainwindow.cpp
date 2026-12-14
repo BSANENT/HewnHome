@@ -370,6 +370,13 @@ void MainWindow::createActions()
             if (item->flags() & QGraphicsItem::ItemIsSelectable)
                 item->setSelected(true);
     });
+    {
+        QAction *similar = edit->addAction(tr("Select similar"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_A), this, [this] {
+            m_view->selectSimilar();
+        });
+        similar->setToolTip(tr("Add everything on this floor like what is selected: walls of the same type and thickness, "
+                               "doors and windows of the same style and size, cabinets of the same kind and width, rooms of the same type"));
+    }
     edit->addSeparator();
     edit->addAction(tr("&Copy"), QKeySequence::Copy, m_view, &PlanView::copySelection);
     edit->addAction(tr("&Paste"), QKeySequence::Paste, m_view, &PlanView::paste);
@@ -2526,6 +2533,7 @@ void MainWindow::showPlanMenu(QPoint globalPos, Vec2 at, bool selection)
         add(tr("Copy"));
         add(tr("Duplicate"));
         add(tr("Delete"));
+        add(tr("Select similar"));
         menu.addSeparator();
         add(tr("Move point to point"));
         add(tr("Center between walls"));

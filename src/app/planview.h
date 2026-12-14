@@ -134,6 +134,8 @@ public:
     // Splits typed wall input into its length and angle: "12' 6\" < 45".
     static std::pair<QString, std::optional<double>> splitTypedAngle(const QString &text);
     void nudgeSelection(hewn::Vec2 delta);
+    // Adds everything on this floor like what is selected (similar.h).
+    void selectSimilar();
 
     // One undoable change to the project, without moving the view.
     void applyEdit(const QString &undoText, const std::function<void(hewn::Project &)> &change);
@@ -293,6 +295,15 @@ private:
     QLineEdit *m_spanEdit = nullptr;
     void applySpanValue(const SpanDim &dim, hewn::Id wallId, double value);
     void addSpanDim(hewn::Vec2 a, hewn::Vec2 b, hewn::Vec2 side, double value, const QString &what, const SpanDim &base);
+    // Double-click to edit on the plan (planviewinline.cpp): a box where the thing is drawn.
+    QLineEdit *m_inlineEdit = nullptr;
+    void inlineEditor(hewn::Vec2 where, const QString &text, const QString &tip, int width,
+                      const std::function<void(const QString &)> &apply);
+public:
+    // Opens a box on the plan for what is under viewPos (note, dimension, wall length,
+    // door or window size, cabinet width). False if there is nothing to type there.
+    bool editInPlaceAt(QPoint viewPos);
+private:
     // Quick tools beside a selected door, window or other object (planviewquick.cpp).
     QFrame *m_quick = nullptr;
     void updateQuickTools();

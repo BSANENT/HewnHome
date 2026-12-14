@@ -8,6 +8,7 @@ add_library(hewn_core STATIC
   serialization.h serialization.cpp
   editing.h editing.cpp
   selection.h selection.cpp
+  similar.h similar.cpp
   mesh.h mesh.cpp
   drafting.h drafting.cpp
   planassist.h planassist.cpp

@@ -2,6 +2,14 @@ qt_add_executable(test_core test_core.cpp)
 target_link_libraries(test_core PRIVATE hewn_core Qt6::Test)
 add_test(NAME test_core COMMAND test_core)
 
+# The "make the app easier" work: core helpers, and the window driven like a person (needs a display).
+qt_add_executable(test_ease test_ease.cpp)
+target_link_libraries(test_ease PRIVATE hewn_core Qt6::Test)
+add_test(NAME test_ease COMMAND test_ease)
+qt_add_executable(test_ease_ui test_ease_ui.cpp)
+target_link_libraries(test_ease_ui PRIVATE hewn_ui Qt6::Test)
+add_test(NAME test_ease_ui COMMAND test_ease_ui)
+
 qt_add_executable(test_polebarn test_polebarn.cpp)
 target_link_libraries(test_polebarn PRIVATE hewn_core Qt6::Test)
 add_test(NAME test_polebarn COMMAND test_polebarn)
