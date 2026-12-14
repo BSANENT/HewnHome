@@ -1,6 +1,7 @@
 // Span checks: the span engine against published IRC table values, the sizes
 // picked from it, and the checks on whole plans.
 #include "foundation.h"
+#include "beams.h"
 #include "framing.h"
 #include "model.h"
 #include "planassist.h"
@@ -161,6 +162,23 @@ private slots:
         for (const PlanIssue &i : spanIssues(p))
             flagged = flagged || i.text.contains(QStringLiteral("2x8"));
         QVERIFY(flagged);
+    }
+    void floorBeamsInTheSpanList()
+    {
+        Project p = buildTemplate(StarterTemplate::TwoStory);
+        QVERIFY(!p.floorBeams.empty());
+        int beams = 0;
+        for (const SpanCheck &c : spanChecks(p))
+            if (c.kind == SpanKind::Girder && c.id == p.floorBeams.front().id) {
+                ++beams;
+                QVERIFY(c.checked && c.allowed > 0 && c.span > 0);
+                QVERIFY2(c.ok(), qPrintable(c.summary(units::System::Imperial)));
+            }
+        QCOMPARE(beams, 1);
+        // The floor joists now span to the beam, and pass for the framing lumber.
+        for (const SpanCheck &c : spanChecks(p, p.levels().front().id))
+            if (c.kind == SpanKind::FloorJoists)
+                QVERIFY2(c.ok(), qPrintable(c.summary(units::System::Imperial)));
     }
     void raftersSizedForTheSnow()
     {

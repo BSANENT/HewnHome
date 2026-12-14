@@ -77,6 +77,29 @@ Polygon jointedOutline(const Wall &w, const Project &p)
     return extended.outline();
 }
 
+// A room divider: a dashed line, picked by clicking near it.
+class DividerLine : public QGraphicsPathItem {
+public:
+    DividerLine(const QPainterPath &path, QPen pen, QColor selected) : QGraphicsPathItem(path), m_selected(selected)
+    {
+        setFlag(ItemIsSelectable);
+        setPen(pen);
+        setBrush(Qt::NoBrush);
+    }
+    QPainterPath shape() const override
+    {
+        QPainterPathStroker stroker;
+        stroker.setWidth(hewn::units::inches(8));  // easy to click: 4" either side
+        return stroker.createStroke(path());
+    }
+    QRectF boundingRect() const override { return shape().boundingRect(); }
+    void paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidget *) override;
+    static inline bool printMode = false;
+
+private:
+    QColor m_selected;
+};
+
 class SelectablePolygon : public QGraphicsPolygonItem {
 public:
     SelectablePolygon(const QPolygonF &poly, QBrush fill, QBrush selectedFill)
@@ -219,6 +242,7 @@ void PlanScene::addWiring(const Project &p)
 void PlanScene::setPrintMode(bool on)
 {
     SelectablePolygon::printMode = on;
+    DividerLine::printMode = on;
     if (m_traceItem)
         m_traceItem->setVisible(!on);  // a traced sketch is never printed
     for (QGraphicsItem *item : m_modelItems)
@@ -265,6 +289,8 @@ void PlanScene::rebuild(const Project &project)
     addRooms(project);
     layer("A-WALL");
     addWalls(project);
+    layer("A-AREA-BNDY");
+    addDividers(project);
     layer("S-BEAM");
     addFloorBeams(project, false);
     layer("A-DOOR");
@@ -780,6 +806,42 @@ void PlanScene::addWalls(const Project &p)
         track(outline);
     }
     m_cadLayer = QStringLiteral("A-WALL");
+}
+
+void DividerLine::paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidget *)
+{
+    QPen p = pen();
+    if (isSelected() && !printMode) {
+        p.setColor(m_selected);
+        p.setWidthF(p.widthF() * 1.6);
+    }
+    painter->setPen(p);
+    painter->setBrush(Qt::NoBrush);
+    painter->drawPath(path());
+}
+
+void PlanScene::addDividers(const Project &p)
+{
+    // Room dividers split an open space into rooms; they are drawn as a long
+    // dash, lighter than a wall, so nobody frames them. Hide the Room dividers
+    // layer to leave them off the plan and prints.
+    if (!p.isLayerVisible(p.dividerLayer()))
+        return;
+    QPen pen(theme().ink, 1.0, Qt::CustomDashLine);
+    pen.setDashPattern({8, 5});
+    pen.setCosmetic(true);
+    for (const Wall &w : p.allWalls()) {
+        if (!w.divider || !p.onActiveLevel(w) || w.length() < 1.0)
+            continue;
+        QPainterPath path;
+        path.moveTo(::toScene(w.start));
+        path.lineTo(::toScene(w.end));
+        auto *item = new DividerLine(path, pen, theme().selection);
+        item->setZValue(12);
+        item->setToolTip(QObject::tr("Room divider, %1 long (an invisible wall: splits rooms, never built)")
+                             .arg(units::formatLength(w.length(), p.unitSystem)));
+        track(item, w.id);
+    }
 }
 
 namespace {

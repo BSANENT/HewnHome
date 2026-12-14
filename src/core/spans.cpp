@@ -808,6 +808,28 @@ void addFoundationChecks(const Project &p, std::vector<SpanCheck> &out)
     }
 }
 
+// Beams in the floors and ceilings, from their own design (beams.h). Their
+// problems are listed with the beams, so these are for the plan and the list.
+void addFloorBeamChecks(const Project &p, std::vector<SpanCheck> &out)
+{
+    for (const FloorBeam &b : p.floorBeams) {
+        const BeamDesign d = designBeam(p, b);
+        if (!d.valid || d.longestSpan <= 0)
+            continue;
+        SpanCheck g;
+        g.kind = SpanKind::Girder;
+        g.level = b.level;
+        g.id = b.id;
+        g.member = d.mark.isEmpty() ? d.sizeName : QObject::tr("%1: %2").arg(d.mark, d.sizeName);
+        g.span = d.longestSpan;
+        g.a = b.a, g.b = b.b;
+        g.allowed = d.allowed;
+        g.basis = d.basis;
+        g.needs = d.needs;
+        out.push_back(g);
+    }
+}
+
 // Every check, cached by the saved plan: the plan, the checker and the
 // properties panel ask for them often.
 const std::vector<SpanCheck> &allChecks(const Project &p)
@@ -824,6 +846,7 @@ const std::vector<SpanCheck> &allChecks(const Project &p)
         addHeaderChecks(p, l.id, out);
     }
     addFoundationChecks(p, out);
+    addFloorBeamChecks(p, out);
     cache.emplace_front(key, std::move(out));
     if (cache.size() > 3)
         cache.pop_back();
@@ -846,6 +869,8 @@ std::vector<PlanIssue> spanIssues(const Project &p)
     for (const SpanCheck &c : spanChecks(p)) {
         if (c.ok())
             continue;
+        if (c.kind == SpanKind::Girder && std::any_of(p.floorBeams.begin(), p.floorBeams.end(), [&](const FloorBeam &b) { return b.id == c.id; }))
+            continue;  // the beam checker lists it, with its fix
         PlanIssue i;
         i.category = QObject::tr("Structure");
         i.level = c.level;

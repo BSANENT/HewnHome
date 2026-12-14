@@ -216,9 +216,7 @@ std::vector<MaterialLine> materialsList(const Project &p)
         if (r.level == top)
             topCeiling += a;  // insulation sits on the attic floor
         {
-            double perimeter = 0;
-            for (size_t i = 0; i < r.boundary.size(); ++i)
-                perimeter += distance(r.boundary[i], r.boundary[(i + 1) % r.boundary.size()]);
+            const double perimeter = walledPerimeter(p, r);  // none along room dividers
             const Level *lvl = p.level(r.level);
             const double h = lvl && lvl->height > 0 ? std::min(lvl->height, p.defaults.wallHeight) : p.defaults.wallHeight;
             paintArea[r.wallColor] += sqft(perimeter * h) * 0.85;  // less doors and windows, roughly
@@ -253,8 +251,8 @@ std::vector<MaterialLine> materialsList(const Project &p)
 
     double baseboard = 0;
     for (const Room &r : p.rooms())
-        for (size_t i = 0; isNew(r.phase) && i < r.boundary.size(); ++i)
-            baseboard += distance(r.boundary[i], r.boundary[(i + 1) % r.boundary.size()]);
+        if (isNew(r.phase))
+            baseboard += walledPerimeter(p, r);  // none along room dividers
     for (const Opening &o : p.openings())
         if (o.kind == OpeningKind::Door && isNew(o.phase)) {
             const Wall *w = p.wall(o.wallId);

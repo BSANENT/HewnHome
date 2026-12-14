@@ -1708,9 +1708,19 @@ RoofModel buildRoofUncached(const Project &p)
             continue;
         const Vec2 dir = (w.end - w.start).normalized();
         Vec2 n = dir.perpendicular();
-        const Vec2 mid = (w.start + w.end) * 0.5;
-        if (outline.size() >= 3 && containsPoint(outline, mid + n * w.thickness))
-            n = n * -1.0;  // n points outside
+        // n points outside: to the side that is outside the outline along more of
+        // the wall. A house wall shared with a garage is inside on both sides
+        // except past the garage, so its middle alone can't tell.
+        if (outline.size() >= 3) {
+            int toN = 0, away = 0;
+            for (int k = 0; k < 16; ++k) {
+                const Vec2 q = w.start + (w.end - w.start) * ((k + 0.5) / 16);
+                toN += !containsPoint(outline, q + n * w.thickness);
+                away += !containsPoint(outline, q - n * w.thickness);
+            }
+            if (away > toN)
+                n = n * -1.0;
+        }
         const Vec2 a = w.start + n * (w.thickness / 2), b = w.end + n * (w.thickness / 2);
         // The heel: the band between the top plate and the roof at the wall's
         // face is blocked and sided all along the wall.
@@ -1755,10 +1765,12 @@ RoofModel buildRoofUncached(const Project &p)
             if (za + zb > 2.0 && zs[k0] > -1e17 && zs[k] > -1e17) {
                 const Vec3 A{pts[k0].x, pts[k0].y, base}, B{pts[k].x, pts[k].y, base};
                 const Vec3 C{pts[k].x, pts[k].y, base + zb}, D{pts[k0].x, pts[k0].y, base + za};
+                // Wound to face outside (n), whichever way the wall was drawn.
+                const bool outward = dot(Vec2{(B - A).y, -(B - A).x}, n) > 0;
                 if (zb > 0.5)
-                    m.gableEnds.push_back({A, B, C});
+                    m.gableEnds.push_back(outward ? std::array<Vec3, 3>{A, B, C} : std::array<Vec3, 3>{B, A, C});
                 if (za > 0.5)
-                    m.gableEnds.push_back({A, C, D});
+                    m.gableEnds.push_back(outward ? std::array<Vec3, 3>{A, C, D} : std::array<Vec3, 3>{A, D, C});
                 const double len = distance(pts[k0], pts[k]);
                 gw.length += len;
                 gw.area += len * (za + zb) / 2;
