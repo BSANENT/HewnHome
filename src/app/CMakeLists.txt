@@ -52,6 +52,7 @@ add_library(hewn_ui STATIC
   drawingtab.h drawingtab.cpp
   layoutpaint.h layoutpaint.cpp
   layouttab.h layouttab.cpp
+  plansetlayout.h plansetlayout.cpp
   projectinfodialog.h projectinfodialog.cpp
   sitesurvey.h sitesurvey.cpp
   electricaldialog.h electricaldialog.cpp

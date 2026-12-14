@@ -13,8 +13,17 @@
 #include "details.h"
 #include "sectionview.h"
 #include "theme.h"
+#include "interior.h"
+#include "interiorview.h"
+#include "framing.h"
+#include "wallframingview.h"
+#include "materials.h"
+#include "materialsdialog.h"
+#include "finishes.h"
 
 #include <QDate>
+#include <QFontMetricsF>
+#include <functional>
 #include <QGuiApplication>
 #include <QGraphicsItem>
 #include <QPageSize>
@@ -44,6 +53,86 @@ std::vector<DrawingScale> layoutScales(units::System system)
     return out;
 }
 
+bool parseDrawingScale(const QString &text, DrawingScale *out)
+{
+    QString t = text.trimmed();
+    t.replace(QStringLiteral("”"), QStringLiteral("\"")).replace(QStringLiteral("’"), QStringLiteral("'"));
+    if (t.contains(QLatin1Char(':'))) {
+        bool okA = false, okB = false;
+        const double a = t.section(QLatin1Char(':'), 0, 0).trimmed().toDouble(&okA);
+        const double b = t.section(QLatin1Char(':'), 1).trimmed().toDouble(&okB);
+        if (!okA || !okB || a <= 0 || b <= 0 || b / a > 100000)
+            return false;
+        *out = {72.0 / 25.4 * a / b, a == 1 ? QStringLiteral("1:%1").arg(b) : QStringLiteral("%1:%2").arg(a).arg(b)};
+        return true;
+    }
+    // A number of inches: "1 1/2", "3/16", "0.25".
+    auto inches = [](QString s, bool *ok) {
+        s.remove(QLatin1Char('"')).replace(QLatin1Char('-'), QLatin1Char(' '));
+        double total = 0;
+        *ok = false;
+        for (const QString &part : s.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+            bool good = false;
+            if (part.contains(QLatin1Char('/'))) {
+                const double n = part.section(QLatin1Char('/'), 0, 0).toDouble(&good);
+                bool g2 = false;
+                const double d = part.section(QLatin1Char('/'), 1).toDouble(&g2);
+                if (!good || !g2 || d == 0)
+                    return 0.0;
+                total += n / d;
+            } else {
+                total += part.toDouble(&good);
+                if (!good)
+                    return 0.0;
+            }
+            *ok = true;
+        }
+        return total;
+    };
+    bool ok = false;
+    const double paper = inches(t.section(QLatin1Char('='), 0, 0).trimmed(), &ok);
+    if (!ok || paper <= 0)
+        return false;
+    double feet = 1;
+    if (t.contains(QLatin1Char('='))) {
+        QString right = t.section(QLatin1Char('='), 1).trimmed();
+        const int tick = right.indexOf(QLatin1Char('\''));
+        if (tick >= 0)
+            right = right.left(tick);
+        bool okF = false;
+        feet = right.trimmed().toDouble(&okF);
+        if (!okF || feet <= 0)
+            return false;
+    }
+    const double perFoot = paper / feet;
+    if (perFoot > 12 || perFoot < 1.0 / 2000)
+        return false;
+    // The label as written on drawings.
+    auto fraction = [](double v) {
+        const int whole = int(std::floor(v + 1e-9));
+        const double rest = v - whole;
+        for (int d : {2, 4, 8, 16, 32, 64}) {
+            const double n = rest * d;
+            if (std::abs(n - std::round(n)) < 1e-6) {
+                const int ni = int(std::round(n));
+                if (ni == 0)
+                    return QString::number(whole);
+                return whole ? QStringLiteral("%1 %2/%3").arg(whole).arg(ni).arg(d) : QStringLiteral("%1/%2").arg(ni).arg(d);
+            }
+        }
+        return QString::number(v, 'g', 4);
+    };
+    const QString label = feet == 1 ? QStringLiteral("%1\" = 1'-0\"").arg(fraction(paper))
+                                     : QStringLiteral("%1\" = %2'").arg(fraction(paper), QString::number(feet, 'g', 6));
+    *out = {perFoot * 72.0 / units::kMmPerFoot, label};
+    return true;
+}
+
+double layoutInteriorLargestScale(units::System system)
+{
+    return system == units::System::Metric ? 72.0 / 25.4 / 20 : 0.5 * 72.0 / units::kMmPerFoot;
+}
+
 namespace {
 
 // The scale for a drawing `size` (model mm) in a frame of `frame` points.
@@ -51,6 +140,8 @@ LayoutViewScale chooseScale(const LayoutView &v, QSizeF size, QSizeF frame, unit
 {
     const auto scales = layoutScales(system);
     const double unit = ptPerInch / 72.0;  // points on this painter per paper point
+    if (DrawingScale custom; !v.customScale.isEmpty() && parseDrawingScale(v.customScale, &custom))
+        return {custom.ptPerMm * unit, custom.label};
     if (v.scale >= 0 && v.scale < int(scales.size()))
         return {scales[size_t(v.scale)].ptPerMm * unit, scales[size_t(v.scale)].label};
     if (size.width() <= 0 || size.height() <= 0)
@@ -122,6 +213,50 @@ void paintHtml(QPainter &painter, const QRectF &frame, const QString &html, doub
     painter.restore();
 }
 
+// HTML laid out in paper points (so sizes written in the HTML hold at any
+// zoom), shrunk to fit the frame if it runs too long.
+void paintHtmlFitted(QPainter &painter, const QRectF &frame, const QString &html, double u)
+{
+    QTextDocument doc;
+    doc.setDocumentMargin(0);
+    doc.setDefaultStyleSheet(QStringLiteral("body, div, table, td, th, li, p, h2, h3, b { color: #000000; }"));
+    doc.setHtml(html);
+    const QSizeF box = frame.size() / u;
+    doc.setTextWidth(box.width());
+    double k = 1;
+    if (doc.size().height() > box.height()) {
+        k = std::max(0.3, box.height() / doc.size().height());
+        doc.setTextWidth(box.width() / k);
+    }
+    painter.save();
+    painter.translate(frame.topLeft());
+    painter.scale(u * k, u * k);
+    doc.drawContents(&painter, QRectF(0, 0, box.width() / k, box.height() / k));
+    painter.restore();
+}
+
+// A scale for a drawing whose size at k points per mm is `size(k)`: the
+// view's own, or the largest standard one up to `largest` that fits `box`
+// (paper points).
+DrawingScale pickScale(const LayoutView &v, units::System system, double largest, QSizeF box, const std::function<QSizeF(double)> &size)
+{
+    const auto scales = layoutScales(system);
+    if (DrawingScale custom; !v.customScale.isEmpty() && parseDrawingScale(v.customScale, &custom))
+        return custom;
+    if (v.scale >= 0 && v.scale < int(scales.size()))
+        return scales[size_t(v.scale)];
+    for (const DrawingScale &s : scales) {
+        if (s.ptPerMm > largest * 1.0001)
+            continue;
+        const QSizeF sz = size(s.ptPerMm);
+        if (sz.width() <= box.width() && sz.height() <= box.height())
+            return s;
+    }
+    return scales.back();
+}
+
+bool planSetLook(const Project &p) { return p.layout.tmpl.style == TitleBlockStyle::PlanSet; }
+
 // Paints one view's drawing into `frame`; returns the scale label.
 QString paintView(QPainter &painter, const QRectF &frame, const LayoutView &v, const LayoutPaintContext &ctx, double ptPerInch)
 {
@@ -158,15 +293,21 @@ QString paintView(QPainter &painter, const QRectF &frame, const LayoutView &v, c
             ctx.scene->render(&painter, frame, source, Qt::IgnoreAspectRatio);
         } else {
             const qreal dpr = painter.device() ? painter.device()->devicePixelRatioF() : 1.0;
-            QImage img((frame.size() * dpr).toSize(), QImage::Format_ARGB32_Premultiplied);
+            // Device pixels per paper point; below one, a picture's pixel ratio would be under 1,
+            // which Qt does not honour, so draw at paper size and shrink it into the frame.
+            const double k = std::max(1.0, u * dpr);
+            QImage img((frame.size() / u * k).toSize(), QImage::Format_ARGB32_Premultiplied);
             if (!img.isNull()) {
-                img.setDevicePixelRatio(u * dpr);
+                img.setDevicePixelRatio(k);
                 img.fill(Qt::transparent);
                 QPainter ip(&img);
                 ip.setRenderHint(QPainter::Antialiasing);
                 ctx.scene->render(&ip, QRectF(QPointF(), frame.size() / u), source, Qt::IgnoreAspectRatio);
                 ip.end();
-                painter.drawImage(frame, img);
+                painter.save();
+                painter.setRenderHint(QPainter::SmoothPixmapTransform);
+                painter.drawImage(frame, img, QRectF(0, 0, img.width(), img.height()));
+                painter.restore();
             }
         }
         ctx.scene->setPrintMode(false);
@@ -232,18 +373,48 @@ QString paintView(QPainter &painter, const QRectF &frame, const LayoutView &v, c
             painter.drawText(frame, Qt::AlignCenter, QObject::tr("3D view (drawn when the 3D view has been opened)"));
             return {};
         }
-        const QImage &img = ctx.pictures.front();
-        QSizeF sz = img.size();
-        sz.scale(frame.size(), Qt::KeepAspectRatio);
-        QRectF r(QPointF(), sz);
-        r.moveCenter(frame.center());
-        painter.drawImage(r, img);
+        // One picture, or (arg "all") every one side by side as on the plan set's 3D sheet.
+        const int n = v.arg == QLatin1String("all") ? int(ctx.pictures.size()) : 1;
+        const double gap = 16 * ptPerInch / 72.0, w = (frame.width() - gap * (n - 1)) / n;
+        for (int i = 0; i < n; ++i) {
+            const QImage &img = ctx.pictures[size_t(i)];
+            const QRectF cell(frame.left() + i * (w + gap), frame.top(), w, frame.height());
+            QSizeF sz = img.size();
+            sz.scale(cell.size(), Qt::KeepAspectRatio);
+            QRectF r(QPointF(), sz);
+            r.moveCenter(cell.center());
+            painter.drawImage(r, img);
+        }
         return {};
     }
-    case LayoutViewKind::Schedules:
-        paintHtml(painter, frame, v.arg.isEmpty() ? schedulesHtml(p, ctx.title) : scheduleHtml(p, v.arg), fontPt);
+    case LayoutViewKind::Schedules: {
+        const QString html = v.arg.isEmpty() ? schedulesHtml(p, ctx.title) : scheduleHtml(p, v.arg);
+        if (v.page >= 0)
+            paintHtmlPage(painter, frame, html, frame.size() / (ptPerInch / 72.0), v.page, ptPerInch / 72.0);
+        else
+            paintHtml(painter, frame, html, fontPt);
         return {};
+    }
     case LayoutViewKind::Notes: {
+        if (v.arg == QLatin1String("finishes") || v.arg == QLatin1String("details")) {
+            // One line under the elevations, or the details' note to check them against the local code.
+            const bool finishes = v.arg == QLatin1String("finishes");
+            const double u = ptPerInch / 72.0;
+            painter.save();
+            painter.translate(frame.topLeft());
+            painter.scale(u, u);
+            QFont f = QGuiApplication::font();
+            f.setPointSizeF(finishes ? 9 : 7.5);
+            painter.setFont(f);
+            painter.setPen(Qt::black);
+            const QRectF box(QPointF(), frame.size() / u);
+            if (finishes)
+                painter.drawText(box, Qt::AlignLeft | Qt::AlignVCenter, QObject::tr("FINISHES   %1").arg(exteriorFinishSummary(p.exterior)));
+            else
+                painter.drawText(box, Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap, QObject::tr("NOTE: %1").arg(detailNote(p)));
+            painter.restore();
+            return {};
+        }
         const bool elec = v.arg == QLatin1String("electrical");
         QString html = QStringLiteral("<b><u>%1</u></b><ol>").arg(elec ? QObject::tr("Electrical Notes") : QObject::tr("General Notes"));
         if (elec) {
@@ -254,6 +425,17 @@ QString paintView(QPainter &painter, const QRectF &frame, const LayoutView &v, c
                              QObject::tr("Duplex outlet: circle with two lines. GFI: ground-fault outlet. S: switch. S3: 3-way switch. "
                                          "Dashed arc: switch leg. Dash-dot arc: 3-way traveller. SD: smoke alarm. Fan: bath exhaust fan."));
             paintHtml(painter, frame, html, fontPt * 1.1, p.layout.tmpl.bodyFont);
+            return {};
+        }
+        if (planSetLook(p)) {
+            // As on the plan set's cover.
+            QString notes = QStringLiteral("<div style='font-family: sans-serif; font-size: 8.5pt'><h3>%1</h3><ol>").arg(QObject::tr("GENERAL NOTES"));
+            for (const QString &n : generalNotes(p))
+                notes += QStringLiteral("<li>%1</li>").arg(n.toHtmlEscaped());
+            notes += QStringLiteral("</ol>");
+            if (!p.info.disclaimer.trimmed().isEmpty())
+                notes += QStringLiteral("<p><b>%1</b></p>").arg(p.info.disclaimer.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>")));
+            paintHtmlFitted(painter, frame, notes + QStringLiteral("</div>"), ptPerInch / 72.0);
             return {};
         }
         for (const QString &n : generalNotes(p))
@@ -308,6 +490,20 @@ QString paintView(QPainter &painter, const QRectF &frame, const LayoutView &v, c
         return {};
     }
     case LayoutViewKind::SheetList: {
+        if (planSetLook(p)) {
+            // As on the plan set's cover; a run of pages under one number is listed once.
+            QString list = QStringLiteral("<div style='font-family: sans-serif; font-size: 9pt'><h3>%1</h3>"
+                                          "<table cellspacing='0' cellpadding='3' width='100%'>").arg(QObject::tr("SHEET INDEX"));
+            QString last;
+            for (const LayoutSheet &sh : p.layout.sheets) {
+                if (!sh.number.isEmpty() && sh.number == last)
+                    continue;
+                last = sh.number;
+                list += QStringLiteral("<tr><td width='28%'><b>%1</b></td><td>%2</td></tr>").arg(sh.number.toHtmlEscaped(), sh.title.toHtmlEscaped());
+            }
+            paintHtmlFitted(painter, frame, list + QStringLiteral("</table></div>"), ptPerInch / 72.0);
+            return {};
+        }
         QString html = QStringLiteral("<b>%1</b><table cellpadding=2>").arg(QObject::tr("SHEET INDEX"));
         for (const LayoutSheet &sh : p.layout.sheets)
             html += QStringLiteral("<tr><td><b>%1</b></td><td>%2</td></tr>").arg(sh.number.toHtmlEscaped(), sh.title.toHtmlEscaped());
@@ -329,6 +525,98 @@ QString paintView(QPainter &painter, const QRectF &frame, const LayoutView &v, c
         painter.drawImage(r, img);
         return {};
     }
+    case LayoutViewKind::Interior: {
+        const auto all = interiorElevations(p);
+        const int i = v.arg.toInt();
+        if (i < 0 || i >= int(all.size()))
+            return {};
+        const InteriorElevation &e = all[size_t(i)];
+        const double u = ptPerInch / 72.0;
+        const QSizeF box = frame.size() / u;
+        const DrawingScale s = pickScale(v, p.unitSystem, layoutInteriorLargestScale(p.unitSystem), box - QSizeF(16, 8),
+                                         [&](double k) { return interiorElevationSize(e, k); });
+        const QSizeF size = interiorElevationSize(e, s.ptPerMm);
+        painter.save();
+        painter.translate(frame.topLeft());
+        painter.scale(u, u);
+        paintInteriorElevation(painter, QPointF((box.width() - size.width()) / 2 + v.panX * 72, (box.height() - size.height()) / 2 + v.panY * 72), e,
+                               s.ptPerMm, i + 1, s.label, p.unitSystem);
+        painter.restore();
+        return s.label;
+    }
+    case LayoutViewKind::WallFraming: {
+        const auto all = wallFramingElevations(p);
+        const int i = v.arg.toInt();
+        if (i < 0 || i >= int(all.size()))
+            return {};
+        const WallFramingElevation &e = all[size_t(i)];
+        const double u = ptPerInch / 72.0;
+        const QSizeF box = frame.size() / u;
+        const DrawingScale s = pickScale(v, p.unitSystem, layoutInteriorLargestScale(p.unitSystem), box - QSizeF(16, 8),
+                                         [&](double k) { return wallFramingSize(e, k, p.unitSystem); });
+        const QSizeF size = wallFramingSize(e, s.ptPerMm, p.unitSystem);
+        painter.save();
+        painter.translate(frame.topLeft());
+        painter.scale(u, u);
+        paintWallFraming(painter, QPointF(8 + v.panX * 72, (box.height() - size.height()) / 2 + v.panY * 72), e, s.ptPerMm, s.label,
+                         p.unitSystem);
+        painter.restore();
+        return s.label;
+    }
+    case LayoutViewKind::Materials: {
+        const double u = ptPerInch / 72.0;
+        const QString html = MaterialsDialog::html(materialsList(p), ctx.title);
+        if (v.page < 0)
+            paintHtmlFitted(painter, frame, html, u);
+        else
+            paintHtmlPage(painter, frame, html, frame.size() / u, v.page, u);
+        return {};
+    }
+    case LayoutViewKind::JobTitle: {
+        // The job's name large, the address and client under it, a rule across.
+        const double u = ptPerInch / 72.0;
+        const PlanSetSettings &ps = p.planSet;
+        QString job = ps.projectName;
+        if (job.isEmpty())
+            for (const InfoField &f : projectInfoFields())
+                if (qstrcmp(f.key, "projectName") == 0)
+                    job = projectInfoValue(p, f);
+        if (job.isEmpty())
+            job = ctx.title;
+        const QString address = !ps.address.isEmpty() ? ps.address : p.info.address;
+        const QString client = !ps.client.isEmpty() ? ps.client : p.info.owner;
+        QStringList sub;
+        if (!address.isEmpty())
+            sub << address;
+        if (!client.isEmpty())
+            sub << QObject::tr("for %1").arg(client);
+        const QSizeF box = frame.size() / u;
+        const double pt = std::clamp(box.height() / 2.6, 6.0, 40.0);
+        painter.save();
+        painter.translate(frame.topLeft());
+        painter.scale(u, u);
+        QFont f = QGuiApplication::font();
+        f.setPointSizeF(pt);
+        f.setBold(true);
+        painter.setFont(f);
+        painter.setPen(Qt::black);
+        const double titleH = pt * 1.6;
+        painter.drawText(QRectF(0, 0, box.width(), titleH), Qt::AlignLeft | Qt::AlignVCenter, job.toUpper());
+        f.setPointSizeF(pt * 0.45);
+        f.setBold(false);
+        painter.setFont(f);
+        painter.drawText(QRectF(0, titleH, box.width(), pt * 0.45 * 1.6), Qt::AlignLeft | Qt::AlignVCenter, sub.join(QStringLiteral("  ·  ")));
+        painter.setPen(QPen(Qt::black, 1.5));
+        const double y = std::min(box.height() - 1, titleH + pt * 0.45 * 2.2 - 6);
+        painter.drawLine(QPointF(0, y), QPointF(box.width(), y));
+        painter.restore();
+        return {};
+    }
+    case LayoutViewKind::ProjectData:
+        paintHtmlFitted(painter, frame,
+                        QStringLiteral("<div style='font-family: sans-serif; font-size: 9pt'>%1</div>").arg(coverProjectDataHtml(p)),
+                        ptPerInch / 72.0);
+        return {};
     default:
         return {};
     }
@@ -617,7 +905,8 @@ void paintWatermark(QPainter &painter, const QRectF &r, const LayoutTemplate &t,
 
 } // namespace
 
-std::vector<QRectF> paintLayoutSheet(QPainter &painter, QPointF origin, double ptPerInch, const LayoutPaintContext &ctx, int index)
+std::vector<QRectF> paintLayoutSheet(QPainter &painter, QPointF origin, double ptPerInch, const LayoutPaintContext &ctx, int index,
+                                     std::vector<QString> *drawnScales)
 {
     std::vector<QRectF> frames;
     const Project &p = *ctx.project;
@@ -640,8 +929,10 @@ std::vector<QRectF> paintLayoutSheet(QPainter &painter, QPointF origin, double p
     const LayoutRect tb = layoutTitleBlockArea(s);
     if (s.tmpl.style == TitleBlockStyle::Header)
         paintTitleBlockHeader(painter, R(tb.x, tb.y, tb.w, tb.h), inside, ctx, index, ptPerInch);
-    else
+    else if (s.tmpl.style != TitleBlockStyle::PlanSet)
         paintTitleBlockStrip(painter, R(tb.x, tb.y, tb.w, tb.h), ctx, index, ptPerInch);
+    QStringList scales;  // each scaled view's scale, for the plan set's title block
+    int titled = 0;      // views with a title so far: their bubble numbers
     for (const LayoutView &v : s.sheets[size_t(index)].views) {
         const QRectF frame = R(v.x, v.y, v.w, v.h);
         frames.push_back(frame);
@@ -650,29 +941,79 @@ std::vector<QRectF> paintLayoutSheet(QPainter &painter, QPointF origin, double p
         painter.setPen(Qt::black);
         const QString scale = paintView(painter, frame, v, ctx, ptPerInch);
         painter.restore();
+        if (!scale.isEmpty() && !scales.contains(scale))
+            scales << scale;
+        if (drawnScales)
+            drawnScales->push_back(scale);
         const QString title = layoutViewTitle(p, v);
         if (v.showTitle && !title.isEmpty()) {
+            ++titled;
             painter.save();
             QFont font = painter.font();
             if (!s.tmpl.bodyFont.isEmpty())
                 font.setFamily(s.tmpl.bodyFont);
-            font.setPointSizeF(9 * u * s.tmpl.textScale);
-            font.setBold(true);
-            painter.setFont(font);
-            painter.setPen(QPen(Qt::black, 1.0 * u));
-            const QRectF t(frame.left(), frame.bottom() + 3 * u, frame.width(), 14 * u);
-            painter.drawText(t, Qt::AlignLeft | Qt::AlignVCenter, title.toUpper());
-            const double tw = painter.fontMetrics().horizontalAdvance(title.toUpper());
-            painter.drawLine(QPointF(t.left(), t.bottom() + 1 * u), QPointF(t.left() + std::min(tw, t.width()), t.bottom() + 1 * u));
-            if (!scale.isEmpty()) {
-                font.setPointSizeF(7 * u * s.tmpl.textScale);
+            const QColor ink(s.tmpl.lineColor);
+            if (s.tmpl.titleBubbles) {
+                // A drafting title: a bubble with the view's number over the sheet's, the name on a
+                // heavy rule, the scale under it.
+                const double r = 13 * u * s.tmpl.textScale;
+                const QPointF c(frame.left() + r + 1 * u, frame.bottom() + 4 * u + r);
+                painter.setPen(QPen(ink, 1.0 * u * s.tmpl.lineWeight));
+                painter.setBrush(Qt::white);
+                painter.drawEllipse(c, r, r);
+                painter.drawLine(QPointF(c.x() - r, c.y()), QPointF(c.x() + r, c.y()));
+                font.setBold(true);
+                font.setPointSizeF(9 * u * s.tmpl.textScale);
+                painter.setFont(font);
+                painter.setPen(QColor(s.tmpl.accentColor));
+                painter.drawText(QRectF(c.x() - r, c.y() - r, 2 * r, r), Qt::AlignCenter, QString::number(titled));
+                font.setPointSizeF(5.5 * u * s.tmpl.textScale);
                 font.setBold(false);
                 painter.setFont(font);
-                painter.drawText(QRectF(t.left(), t.bottom() + 2 * u, t.width(), 10 * u), Qt::AlignLeft | Qt::AlignVCenter,
-                                 QObject::tr("SCALE: %1").arg(scale));
+                painter.drawText(QRectF(c.x() - r, c.y(), 2 * r, r * 0.9), Qt::AlignCenter, s.sheets[size_t(index)].number);
+                font.setPointSizeF(10 * u * s.tmpl.textScale);
+                font.setBold(true);
+                painter.setFont(font);
+                painter.setPen(Qt::black);
+                const double tx = c.x() + r + 5 * u, maxW = std::max(10 * u, frame.right() - tx);
+                const QString upper = QFontMetricsF(font).elidedText(title.toUpper(), Qt::ElideRight, maxW);
+                const QRectF t(tx, c.y() - r, maxW, r - 1 * u);
+                painter.drawText(t, Qt::AlignLeft | Qt::AlignBottom, upper);
+                const double tw = QFontMetricsF(font).horizontalAdvance(upper);
+                painter.setPen(QPen(ink, 1.8 * u * s.tmpl.lineWeight));
+                painter.drawLine(QPointF(c.x() + r, c.y()), QPointF(tx + std::min(maxW, std::max(tw + 18 * u, 1.6 * ptPerInch)), c.y()));
+                if (!scale.isEmpty()) {
+                    font.setPointSizeF(7 * u * s.tmpl.textScale);
+                    font.setBold(false);
+                    painter.setFont(font);
+                    painter.setPen(Qt::black);
+                    painter.drawText(QRectF(tx, c.y() + 1.5 * u, maxW, r), Qt::AlignLeft | Qt::AlignTop, QObject::tr("SCALE: %1").arg(scale));
+                }
+            } else {
+                font.setPointSizeF(9 * u * s.tmpl.textScale);
+                font.setBold(true);
+                painter.setFont(font);
+                painter.setPen(QPen(Qt::black, 1.0 * u));
+                const QRectF t(frame.left(), frame.bottom() + 3 * u, frame.width(), 14 * u);
+                painter.drawText(t, Qt::AlignLeft | Qt::AlignVCenter, title.toUpper());
+                const double tw = painter.fontMetrics().horizontalAdvance(title.toUpper());
+                painter.drawLine(QPointF(t.left(), t.bottom() + 1 * u), QPointF(t.left() + std::min(tw, t.width()), t.bottom() + 1 * u));
+                if (!scale.isEmpty()) {
+                    font.setPointSizeF(7 * u * s.tmpl.textScale);
+                    font.setBold(false);
+                    painter.setFont(font);
+                    painter.drawText(QRectF(t.left(), t.bottom() + 2 * u, t.width(), 10 * u), Qt::AlignLeft | Qt::AlignVCenter,
+                                     QObject::tr("SCALE: %1").arg(scale));
+                }
             }
             painter.restore();
         }
+    }
+    if (s.tmpl.style == TitleBlockStyle::PlanSet) {
+        const LayoutSheet &sheet = s.sheets[size_t(index)];
+        const QString scale = scales.isEmpty() ? QObject::tr("None") : scales.size() == 1 ? scales.front() : QObject::tr("As noted");
+        painter.setPen(Qt::black);
+        paintPlanSetTitleBlock(painter, R(tb.x, tb.y, tb.w, tb.h), p.planSet, ctx.title, sheet.number, sheet.title, QObject::tr("Scale"), scale);
     }
     painter.restore();
     return frames;

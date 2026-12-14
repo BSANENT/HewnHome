@@ -13,6 +13,9 @@
 #include "jobfolder.h"
 #include "drafting.h"
 #include "layouttab.h"
+#include "planset.h"
+#include "layoutpaint.h"
+#include "layout.h"
 #include "mainwindow.h"
 #include "newprojectdialog.h"
 #include "pdfexport.h"
@@ -43,6 +46,7 @@
 #include <QJsonObject>
 #include <QLineEdit>
 #include <QMenu>
+#include <QPainter>
 #include <QRandomGenerator>
 #include <QMessageBox>
 #include <QStandardPaths>
@@ -150,6 +154,14 @@ class TestUi : public QObject {
     {
         for (QAction *a : w->findChildren<QAction *>())
             if (plain(a->text()) == text)
+                return a;
+        return nullptr;
+    }
+    // The house's Plan set command (the pole barn has its own of the same name).
+    QAction *planSetAction()
+    {
+        for (QAction *a : w->findChildren<QAction *>())
+            if (a->shortcut() == QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_P))
                 return a;
         return nullptr;
     }
@@ -872,7 +884,7 @@ private slots:
     void layoutSheetsToPdf()
     {
         loadTemplate(StarterTemplate::TwoStory);
-        QAction *layout = action(QStringLiteral("Layout sheets"));
+        QAction *layout = planSetAction();
         QVERIFY(layout);
         layout->trigger();
         QApplication::processEvents();
@@ -903,6 +915,140 @@ private slots:
         QVERIFY(doc->save(path, &error));
         QVERIFY(w->openFile(path));
         QCOMPARE(int(doc->project().layout.sheets.size()), sheets);
+    }
+
+    // Plan set opens the plan set as sheets in its own tab: every sheet the
+    // plan set has, numbered as the plan set numbers them, with its title
+    // block. Edits on a sheet are undo steps, and the PDF has a page per sheet
+    // drawn by the same code as the screen.
+    void planSetPreviewAndEdit()
+    {
+        loadTemplate(StarterTemplate::Ranch);
+        doc->project().planSet.paper = PaperSize::ArchD;
+        doc->project().planSet.projectName = QStringLiteral("Smith Residence");
+        QAction *planSet = planSetAction();
+        QVERIFY(planSet);
+        planSet->trigger();
+        QApplication::processEvents();
+        auto *tab = w->findChild<LayoutTab *>();
+        QVERIFY(tab);
+        const LayoutSettings &l = doc->project().layout;
+        QCOMPARE(l.tmpl.style, TitleBlockStyle::PlanSet);
+        QCOMPARE(l.paper, QStringLiteral("archD"));
+        // Every plan set sheet is there, in order, under its number.
+        const auto numbered = numberedSheets(doc->project());
+        QVERIFY(int(l.sheets.size()) >= int(numbered.size()));
+        int at = 0;
+        for (const NumberedSheet &n : numbered) {
+            if (n.sheet.kind == SheetKind::Picture3D)
+                continue;  // only when the 3D view can draw
+            const QString first = n.number.section(QStringLiteral(" to "), 0, 0);
+            while (at < int(l.sheets.size()) && l.sheets[size_t(at)].number != first)
+                ++at;
+            QVERIFY2(at < int(l.sheets.size()), qPrintable(first + QStringLiteral(" is missing")));
+        }
+        QCOMPARE(l.sheets.front().views.front().kind, LayoutViewKind::JobTitle);
+        bool interiors = false, materials = false;
+        for (const LayoutSheet &sh : l.sheets)
+            for (const LayoutView &v : sh.views) {
+                interiors |= v.kind == LayoutViewKind::Interior;
+                materials |= v.kind == LayoutViewKind::Materials;
+            }
+        QVERIFY(interiors);
+        QVERIFY(materials);
+        const QString shots = qEnvironmentVariable("HEWN_SHEET_PNGS");
+        for (int i = 0; i < int(l.sheets.size()); ++i) {
+            tab->setCurrentSheet(i);
+            QApplication::processEvents();
+            QVERIFY(!tab->grab().isNull());
+            if (!shots.isEmpty()) {
+                const auto [W, H] = layoutSheetSize(l);
+                QImage img(int(W * 50), int(H * 50), QImage::Format_RGB32);
+                img.fill(Qt::white);
+                QPainter painter(&img);
+                paintLayoutSheet(painter, QPointF(), 50, tab->paintContext(), i);
+                painter.end();
+                img.save(QStringLiteral("%1/sheet%2.png").arg(shots).arg(i, 2, 10, QLatin1Char('0')));
+                tab->canvas()->zoomToFit();
+                QTest::qWait(250);
+                tab->grab().save(QStringLiteral("%1/tab%2.png").arg(shots).arg(i, 2, 10, QLatin1Char('0')));
+            }
+        }
+
+        // Move a view, reorder sheets, edit the title block words: each one undo step.
+        const QByteArray before = jsonBytes(doc->project());
+        const int undo = doc->undoStack()->index();
+        tab->edit(QStringLiteral("Move view"), [](LayoutSettings &s) { s.sheets[1].views[0].x += 1; });
+        tab->edit(QStringLiteral("Move sheet"), [](LayoutSettings &s) { std::swap(s.sheets[1], s.sheets[2]); });
+        tab->editProject(QStringLiteral("Edit title block"), [](Project &p) { p.planSet.revision = QStringLiteral("Rev 2"); });
+        QCOMPARE(doc->undoStack()->index(), undo + 3);
+        QCOMPARE(doc->project().planSet.revision, QStringLiteral("Rev 2"));
+        for (int i = 0; i < 3; ++i)
+            doc->undoStack()->undo();
+        QCOMPARE(jsonBytes(doc->project()), before);
+
+        // The PDF: a page per sheet.
+        QTemporaryDir dir;
+        const QString pdf = dir.filePath(QStringLiteral("set.pdf"));
+        QString error;
+        QVERIFY2(tab->exportPdf(pdf, &error), qPrintable(error));
+        if (!shots.isEmpty())
+            QFile::copy(pdf, shots + QStringLiteral("/set.pdf"));
+        QFile f(pdf);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray bytes = f.readAll();
+        QVERIFY(bytes.startsWith("%PDF"));
+        QCOMPARE(int(bytes.count("/Type /Page\n") + bytes.count("/Type /Page ") + bytes.count("/Type /Page>")), int(l.sheets.size()));
+        VERIFY_VALID(doc->project());
+
+        // Send to plan set: onto a new sheet at the end, filling it, or onto a sheet beside what is there.
+        const int count = int(l.sheets.size());
+        LayoutView front;
+        front.kind = LayoutViewKind::Elevation;
+        front.arg = QStringLiteral("S");
+        tab->sendView(front, -1, QStringLiteral("Front elevation"));
+        QCOMPARE(int(l.sheets.size()), count + 1);
+        QCOMPARE(l.sheets.back().title, QStringLiteral("Front elevation"));
+        QVERIFY(l.sheets.back().number.startsWith(QLatin1String("A-")));  // numbered after the last A sheet
+        QCOMPARE(tab->currentSheet(), count);
+        const size_t onCover = l.sheets[1].views.size();
+        tab->sendView(front, 1, QString());
+        QCOMPARE(l.sheets[1].views.size(), onCover + 1);
+        // Scales: typed in, read back as drafted; one scale for every view of a kind.
+        DrawingScale sc;
+        QVERIFY(parseDrawingScale(QStringLiteral("3/32\" = 1'-0\""), &sc));
+        QCOMPARE(sc.label, QStringLiteral("3/32\" = 1'-0\""));
+        QVERIFY(parseDrawingScale(QStringLiteral("1/4"), &sc));
+        QCOMPARE(sc.label, QStringLiteral("1/4\" = 1'-0\""));
+        QVERIFY(qAbs(sc.ptPerMm - 0.25 * 72 / 304.8) < 1e-9);
+        QVERIFY(parseDrawingScale(QStringLiteral("1\" = 40'"), &sc));
+        QCOMPARE(sc.label, QStringLiteral("1\" = 40'"));
+        QVERIFY(parseDrawingScale(QStringLiteral("1:75"), &sc));
+        QCOMPARE(sc.label, QStringLiteral("1:75"));
+        QVERIFY(!parseDrawingScale(QStringLiteral("big"), &sc));
+        tab->edit(QStringLiteral("Change view scale"), [](LayoutSettings &s) { s.sheets[1].views[0].customScale = QStringLiteral("3/32\" = 1'-0\""); });
+        tab->useScaleForKind(1, 0);
+        for (const LayoutSheet &sh : l.sheets)
+            for (const LayoutView &v : sh.views)
+                if (v.kind == l.sheets[1].views[0].kind)
+                    QCOMPARE(v.customScale, QStringLiteral("3/32\" = 1'-0\""));
+        tab->setCurrentSheet(1);
+        QApplication::processEvents();
+        QVERIFY(!tab->grab().isNull());
+        tab->selectView(0);
+        tab->stepScale(1);  // from 3/32" one standard scale larger: 1/8"
+        QVERIFY(l.sheets[1].views[0].customScale.isEmpty());
+        QCOMPARE(layoutScales(doc->project().unitSystem)[size_t(l.sheets[1].views[0].scale)].label, QStringLiteral("1/8\" = 1'-0\""));
+
+        QAction *send = action(QStringLiteral("Send to plan set"));
+        QVERIFY(send);
+
+        // The sheets and their edits save with the plan.
+        const QString path = dir.filePath(QStringLiteral("plan.hewn"));
+        QVERIFY(doc->save(path, &error));
+        const LayoutSettings saved = doc->project().layout;
+        QVERIFY(w->openFile(path));
+        QVERIFY(doc->project().layout == saved);
     }
 
     // A run of edits on a two-storey plan, each recorded; undoing all of them

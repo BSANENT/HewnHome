@@ -734,17 +734,23 @@ struct ProjectInfo {
 // a template that can be saved and reused. Sizes on the sheet are in inches
 // from its top-left corner. See layout.h.
 enum class LayoutViewKind { Plan, Site, Foundation, Framing, Plumbing, Hvac, Elevation, Section, WallSection, Detail,
-                            Picture3D, Schedules, Notes, SheetList, Text, Image, ProjectInfo, Electrical };
-constexpr LayoutViewKind kLastLayoutViewKind = LayoutViewKind::Electrical;
+                            Picture3D, Schedules, Notes, SheetList, Text, Image, ProjectInfo, Electrical,
+                            // The plan set's own pieces: one kitchen or bath wall, one wall's framing, a page
+                            // of the materials list, the job's name across the top of a cover, its project data.
+                            Interior, WallFraming, Materials, JobTitle, ProjectData };
+constexpr LayoutViewKind kLastLayoutViewKind = LayoutViewKind::ProjectData;
 struct LayoutView {
     LayoutViewKind kind = LayoutViewKind::Plan;
     Id level = 0;        // plans: which floor (0: the first)
-    QString arg;         // elevation: S N E W; detail: its id; text: the words; image: PNG, base64
+    QString arg;         // elevation: S N E W; detail: its id; text: the words; image: PNG, base64;
+                         // interior and wall framing: which one, counted from 0
     double x = 1, y = 1, w = 10, h = 8;  // the frame on the sheet, inches
     int scale = -1;      // an index into the standard scales; -1: the largest that fits; -2: stretch to fit
     double panX = 0, panY = 0;  // the drawing moved within its frame, paper inches (cropping)
     QString title;       // empty: the usual name
     bool showTitle = true;
+    QString customScale; // a scale typed in, like 3/32" = 1'-0", 1" = 40' or 1:75; overrides `scale`
+    int page = -1;       // schedules and the materials list: the page shown when it runs long (from 0); -1: shrink to fit
     QString layerSet;    // plans: the layer set it shows (layersets.h); empty: the layers showing on screen
     bool operator==(const LayoutView &) const = default;
 };
@@ -756,7 +762,9 @@ struct LayoutSheet {
 // Where the title block goes: a strip down the right, along the bottom, or a
 // header across the top (job name, sheet title, logo) with the sheet number
 // in the bottom corner.
-enum class TitleBlockStyle { Right, Bottom, Header };
+// PlanSet: the plan set's strip across the bottom (drawn by, project, sheet
+// and scale, date and revision, sheet number).
+enum class TitleBlockStyle { Right, Bottom, Header, PlanSet };
 enum class BorderStyle { None, Single, Double, Crossed };  // crossed: double lines that run past the corners
 struct LayoutTemplate {
     QString name = QStringLiteral("Standard");
@@ -776,6 +784,7 @@ struct LayoutTemplate {
     double lineWeight = 1.0;          // border and title block lines, times the usual
     int numberDigits = 1;             // sheet numbers: A1 (1) or A01 (2)
     QString dimensionColor;           // dimensions in the drawings on the sheets; empty: the usual dark grey
+    bool titleBubbles = true;         // view titles with a numbered bubble and a heavy rule; false: plain underlined
     bool operator==(const LayoutTemplate &) const = default;
 };
 struct LayoutSettings {
