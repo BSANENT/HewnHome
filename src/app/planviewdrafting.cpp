@@ -323,7 +323,7 @@ void PlanView::connectRoomsClick(Vec2 p)
     }
     const auto door = addDoorBetween(trial, a, b);
     if (!door) {
-        emit hintChanged(tr("There's no room for a door in the wall they share, or one is already there."));
+        explainClick(tr("There's no room for a door in the wall they share, or one is already there."));
         return;
     }
     std::optional<Id> made;

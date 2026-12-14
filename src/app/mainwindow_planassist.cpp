@@ -204,6 +204,7 @@ void MainWindow::createPlanAssistTools()
     m_options[Tool::Dimension].push_back(annotate);
     m_options[Tool::Note] = m_options[Tool::Dimension];
     m_options[Tool::Point] = m_options[Tool::Dimension];
+    m_options[Tool::Measure] = m_options[Tool::Dimension];
 
     auto *printCheck = new QAction(tr("Check before printing…"), this);
     printCheck->setToolTip(tr("Missing tags and labels, undimensioned walls, bedrooms without egress or smoke alarms"));

@@ -1,4 +1,6 @@
 #include "planscene.h"
+#include <QFontMetricsF>
+#include <QGraphicsView>
 #include "wallsections.h"
 
 #include "builtins.h"
@@ -176,8 +178,24 @@ QRectF LabelItem::boundingRect() const
     return QRectF(-130, -h / 2 - 2, 260, h + 4);
 }
 
-void LabelItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidget *)
+bool LabelItem::fitsAtScale(double scale) const
 {
+    if (!tidy || m_span <= 0 || m_lines.isEmpty())
+        return true;
+    QFont f;
+    f.setPointSizeF(11);
+    const double text = QFontMetricsF(f).horizontalAdvance(m_lines.front());
+    return m_span * scale >= text + 6;
+}
+
+void LabelItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidget *widget)
+{
+    // On screen (a widget to paint on; prints and PDFs have none), leave off a
+    // dimension's words when they would run past its ends.
+    if (widget && m_span > 0)
+        if (auto *view = qobject_cast<QGraphicsView *>(widget->parentWidget()))
+            if (!fitsAtScale(std::hypot(view->transform().m11(), view->transform().m12())))
+                return;
     QFont f = painter->font();
     f.setPointSizeF(11);
     painter->setPen(m_dimension && DimensionColor::active() ? theme().dimension : theme().ink);
@@ -249,6 +267,10 @@ void PlanScene::setPrintMode(bool on)
     for (QGraphicsItem *item : m_modelItems)
         if (item->data(kKindRole).toString() == QLatin1String("screen-only"))
             item->setVisible(!on);  // clearance zones are for drawing, not for the prints
+    // Problem badges and other on-screen helpers the plan view adds are never printed.
+    for (QGraphicsItem *item : items())
+        if (item->data(kKindRole).toString() == QLatin1String("issue"))
+            item->setOpacity(on ? 0.0 : 1.0);
     update();
 }
 
@@ -3363,6 +3385,7 @@ QGraphicsItemGroup *PlanScene::makeDimension(Vec2 a, Vec2 b, double offset, cons
 
     auto *label = new LabelItem({text});
     label->setDimension(true);
+    label->setSpan(distance(a, b));
     label->setPos(::toScene((a2 + b2) * 0.5 + n * (offset > 0 ? 120.0 : -120.0)));
     // Written along the line, readable from the bottom or the right, as on drawings.
     double angle = std::atan2(-dir.y, dir.x) * 180.0 / M_PI;

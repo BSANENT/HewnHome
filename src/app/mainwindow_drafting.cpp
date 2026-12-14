@@ -190,6 +190,25 @@ void MainWindow::createDraftingTools()
             m_issueButton->setText(tr("✓ No problems"));
         m_issueButton->setStyleSheet(errors ? QStringLiteral("color: #d95d39;") : QString());
     });
+    // Problems on the plan: a badge at each one, kept up to date with the checker.
+    connect(m_checker, &CheckerPanel::countChanged, this, [this] { m_view->setIssueMarkers(m_checker->issues()); });
+    {
+        QSettings settings;
+        m_view->setShowIssues(settings.value(QStringLiteral("plan/showIssues"), true).toBool());
+        QAction *showIssues = new QAction(tr("Problems on the plan"), this);
+        showIssues->setCheckable(true);
+        showIssues->setChecked(m_view->showIssues());
+        showIssues->setToolTip(tr("A red badge on the plan where the plan checker finds a problem; click one to pick what it is about"));
+        connect(showIssues, &QAction::toggled, this, [this](bool on) {
+            QSettings().setValue(QStringLiteral("plan/showIssues"), on);
+            m_view->setShowIssues(on);
+            if (on)
+                m_view->setIssueMarkers(m_checker->issues());
+        });
+        addAction(showIssues);
+        if (m_viewMenu)
+            m_viewMenu->addAction(showIssues);
+    }
     statusBar()->addPermanentWidget(m_issueButton);
     m_checker->refreshNow();
 

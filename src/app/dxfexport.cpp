@@ -83,7 +83,8 @@ struct Exporter {
 
     void item(QGraphicsItem *it, const QString &inherited)
     {
-        if (!it->isVisible() || it->data(kKindRole).toString() == QLatin1String("preview"))
+        if (!it->isVisible() || it->data(kKindRole).toString() == QLatin1String("preview") ||
+            it->data(kKindRole).toString() == QLatin1String("issue"))
             return;
         if (dynamic_cast<QGraphicsPixmapItem *>(it))
             return;  // a traced sketch stays out of the drawing

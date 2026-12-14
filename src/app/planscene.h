@@ -28,12 +28,19 @@ public:
     void setLines(const QStringList &lines);
     void setBold(bool bold) { m_bold = bold; update(); }
     void setDimension(bool on) { m_dimension = on; }  // takes a sheet's dimension colour
+    // Tidy dimensions: the length the label measures (model mm). On screen, a label
+    // that no longer fits along its line when zoomed out is left off; prints keep it.
+    void setSpan(double mm) { m_span = mm; }
+    static inline bool tidy = true;
+    // Whether the label shows on a view at this zoom (pixels per mm).
+    bool fitsAtScale(double scale) const;
     const QStringList &lines() const { return m_lines; }
 
 private:
     QStringList m_lines;
     bool m_bold = false;
     bool m_dimension = false;
+    double m_span = 0;
 };
 
 // What the plan shows: the floor plan you draw on, or a drawing worked out from it.

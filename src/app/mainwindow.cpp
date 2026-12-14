@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "checkerpanel.h"
 #include "layersets.h"
 #include "contractordialogs.h"
 #include <QStackedWidget>
@@ -755,6 +756,12 @@ void MainWindow::createActions()
                             tr("Place a point to measure to: a mark on a wall, a cabinet's centre line, any spot. "
                                "Dimensions to it follow it when things move (Shift+M)"),
                             QKeySequence(Qt::SHIFT | Qt::Key_M), [this] { m_view->setTool(Tool::Point); });
+    QAction *measure = option(annotateKinds, tr("Tape measure"),
+                              tr("Measure between two points without adding anything to the plan: the length, how far across "
+                                 "and up, and the angle. Snaps like the other tools (Q)"),
+                              QKeySequence(Qt::Key_Q), [this] { m_view->setTool(Tool::Measure); });
+    measure->setIcon(toolIcon(QStringLiteral("measure")));
+    measure->setIconText(tr("Measure"));
     dimension->setChecked(true);
     dimension->setIcon(toolIcon(QStringLiteral("dimension")));
     note->setIcon(toolIcon(QStringLiteral("note")));
@@ -789,16 +796,18 @@ void MainWindow::createActions()
         if (ok && !pick.isEmpty())
             m_view->startDetailCallout(pick.section(QLatin1Char(' '), 0, 0));
     });
-    m_options[Tool::Dimension] = {dimension, note, leader, point, autoDims, callout};
+    m_options[Tool::Dimension] = {dimension, note, leader, point, measure, autoDims, callout};
     m_options[Tool::Note] = m_options[Tool::Dimension];
     m_options[Tool::Point] = m_options[Tool::Dimension];
-    connect(m_view, &PlanView::toolChanged, this, [dimension, note, point](Tool now) {
+    m_options[Tool::Measure] = m_options[Tool::Dimension];
+    connect(m_view, &PlanView::toolChanged, this, [dimension, note, point, measure](Tool now) {
         if (now == Tool::Dimension) dimension->setChecked(true);
         if (now == Tool::Note) note->setChecked(true);
         if (now == Tool::Point) point->setChecked(true);
+        if (now == Tool::Measure) measure->setChecked(true);
     });
-    QAction *annotateTool = mainTool(tr("Annotate"), tr("Dimensions (M), reference points (Shift+M) and notes (T)"),
-             [this, annotateKinds] { annotateKinds->checkedAction()->trigger(); }, {Tool::Dimension, Tool::Note, Tool::Point});
+    QAction *annotateTool = mainTool(tr("Annotate"), tr("Dimensions (M), reference points (Shift+M), notes (T) and the tape measure (Q)"),
+             [this, annotateKinds] { annotateKinds->checkedAction()->trigger(); }, {Tool::Dimension, Tool::Note, Tool::Point, Tool::Measure});
     toolMenu->addAction(stairs);
     toolMenu->addAction(fixtures);
     toolMenu->addAction(deck);
@@ -1649,6 +1658,8 @@ void MainWindow::applyPlanMode(PlanMode mode)
         m_view->startSiteTool(0);
     m_scene->setMode(mode);
     m_scene->rebuild(m_doc->project());
+    if (m_checker)
+        m_view->setIssueMarkers(m_checker->issues());
     m_view->zoomToFit();
     if (mode == PlanMode::Framing)
         statusBar()->showMessage(tr("Studs, headers and joists worked out from this floor's walls. Pick another floor to see its framing."), 10000);
@@ -2786,7 +2797,7 @@ void MainWindow::updateOptionsBar(Tool tool)
         {Tool::Door, QT_TR_NOOP("Door style")},  {Tool::Window, QT_TR_NOOP("Window style")},
         {Tool::Stairs, QT_TR_NOOP("Stairs")},    {Tool::Fixture, QT_TR_NOOP("Cabinets and fixtures")},
         {Tool::Deck, QT_TR_NOOP("Outdoor")},     {Tool::OutdoorShape, QT_TR_NOOP("Outdoor")},        {Tool::Dimension, QT_TR_NOOP("Annotate")},
-        {Tool::Note, QT_TR_NOOP("Annotate")},    {Tool::Point, QT_TR_NOOP("Annotate")},    {Tool::RoofPlane, QT_TR_NOOP("Roof plane slope")},
+        {Tool::Note, QT_TR_NOOP("Annotate")},    {Tool::Point, QT_TR_NOOP("Annotate")},    {Tool::Measure, QT_TR_NOOP("Annotate")},    {Tool::RoofPlane, QT_TR_NOOP("Roof plane slope")},
         {Tool::BumpOut, QT_TR_NOOP("Wall type")},   {Tool::SplitRoom, QT_TR_NOOP("Room")},   {Tool::ConnectRooms, QT_TR_NOOP("Room")},
         {Tool::ElevationCamera, QT_TR_NOOP("Elevation camera")},
         {Tool::Beam, QT_TR_NOOP("Beam")},
@@ -2806,7 +2817,7 @@ void MainWindow::updateOptionsBar(Tool tool)
         {Tool::Room, "room"},       {Tool::CustomRoom, "room"},  {Tool::Preset, "room"},      {Tool::SplitRoom, "room"},
         {Tool::ConnectRooms, "room"}, {Tool::Door, "door"},      {Tool::Window, "window"},    {Tool::Stairs, "stairs"},
         {Tool::Fixture, "cabinets"}, {Tool::Deck, "outdoor"},    {Tool::OutdoorShape, "outdoor"}, {Tool::Dimension, "annotate"},
-        {Tool::Note, "annotate"},   {Tool::Point, "annotate"},   {Tool::RoofPlane, "roofplane"}, {Tool::ElevationCamera, "camera"},
+        {Tool::Note, "annotate"},   {Tool::Point, "annotate"},   {Tool::Measure, "annotate"},   {Tool::RoofPlane, "roofplane"}, {Tool::ElevationCamera, "camera"},
         {Tool::Beam, "beam"}};
     const auto iconIt = icons.find(tool);
     if (iconIt != icons.end()) {

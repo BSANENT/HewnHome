@@ -24,6 +24,7 @@ add_library(hewn_ui STATIC
   planviewsite.cpp
   planviewquick.cpp
   planviewinline.cpp
+  planviewfeedback.cpp
   presentationwindow.h presentationwindow.cpp
   pdfexport.h pdfexport.cpp
   materialsdialog.h materialsdialog.cpp

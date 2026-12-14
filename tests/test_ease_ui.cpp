@@ -7,6 +7,7 @@
 #include "planview.h"
 #include "propertiespanel.h"
 #include "templates.h"
+#include "checkerpanel.h"
 #include "units.h"
 
 #include <QAbstractButton>
@@ -278,6 +279,91 @@ private slots:
         QApplication::processEvents();
         QCOMPARE(doc->project().opening(id)->width, ft(4));
         QCOMPARE(doc->project().opening(id)->height, ft(4));
+    }
+
+    // #6 The snap marker says what it caught.
+    void snapLabelSaysWhat()
+    {
+        frame({-ft(5), -ft(5)}, {ft(70), ft(45)});
+        view->setTool(Tool::Wall);
+        const Wall *wall = doc->project().wall(exteriorWalls().front());
+        QTest::mouseMove(view->viewport(), px(wall->start + Vec2{30, 30}));
+        QApplication::processEvents();
+        QCOMPARE(view->snapLabelShowing(), QStringLiteral("End"));
+        view->setTool(Tool::Select);
+    }
+
+    // #7 A door clicked off any wall says why nothing happened.
+    void deadClickExplains()
+    {
+        frame({-ft(5), -ft(5)}, {ft(70), ft(45)});
+        view->setTool(Tool::Door);
+        const int walls = int(doc->project().openings().size());
+        click({ft(-3), ft(-3)});
+        QCOMPARE(int(doc->project().openings().size()), walls);
+        QVERIFY2(view->clickExplanation().contains(QStringLiteral("wall")), qPrintable(view->clickExplanation()));
+        view->setTool(Tool::Select);
+        scene->clearSelection();
+        action(QStringLiteral("Delete"))->trigger();
+        QVERIFY(view->clickExplanation().startsWith(QStringLiteral("Nothing is selected")));
+    }
+
+    // #9 A gap between walls shows a badge on the plan; clicking it picks the walls.
+    void problemsShowOnThePlan()
+    {
+        Project p;
+        Wall a = p.makeWall({0, 0}, {ft(20), 0});
+        p.addWall(a);
+        Wall b = p.makeWall({ft(20) + 60, 0}, {ft(20) + 60, ft(12)});  // a small gap at the corner
+        p.addWall(b);
+        doc->newProject(p);
+        QTest::qWait(50);
+        w->findChild<class CheckerPanel *>()->refreshNow();
+        QApplication::processEvents();
+        QVERIFY2(!view->issueMarkers().empty(), "no problem badge on the plan");
+        const PlanIssue issue = view->issueMarkers().front();
+        frame({-ft(5), -ft(5)}, {ft(25), ft(15)});
+        view->setTool(Tool::Select);
+        click(issue.at);
+        QVERIFY(!scene->selectedIds().empty());
+        QVERIFY(!view->clickExplanation().isEmpty());
+        // Turned off, the badges go.
+        QAction *show = action(QStringLiteral("Problems on the plan"));
+        QVERIFY(show);
+        show->setChecked(false);
+        QVERIFY(view->issueMarkers().empty());
+        show->setChecked(true);
+    }
+
+    // #13 The tape measure reads the distance and adds nothing.
+    void tapeMeasure()
+    {
+        Project p;
+        doc->newProject(p);
+        frame({0, 0}, {ft(20), ft(20)});
+        const int steps = doc->undoStack()->count();
+        view->setTool(Tool::Measure);
+        click({0, 0});
+        click({ft(12), ft(9)});
+        QVERIFY2(view->measureReadout().startsWith(QStringLiteral("15' 0\"")), qPrintable(view->measureReadout()));
+        QVERIFY2(view->measureReadout().contains(QStringLiteral("across 12' 0\", up 9' 0\"")), qPrintable(view->measureReadout()));
+        QCOMPARE(doc->undoStack()->count(), steps);
+        QTest::keyClick(view->viewport(), Qt::Key_Escape);
+        QVERIFY(view->measureReadout().isEmpty());
+        QTest::keyClick(view->viewport(), Qt::Key_Escape);
+        QCOMPARE(view->tool(), Tool::Select);
+    }
+
+    // #14 A short dimension's words drop off the screen when zoomed out, never off prints.
+    void tidyDimensions()
+    {
+        LabelItem label({QStringLiteral("2' 6\"")});
+        label.setSpan(ft(2.5));
+        QVERIFY(label.fitsAtScale(1.0));        // 762 px long: plenty of room
+        QVERIFY(!label.fitsAtScale(0.01));      // under 8 px
+        LabelItem::tidy = false;
+        QVERIFY(label.fitsAtScale(0.01));
+        LabelItem::tidy = true;
     }
 };
 
