@@ -113,6 +113,8 @@ private:
     QComboBox *m_paper = nullptr;
     QCheckBox *m_landscape = nullptr;
     QListWidget *m_sheets = nullptr;
+    QLabel *m_onSheetLabel = nullptr;
+    QListWidget *m_onSheet = nullptr;  // the drawings on the sheet shown, by name
     QLineEdit *m_number = nullptr;
     QLineEdit *m_title = nullptr;
     QWidget *m_viewBox = nullptr;
@@ -182,4 +184,5 @@ private:
     hewn::LayoutView m_startView;
     QPointF m_startOffset;
     bool m_moved = false;
+    QPushButton *m_start = nullptr;  // "Lay out the plan set", when there are no sheets
 };

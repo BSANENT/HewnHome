@@ -94,6 +94,13 @@ private:
     void createStepBar();
     void exportPlanSet();     // opens the Plan set tab
     void sendToPlanSet();     // a view onto a sheet
+    // The drawing in the view on screen, as a plan set view, with its name; false when the
+    // view on screen is not one that goes on a sheet (the plan set itself, say).
+    bool viewOnScreen(hewn::LayoutView &v, QString &name) const;
+    // Opens the plan set at the first sheet the drawing is on, with it selected.
+    void showOnPlanSet(const hewn::LayoutView &v);
+    // The button by the view tabs says whether the view on screen is in the plan set yet.
+    void refreshSendButton();
     class LayoutTab *planSetTab();  // the Plan set tab, opened
     std::vector<QImage> printPictures();
     void createFloorControls();
@@ -163,6 +170,7 @@ private:
     // View tabs: Plan + 3D, Plan, 3D, each elevation, the section. The first
     // three share the plan/3D split; the drawings have pages of their own.
     class QTabBar *m_viewTabs = nullptr;
+    QToolButton *m_sendButton = nullptr;
     class QStackedWidget *m_viewStack = nullptr;
     std::map<QString, QWidget *> m_drawingPages;
     QAction *m_show3d = nullptr;

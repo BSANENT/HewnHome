@@ -1100,6 +1100,47 @@ private slots:
         const size_t onCover = l.sheets[1].views.size();
         tab->sendView(front, 1, QString());
         QCOMPARE(l.sheets[1].views.size(), onCover + 1);
+        // Where a drawing is: every sheet it is on, by number, whatever its scale or frame.
+        {
+            LayoutView back = front;
+            back.arg = QStringLiteral("n");
+            back.scale = 3;
+            const auto found = layoutFindDrawing(doc->project(), front);
+            QVERIFY(found.size() >= 2);
+            QVERIFY(std::any_of(found.begin(), found.end(), [&](auto f) { return f.first == count; }));
+            const QString where = layoutDrawingSheets(doc->project(), front);
+            QVERIFY(where.contains(l.sheets[size_t(count)].number));
+            QVERIFY(where.contains(l.sheets[1].number));
+            QVERIFY(!layoutSameDrawing(doc->project(), front, back));
+            back.arg = QStringLiteral("S");
+            QVERIFY(layoutSameDrawing(doc->project(), front, back));
+            LayoutView plan, firstFloor;
+            plan.kind = firstFloor.kind = LayoutViewKind::Plan;
+            firstFloor.level = doc->project().levels().front().id;
+            QVERIFY(layoutSameDrawing(doc->project(), plan, firstFloor));  // floor 0 is the first floor
+            LayoutView note1, note2;
+            note1.kind = note2.kind = LayoutViewKind::Text;
+            QVERIFY(!layoutSameDrawing(doc->project(), note1, note2));  // text is never "already there"
+        }
+        // The button by the view tabs says when the view on screen is in the set, and where.
+        if (auto *button = w->findChild<QToolButton *>(QStringLiteral("sendToPlanSet"))) {
+            auto *tabs = w->findChild<QTabBar *>();
+            QVERIFY(tabs);
+            for (int i = 0; i < tabs->count(); ++i)
+                if (tabs->tabData(i).toString() == QLatin1String("plan"))
+                    tabs->setCurrentIndex(i);
+            QApplication::processEvents();
+            LayoutView plan;
+            plan.kind = LayoutViewKind::Plan;
+            plan.level = doc->project().activeLevel();
+            const QString where = layoutDrawingSheets(doc->project(), plan);
+            if (where.isEmpty())
+                QVERIFY(button->text().startsWith(QLatin1String("Send to plan set")));
+            else
+                QVERIFY2(button->text().contains(where), qPrintable(button->text()));
+        } else {
+            QFAIL("no Send to plan set button by the view tabs");
+        }
         // Scales: typed in, read back as drafted; one scale for every view of a kind.
         DrawingScale sc;
         QVERIFY(parseDrawingScale(QStringLiteral("3/32\" = 1'-0\""), &sc));

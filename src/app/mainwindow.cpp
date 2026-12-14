@@ -114,6 +114,8 @@
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QHeaderView>
+#include <QStyle>
+#include <QTreeWidget>
 #include <QRegularExpression>
 #include <QToolBar>
 #include <QResizeEvent>
@@ -307,7 +309,7 @@ void MainWindow::createActions()
             tab->editPlanSetSettings();
     })->setToolTip(tr("Paper, title block, general notes, and which sheets go in the plan set, in what order and at what scale"));
     QAction *send = file->addAction(tr("Send to plan set…"), this, &MainWindow::sendToPlanSet);
-    send->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_L));
+    send->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_L));
     send->setToolTip(tr("Put the drawing you are looking at (or any other: a plan, the 3D view, an elevation, a section, a schedule, "
                         "a detail, the materials list) on a sheet of the plan set, new or existing"));
     file->addAction(tr("Export for &CAD (DXF)…"), this, [this] {
@@ -1765,6 +1767,7 @@ void MainWindow::applyPlanMode(PlanMode mode)
     m_scene->setMode(mode);
     m_scene->rebuild(m_doc->project());
     m_view->zoomToFit();
+    refreshSendButton();
     if (mode == PlanMode::Framing)
         statusBar()->showMessage(tr("Studs, headers and joists worked out from this floor's walls. Pick another floor to see its framing."), 10000);
     if (mode == PlanMode::Site)
@@ -3627,6 +3630,7 @@ void MainWindow::refresh()
         m_steps->refresh(p, m_planSetSaved);
     if (m_metric)
         m_metric->setChecked(p.unitSystem == units::System::Metric);
+    refreshSendButton();
     updateTitle();
 }
 
@@ -3684,6 +3688,88 @@ void MainWindow::exportPlanSet()
         tab->showPlanSet();
 }
 
+bool MainWindow::viewOnScreen(LayoutView &v, QString &name) const
+{
+    const Project &p = m_doc->project();
+    const QString tab = m_viewTabs ? m_viewTabs->tabData(m_viewTabs->currentIndex()).toString() : QString();
+    v = LayoutView{};
+    if (tab == QLatin1String("plan") || tab == QLatin1String("plan3d")) {
+        switch (m_scene->mode()) {
+        case PlanMode::Site: v.kind = LayoutViewKind::Site; break;
+        case PlanMode::Foundation: v.kind = LayoutViewKind::Foundation; break;
+        case PlanMode::Framing: v.kind = LayoutViewKind::Framing; break;
+        case PlanMode::Plumbing: v.kind = LayoutViewKind::Plumbing; break;
+        case PlanMode::Hvac: v.kind = LayoutViewKind::Hvac; break;
+        default: v.kind = m_scene->showWiring() ? LayoutViewKind::Electrical : LayoutViewKind::Plan; break;
+        }
+        if (v.kind != LayoutViewKind::Site && v.kind != LayoutViewKind::Foundation)
+            v.level = p.activeLevel();
+    } else if (tab == QLatin1String("3d")) {
+        v.kind = LayoutViewKind::Picture3D;
+        v.showTitle = false;
+    } else if (tab.startsWith(QLatin1String("elev:"))) {
+        v.kind = LayoutViewKind::Elevation;
+        v.arg = tab.mid(5);
+    } else if (tab == QLatin1String("section")) {
+        v.kind = LayoutViewKind::Section;
+    } else {
+        return false;
+    }
+    name = layoutViewTitle(p, v);
+    if (name.isEmpty() || v.kind == LayoutViewKind::Picture3D)
+        name = tr("3D view");
+    name = name.left(1).toUpper() + name.mid(1);
+    return true;
+}
+
+void MainWindow::showOnPlanSet(const LayoutView &v)
+{
+    const auto found = layoutFindDrawing(m_doc->project(), v);
+    LayoutTab *t = planSetTab();
+    if (!t || found.empty())
+        return;
+    t->setCurrentSheet(found.front().first);
+    t->selectView(found.front().second);
+    t->canvas()->setFocus();
+}
+
+void MainWindow::refreshSendButton()
+{
+    if (!m_sendButton)
+        return;
+    LayoutView v;
+    QString name;
+    const QString tab = m_viewTabs ? m_viewTabs->tabData(m_viewTabs->currentIndex()).toString() : QString();
+    m_sendButton->setVisible(tab != QLatin1String("layout"));  // the plan set has its own Add
+    const bool known = viewOnScreen(v, name);
+    const QString where = known ? layoutDrawingSheets(m_doc->project(), v) : QString();
+    QMenu *menu = m_sendButton->menu();
+    menu->clear();
+    if (!where.isEmpty()) {
+        m_sendButton->setText(tr("✓ On plan set: %1").arg(where));
+        m_sendButton->setToolTip(tr("%1 is on sheet %2 of the plan set. Click to go there; the arrow sends another copy or something else.")
+                                     .arg(name, where));
+        m_sendButton->setProperty("placed", true);
+        menu->addAction(tr("Go to it on sheet %1").arg(where.section(QStringLiteral(", "), 0, 0)), this, [this, v] { showOnPlanSet(v); });
+        menu->addAction(tr("Send another copy…"), this, &MainWindow::sendToPlanSet);
+    } else {
+        m_sendButton->setText(known ? tr("Send to plan set") : tr("Send to plan set…"));
+        m_sendButton->setToolTip(known ? tr("%1 is not in the plan set yet. Click to put it on a sheet (Ctrl+Shift+L).").arg(name)
+                                       : tr("Put a drawing on a sheet of the plan set (Ctrl+Shift+L)"));
+        m_sendButton->setProperty("placed", false);
+        menu->addAction(tr("Send this view…"), this, &MainWindow::sendToPlanSet);
+    }
+    menu->addAction(tr("Send something else…"), this, &MainWindow::sendToPlanSet);
+    menu->addSeparator();
+    menu->addAction(tr("Open the plan set"), this, [this] {
+        if (LayoutTab *t = planSetTab())
+            t->showPlanSet();
+    });
+    // The stylesheet picks the colours from the property.
+    m_sendButton->style()->unpolish(m_sendButton);
+    m_sendButton->style()->polish(m_sendButton);
+}
+
 void MainWindow::sendToPlanSet()
 {
     const Project &p = m_doc->project();
@@ -3692,87 +3778,133 @@ void MainWindow::sendToPlanSet()
         return;
     }
     struct Choice {
-        QString name;
+        QString name, group;
         LayoutView view;
     };
     std::vector<Choice> choices;
+    QString group;
     auto choice = [&](const QString &name, LayoutViewKind kind, const QString &arg = {}, Id level = 0, bool title = true) {
         LayoutView v;
         v.kind = kind, v.arg = arg, v.level = level, v.showTitle = title;
-        choices.push_back({name, v});
+        choices.push_back({name, group, v});
     };
-    // What is on screen comes first.
-    const QString tab = m_viewTabs ? m_viewTabs->tabData(m_viewTabs->currentIndex()).toString() : QString();
-    int current = -1;
     const bool many = p.levels().size() > 1;
-    auto planKinds = std::vector<std::pair<LayoutViewKind, QString>>{
+    const std::vector<std::pair<LayoutViewKind, QString>> planKinds = {
         {LayoutViewKind::Plan, tr("floor plan")}, {LayoutViewKind::Framing, tr("framing plan")}, {LayoutViewKind::Plumbing, tr("plumbing plan")},
         {LayoutViewKind::Hvac, tr("heating and cooling plan")}, {LayoutViewKind::Electrical, tr("electrical plan")}};
+    group = tr("Plans");
     for (const auto &[kind, what] : planKinds)
-        for (const Level &l : p.levels()) {
-            const QString name = many ? QStringLiteral("%1 %2").arg(l.name, what) : what.left(1).toUpper() + what.mid(1);
-            LayoutViewKind onScreen = LayoutViewKind::Plan;
-            switch (m_scene->mode()) {
-            case PlanMode::Framing: onScreen = LayoutViewKind::Framing; break;
-            case PlanMode::Plumbing: onScreen = LayoutViewKind::Plumbing; break;
-            case PlanMode::Hvac: onScreen = LayoutViewKind::Hvac; break;
-            default: onScreen = m_scene->showWiring() ? LayoutViewKind::Electrical : LayoutViewKind::Plan; break;
-            }
-            if ((tab == QLatin1String("plan") || tab == QLatin1String("plan3d")) && kind == onScreen && l.id == p.activeLevel() &&
-                m_scene->mode() != PlanMode::Site && m_scene->mode() != PlanMode::Foundation)
-                current = int(choices.size());
-            choice(name, kind, {}, l.id);
-        }
-    if (tab.startsWith(QLatin1String("plan")) && m_scene->mode() == PlanMode::Site)
-        current = int(choices.size());
+        for (const Level &l : p.levels())
+            choice(many ? (l.name.endsWith(QLatin1String("floor"), Qt::CaseInsensitive) && what.startsWith(QLatin1String("floor "))
+                               ? QStringLiteral("%1 %2").arg(l.name, what.mid(6))  // "First floor plan"
+                               : QStringLiteral("%1 %2").arg(l.name, what))
+                        : what.left(1).toUpper() + what.mid(1),
+                   kind, {}, l.id);
     choice(tr("Site plan"), LayoutViewKind::Site);
-    if (tab.startsWith(QLatin1String("plan")) && m_scene->mode() == PlanMode::Foundation)
-        current = int(choices.size());
     choice(tr("Foundation plan"), LayoutViewKind::Foundation);
-    if (tab == QLatin1String("3d"))
-        current = int(choices.size());
-    choice(tr("3D view"), LayoutViewKind::Picture3D, {}, 0, false);
+    group = tr("Elevations and sections");
     for (const auto &[f, name] : {std::pair{"S", tr("Front elevation")}, std::pair{"E", tr("Right elevation")}, std::pair{"N", tr("Back elevation")},
-                                  std::pair{"W", tr("Left elevation")}}) {
-        if (tab == QStringLiteral("elev:") + QLatin1String(f))
-            current = int(choices.size());
+                                  std::pair{"W", tr("Left elevation")}})
         choice(name, LayoutViewKind::Elevation, QString::fromLatin1(f));
-    }
-    if (tab == QLatin1String("section"))
-        current = int(choices.size());
     choice(tr("Building section"), LayoutViewKind::Section);
     choice(tr("Typical wall section"), LayoutViewKind::WallSection);
+    choice(tr("3D view"), LayoutViewKind::Picture3D, {}, 0, false);
+    group = tr("Kitchen and bath walls");
     const auto interiors = interiorElevations(p);
     for (size_t i = 0; i < interiors.size(); ++i)
-        choice(tr("Interior elevation: %1").arg(interiors[i].title), LayoutViewKind::Interior, QString::number(i), 0, false);
+        choice(interiors[i].title, LayoutViewKind::Interior, QString::number(i), 0, false);
+    group = tr("Schedules, lists and notes");
     for (const auto &[key, name] : schedulePartNames())
         choice(name, LayoutViewKind::Schedules, key);
     choice(tr("All schedules"), LayoutViewKind::Schedules);
     choice(tr("Materials list"), LayoutViewKind::Materials, {}, 0, false);
     choice(tr("General notes"), LayoutViewKind::Notes, {}, 0, false);
+    group = tr("Construction details");
     QStringList details = detailsOnSheets(p);
     for (const QString &id : suggestedDetails(p))
         if (!details.contains(id))
             details << id;
     for (const QString &id : details)
         if (const DetailInfo *d = detailInfo(id))
-            choice(tr("Detail %1  %2").arg(d->id, d->title), LayoutViewKind::Detail, id);
+            choice(QStringLiteral("%1  %2").arg(d->id, d->title), LayoutViewKind::Detail, id);
+
+    // What is on screen comes first, picked.
+    LayoutView screenView;
+    QString screenName;
+    int current = -1;
+    if (viewOnScreen(screenView, screenName))
+        for (size_t i = 0; i < choices.size() && current < 0; ++i)
+            if (layoutSameDrawing(p, choices[i].view, screenView))
+                current = int(i);
 
     QDialog dialog(this);
     dialog.setWindowTitle(tr("Send to plan set"));
-    auto *form = new QFormLayout(&dialog);
-    auto *what = new QComboBox(&dialog);
-    for (const Choice &c : choices)
-        what->addItem(c.name);
-    what->setCurrentIndex(std::max(0, current));
-    what->setMaxVisibleItems(24);
-    form->addRow(tr("Send"), what);
+    dialog.resize(620, 640);
+    auto *col = new QVBoxLayout(&dialog);
+    auto *intro = new QLabel(tr("Pick a drawing to put on a sheet. A <b>✓</b> means it is already in the plan set, on the sheet shown."), &dialog);
+    intro->setWordWrap(true);
+    col->addWidget(intro);
+    auto *find = new QLineEdit(&dialog);
+    find->setPlaceholderText(tr("Find a drawing…"));
+    find->setClearButtonEnabled(true);
+    col->addWidget(find);
+    auto *list = new QTreeWidget(&dialog);
+    list->setColumnCount(2);
+    list->setHeaderLabels({tr("Drawing"), tr("In the plan set")});
+    list->setRootIsDecorated(false);
+    list->setUniformRowHeights(true);
+    list->setAlternatingRowColors(false);
+    list->header()->setStretchLastSection(false);
+    list->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    list->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    const QColor placedColor(0x9c, 0xc5, 0x9a), muted(0x8a, 0x84, 0x7c);
+    std::map<QString, QTreeWidgetItem *> groups;
+    QTreeWidgetItem *currentItem = nullptr;
+    for (size_t i = 0; i < choices.size(); ++i) {
+        const Choice &c = choices[i];
+        QTreeWidgetItem *&g = groups[c.group];
+        if (!g) {
+            g = new QTreeWidgetItem(list, {c.group});
+            g->setFlags(Qt::ItemIsEnabled);
+            QFont f = g->font(0);
+            f.setBold(true);
+            g->setFont(0, f);
+            g->setFirstColumnSpanned(true);
+            g->setExpanded(true);
+        }
+        const QString where = layoutDrawingSheets(p, c.view);
+        auto *item = new QTreeWidgetItem(g, {int(i) == current ? tr("%1   (on screen)").arg(c.name) : c.name,
+                                             where.isEmpty() ? tr("Not yet") : tr("✓ %1").arg(where)});
+        item->setData(0, Qt::UserRole, int(i));
+        item->setForeground(1, where.isEmpty() ? muted : placedColor);
+        if (int(i) == current) {
+            QFont f = item->font(0);
+            f.setBold(true);
+            item->setFont(0, f);
+            currentItem = item;
+        }
+    }
+    col->addWidget(list, 1);
+    auto *status = new QLabel(&dialog);
+    status->setWordWrap(true);
+    status->setTextFormat(Qt::RichText);
+    auto *showIt = new QPushButton(tr("Go to it"), &dialog);
+    auto *statusRow = new QHBoxLayout;
+    statusRow->addWidget(status, 1);
+    statusRow->addWidget(showIt);
+    col->addLayout(statusRow);
+
+    auto *form = new QFormLayout;
     auto *where = new QComboBox(&dialog);
     where->addItem(tr("A new sheet at the end"), -1);
     const LayoutSettings &layout = p.layout;
-    for (size_t i = 0; i < layout.sheets.size(); ++i)
-        where->addItem(QStringLiteral("%1   %2").arg(layout.sheets[i].number, layout.sheets[i].title), int(i));
-    form->addRow(tr("To"), where);
+    for (size_t i = 0; i < layout.sheets.size(); ++i) {
+        const int n = int(layout.sheets[i].views.size());
+        where->addItem(n ? tr("%1   %2   (%n drawing(s))", nullptr, n).arg(layout.sheets[i].number, layout.sheets[i].title)
+                         : tr("%1   %2   (empty)").arg(layout.sheets[i].number, layout.sheets[i].title),
+                       int(i));
+    }
+    form->addRow(tr("Put it on"), where);
     auto *title = new QLineEdit(&dialog);
     form->addRow(tr("New sheet's title"), title);
     auto *scale = new QComboBox(&dialog);
@@ -3781,36 +3913,101 @@ void MainWindow::sendToPlanSet()
     for (size_t i = 0; i < scales.size(); ++i)
         scale->addItem(scales[i].label, int(i));
     form->addRow(tr("Scale"), scale);
-    auto sync = [&] {
-        title->setEnabled(where->currentData().toInt() < 0);
-        title->setPlaceholderText(choices[size_t(what->currentIndex())].name);
-        const LayoutViewKind k = choices[size_t(what->currentIndex())].view.kind;
-        scale->setEnabled(k != LayoutViewKind::Picture3D && k != LayoutViewKind::Schedules && k != LayoutViewKind::Materials &&
-                          k != LayoutViewKind::Notes);
-    };
-    connect(what, &QComboBox::currentIndexChanged, &dialog, sync);
-    connect(where, &QComboBox::currentIndexChanged, &dialog, sync);
-    sync();
+    col->addLayout(form);
     if (layout.sheets.empty()) {
-        auto *note = new QLabel(tr("The plan set is laid out first, then this goes on a sheet of its own after the others."), &dialog);
+        auto *note = new QLabel(tr("The plan set has no sheets yet. It is laid out first, then this goes on a sheet of its own after the others."), &dialog);
         note->setWordWrap(true);
-        form->addRow(note);
+        col->addWidget(note);
     }
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-    buttons->button(QDialogButtonBox::Ok)->setText(tr("Send"));
+    QPushButton *ok = buttons->button(QDialogButtonBox::Ok);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    form->addRow(buttons);
-    if (dialog.exec() != QDialog::Accepted)
+    col->addWidget(buttons);
+
+    auto picked = [list]() -> int {
+        const QTreeWidgetItem *it = list->currentItem();
+        return it && it->data(0, Qt::UserRole).isValid() ? it->data(0, Qt::UserRole).toInt() : -1;
+    };
+    constexpr int kShowIt = 2;
+    auto sync = [&] {
+        const int i = picked();
+        ok->setEnabled(i >= 0);
+        const int sheet = where->currentData().toInt();
+        title->setEnabled(sheet < 0);
+        ok->setText(sheet < 0 ? tr("Send to a new sheet") : tr("Send to %1").arg(layout.sheets[size_t(sheet)].number));
+        if (i < 0) {
+            status->setText(tr("Pick a drawing above."));
+            showIt->hide();
+            return;
+        }
+        const Choice &c = choices[size_t(i)];
+        title->setPlaceholderText(c.name);
+        const LayoutViewKind k = c.view.kind;
+        scale->setEnabled(k != LayoutViewKind::Picture3D && k != LayoutViewKind::Schedules && k != LayoutViewKind::Materials &&
+                          k != LayoutViewKind::Notes);
+        const QString on = layoutDrawingSheets(p, c.view);
+        if (on.isEmpty()) {
+            status->setText(tr("<b>%1</b> is not in the plan set yet.").arg(c.name.toHtmlEscaped()));
+            showIt->hide();
+        } else {
+            status->setText(tr("<span style='color:%1'>✓</span> <b>%2</b> is already on sheet %3. Sending it again adds a second copy.")
+                                .arg(placedColor.name(), c.name.toHtmlEscaped(), on.toHtmlEscaped()));
+            showIt->show();
+        }
+    };
+    connect(list, &QTreeWidget::currentItemChanged, &dialog, sync);
+    connect(list, &QTreeWidget::itemDoubleClicked, &dialog, [&](QTreeWidgetItem *it) {
+        if (it && it->data(0, Qt::UserRole).isValid())
+            dialog.accept();
+    });
+    connect(where, &QComboBox::currentIndexChanged, &dialog, sync);
+    connect(showIt, &QPushButton::clicked, &dialog, [&] { dialog.done(kShowIt); });
+    connect(find, &QLineEdit::textChanged, &dialog, [&](const QString &text) {
+        const QString needle = text.trimmed();
+        for (int g = 0; g < list->topLevelItemCount(); ++g) {
+            QTreeWidgetItem *gi = list->topLevelItem(g);
+            int shown = 0;
+            for (int c = 0; c < gi->childCount(); ++c) {
+                const bool match = needle.isEmpty() || gi->child(c)->text(0).contains(needle, Qt::CaseInsensitive);
+                gi->child(c)->setHidden(!match);
+                shown += match;
+            }
+            gi->setHidden(shown == 0);
+        }
+    });
+    if (currentItem) {
+        list->setCurrentItem(currentItem);
+        list->scrollToItem(currentItem, QAbstractItemView::PositionAtCenter);
+    } else if (list->topLevelItemCount() && list->topLevelItem(0)->childCount()) {
+        list->setCurrentItem(list->topLevelItem(0)->child(0));
+    }
+    sync();
+    list->setFocus();
+    const int result = dialog.exec();
+    const int i = picked();
+    if (i < 0)
         return;
-    LayoutView v = choices[size_t(what->currentIndex())].view;
+    if (result == kShowIt) {
+        showOnPlanSet(choices[size_t(i)].view);
+        return;
+    }
+    if (result != QDialog::Accepted)
+        return;
+    LayoutView v = choices[size_t(i)].view;
     if (scale->isEnabled())
         v.scale = scale->currentData().toInt();
     const int sheet = where->currentData().toInt();
-    const QString newTitle = title->text().trimmed().isEmpty() ? choices[size_t(what->currentIndex())].name : title->text().trimmed();
+    const QString newTitle = title->text().trimmed().isEmpty() ? choices[size_t(i)].name : title->text().trimmed();
     if (LayoutTab *t = planSetTab()) {
         t->showPlanSet();
         t->sendView(v, sheet, newTitle);
+        const LayoutSettings &after = m_doc->project().layout;
+        const int at = t->currentSheet();
+        if (at >= 0 && at < int(after.sheets.size()))
+            statusBar()->showMessage(tr("%1 is on sheet %2 %3 now, selected. Drag it to move it, or its corner to resize it.")
+                                         .arg(choices[size_t(i)].name, after.sheets[size_t(at)].number, after.sheets[size_t(at)].title),
+                                     12000);
     }
 }
 
@@ -4366,13 +4563,28 @@ void MainWindow::createViewTabs()
     }
     add->setMenu(menu);
     tabRow->addWidget(add);
-    // Whatever is on screen, onto a sheet.
-    auto *sendButton = new QToolButton(central);
-    sendButton->setText(tr("Send to plan set"));
-    sendButton->setToolTip(tr("Put this view on a sheet of the plan set (Ctrl+Alt+L)"));
-    sendButton->setAutoRaise(true);
-    connect(sendButton, &QToolButton::clicked, this, &MainWindow::sendToPlanSet);
-    tabRow->addWidget(sendButton);
+    // Whatever is on screen, onto a sheet. It says when the view is in the plan set already
+    // (and which sheet), and then goes there instead.
+    m_sendButton = new QToolButton(central);
+    m_sendButton->setObjectName(QStringLiteral("sendToPlanSet"));
+    m_sendButton->setPopupMode(QToolButton::MenuButtonPopup);
+    m_sendButton->setMenu(new QMenu(m_sendButton));
+    m_sendButton->setStyleSheet(QStringLiteral(
+        "QToolButton#sendToPlanSet { padding: 3px 10px; border-radius: 5px; border: 1px solid %1; background: %2; color: %3; font-weight: 600; }"
+        "QToolButton#sendToPlanSet:hover { background: %4; }"
+        "QToolButton#sendToPlanSet[placed=\"true\"] { background: transparent; color: #9cc59a; border-color: #4f6b4e; font-weight: normal; }"
+        "QToolButton#sendToPlanSet[placed=\"true\"]:hover { background: #24301f; }"
+        "QToolButton#sendToPlanSet::menu-button { border-left: 1px solid rgba(0,0,0,0.25); width: 16px; }")
+                                    .arg(theme().accent.name(), theme().accent.name(), theme().accentText.name(), theme().accentHover.name()));
+    connect(m_sendButton, &QToolButton::clicked, this, [this] {
+        LayoutView v;
+        QString name;
+        if (viewOnScreen(v, name) && !layoutFindDrawing(m_doc->project(), v).empty())
+            showOnPlanSet(v);
+        else
+            sendToPlanSet();
+    });
+    tabRow->addWidget(m_sendButton);
     tabRow->addStretch(1);
     column->addLayout(tabRow);
     m_viewStack = new QStackedWidget(central);
@@ -4381,6 +4593,7 @@ void MainWindow::createViewTabs()
     setCentralWidget(central);
 
     connect(m_viewTabs, &QTabBar::currentChanged, this, &MainWindow::showViewTab);
+    connect(m_viewTabs, &QTabBar::currentChanged, this, &MainWindow::refreshSendButton);
     connect(m_viewTabs, &QTabBar::tabCloseRequested, this, [this](int index) {
         if (m_viewTabs->count() <= 1)
             return;  // keep one view open
