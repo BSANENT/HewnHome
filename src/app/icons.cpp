@@ -688,7 +688,7 @@ QIcon toolIcon(const QString &name)
     QIcon icon;
     for (qreal dpr : {1.0, 2.0}) {
         icon.addPixmap(render(name, theme().text, 24, dpr), QIcon::Normal, QIcon::Off);
-        icon.addPixmap(render(name, theme().accentText, 24, dpr), QIcon::Normal, QIcon::On);
+        icon.addPixmap(render(name, theme().accent, 24, dpr), QIcon::Normal, QIcon::On);
         icon.addPixmap(render(name, theme().mutedText, 24, dpr), QIcon::Disabled, QIcon::Off);
     }
     return icon;

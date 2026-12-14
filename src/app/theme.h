@@ -10,6 +10,8 @@ struct Theme {
     // Window chrome
     QColor window, panel, field, raised, hover, border, borderStrong, text, mutedText;
     QColor accent, accentHover, accentText;  // buttons that are on, selections, focus
+    QColor accentSoft;  // the quiet fill behind a tool or toggle that is on (gold over the panel)
+    QColor inset;       // text fields and lists sit a shade darker than the panels around them
     // Plan canvas (paper)
     QColor paper, gridMinor, gridMajor, ink, faintInk;
     QColor wallFill, existingWallFill, roomFill, fixtureFill, stairFill, deckFill;

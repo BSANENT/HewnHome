@@ -28,12 +28,15 @@ public:
     void setLines(const QStringList &lines);
     void setBold(bool bold) { m_bold = bold; update(); }
     void setDimension(bool on) { m_dimension = on; }  // takes a sheet's dimension colour
+    // The room it names, in scene units: zoomed out, the text gets smaller to stay inside it.
+    void setFitSize(QSizeF size) { m_fit = size; }
     const QStringList &lines() const { return m_lines; }
 
 private:
     QStringList m_lines;
     bool m_bold = false;
     bool m_dimension = false;
+    QSizeF m_fit;
 };
 
 // What the plan shows: the floor plan you draw on, or a drawing worked out from it.
