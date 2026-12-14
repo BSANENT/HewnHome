@@ -120,6 +120,35 @@ void main() {
 }
 )";
 
+// The sky: a full-screen triangle behind everything, coloured by the height of
+// the view ray through each pixel, from the hazy horizon up to a deeper blue.
+const char *kSkyVertexShader = R"(#version 410 core
+out vec2 ndc;
+void main() {
+    vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0);
+    ndc = p;
+    gl_Position = vec4(p, 1.0, 1.0);
+}
+)";
+
+const char *kSkyFragmentShader = R"(#version 410 core
+in vec2 ndc;
+uniform mat4 inverseViewProjection;
+uniform vec3 horizon;
+uniform vec3 zenith;
+uniform vec3 below;
+out vec4 fragColour;
+void main() {
+    vec4 near = inverseViewProjection * vec4(ndc, -1.0, 1.0);
+    vec4 far = inverseViewProjection * vec4(ndc, 1.0, 1.0);
+    vec3 dir = normalize(far.xyz / far.w - near.xyz / near.w);
+    float up = dir.z;
+    vec3 c = up >= 0.0 ? mix(horizon, zenith, pow(clamp(up, 0.0, 1.0), 0.55))
+                       : mix(horizon, below, smoothstep(0.0, 0.25, -up));
+    fragColour = vec4(c, 1.0);
+}
+)";
+
 const char *kFragmentShader = R"(#version 410 core
 in vec3 vNormal;
 in vec3 vColour;
@@ -290,7 +319,8 @@ void main() {
         light = room + vec3(fill) + vec3(1.0, 0.95, 0.86) * sun * 0.70;
     }
     vec3 c = textured(vColour, normalize(vNormal), vWorld) * light;
-    float fog = clamp((length(eye - vWorld) - 80.0) / 500.0, 0.0, 0.5);
+    float dist = length(eye - vWorld);
+    float fog = clamp((dist - 80.0) / 500.0, 0.0, 0.5) + 0.5 * smoothstep(250.0, 1400.0, dist);
     fragColour = vec4(mix(c, skyColour, fog), 1.0);
 }
 )";
@@ -349,6 +379,7 @@ View3D::~View3D()
     if (m_shadowTex)
         glDeleteTextures(1, &m_shadowTex);
     m_depthProgram.reset();
+    m_skyProgram.reset();
     m_vbo.destroy();
     m_vao.destroy();
     m_program.reset();
@@ -366,13 +397,36 @@ void View3D::initializeGL()
     m_depthProgram->addShaderFromSourceCode(QOpenGLShader::Vertex, kDepthVertexShader);
     m_depthProgram->addShaderFromSourceCode(QOpenGLShader::Fragment, kDepthFragmentShader);
     m_depthProgram->link();
+    m_skyProgram = std::make_unique<QOpenGLShaderProgram>();
+    m_skyProgram->addShaderFromSourceCode(QOpenGLShader::Vertex, kSkyVertexShader);
+    m_skyProgram->addShaderFromSourceCode(QOpenGLShader::Fragment, kSkyFragmentShader);
+    m_skyProgram->link();
     m_vao.create();
     m_vbo.create();
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_MULTISAMPLE);
 }
 
-void View3D::resizeGL(int, int) {}
+void View3D::resizeGL(int, int)
+{
+    // A view that was framed while it was still squeezed (a hidden tab, a splitter
+    // laying out) would leave the house a speck in the distance. Frame it again for
+    // the real size, unless the camera has been moved since.
+    if (m_autoFit && m_yaw == m_fitYaw && m_pitch == m_fitPitch && m_distance == m_fitDistance && m_target == m_fitTarget
+        && !m_mesh.empty()) {
+        fitCamera();
+        rememberAutoFit();
+    }
+}
+
+void View3D::rememberAutoFit()
+{
+    m_autoFit = true;
+    m_fitYaw = m_yaw;
+    m_fitPitch = m_pitch;
+    m_fitDistance = m_distance;
+    m_fitTarget = m_target;
+}
 
 void View3D::rebuild()
 {
@@ -395,6 +449,8 @@ void View3D::rebuild()
             m_yaw = m_pendingYaw;
             m_pitch = m_pendingPitch;
             m_distance *= m_pendingZoom;
+        } else {
+            rememberAutoFit();
         }
     }
     m_pendingZoom = 0;
@@ -451,7 +507,7 @@ void View3D::fitCamera()
         m_distance = float(std::max(4.0, radius / std::sin(std::min(halfV, halfH)) * 1.05));
     }
     m_yaw = -125.0f;  // from the front-left, looking in
-    m_pitch = 28.0f;
+    m_pitch = 16.0f;  // low enough to see the horizon and the sky behind the roof
 }
 
 void View3D::upload()
@@ -501,6 +557,18 @@ void View3D::upload()
     if (!m_mesh.slope.on) {
         for (auto [x, y] : {std::pair{x0, y0}, {x1, y0}, {x1, y1}, {x0, y0}, {x1, y1}, {x0, y1}})
             verts.push_back({x, y, gz, 0, 0, 1, g.x(), g.y(), g.z(), float(TexGrass), 0, 0, 0, 0});
+        // And on out to the horizon, so the house sits in a landscape that fades into
+        // the haze instead of on a square of turf floating in the sky.
+        const float far = 1500.0f;
+        const float X0 = x0 - far, Y0 = y0 - far, X1 = x1 + far, Y1 = y1 + far;
+        auto quad = [&](float ax, float ay, float bx, float by) {
+            for (auto [x, y] : {std::pair{ax, ay}, {bx, ay}, {bx, by}, {ax, ay}, {bx, by}, {ax, by}})
+                verts.push_back({x, y, gz, 0, 0, 1, g.x(), g.y(), g.z(), float(TexGrass), 0, 0, 0, 0});
+        };
+        quad(X0, Y0, X1, y0);  // in front
+        quad(X0, y1, X1, Y1);  // behind
+        quad(X0, y0, x0, y1);  // left
+        quad(x1, y0, X1, y1);  // right
     } else {
         // A walkout or split level: the ground falls across the house. Strips across the
         // fall, broken where the slope starts and ends so the creases fall on the house.
@@ -677,8 +745,23 @@ void View3D::drawScene(GLuint target, int w, int h)
     const QColor sky = theme().sky;
     glClearColor(sky.redF(), sky.greenF(), sky.blueF(), 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    const QMatrix4x4 viewProjection = projectionMatrix(float(w) / std::max(1, h)) * viewMatrix();
+    if (m_skyProgram && m_skyProgram->isLinked()) {
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(GL_FALSE);
+        m_skyProgram->bind();
+        m_skyProgram->setUniformValue("inverseViewProjection", viewProjection.inverted());
+        m_skyProgram->setUniformValue("horizon", QVector3D(sky.redF(), sky.greenF(), sky.blueF()));
+        m_skyProgram->setUniformValue("zenith", QVector3D(0.42f, 0.62f, 0.85f));
+        m_skyProgram->setUniformValue("below", QVector3D(0.80f, 0.80f, 0.78f));
+        m_vao.bind();
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        m_vao.release();
+        glDepthMask(GL_TRUE);
+        glEnable(GL_DEPTH_TEST);
+    }
     m_program->bind();
-    m_program->setUniformValue("mvp", projectionMatrix(float(w) / std::max(1, h)) * viewMatrix());
+    m_program->setUniformValue("mvp", viewProjection);
     m_program->setUniformValue("lightMvp", lightMvp);
     m_program->setUniformValue("lightDir", L);
     m_program->setUniformValue("eye", eyePosition());

@@ -36,6 +36,7 @@
 #include <QFont>
 #include <QHash>
 #include <QFontMetricsF>
+#include <QGraphicsView>
 #include <QGraphicsPathItem>
 #include <QGraphicsPolygonItem>
 #include <QPainter>
@@ -51,6 +52,30 @@ using namespace hewn;
 
 namespace {
 
+// The clear width and height of a polygon through a point: the stretch of a level
+// line and of an upright line through `at` that stays inside it.
+QSizeF clearSpanAt(const QPolygonF &poly, QPointF at)
+{
+    auto span = [&](bool across) {
+        std::vector<double> hits;
+        for (int i = 0; i < poly.size(); ++i) {
+            const QPointF a = poly.at(i), b = poly.at((i + 1) % poly.size());
+            const double a0 = across ? a.y() : a.x(), b0 = across ? b.y() : b.x();
+            const double t0 = across ? at.y() : at.x();
+            if ((a0 <= t0) == (b0 <= t0))
+                continue;
+            const double f = (t0 - a0) / (b0 - a0);
+            hits.push_back(across ? a.x() + (b.x() - a.x()) * f : a.y() + (b.y() - a.y()) * f);
+        }
+        std::sort(hits.begin(), hits.end());
+        const double c = across ? at.x() : at.y();
+        for (size_t i = 0; i + 1 < hits.size(); i += 2)
+            if (c >= hits[i] && c <= hits[i + 1])
+                return hits[i + 1] - hits[i];
+        return 0.0;
+    };
+    return {span(true) * 0.9, span(false) * 0.9};
+}
 
 QPolygonF toScene(const Polygon &poly)
 {
@@ -176,16 +201,53 @@ QRectF LabelItem::boundingRect() const
     return QRectF(-130, -h / 2 - 2, 260, h + 4);
 }
 
-void LabelItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidget *)
+void LabelItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidget *widget)
 {
     QFont f = painter->font();
-    f.setPointSizeF(11);
-    painter->setPen(m_dimension && DimensionColor::active() ? theme().dimension : theme().ink);
-    const double h = 16.0 * m_lines.size();
+    double size = 11, step = 16;
+    // A room's name shrinks when zooming out would spill it over the walls, down to a
+    // size that can still be read.
+    if (!m_fit.isEmpty() && widget) {
+        if (const auto *view = qobject_cast<const QGraphicsView *>(widget->parentWidget())) {
+            const double zoom = std::hypot(view->transform().m11(), view->transform().m12());
+            QFont bold = f;
+            bold.setPointSizeF(size);
+            bold.setBold(m_bold);
+            const QFontMetricsF metrics(bold);
+            double widest = 1;
+            for (const QString &line : m_lines)
+                widest = std::max(widest, metrics.horizontalAdvance(line));
+            const double room = std::min(m_fit.width() * zoom / widest, m_fit.height() * zoom / (step * m_lines.size()));
+            const double scale = std::clamp(room, 0.68, 1.0);
+            size *= scale;
+            step *= scale;
+        }
+    }
+    f.setPointSizeF(size);
+    const QColor ink = m_dimension && DimensionColor::active() ? theme().dimension : theme().ink;
+    const double h = step * m_lines.size();
+    // A thin halo in the paper colour keeps names readable where roof, ceiling or
+    // dimension lines run behind them.
+    QColor halo = theme().roomFill;
+    halo.setAlpha(220);
     for (int i = 0; i < m_lines.size(); ++i) {
         f.setBold(m_bold && i == 0);
+        const QRectF r(-130, -h / 2 + step * i, 260, step);
+        if (m_bold) {
+            const QFontMetricsF metrics(f);
+            const QString &line = m_lines.at(i);
+            const QPointF at(-metrics.horizontalAdvance(line) / 2, r.center().y() + (metrics.ascent() - metrics.descent()) / 2);
+            QPainterPath text;
+            text.addText(at, f, line);
+            painter->save();
+            painter->setRenderHint(QPainter::Antialiasing);
+            painter->strokePath(text, QPen(halo, 3.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            painter->fillPath(text, ink);
+            painter->restore();
+            continue;
+        }
+        painter->setPen(ink);
         painter->setFont(f);
-        const QRectF r(-130, -h / 2 + 16.0 * i, 260, 16);
         painter->drawText(r, Qt::AlignCenter, m_lines.at(i));
     }
 }
@@ -732,6 +794,7 @@ void PlanScene::addRooms(const Project &p)
         auto *label = new LabelItem(lines);
         label->setBold(true);
         label->setPos(::toScene(labelPoint(r.boundary)));
+        label->setFitSize(clearSpanAt(toScene(r.boundary), label->pos()));
         label->setZValue(25);  // above walls so names stay readable
         track(label);
     }

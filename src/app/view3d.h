@@ -178,6 +178,11 @@ private:
     qint64 m_lastRebuildMs = 0;
     std::function<hewn::Mesh(const hewn::MeshOptions &)> m_meshSource;
     bool m_fitPending = true;
+    // The camera as the last automatic fit left it, to fit again on a resize until it moves.
+    void rememberAutoFit();
+    bool m_autoFit = false;
+    float m_fitYaw = 0, m_fitPitch = 0, m_fitDistance = 0;
+    QVector3D m_fitTarget;
     bool m_allLevels = false;
     int m_vertexCount = 0;
     int m_groundFirst = 0, m_groundCount = 0;
@@ -185,6 +190,7 @@ private:
 
     std::unique_ptr<QOpenGLShaderProgram> m_program;
     std::unique_ptr<QOpenGLShaderProgram> m_depthProgram;
+    std::unique_ptr<QOpenGLShaderProgram> m_skyProgram;
     QOpenGLVertexArrayObject m_vao;
     QOpenGLBuffer m_vbo{QOpenGLBuffer::VertexBuffer};
     GLuint m_shadowFbo = 0, m_shadowTex = 0;
@@ -195,7 +201,7 @@ private:
     // Orbit camera around m_target, in metres.
     QVector3D m_target;
     float m_yaw = -125.0f;    // degrees, around the vertical axis
-    float m_pitch = 28.0f;   // degrees above the horizon
+    float m_pitch = 16.0f;   // degrees above the horizon
     float m_distance = 20.0f;
     QPoint m_lastMouse;
     QPoint m_pressPos;
