@@ -2801,4 +2801,114 @@ std::vector<RoofLineKind> roofLineKinds(const RoofModel &roof)
     return out;
 }
 
+double RidgeCapRun::length() const
+{
+    const Vec3 d = b - a;
+    return std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+}
+
+std::vector<RidgeCapRun> ridgeCapRuns(const RoofModel &roof)
+{
+    std::vector<RidgeCapRun> out;
+    if (!roof.valid() || roof.style == RoofStyle::Flat)
+        return out;
+    std::vector<Polygon> plans;
+    for (const RoofFace &f : roof.faces) {
+        Polygon poly;
+        for (const Vec3 &v : f.outline)
+            poly.push_back({v.x, v.y});
+        plans.push_back(poly);
+    }
+    const std::vector<RoofLineKind> kinds = roofLineKinds(roof);
+    const double probe = 60.0;  // mm either side of the line
+    for (size_t i = 0; i < roof.lines.size() && i < kinds.size(); ++i) {
+        if (kinds[i] == RoofLineKind::Valley)
+            continue;
+        const auto &[a, b] = roof.lines[i];
+        if (distance(a, b) < 50.0)
+            continue;
+        const Vec2 m = (a + b) * 0.5, n = (b - a).normalized().perpendicular();
+        double zLine = 0;
+        if (!roofHeightAt(roof, m, zLine))
+            continue;
+        // The face on one side that meets the line (and is not hidden under another).
+        auto sideFace = [&](double s, RoofPlane &plane) {
+            const Vec2 q = m + n * (s * probe);
+            double zTop = 0;
+            if (!roofHeightAt(roof, q, zTop))
+                return false;
+            for (size_t fi = 0; fi < roof.faces.size(); ++fi) {
+                const RoofPlane &pl = roof.faces[fi].plane;
+                if (std::abs(pl.at(m) - zLine) > 10.0 || std::abs(pl.at(q) - zTop) > 1.0 || !containsPoint(plans[fi], q))
+                    continue;
+                plane = pl;
+                // A peak: the face falls away from the line.
+                return pl.at(q) < zLine - probe * 0.02;
+            }
+            return false;
+        };
+        RidgeCapRun run;
+        if (!sideFace(1.0, run.left) || !sideFace(-1.0, run.right))
+            continue;
+        run.kind = kinds[i];
+        run.a = {a.x, a.y, (run.left.at(a) + run.right.at(a)) / 2};
+        run.b = {b.x, b.y, (run.left.at(b) + run.right.at(b)) / 2};
+        out.push_back(run);
+    }
+    return out;
+}
+
+void addRidgeCapToMesh(const RoofModel &roof, Mesh &mesh, unsigned color)
+{
+    // Cap shingles 12" wide, folded over the peak: 6" down each face. They
+    // lie on the field shingles (a 3/8" step at their edges) and stand a
+    // little proud of the peak where the two layers bend over it.
+    const double half = units::inches(6), edge = units::inches(0.375), crown = units::inches(0.875);
+    auto add = [&](Vec3 p0, Vec3 p1, Vec3 p2, Vec3 want) {
+        Vec3 nrm = normalize(cross(p1 - p0, p2 - p0));
+        if (nrm.x * want.x + nrm.y * want.y + nrm.z * want.z < 0) {
+            std::swap(p1, p2);
+            nrm = nrm * -1.0;
+        }
+        Triangle t{{p0, p1, p2}, nrm, Surface::Roof};
+        t.color = color;
+        mesh.triangles.push_back(t);
+    };
+    auto quad = [&](Vec3 p0, Vec3 p1, Vec3 p2, Vec3 p3, Vec3 want) {
+        add(p0, p1, p2, want);
+        add(p0, p2, p3, want);
+    };
+    for (const RidgeCapRun &r : ridgeCapRuns(roof)) {
+        const Vec2 a{r.a.x, r.a.y}, b{r.b.x, r.b.y};
+        const Vec2 d = (b - a).normalized(), n = d.perpendicular();
+        // Plan offset to a point 6" down the slope of a face, across the line.
+        auto across = [&](const RoofPlane &pl, Vec2 u) {
+            const double k = pl.a * u.x + pl.b * u.y;
+            return u * (half / std::sqrt(1 + k * k));
+        };
+        const Vec2 offL = across(r.left, n), offR = across(r.right, n * -1.0);
+        struct Section {
+            Vec3 c, l, l0, r, r0, base;
+        };
+        auto section = [&](Vec3 p) {
+            const Vec2 q{p.x, p.y}, ql = q + offL, qr = q + offR;
+            const double zl = r.left.at(ql), zr = r.right.at(qr);
+            return Section{{p.x, p.y, p.z + crown}, {ql.x, ql.y, zl + edge}, {ql.x, ql.y, zl},
+                           {qr.x, qr.y, zr + edge}, {qr.x, qr.y, zr}, p};
+        };
+        const Section sa = section(r.a), sb = section(r.b);
+        const Vec3 up{0, 0, 1}, left{n.x, n.y, 0}, right{-n.x, -n.y, 0}, fwd{d.x, d.y, 0};
+        quad(sa.c, sb.c, sb.l, sa.l, up);
+        quad(sa.c, sa.r, sb.r, sb.c, up);
+        quad(sa.l, sb.l, sb.l0, sa.l0, left);
+        quad(sa.r, sa.r0, sb.r0, sb.r, right);
+        for (const auto &[s, out] : {std::pair{sa, fwd * -1.0}, std::pair{sb, fwd}}) {
+            add(s.base, s.l0, s.l, out);
+            add(s.base, s.l, s.c, out);
+            add(s.base, s.c, s.r, out);
+            add(s.base, s.r, s.r0, out);
+        }
+    }
+}
+
 } // namespace hewn

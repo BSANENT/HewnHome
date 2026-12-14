@@ -1750,6 +1750,78 @@ private slots:
         QVERIFY(std::abs(r.eaveHeight - (units::feet(9) + r.heel - units::inches(6))) < 0.01);
     }
 
+    void ridgeCapOnShingleRidgesAndHips()
+    {
+        Project p;
+        const double f = units::feet(1);
+        addLoop(p, {{0, 0}, {40 * f, 0}, {40 * f, 30 * f}, {0, 30 * f}});
+        p.roof.enabled = true;
+        // A hip roof: capped along the ridge and all four hips, on the roof surface.
+        RoofModel r = buildRoof(p);
+        std::vector<RidgeCapRun> runs = ridgeCapRuns(r);
+        QCOMPARE(runs.size(), size_t(5));
+        double total = 0, lines = 0;
+        for (const RidgeCapRun &c : runs) {
+            total += c.length();
+            double z = 0;
+            QVERIFY(roofHeightAt(r, {(c.a.x + c.b.x) / 2, (c.a.y + c.b.y) / 2}, z));
+            QVERIFY(std::abs(z - (c.a.z + c.b.z) / 2) < 1.0);
+        }
+        for (double l : r.lineLengths)
+            lines += l;
+        QVERIFY(std::abs(total - lines) < 1.0);
+        QCOMPARE(std::count_if(runs.begin(), runs.end(), [](const RidgeCapRun &c) { return c.kind == RoofLineKind::Hip; }), 4L);
+        // It stands on the roof in 3D, above the field shingles.
+        Mesh m;
+        addRidgeCapToMesh(r, m);
+        QVERIFY(!m.triangles.empty());
+        for (const Triangle &t : m.triangles)
+            for (const Vec3 &v : t.p) {
+                double z = 0;
+                if (roofHeightAt(r, {v.x, v.y}, z))
+                    QVERIFY(v.z > z - 1.0);
+            }
+
+        // An L: the valley is not capped.
+        Project l;
+        addLoop(l, {{0, 0}, {40 * f, 0}, {40 * f, 20 * f}, {20 * f, 20 * f}, {20 * f, 40 * f}, {0, 40 * f}});
+        l.roof.enabled = true;
+        r = buildRoof(l);
+        runs = ridgeCapRuns(r);
+        const auto kinds = roofLineKinds(r);
+        QVERIFY(std::count(kinds.begin(), kinds.end(), RoofLineKind::Valley) > 0);
+        QCOMPARE(long(runs.size()), long(std::count_if(kinds.begin(), kinds.end(), [](RoofLineKind k) { return k != RoofLineKind::Valley; })));
+
+        // A gambrel's slope breaks are not ridges.
+        p.roof.style = RoofStyle::Gambrel;
+        r = buildRoof(p);
+        runs = ridgeCapRuns(r);
+        for (const RidgeCapRun &c : runs)
+            QVERIFY(std::abs(c.a.z - r.ridgeHeight) < 1.0 || c.kind == RoofLineKind::Hip);
+
+        // The materials list counts bundles of cap for shingles only.
+        p.roof.style = RoofStyle::Hip;
+        auto capLine = [](const Project &q) {
+            for (const MaterialLine &m : materialsList(q))
+                if (m.item.startsWith(QLatin1String("Hip and ridge cap shingles")))
+                    return m;
+            return MaterialLine{};
+        };
+        const MaterialLine cap = capLine(p);
+        QCOMPARE(cap.unit, QStringLiteral("bundles"));
+        QCOMPARE(cap.quantity, std::ceil(lines / units::feet(1) * 1.1 / kRidgeCapFeetPerBundle));
+        QVERIFY(cap.note.contains(QLatin1String("lin ft of hips")));
+        QVERIFY(typicalUnitPrice(cap) > 0);
+        auto roofTriangles = [](const Project &q) {
+            const Mesh mesh = buildMesh(q);
+            return std::count_if(mesh.triangles.begin(), mesh.triangles.end(), [](const Triangle &t) { return t.surface == Surface::Roof; });
+        };
+        const auto shingled = roofTriangles(p);
+        p.exterior.roofing = RoofingKind::StandingSeamMetal;
+        QVERIFY(roofTriangles(p) < shingled);  // no shingle cap on a metal roof
+        QVERIFY(capLine(p).item.isEmpty());
+    }
+
     void hipRoofOnLShapeCoversItOnce()
     {
         Project p;

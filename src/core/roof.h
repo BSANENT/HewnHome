@@ -190,6 +190,24 @@ bool roofHeightAt(const RoofModel &roof, Vec2 p, double &z);
 enum class RoofLineKind { Ridge, Hip, Valley };
 std::vector<RoofLineKind> roofLineKinds(const RoofModel &roof);
 
+// The ridges and hips a shingle roof is capped along: every roof line that
+// is a peak across it (both faces fall away from it), so not valleys, nor
+// the break of a gambrel or mansard. `a` and `b` are on the roof surface;
+// `left` and `right` are the faces either side (left looking from a to b).
+struct RidgeCapRun {
+    Vec3 a, b;
+    RoofLineKind kind = RoofLineKind::Ridge;  // Ridge or Hip
+    RoofPlane left, right;
+    double length() const;  // along the slope
+};
+std::vector<RidgeCapRun> ridgeCapRuns(const RoofModel &roof);
+// Hip and ridge cap shingles over those runs: a folded strip 12" wide,
+// lying on both faces, crowned over the peak (Surface::Roof).
+void addRidgeCapToMesh(const RoofModel &roof, Mesh &mesh, unsigned color = 0);
+// Lineal feet of ridge cap one bundle covers (about 25' for the common
+// pre-cut hip and ridge shingles; it varies by product).
+constexpr double kRidgeCapFeetPerBundle = 25.0;
+
 // The rafter size for a horizontal run, from a simple span table
 // (2x6 to 12', 2x8 to 16', 2x10 to 19', else 2x12).
 QString rafterSize(double run);

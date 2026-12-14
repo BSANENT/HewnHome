@@ -173,7 +173,7 @@ const Price kPriceBook[] = {
     // Roofing
     {"Architectural shingles", 42.0}, {"Starter strip shingles", 1.1}, {"Standing seam metal panels", 6.0},
     {"Metal ridge and hip cap", 9.0}, {"Panel clips", 18.0}, {"Concrete roof tiles", 2.6}, {"Ridge and hip tiles", 6.0},
-    {"Synthetic underlayment", 130.0}, {"Drip edge", 11.0}, {"Ridge and hip cap shingles", 3.2},
+    {"Synthetic underlayment", 130.0}, {"Drip edge", 11.0}, {"Hip and ridge cap shingles", 62.0}, {"Ice and water shield", 1.6},
 };
 
 } // namespace
