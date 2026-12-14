@@ -576,6 +576,21 @@ bool Project::setLayerVisible(Id id, bool visible)
     return true;
 }
 
+bool Project::setLayerLocked(Id id, bool locked)
+{
+    auto it = findById(m_layers, id);
+    if (it == m_layers.end())
+        return false;
+    it->locked = locked;
+    return true;
+}
+
+bool Project::isLayerLocked(Id id) const
+{
+    const Layer *l = layer(id);
+    return l && l->locked;
+}
+
 const Wall *Project::wall(Id id) const
 {
     auto it = findById(m_walls, id);

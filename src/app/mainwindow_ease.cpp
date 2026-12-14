@@ -10,7 +10,9 @@
 #include "planview.h"
 #include "polebarnworkspace.h"
 #include "recentprojects.h"
+#include "similar.h"
 #include "snappanel.h"
+#include "mesh.h"
 
 #include <QApplication>
 #include <QButtonGroup>
@@ -22,10 +24,16 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QFrame>
+#include <QMessageBox>
+#include <QTimer>
+#include <QToolButton>
+#include <QUndoStack>
 #include <QGroupBox>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMenu>
 #include <QMenuBar>
 #include <QPushButton>
@@ -172,12 +180,180 @@ void MainWindow::createEaseTools()
     keys->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Slash));
     keys->setToolTip(tr("Every keyboard shortcut, searchable"));
 
+    // --- Lock layers: right-click a layer in the Layers panel. A view setting, like
+    // showing and hiding, so it saves with the plan but is not an undo step.
+    if (m_layers) {
+        m_layers->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(m_layers, &QListWidget::customContextMenuRequested, this, [this](QPoint at) {
+            QListWidgetItem *item = m_layers->itemAt(at);
+            if (!item)
+                return;
+            const Id id = item->data(Qt::UserRole).toULongLong();
+            const bool locked = m_doc->project().isLayerLocked(id);
+            QMenu menu(this);
+            menu.addAction(locked ? tr("Unlock “%1”").arg(item->text()) : tr("Lock “%1”").arg(item->text()), this,
+                           [this, id, locked] { setLayerLocked(id, !locked); });
+            menu.addAction(tr("Unlock all layers"), this, [this] {
+                for (const Layer &l : m_doc->project().layers())
+                    if (l.locked)
+                        setLayerLocked(l.id, false);
+            });
+            menu.exec(m_layers->viewport()->mapToGlobal(at));
+        });
+    }
+
+    // --- Page Up and Page Down go a floor up or down on the plan.
+    {
+        QMenu *floors = menuTitled(menuBar(), tr("F&loors"));
+        auto add = [&](const QString &text, QKeySequence key, int step) {
+            auto *a = new QAction(text, this);
+            a->setShortcut(key);
+            a->setShortcutContext(Qt::WidgetWithChildrenShortcut);  // the plan's own keys; Layout and 3D keep theirs
+            connect(a, &QAction::triggered, this, [this, step] { stepFloor(step); });
+            m_view->addAction(a);
+            if (floors) {
+                if (step > 0)
+                    floors->insertSeparator(floors->actions().value(0));
+                floors->insertAction(floors->actions().value(step > 0 ? 0 : 1), a);
+            }
+            return a;
+        };
+        add(tr("Go to the floor above"), QKeySequence(Qt::Key_PageUp), 1)
+            ->setToolTip(tr("Draw on the floor above (Page Up on the plan)"));
+        add(tr("Go to the floor below"), QKeySequence(Qt::Key_PageDown), -1)
+            ->setToolTip(tr("Draw on the floor below (Page Down on the plan)"));
+    }
+
+    // --- Everything back in 3D after Hide this or Show only this (right-click in 3D).
+    if (m_viewMenu) {
+        QAction *all = m_viewMenu->addAction(tr("Show everything in 3D"), this, [this] { m_view3d->showAllSurfaces(); });
+        all->setToolTip(tr("Bring back what was hidden in 3D with right-click > Hide or Show only"));
+    }
+
     // Pole barns go in the recent list too.
     if (m_barn)
         connect(m_barn, &PoleBarnWorkspace::titleChanged, this, [this] {
             if (!m_barn->filePath().isEmpty())
                 recent::note(m_barn->filePath());
         });
+}
+
+void MainWindow::setLayerLocked(Id layer, bool locked)
+{
+    if (!m_doc->project().setLayerLocked(layer, locked))
+        return;
+    // Anything picked on it lets go.
+    if (locked)
+        for (QGraphicsItem *item : m_scene->selectedItems())
+            if (const Id id = item->data(kIdRole).toULongLong(); id && itemLocked(m_doc->project(), id))
+                item->setSelected(false);
+    refresh();
+    const Layer *l = m_doc->project().layer(layer);
+    statusBar()->showMessage(locked ? tr("%1 is locked: it shows, but can't be picked or changed.").arg(l ? l->name : QString())
+                                    : tr("%1 is unlocked.").arg(l ? l->name : QString()),
+                             5000);
+}
+
+void MainWindow::stepFloor(int step)
+{
+    Project &p = m_doc->project();
+    const auto &levels = p.levels();
+    int at = 0;
+    for (size_t i = 0; i < levels.size(); ++i)
+        if (levels[i].id == p.activeLevel())
+            at = int(i);
+    const int next = at + step;
+    if (next < 0 || next >= int(levels.size())) {
+        m_view->explainClick(levels.size() == 1 ? tr("This plan has one floor. Floors > Add floor above makes another.")
+                             : step > 0        ? tr("This is the top floor.")
+                                               : tr("This is the bottom floor."));
+        return;
+    }
+    p.setActiveLevel(levels[size_t(next)].id);
+    m_doc->notifyChanged();  // switching floors is not an edit, so it is not in undo history
+    statusBar()->showMessage(tr("Now drawing on %1").arg(levels[size_t(next)].name), 3000);
+}
+
+// ----------------------------------------------------------------- banner with Undo
+
+// Fewer popups: news after a change (and "do this first" notes) show in a
+// banner over the top of the plan, with Undo for a change, instead of a box to
+// click away. It goes by itself after a while. Settings can bring the boxes back.
+void MainWindow::showBanner(const QString &text, bool offerUndo, const QString &title)
+{
+    if (!QSettings().value(QStringLiteral("plan/undoBanner"), true).toBool()) {
+        if (!offerUndo)
+            QMessageBox::information(this, title.isEmpty() ? tr("HewnHome") : title, text);
+        else
+            statusBar()->showMessage(text, 8000);
+        return;
+    }
+    if (!m_banner) {
+        m_banner = new QFrame(m_view);
+        m_banner->setObjectName(QStringLiteral("undoBanner"));
+        m_banner->setStyleSheet(QStringLiteral("#undoBanner { background: #2f3b45; border-radius: 6px; } "
+                                               "#undoBanner QLabel { color: white; } "
+                                               "#undoBanner QPushButton { color: white; background: #4a90c2; border: none; "
+                                               "border-radius: 4px; padding: 3px 12px; font-weight: bold; } "
+                                               "#undoBanner QToolButton { color: #cfd8dc; border: none; }"));
+        auto *row = new QHBoxLayout(m_banner);
+        row->setContentsMargins(12, 6, 6, 6);
+        m_bannerText = new QLabel(m_banner);
+        m_bannerText->setWordWrap(true);
+        m_bannerText->setMaximumWidth(520);
+        row->addWidget(m_bannerText, 1);
+        m_bannerUndo = new QPushButton(tr("Undo"), m_banner);
+        m_bannerUndo->setObjectName(QStringLiteral("bannerUndo"));
+        row->addWidget(m_bannerUndo);
+        auto *close = new QToolButton(m_banner);
+        close->setText(QStringLiteral("✕"));
+        close->setToolTip(tr("Close"));
+        row->addWidget(close);
+        connect(close, &QToolButton::clicked, m_banner, &QWidget::hide);
+        connect(m_bannerUndo, &QPushButton::clicked, this, [this] {
+            // Undo only the change the banner is about, not something done since.
+            if (m_doc->undoStack()->index() == m_bannerUndoIndex)
+                m_doc->undoStack()->undo();
+            m_banner->hide();
+        });
+        m_bannerTimer = new QTimer(this);
+        m_bannerTimer->setSingleShot(true);
+        connect(m_bannerTimer, &QTimer::timeout, m_banner, &QWidget::hide);
+        // A later change makes its Undo out of date.
+        connect(m_doc->undoStack(), &QUndoStack::indexChanged, this, [this](int index) {
+            if (m_bannerUndo->isVisible() && index != m_bannerUndoIndex)
+                m_bannerUndo->hide();
+        });
+    }
+    m_bannerText->setText(text);
+    m_bannerUndoIndex = m_doc->undoStack()->index();
+    m_bannerUndo->setVisible(offerUndo && m_doc->undoStack()->canUndo());
+    m_banner->adjustSize();
+    m_banner->move(std::max(8, (m_view->width() - m_banner->width()) / 2), 10);
+    m_banner->show();
+    m_banner->raise();
+    m_bannerTimer->start(offerUndo ? 15000 : 9000);
+}
+
+QString MainWindow::bannerText() const
+{
+    return m_banner && m_banner->isVisible() ? m_bannerText->text() : QString();
+}
+
+// ----------------------------------------------------------------- hide or isolate in 3D
+
+void MainWindow::add3dVisibility(QMenu &menu, const View3D::Pick &pick)
+{
+    const Surface s = pick.surface == Surface::Fascia ? Surface::Trim : pick.surface;
+    const QString what = surfaceLabel(s).toLower();
+    menu.addSeparator();
+    menu.addAction(tr("Hide %1 in 3D").arg(what), this, [this, s, what] {
+        m_view3d->hideSurface(s);
+        statusBar()->showMessage(tr("%1 hidden in 3D. Right-click > Show everything brings it back.").arg(surfaceLabel(s)), 6000);
+    });
+    menu.addAction(tr("Show only %1").arg(what), this, [this, s] { m_view3d->showOnlySurface(s); });
+    if (m_view3d->anySurfaceHidden())
+        menu.addAction(tr("Show everything"), this, [this] { m_view3d->showAllSurfaces(); });
 }
 
 void MainWindow::fillRecentMenu()

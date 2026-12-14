@@ -69,7 +69,7 @@ std::vector<Id> similarItems(const Project &p, const std::vector<Id> &picked)
 {
     std::vector<Id> out;
     auto add = [&](Id id) {
-        if (std::find(out.begin(), out.end(), id) == out.end())
+        if (!itemLocked(p, id) && std::find(out.begin(), out.end(), id) == out.end())
             out.push_back(id);
     };
     for (Id id : picked) {
@@ -109,6 +109,31 @@ std::vector<Id> similarItems(const Project &p, const std::vector<Id> &picked)
         }
     }
     return out;
+}
+
+Id itemLayer(const Project &p, Id id)
+{
+    if (const Wall *w = p.wall(id))
+        return w->layer;
+    if (const Opening *o = p.opening(id))
+        return o->layer;
+    if (const Room *r = p.room(id))
+        return r->layer;
+    if (const Stair *s = p.stair(id))
+        return s->layer;
+    if (const Fixture *f = p.fixture(id))
+        return f->layer;
+    if (const Annotation *a = p.annotation(id))
+        return a->layer;
+    if (const Deck *d = p.deck(id))
+        return d->layer;
+    return 0;
+}
+
+bool itemLocked(const Project &p, Id id)
+{
+    const Id layer = itemLayer(p, id);
+    return layer && p.isLayerLocked(layer);
 }
 
 QString describeItems(const Project &p, const std::vector<Id> &ids)

@@ -1434,6 +1434,12 @@ bool PlanView::beginDrag(QMouseEvent *event)
             return true;
         }
     const Hit hit = hitTest(m_doc->project(), p, kSnapPixels / transform().m11());
+    if (hit.kind != HitKind::None && itemLocked(m_doc->project(), hit.id)) {
+        const Layer *layer = m_doc->project().layer(itemLayer(m_doc->project(), hit.id));
+        explainClick(tr("That is on the %1 layer, which is locked. Unlock it in the Layers panel to change it.")
+                         .arg(layer ? layer->name : tr("locked")));
+        return true;  // nothing to pick or drag
+    }
     if (hit.kind == HitKind::None)
         return beginRoomEdgeDrag(event);  // a side of a room, walls or not
     // Pressing on one of several selected walls drags them all together.

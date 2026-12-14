@@ -11,6 +11,8 @@
 #include "newprojectdialog.h"
 #include "recentprojects.h"
 #include "units.h"
+#include "view3d.h"
+#include "mesh.h"
 
 #include <QAbstractButton>
 #include <QApplication>
@@ -527,6 +529,98 @@ private slots:
             d->findChild<QLineEdit *>()->setText(QStringLiteral("similar"));
             QCOMPARE(rows(), QStringList{QStringLiteral("Select similar")});
         });
+    }
+
+    // #12 A locked layer shows but its things can't be picked or dragged.
+    void lockLayers()
+    {
+        frame({-ft(5), -ft(5)}, {ft(70), ft(45)});
+        view->setTool(Tool::Select);
+        const Project &p = doc->project();
+        const Id wall = exteriorWalls().front();
+        w->setLayerLocked(p.wallLayer(), true);
+        QVERIFY(p.isLayerLocked(p.wallLayer()));
+        // Select all leaves the walls out; a drag on one does nothing but say why.
+        action(QStringLiteral("Select all"))->trigger();
+        for (Id id : scene->selectedIds())
+            QVERIFY(!p.wall(id));
+        scene->clearSelection();
+        const Wall before = *p.wall(wall);
+        Vec2 mid = (before.start + before.end) * 0.5;
+        for (const Opening &o : p.openingsOnWall(wall))
+            if (std::abs(o.offset - before.length() / 2) < o.width)
+                mid = before.start + (before.end - before.start) * 0.15;
+        QTest::mousePress(view->viewport(), Qt::LeftButton, {}, px(mid));
+        QTest::mouseMove(view->viewport(), px(mid + Vec2{0, ft(3)}));
+        QTest::mouseRelease(view->viewport(), Qt::LeftButton, {}, px(mid + Vec2{0, ft(3)}));
+        QCOMPARE(p.wall(wall)->start.x, before.start.x);
+        QCOMPARE(p.wall(wall)->start.y, before.start.y);
+        QVERIFY2(view->clickExplanation().contains(QStringLiteral("locked")), qPrintable(view->clickExplanation()));
+        w->setLayerLocked(p.wallLayer(), false);
+        action(QStringLiteral("Select all"))->trigger();
+        bool anyWall = false;
+        for (Id id : scene->selectedIds())
+            anyWall = anyWall || p.wall(id);
+        QVERIFY(anyWall);
+    }
+
+    // #11 Page Up and Page Down change floors on the plan.
+    void pageUpDownFloors()
+    {
+        doc->newProject(buildTemplate(StarterTemplate::TwoStory));
+        QApplication::processEvents();
+        const Project &p = doc->project();
+        QVERIFY(p.levels().size() >= 2);
+        doc->project().setActiveLevel(p.levels()[0].id);
+        doc->notifyChanged();
+        w->activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(w));
+        view->setFocus();
+        QTest::keyClick(view->viewport(), Qt::Key_PageUp);
+        QCOMPARE(p.activeLevel(), p.levels()[1].id);
+        QTest::keyClick(view->viewport(), Qt::Key_PageUp);  // the top: stays, and says so
+        QCOMPARE(p.activeLevel(), p.levels().back().id);
+        QTest::keyClick(view->viewport(), Qt::Key_PageDown);
+        QCOMPARE(p.activeLevel(), p.levels()[p.levels().size() - 2].id);
+    }
+
+    // #8 Deleting a floor asks nothing; a banner offers Undo.
+    void bannerWithUndo()
+    {
+        doc->newProject(buildTemplate(StarterTemplate::TwoStory));
+        QApplication::processEvents();
+        const int floors = int(doc->project().levels().size());
+        QAction *del = action(QStringLiteral("Delete this floor"));
+        QVERIFY(del);
+        del->trigger();
+        QCOMPARE(int(doc->project().levels().size()), floors - 1);
+        QVERIFY2(w->bannerText().startsWith(QStringLiteral("Deleted")), qPrintable(w->bannerText()));
+        auto *undo = w->findChild<QPushButton *>(QStringLiteral("bannerUndo"));
+        QVERIFY(undo && undo->isVisible());
+        undo->click();
+        QCOMPARE(int(doc->project().levels().size()), floors);
+        QVERIFY(w->bannerText().isEmpty());
+    }
+
+    // #19 Hide this / show only this in 3D.
+    void hideOrIsolateIn3d()
+    {
+        auto *v3 = w->findChild<View3D *>();
+        QVERIFY(v3);
+        QVERIFY(!v3->anySurfaceHidden());
+        v3->hideSurface(Surface::Roof);
+        QVERIFY(!v3->surfaceShown(Surface::Roof));
+        QVERIFY(v3->surfaceShown(Surface::Siding));
+        v3->showOnlySurface(Surface::Cabinet);
+        QVERIFY(v3->surfaceShown(Surface::Cabinet));
+        QVERIFY(!v3->surfaceShown(Surface::Siding));
+        QVERIFY(!v3->surfaceShown(Surface::Roof));
+        action(QStringLiteral("Show everything in 3D"))->trigger();
+        QVERIFY(!v3->anySurfaceHidden());
+        // Fascia goes with trim.
+        v3->hideSurface(Surface::Fascia);
+        QVERIFY(!v3->surfaceShown(Surface::Trim));
+        v3->showAllSurfaces();
     }
 };
 

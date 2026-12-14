@@ -274,7 +274,7 @@ void MainWindow::createActions()
     })->setToolTip(tr("Materials and costs by phase (foundation, framing, dry-in, finish), with a draw schedule"));
     file->addAction(tr("Export p&lot plan…"), this, [this] {
         if (sitePlan(m_doc->project()).empty()) {
-            QMessageBox::information(this, tr("Plot plan"), tr("Draw the first floor's exterior walls first."));
+            showBanner(tr("Draw the first floor's exterior walls first."), false, tr("Plot plan"));
             return;
         }
         QString path = QFileDialog::getSaveFileName(this, tr("Export plot plan"),
@@ -1449,6 +1449,7 @@ void MainWindow::surfaceClicked(const View3D::Pick &pick, QPoint globalPos, bool
     popup.addSeparator();
     popup.addAction(oneWall ? tr("Back to the room's colour") : tr("Back to the usual colour"), this,
                     [this, pick] { setSurfaceColour(pick, std::nullopt); });
+    add3dVisibility(popup, pick);
     popup.exec(globalPos);
 }
 
@@ -1871,7 +1872,7 @@ void MainWindow::editSite()
 {
     const Project &p = m_doc->project();
     if (sitePlan(p).empty()) {
-        QMessageBox::information(this, tr("Site and lot"), tr("Draw the first floor's exterior walls first, so the house has a footprint to place on the lot."));
+        showBanner(tr("Draw the first floor's exterior walls first, so the house has a footprint to place on the lot."), false, tr("Site and lot"));
         return;
     }
     SiteSettings s = effectiveSite(p);
@@ -2481,9 +2482,8 @@ void MainWindow::editRoof()
 
     const RoofModel roof = buildRoof(m_doc->project());
     if (next.enabled && top && !roof.valid())
-        QMessageBox::information(this, tr("Roof"),
-                                 tr("The exterior walls don't close up yet, so there's no roof to build. "
-                                    "Join the walls into a loop and the roof will appear."));
+        showBanner(tr("The exterior walls don't close up yet, so there's no roof to build. "
+                      "Join the walls into a loop and the roof will appear."), false, tr("Roof"));
 }
 
 void MainWindow::addDormer(Vec2 at, DormerKind kind, const QString &name)
@@ -3070,10 +3070,10 @@ void MainWindow::createFloorControls()
         const SitePlan plan = sitePlan(m_doc->project());
         const std::vector<Polygon> sw = suggestSwales(m_doc->project(), plan);
         if (sw.empty()) {
-            QMessageBox::information(this, tr("Swales"),
-                                     siteGround(plan, plan.empty() ? Vec2{} : centroid(plan.footprint))
-                                         ? tr("The ground falls away from the house on every side, so no swale is needed.")
-                                         : tr("Swales follow the ground: enter lot corner grades under Site and lot…, or import a survey, first."));
+            showBanner(siteGround(plan, plan.empty() ? Vec2{} : centroid(plan.footprint))
+                           ? tr("The ground falls away from the house on every side, so no swale is needed.")
+                           : tr("Swales follow the ground: enter lot corner grades under Site and lot…, or import a survey, first."),
+                       false, tr("Swales"));
             return;
         }
         siteEdit(tr("Add swales"), [sw](Project &p) {
@@ -3121,8 +3121,8 @@ void MainWindow::createFloorControls()
     auto framedOnly = [this] {
         if (hasFramedFloor(m_doc->project().foundation.kind))
             return true;
-        QMessageBox::information(this, tr("Posts and girders"),
-                                 tr("Posts and girders carry a framed floor: choose a crawlspace or basement under Foundation… first."));
+        showBanner(tr("Posts and girders carry a framed floor: choose a crawlspace or basement under Foundation… first."), false,
+                   tr("Posts and girders"));
         return false;
     };
     menu->addAction(tr("Add post or pier"), this, [this, framedOnly] {
@@ -3170,14 +3170,12 @@ void MainWindow::createFloorControls()
     menu->addAction(tr("Delete this floor"), this, [this] {
         const Project &p = m_doc->project();
         if (p.levels().size() <= 1) {
-            QMessageBox::information(this, tr("Delete floor"), tr("A house needs at least one floor."));
+            showBanner(tr("A house needs at least one floor."), false, tr("Delete floor"));
             return;
         }
-        const Level *l = p.level(p.activeLevel());
-        if (QMessageBox::question(this, tr("Delete floor"),
-                                  tr("Delete “%1” and everything on it? You can undo this.").arg(l->name)) != QMessageBox::Yes)
-            return;
+        const QString name = p.level(p.activeLevel())->name;
         floorEdit(tr("Delete floor"), [](Project &q) { q.removeLevel(q.activeLevel()); });
+        showBanner(tr("Deleted “%1” and everything on it.").arg(name), true);
     });
     createSketchMenu();
     createRemodelMenu();
@@ -3500,9 +3498,15 @@ void MainWindow::refresh()
     m_layers->clear();
     for (const Layer &l : p.layers()) {
         auto *item = new QListWidgetItem(l.name, m_layers);
-        item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+        item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable | Qt::ItemIsSelectable);
         item->setCheckState(l.visible ? Qt::Checked : Qt::Unchecked);
         item->setData(Qt::UserRole, QVariant::fromValue<qulonglong>(l.id));
+        if (l.locked) {
+            item->setIcon(toolIcon(QStringLiteral("lock")));
+            item->setToolTip(tr("Locked: it shows, but can't be picked or changed. Right-click to unlock."));
+        } else {
+            item->setToolTip(tr("Tick to show, untick to hide. Right-click to lock it."));
+        }
     }
     m_updatingLayers = false;
 
@@ -3587,7 +3591,7 @@ void MainWindow::sendToPlanSet()
 {
     const Project &p = m_doc->project();
     if (p.walls().empty()) {
-        QMessageBox::information(this, tr("Send to plan set"), tr("Draw some walls or rooms first."));
+        showBanner(tr("Draw some walls or rooms first."), false, tr("Send to plan set"));
         return;
     }
     struct Choice {

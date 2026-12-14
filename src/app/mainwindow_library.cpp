@@ -141,7 +141,7 @@ void MainWindow::saveToPlanLibrary()
 {
     const Project &p = m_doc->project();
     if (p.walls().empty()) {
-        QMessageBox::information(this, tr("Save to plan library"), tr("Draw a house first."));
+        showBanner(tr("Draw a house first."), false, tr("Save to plan library"));
         return;
     }
     QDialog dialog(this);
@@ -184,9 +184,8 @@ void MainWindow::newFromLibrary()
     const QString dir = libraryDir();
     std::vector<LibraryPlan> plans = listLibrary(dir);
     if (plans.empty()) {
-        QMessageBox::information(this, tr("Plan library"),
-                                 tr("Your plan library is empty. Open a house you've drawn and use File > Save to plan library… "
-                                    "to keep it as a plan to start new jobs from."));
+        showBanner(tr("Your plan library is empty. Open a house you've drawn and use File > Save to plan library… "
+                      "to keep it as a plan to start new jobs from."), false, tr("Plan library"));
         return;
     }
     QDialog dialog(this);
@@ -262,7 +261,7 @@ void MainWindow::kitchenFinishes()
 {
     const Room *room = roomForLayout(RoomType::Kitchen);
     if (!room) {
-        QMessageBox::information(this, tr("Kitchen finishes"), tr("Select the kitchen room first (click inside it in Select)."));
+        showBanner(tr("Select the kitchen room first (click inside it in Select)."), false, tr("Kitchen finishes"));
         return;
     }
     const Id roomId = room->id;

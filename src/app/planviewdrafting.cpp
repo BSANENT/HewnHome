@@ -385,7 +385,7 @@ void PlanView::spaceOpeningsOnSelectedWall()
         else if (const Opening *o = proj.opening(id))
             wall = proj.wall(o->wallId);
     if (!wall) {
-        QMessageBox::information(this, tr("Space evenly on a wall"), tr("Select a wall (or a door or window in it) first."));
+        explainClick(tr("Select a wall (or a door or window in it) first, then Space evenly on a wall."));
         return;
     }
     const Id wallId = wall->id;

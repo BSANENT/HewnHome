@@ -340,6 +340,8 @@ void View3D::rebuild()
         options.landscape = true;  // trees and shrubs from the site plan
         m_mesh = buildMesh(p, (m_walking || m_allLevels) && !p.levels().empty() ? p.levels().back().id : p.activeLevel(), options);
     }
+    if (anySurfaceHidden())
+        std::erase_if(m_mesh.triangles, [this](const Triangle &t) { return !surfaceShown(t.surface); });
     if (m_fitPending && !m_mesh.empty()) {
         fitCamera();
         m_fitPending = false;
@@ -350,6 +352,45 @@ void View3D::rebuild()
         }
     }
     m_pendingZoom = 0;
+}
+
+// Trim and fascia go together, as they are named together in the 3D menu.
+static int surfaceGroup(Surface s) { return s == Surface::Fascia ? int(Surface::Trim) : int(s); }
+
+bool View3D::surfaceShown(Surface s) const
+{
+    const int g = surfaceGroup(s);
+    if (m_onlySurface >= 0)
+        return g == m_onlySurface;
+    return std::find(m_hiddenSurfaces.begin(), m_hiddenSurfaces.end(), g) == m_hiddenSurfaces.end();
+}
+
+void View3D::hideSurface(Surface s)
+{
+    if (m_onlySurface >= 0) {
+        // Hiding the one kind showing brings everything else back instead.
+        m_onlySurface = -1;
+        m_hiddenSurfaces.clear();
+    }
+    m_hiddenSurfaces.push_back(surfaceGroup(s));
+    m_dirty = true;
+    update();
+}
+
+void View3D::showOnlySurface(Surface s)
+{
+    m_hiddenSurfaces.clear();
+    m_onlySurface = surfaceGroup(s);
+    m_dirty = true;
+    update();
+}
+
+void View3D::showAllSurfaces()
+{
+    m_hiddenSurfaces.clear();
+    m_onlySurface = -1;
+    m_dirty = true;
+    update();
 }
 
 void View3D::resetCamera()

@@ -1034,6 +1034,9 @@ public:
     const Room *room(Id id) const;
     const Layer *layer(Id id) const;
     bool isLayerVisible(Id id) const;
+    // A locked layer shows but its things can't be picked or changed on the plan.
+    bool setLayerLocked(Id id, bool locked);
+    bool isLayerLocked(Id id) const;
 
     // Openings hosted by a wall, used when a wall is deleted and restored.
     std::vector<Opening> openingsOnWall(Id wallId) const;

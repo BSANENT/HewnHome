@@ -1,4 +1,5 @@
 #include "planscene.h"
+#include "similar.h"
 #include <QFontMetricsF>
 #include <QGraphicsView>
 #include "wallsections.h"
@@ -337,6 +338,15 @@ void PlanScene::rebuild(const Project &project)
     addSectionMark(project);
     addWallSectionMarks(project);
     m_cadLayer.clear();
+
+    // Things on a locked layer show but can't be picked.
+    bool anyLocked = false;
+    for (const Layer &l : project.layers())
+        anyLocked = anyLocked || l.locked;
+    if (anyLocked)
+        for (QGraphicsItem *item : m_modelItems)
+            if (const Id id = item->data(kIdRole).toULongLong(); id && itemLocked(project, id))
+                item->setFlag(QGraphicsItem::ItemIsSelectable, false);
 
     const std::unordered_set<Id> keep(previous.begin(), previous.end());
     for (QGraphicsItem *item : m_modelItems)
