@@ -1134,8 +1134,9 @@ bool exportLayoutPdf(const LayoutPaintContext &ctx, const QString &path, QString
     }
     std::vector<PdfLink> links;
     for (const pdflinks::Link &l : found)
-        if (const auto t = pages.find(l.sheet); t != pages.end() && t->second != l.page)
-            links.push_back({l.page, l.rect, t->second});
+        if (const auto t = pages.find(l.sheet); t != pages.end() && t->second != l.page &&
+            std::none_of(links.begin(), links.end(), [&](const PdfLink &o) { return o.page == l.page && o.rect == l.rect; }))
+            links.push_back({l.page, l.rect, t->second});  // once, if a sheet is painted more than once
     QString navError;
     if (!addPdfNavigation(path, bookmarks, links, pages, &navError))
         qWarning("PDF bookmarks and links not added: %s", qPrintable(navError));
