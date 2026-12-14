@@ -379,6 +379,8 @@ QJsonObject viewToJson(const LayoutView &v)
         o.insert("customScale", v.customScale);
     if (!v.layerSet.isEmpty())
         o.insert("layerSet", v.layerSet);
+    if (v.clientColour)
+        o.insert("clientColour", true);
     return o;
 }
 LayoutView viewFromJson(const QJsonObject &o)
@@ -397,6 +399,7 @@ LayoutView viewFromJson(const QJsonObject &o)
     v.page = std::max(-1, o["page"].toInt(-1));
     v.customScale = o["customScale"].toString();
     v.layerSet = o["layerSet"].toString();
+    v.clientColour = o["clientColour"].toBool(false);
     return v;
 }
 } // namespace
@@ -410,7 +413,10 @@ QJsonObject layoutTemplateToJson(const LayoutTemplate &t, const QString &paper, 
                   {"showSheetList", t.showSheetList}, {"paper", paper}, {"landscape", landscape}, {"watermark", t.watermark},
                   {"watermarkOpacity", t.watermarkOpacity}, {"titleFont", t.titleFont}, {"bodyFont", t.bodyFont},
                   {"textScale", t.textScale}, {"lineColor", t.lineColor}, {"accentColor", t.accentColor}, {"lineWeight", t.lineWeight},
-                  {"numberDigits", t.numberDigits}, {"dimensionColor", t.dimensionColor}, {"titleBubbles", t.titleBubbles}};
+                  {"numberDigits", t.numberDigits}, {"dimensionColor", t.dimensionColor}, {"titleBubbles", t.titleBubbles},
+                  {"drafterWeights", t.drafterWeights}, {"wallPoche", t.wallPoche}, {"dimensionMark", t.dimensionMark},
+                  {"dimensionTextAbove", t.dimensionTextAbove}, {"fixedTextHeights", t.fixedTextHeights},
+                  {"materialCallouts", t.materialCallouts}, {"pdfLayers", t.pdfLayers}};
     if (!t.logo.isEmpty())
         o.insert("logo", QString::fromLatin1(t.logo.toBase64()));
     return o;
@@ -450,6 +456,13 @@ LayoutTemplate layoutTemplateFromJson(const QJsonObject &o, QString *paper, bool
     t.lineWeight = std::clamp(o["lineWeight"].toDouble(1.0), 0.25, 4.0);
     t.numberDigits = std::clamp(o["numberDigits"].toInt(1), 1, 3);
     t.titleBubbles = o["titleBubbles"].toBool(true);
+    t.drafterWeights = o["drafterWeights"].toBool(true);
+    t.wallPoche = o["wallPoche"].toBool(true);
+    t.dimensionMark = std::clamp(o["dimensionMark"].toInt(0), 0, 2);
+    t.dimensionTextAbove = o["dimensionTextAbove"].toBool(true);
+    t.fixedTextHeights = o["fixedTextHeights"].toBool(true);
+    t.materialCallouts = o["materialCallouts"].toBool(true);
+    t.pdfLayers = o["pdfLayers"].toBool(true);
     if (paper && o.contains("paper"))
         *paper = o["paper"].toString();
     if (landscape && o.contains("landscape"))

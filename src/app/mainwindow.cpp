@@ -1231,6 +1231,19 @@ void MainWindow::createActions()
     });
     savePicture->setToolTip(tr("Save the 3D view as a large picture, at twice the window's size"));
     savePicture->setIconText(tr("Save picture…"));
+    QAction *coverView = view->addAction(tr("Use this 3D view for the plan set &cover"), this, [this, show3d] {
+        if (!show3d->isChecked()) {
+            show3d->setChecked(true);
+            QApplication::processEvents();
+        }
+        Project before = m_doc->project();
+        m_doc->project().planSet.coverCamera = m_view3d->cameraPose();
+        m_doc->notifyChanged();
+        m_doc->undoStack()->push(new SnapshotCommand(m_doc, tr("Choose the cover picture"), std::move(before), m_doc->project()));
+        statusBar()->showMessage(tr("The plan set's cover picture will be taken from this angle."), 5000);
+    });
+    coverView->setToolTip(tr("Take the plan set's cover picture from where the 3D view looks now"));
+    coverView->setIconText(tr("Cover view"));
 
     // The 3D view's own bar: every 3D toggle, visible and showing whether it is on.
     QToolBar *bar3d = m_view3dBar;
@@ -1251,6 +1264,7 @@ void MainWindow::createActions()
     sunButton->setPopupMode(QToolButton::InstantPopup);
     bar3d->addWidget(sunButton);
     bar3d->addAction(savePicture);
+    bar3d->addAction(coverView);
     bar3d->addSeparator();
 
     // Colours: pick one in the Colours panel (or pick it up with the eyedropper) and paint it on.

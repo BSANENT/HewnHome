@@ -1,6 +1,7 @@
 #include "finishes.h"
 
 #include <QHash>
+#include <QObject>
 #include "catalog.h"
 
 #include "roof.h"
@@ -121,6 +122,27 @@ QString exteriorFinishSummary(const ExteriorFinish &f)
     return QStringLiteral("Siding: %1, %2  \u00b7  Roofing: %3, %4  \u00b7  Trim: %5")
         .arg(sp ? sp->displayName() : sidingName(f.siding).toLower(), sidingColour,
              rp ? rp->displayName() : roofingName(f.roofing).toLower(), roofColour, trim);
+}
+
+QString sidingCallout(const ExteriorFinish &f)
+{
+    const CatalogProduct *sp = sidingProduct(f);
+    const QString colour = sp && !productColorName(sp, f.sidingColor).isEmpty() ? productColorName(sp, f.sidingColor)
+                                                                               : colourName(sidingColors(), f.sidingColor);
+    return QStringLiteral("%1, %2").arg(sp ? sp->displayName() : sidingName(f.siding), colour);
+}
+
+QString roofingCallout(const ExteriorFinish &f)
+{
+    const CatalogProduct *rp = roofProduct(f);
+    const QString colour = rp && !productColorName(rp, f.roofColor).isEmpty() ? productColorName(rp, f.roofColor)
+                                                                             : colourName(roofColors(), f.roofColor);
+    return QStringLiteral("%1, %2").arg(rp ? rp->displayName() : roofingName(f.roofing), colour);
+}
+
+QString trimCallout(const ExteriorFinish &f)
+{
+    return QObject::tr("Trim and casings, %1").arg(f.trimColor ? colourName(trimColors(), f.trimColor) : QObject::tr("to match siding"));
 }
 
 QString floorFinishName(FloorFinish f)

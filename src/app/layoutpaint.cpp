@@ -26,8 +26,14 @@
 #include "pdflinks.h"
 #include "pdfnav.h"
 #include "sheettools.h"
+#include "sheetstyle.h"
+#include "pdflayers.h"
+#include <QDir>
+#include <QFile>
+#include "keyplan.h"
 
 #include <QDate>
+#include <QRegularExpression>
 #include <QFontMetricsF>
 #include <functional>
 #include <QGuiApplication>
@@ -140,6 +146,9 @@ double layoutInteriorLargestScale(units::System system)
 }
 
 namespace {
+
+// The paper scale of the last plan view painted (points per mm), for its scale bar.
+double g_planPaperScale = 0;
 
 // The scale for a drawing `size` (model mm) in a frame of `frame` points.
 LayoutViewScale chooseScale(const LayoutView &v, QSizeF size, QSizeF frame, units::System system, double ptPerInch)
@@ -299,26 +308,45 @@ QString paintView(QPainter &painter, const QRectF &frame, const LayoutView &v, c
         copy.setActiveLevel(v.level && p.level(v.level) ? v.level : p.levels().front().id);
         const bool electrical = v.kind == LayoutViewKind::Electrical;
         // The view's own layer set, or the usual one for its kind; with neither, the layers showing on screen.
-        if (!applyLayerSet(copy, v.layerSet))
+        if (!applyLayerSet(copy, v.layerSet) && !(v.clientColour && applyLayerSet(copy, QStringLiteral("*client"))))
             applyLayerSet(copy, defaultSheetLayerSet(v.kind));
         if (electrical)
             copy.setLayerVisible(copy.electricalLayer(), true);
         ctx.scene->setMode(planModeOf(v.kind));
         ctx.scene->setShowWiring(electrical);
+        // The sheet's drafting style, with this view's colours; marks and text are sized
+        // once the scale is known, so the plan is built again at it.
+        SheetStyle style = sheetStyle();
+        style.clientColour = v.clientColour;
+        style.ptPerMm = 0;
+        const SheetStyleScope scope(style);
         ctx.scene->rebuild(copy);
-        ctx.scene->setShowWiring(false);
         const QRectF bounds = planBounds(ctx.scene);
-        if (bounds.isEmpty())
+        if (bounds.isEmpty()) {
+            ctx.scene->setShowWiring(false);
             return {};
+        }
         const double margin = units::feet(3);
         const LayoutViewScale s = chooseScale(v, bounds.adjusted(-margin, -margin, margin, margin).size(), frame.size(), p.unitSystem, ptPerInch);
+        if (style.on) {
+            SheetStyleScope::setPtPerMm(s.ptPerMm / (ptPerInch / 72.0));
+            ctx.scene->rebuild(copy);
+        }
+        ctx.scene->setShowWiring(false);
         QRectF source(QPointF(), frame.size() / s.ptPerMm);
         source.moveCenter(bounds.center() - QPointF(v.panX, v.panY) * (ptPerInch / s.ptPerMm));
         // Labels on the plan keep a fixed size in device units, so they are
         // drawn as if on paper (72 to the inch). On paper that is direct; on
         // screen through a picture whose pixel ratio carries the zoom.
         const double u = ptPerInch / 72.0;
+        // Printing one PDF layer: the plan's drawing is on the layers after the first.
+        const int pdfLayer = currentPdfLayer();
+        if (pdfLayer == int(PdfLayer::Sheet)) {
+            g_planPaperScale = s.label == QObject::tr("Not to scale") ? 0 : s.ptPerMm / u;
+            return s.label;
+        }
         ctx.scene->setPrintMode(true);
+        ctx.scene->showPdfLayer(pdfLayer);
         if (std::abs(u - 1.0) < 1e-6) {
             ctx.scene->render(&painter, frame, source, Qt::IgnoreAspectRatio);
             notePlanLinks(painter, ctx.scene, frame, source);
@@ -341,7 +369,9 @@ QString paintView(QPainter &painter, const QRectF &frame, const LayoutView &v, c
                 painter.restore();
             }
         }
+        ctx.scene->showPdfLayer(-1);
         ctx.scene->setPrintMode(false);
+        g_planPaperScale = s.label == QObject::tr("Not to scale") ? 0 : s.ptPerMm / u;
         return s.label;
     }
     switch (v.kind) {
@@ -353,15 +383,22 @@ QString paintView(QPainter &painter, const QRectF &frame, const LayoutView &v, c
         if (probe.width() <= 0)
             return {};
         const double ground = units::feet(3);
-        const double marks = 170 * ptPerInch / 72.0;  // the height marks to the right, in points
+        const SheetStyle &style = sheetStyle();
+        const double u = ptPerInch / 72.0;
+        const double marks = 170 * u;  // the height marks to the right, in points
+        // Material callouts in a column to the left, when the frame has room for them.
+        const double calloutW = style.on && style.callouts && frame.width() > 5.5 * ptPerInch ? 96 * u : 0;
         const LayoutViewScale s = chooseScale(v, QSizeF(probe.width() + 2 * ground, probe.height() + units::feet(2)),
-                                              QSizeF(frame.width() - marks, frame.height()), p.unitSystem, ptPerInch);
+                                              QSizeF(frame.width() - marks - calloutW, frame.height()), p.unitSystem, ptPerInch);
         const double res = std::min(0.06, s.ptPerMm * 3);  // pixels per mm, sharp enough to print
         const Elevation e = renderElevation(p, facing, std::max(res, 0.004));
-        const double drawW = (e.width() + 2 * ground) * s.ptPerMm + marks;
-        const QPointF origin(frame.center().x() - drawW / 2 + ground * s.ptPerMm + v.panX * ptPerInch,
+        const double drawW = (e.width() + 2 * ground) * s.ptPerMm + marks + calloutW;
+        const QPointF origin(frame.center().x() - drawW / 2 + calloutW + ground * s.ptPerMm + v.panX * ptPerInch,
                              frame.center().y() - e.height() * s.ptPerMm / 2 + v.panY * ptPerInch);
-        paintElevation(painter, origin, s.ptPerMm, e, p, fontPt * 1.2);
+        const double textPt = style.on && style.fixedText ? SheetStyle::kNotePt * u : fontPt * 1.2;
+        paintElevation(painter, origin, s.ptPerMm, e, p, textPt);
+        if (calloutW > 0)
+            paintElevationCallouts(painter, origin, s.ptPerMm, e, p, textPt, calloutW - 8 * u);
         return s.label;
     }
     case LayoutViewKind::Section:
@@ -459,14 +496,15 @@ QString paintView(QPainter &painter, const QRectF &frame, const LayoutView &v, c
             return {};
         }
         if (planSetLook(p)) {
-            // As on the plan set's cover.
-            QString notes = QStringLiteral("<div style='font-family: sans-serif; font-size: 8.5pt'><h3>%1</h3><ol>").arg(QObject::tr("GENERAL NOTES"));
-            for (const QString &n : generalNotes(p))
-                notes += QStringLiteral("<li>%1</li>").arg(n.toHtmlEscaped());
-            notes += QStringLiteral("</ol>");
+            // As on a drafted cover: numbered notes in as many columns as the frame is wide for.
+            const double widthIn = frame.width() / ptPerInch;
+            const int columns = std::clamp(int(widthIn / 3.6), 1, 3);
+            QString notes = notesInColumnsHtml(QObject::tr("GENERAL NOTES"), generalNotes(p), columns, 7.5);
             if (!p.info.disclaimer.trimmed().isEmpty())
-                notes += QStringLiteral("<p><b>%1</b></p>").arg(p.info.disclaimer.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>")));
-            paintHtmlFitted(painter, frame, notes + QStringLiteral("</div>"), ptPerInch / 72.0);
+                notes += QStringLiteral("<p style='font-size: 7.5pt'><b>%1</b></p>")
+                             .arg(p.info.disclaimer.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>")));
+            paintHtmlFitted(painter, frame, QStringLiteral("<div style='font-family: %1'>%2</div>").arg(sheetStyle().font, notes),
+                            ptPerInch / 72.0);
             return {};
         }
         for (const QString &n : generalNotes(p))
@@ -523,15 +561,20 @@ QString paintView(QPainter &painter, const QRectF &frame, const LayoutView &v, c
     case LayoutViewKind::SheetList: {
         if (planSetLook(p)) {
             // As on the plan set's cover; a run of pages under one number is listed once.
-            QString list = QStringLiteral("<div style='font-family: sans-serif; font-size: 9pt'><h3>%1</h3>"
-                                          "<table cellspacing='0' cellpadding='3' width='100%'>").arg(QObject::tr("SHEET INDEX"));
+            QString list = QStringLiteral("<div style='font-family: %2; font-size: 7.5pt'>"
+                                          "<p style='font-size: 9pt; margin-bottom: 3px'><b>%1</b></p>"
+                                          "<table cellspacing='0' cellpadding='1.5' width='100%' style='border-top: 1px solid #000'>")
+                               .arg(QObject::tr("SHEET INDEX"), sheetStyle().font);
             QString last;
             for (const LayoutSheet &sh : p.layout.sheets) {
                 if (!sh.number.isEmpty() && sh.number == last)
                     continue;
                 last = sh.number;
-                list += QStringLiteral("<tr><td width='28%'><b>%1</b></td><td>%2</td></tr>")
-                            .arg(sheetLink(sh.number, sh.number.toHtmlEscaped()), sheetLink(sh.number, sh.title.toHtmlEscaped()));
+                // A run of pages ("Schedules (1 of 3)") is listed once, by its name.
+                QString title = sh.title;
+                title.remove(QRegularExpression(QStringLiteral("\\s*\\(\\d+ of \\d+\\)$")));
+                list += QStringLiteral("<tr><td width='22%'><b>%1</b></td><td>%2</td></tr>")
+                            .arg(sheetLink(sh.number, sh.number.toHtmlEscaped()), sheetLink(sh.number, title.toUpper().toHtmlEscaped()));
             }
             paintHtmlFitted(painter, frame, list + QStringLiteral("</table></div>"), ptPerInch / 72.0);
             return {};
@@ -670,7 +713,8 @@ QString paintView(QPainter &painter, const QRectF &frame, const LayoutView &v, c
     }
     case LayoutViewKind::ProjectData:
         paintHtmlFitted(painter, frame,
-                        QStringLiteral("<div style='font-family: sans-serif; font-size: 9pt'>%1</div>").arg(coverProjectDataHtml(p)),
+                        planSetLook(p) ? QStringLiteral("<div style='font-family: %1'>%2</div>").arg(sheetStyle().font, coverDataBlockHtml(p))
+                                       : QStringLiteral("<div style='font-family: sans-serif; font-size: 9pt'>%1</div>").arg(coverProjectDataHtml(p)),
                         ptPerInch / 72.0);
         return {};
     default:
@@ -959,6 +1003,130 @@ void paintWatermark(QPainter &painter, const QRectF &r, const LayoutTemplate &t,
     painter.restore();
 }
 
+// The key plan: the house's rooms in outline, what the sheet covers filled in, and
+// heavy marks for an elevation's side or a section's cut, fitted into `box`.
+void paintKeyPlan(QPainter &painter, const QRectF &box, const KeyPlan &k)
+{
+    if (k.empty() || box.width() <= 4 || box.height() <= 4)
+        return;
+    auto pathOf = [](const std::vector<Polygon> &polys) {
+        QPainterPath all;
+        for (const Polygon &poly : polys) {
+            QPainterPath one;
+            QPolygonF q;
+            for (Vec2 v : poly)
+                q << ::toScene(v);
+            one.addPolygon(q);
+            one.closeSubpath();
+            all = all.united(one);
+        }
+        return all.simplified();
+    };
+    const QPainterPath outline = pathOf(k.outline);
+    QRectF r = outline.boundingRect();
+    for (const auto &[a, b] : k.marks)
+        r |= QRectF(::toScene(a), ::toScene(b)).normalized();
+    if (r.width() <= 0 || r.height() <= 0)
+        return;
+    const double s = std::min(box.width() / r.width(), box.height() / r.height()) * 0.92;
+    QTransform t;
+    t.translate(box.center().x(), box.center().y());
+    t.scale(s, s);
+    t.translate(-r.center().x(), -r.center().y());
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(QPen(Qt::black, 0.6));
+    painter.setBrush(k.whole ? QColor(150, 150, 150) : QColor(Qt::white));
+    painter.drawPath(t.map(outline));
+    if (!k.covered.empty()) {
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(110, 110, 110));
+        painter.drawPath(t.map(pathOf(k.covered)));
+        // The rooms' own lines, faint, so it reads as a plan.
+        painter.setPen(QPen(QColor(235, 235, 235), 0.35));
+        painter.setBrush(Qt::NoBrush);
+        for (const Polygon &poly : k.covered) {
+            QPolygonF q;
+            for (Vec2 v : poly)
+                q << t.map(::toScene(v));
+            painter.drawPolygon(q);
+        }
+        painter.setPen(QPen(Qt::black, 0.6));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawPath(t.map(outline));
+    }
+    painter.setPen(QPen(Qt::black, 2.0, Qt::SolidLine, Qt::FlatCap));
+    for (const auto &[a, b] : k.marks)
+        painter.drawLine(t.map(::toScene(a)), t.map(::toScene(b)));
+    painter.restore();
+}
+
+// A graphic scale: alternate black and white blocks with their lengths, so a
+// sheet printed at another size can still be measured. `left` is its bottom-left.
+// Returns its width.
+double paintScaleBar(QPainter &painter, QPointF left, double ptPerMm, units::System system, double u, double maxWidth)
+{
+    if (ptPerMm <= 0)
+        return 0;
+    // A step of a round length, four steps at most `maxWidth` long.
+    const bool metric = system == units::System::Metric;
+    const std::vector<double> stepsFt{1, 2, 4, 5, 10, 20, 25, 50, 100}, stepsM{0.5, 1, 2, 5, 10, 20, 50};
+    double step = 0;
+    for (double v : metric ? stepsM : stepsFt) {
+        const double mm = metric ? v * 1000 : units::feet(v);
+        step = mm;
+        if (mm * ptPerMm * 4 >= std::min(maxWidth, 140.0 * u) * 0.55)
+            break;
+    }
+    const int n = 4;
+    const double w = step * ptPerMm, h = 3.2 * u;
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    QFont f = sheetStyle().draftingFont(5.5 * u);
+    painter.setFont(f);
+    painter.setPen(QPen(Qt::black, 0.5 * u));
+    for (int i = 0; i < n; ++i) {
+        painter.setBrush(i % 2 ? Qt::white : Qt::black);
+        painter.drawRect(QRectF(left.x() + i * w, left.y() - h, w, h));
+    }
+    auto label = [&](double mm) {
+        if (metric)
+            return QStringLiteral("%1 m").arg(mm / 1000, 0, 'g', 3);
+        return QStringLiteral("%1'").arg(int(std::round(mm / units::kMmPerFoot)));
+    };
+    for (int i = 0; i <= n; ++i) {
+        if (i == 3)
+            continue;  // 0, 1, 2 and 4 steps: room for the numbers
+        const QString t = i == 0 ? QStringLiteral("0") : label(step * i);
+        painter.drawText(QRectF(left.x() + i * w - 20 * u, left.y() - h - 9 * u, 40 * u, 8 * u), Qt::AlignHCenter | Qt::AlignBottom, t);
+    }
+    painter.restore();
+    return w * n;
+}
+
+// A north arrow: a circle with a half-filled arrow and N, turned to the site's north.
+void paintNorthArrow(QPainter &painter, QPointF c, double r, double degrees, double u)
+{
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.translate(c);
+    painter.setPen(QPen(Qt::black, 0.6 * u));
+    painter.setBrush(Qt::NoBrush);
+    painter.drawEllipse(QPointF(), r, r);
+    painter.rotate(degrees);
+    QPolygonF leftHalf, rightHalf;
+    leftHalf << QPointF(0, -r * 1.15) << QPointF(-r * 0.42, r * 0.6) << QPointF(0, r * 0.3);
+    rightHalf << QPointF(0, -r * 1.15) << QPointF(r * 0.42, r * 0.6) << QPointF(0, r * 0.3);
+    painter.setBrush(Qt::black);
+    painter.drawPolygon(leftHalf);
+    painter.setBrush(Qt::white);
+    painter.drawPolygon(rightHalf);
+    painter.setFont(sheetStyle().draftingFont(6.5 * u, true));
+    painter.setPen(Qt::black);
+    painter.drawText(QRectF(-r, -r * 2.25, 2 * r, r * 1.0), Qt::AlignCenter, QStringLiteral("N"));
+    painter.restore();
+}
+
 } // namespace
 
 std::vector<QRectF> paintLayoutSheet(QPainter &painter, QPointF origin, double ptPerInch, const LayoutPaintContext &ctx, int index,
@@ -976,17 +1144,30 @@ std::vector<QRectF> paintLayoutSheet(QPainter &painter, QPointF origin, double p
     const double u = ptPerInch / 72.0;
     PrintColors light;
     DimensionColor dims(s.tmpl.dimensionColor.isEmpty() ? QColor() : QColor(s.tmpl.dimensionColor));
+    const SheetStyleScope sheetScope(sheetStyleFor(s.tmpl));
+    const SheetStyle &style = sheetStyle();
     painter.save();
     painter.setRenderHint(QPainter::Antialiasing);
-    painter.fillRect(R(0, 0, W, H), Qt::white);
+    if (style.fixedText) {
+        QFont f = painter.font();
+        f.setFamily(style.font);
+        painter.setFont(f);
+    }
+    // Printing one PDF layer: the paper, title block and the drawings that are not plans go on the
+    // first; the plans' parts on the others.
+    const int pdfLayer = currentPdfLayer();
+    const bool sheetParts = pdfLayer < 0 || pdfLayer == int(PdfLayer::Sheet);
     const QRectF inside = R(s.tmpl.margin, s.tmpl.margin, W - 2 * s.tmpl.margin, H - 2 * s.tmpl.margin);
-    paintWatermark(painter, inside, s.tmpl, ptPerInch);
-    paintBorder(painter, inside, s.tmpl, ptPerInch);
     const LayoutRect tb = layoutTitleBlockArea(s);
-    if (s.tmpl.style == TitleBlockStyle::Header)
-        paintTitleBlockHeader(painter, R(tb.x, tb.y, tb.w, tb.h), inside, ctx, index, ptPerInch);
-    else if (s.tmpl.style != TitleBlockStyle::PlanSet)
-        paintTitleBlockStrip(painter, R(tb.x, tb.y, tb.w, tb.h), ctx, index, ptPerInch);
+    if (sheetParts) {
+        painter.fillRect(R(0, 0, W, H), Qt::white);
+        paintWatermark(painter, inside, s.tmpl, ptPerInch);
+        paintBorder(painter, inside, s.tmpl, ptPerInch);
+        if (s.tmpl.style == TitleBlockStyle::Header)
+            paintTitleBlockHeader(painter, R(tb.x, tb.y, tb.w, tb.h), inside, ctx, index, ptPerInch);
+        else if (s.tmpl.style != TitleBlockStyle::PlanSet)
+            paintTitleBlockStrip(painter, R(tb.x, tb.y, tb.w, tb.h), ctx, index, ptPerInch);
+    }
     QStringList scales;  // each scaled view's scale, for the plan set's title block
     int titled = 0;      // views with a title so far: their bubble numbers
     for (const LayoutView &v : s.sheets[size_t(index)].views) {
@@ -995,8 +1176,27 @@ std::vector<QRectF> paintLayoutSheet(QPainter &painter, QPointF origin, double p
         painter.save();
         painter.setClipRect(frame);
         painter.setPen(Qt::black);
+        g_planPaperScale = 0;
+        if (!sheetParts && !isPlanKind(v.kind)) {
+            painter.restore();
+            continue;
+        }
         const QString scale = paintView(painter, frame, v, ctx, ptPerInch);
+        const double planScale = isPlanKind(v.kind) ? g_planPaperScale : 0;  // paper points per mm, for the scale bar
         painter.restore();
+        if (!sheetParts)
+            continue;
+        // A scale bar and north arrow with every plan: beside its title, or in the frame's corner.
+        auto planMarks = [&](QPointF barLeft, double room) {
+            if (planScale <= 0)
+                return;
+            const bool north = v.kind != LayoutViewKind::Site;  // the site plan has its own
+            const double arrowR = 9 * u;
+            const double bar = paintScaleBar(painter, barLeft, planScale * u, p.unitSystem, u, room - (north ? 3 * arrowR : 0));
+            if (north && bar > 0)
+                paintNorthArrow(painter, QPointF(barLeft.x() + bar + 10 * u + arrowR, barLeft.y() - arrowR * 0.55), arrowR,
+                                p.site.northAngle, u);
+        };
         if (!scale.isEmpty() && !scales.contains(scale))
             scales << scale;
         if (drawnScales)
@@ -1012,7 +1212,9 @@ std::vector<QRectF> paintLayoutSheet(QPainter &painter, QPointF origin, double p
             if (s.tmpl.titleBubbles) {
                 // A drafting title: a bubble with the view's number over the sheet's, the name on a
                 // heavy rule, the scale under it.
-                const double r = 13 * u * s.tmpl.textScale;
+                // On a sheet with fixed text heights the title is 1/4" where the drawing is wide enough for it.
+                const double titlePt = style.fixedText ? (frame.width() >= 6 * ptPerInch ? SheetStyle::kTitlePt : 11.0) : 10.0;
+                const double r = (style.fixedText ? std::max(13.0, titlePt * 0.85) : 13.0) * u * s.tmpl.textScale;
                 const QPointF c(frame.left() + r + 1 * u, frame.bottom() + 4 * u + r);
                 painter.setPen(QPen(ink, 1.0 * u * s.tmpl.lineWeight));
                 painter.setBrush(Qt::white);
@@ -1027,25 +1229,31 @@ std::vector<QRectF> paintLayoutSheet(QPainter &painter, QPointF origin, double p
                 font.setBold(false);
                 painter.setFont(font);
                 painter.drawText(QRectF(c.x() - r, c.y(), 2 * r, r * 0.9), Qt::AlignCenter, s.sheets[size_t(index)].number);
-                font.setPointSizeF(10 * u * s.tmpl.textScale);
+                font.setPointSizeF(titlePt * u * s.tmpl.textScale);
                 font.setBold(true);
                 painter.setFont(font);
                 painter.setPen(Qt::black);
                 const double tx = c.x() + r + 5 * u, maxW = std::max(10 * u, frame.right() - tx);
                 const QString upper = QFontMetricsF(font).elidedText(title.toUpper(), Qt::ElideRight, maxW);
-                const QRectF t(tx, c.y() - r, maxW, r - 1 * u);
+                const double th = std::max(r, QFontMetricsF(font).height());
+                const QRectF t(tx, c.y() - th, maxW, th - 1 * u);
                 painter.drawText(t, Qt::AlignLeft | Qt::AlignBottom, upper);
                 const double tw = QFontMetricsF(font).horizontalAdvance(upper);
                 painter.setPen(QPen(ink, 1.8 * u * s.tmpl.lineWeight));
                 painter.drawLine(QPointF(c.x() + r, c.y()), QPointF(tx + std::min(maxW, std::max(tw + 18 * u, 1.6 * ptPerInch)), c.y()));
+                double used = tw;
                 if (!scale.isEmpty()) {
                     font.setPointSizeF(7 * u * s.tmpl.textScale);
                     font.setBold(false);
                     painter.setFont(font);
                     painter.setPen(Qt::black);
                     painter.drawText(QRectF(tx, c.y() + 1.5 * u, maxW, r), Qt::AlignLeft | Qt::AlignTop, QObject::tr("SCALE: %1").arg(scale));
+                    used = std::max(used, QFontMetricsF(font).horizontalAdvance(QObject::tr("SCALE: %1").arg(scale)));
                 }
+                const double barX = tx + std::max(used + 18 * u, 1.6 * ptPerInch + 12 * u);
+                planMarks(QPointF(barX, c.y() + r * 0.55), frame.right() - barX);
             } else {
+                planMarks(QPointF(frame.right() - 2.6 * ptPerInch, frame.bottom() - 4 * u), 2.5 * ptPerInch);
                 font.setPointSizeF(9 * u * s.tmpl.textScale);
                 font.setBold(true);
                 painter.setFont(font);
@@ -1063,13 +1271,23 @@ std::vector<QRectF> paintLayoutSheet(QPainter &painter, QPointF origin, double p
                 }
             }
             painter.restore();
+        } else {
+            planMarks(QPointF(frame.right() - 2.6 * ptPerInch, frame.bottom() - 4 * u), 2.5 * ptPerInch);
         }
     }
-    if (s.tmpl.style == TitleBlockStyle::PlanSet) {
+    if (s.tmpl.style == TitleBlockStyle::PlanSet && sheetParts) {
         const LayoutSheet &sheet = s.sheets[size_t(index)];
         const QString scale = scales.isEmpty() ? QObject::tr("None") : scales.size() == 1 ? scales.front() : QObject::tr("As noted");
         painter.setPen(Qt::black);
-        paintPlanSetTitleBlock(painter, R(tb.x, tb.y, tb.w, tb.h), p.planSet, ctx.title, sheet.number, sheet.title, QObject::tr("Scale"), scale);
+        TitleBlockExtras extras;
+        extras.project = &p;
+        extras.sheet = index + 1;
+        extras.sheets = int(s.sheets.size());
+        const KeyPlan key = keyPlanFor(p, sheet);
+        if (!key.empty())
+            extras.keyPlan = [&key](QPainter &kp, const QRectF &box) { paintKeyPlan(kp, box, key); };
+        paintPlanSetTitleBlock(painter, R(tb.x, tb.y, tb.w, tb.h), p.planSet, ctx.title, sheet.number, sheet.title, QObject::tr("Scale"), scale,
+                               extras);
     }
     painter.restore();
     return frames;
@@ -1094,7 +1312,10 @@ bool exportLayoutPdf(const LayoutPaintContext &ctx, const QString &path, QString
         return false;
     }
     const auto [W, H] = layoutSheetSize(p.layout);
-    QPdfWriter pdf(path);
+    // With PDF layers each sheet is printed once a layer, then the pages are folded together.
+    const bool layered = p.layout.tmpl.pdfLayers;
+    const QString writePath = layered ? path + QStringLiteral(".layers.tmp") : path;
+    QPdfWriter pdf(writePath);
     pdf.setResolution(72);
     pdf.setPageSize(QPageSize(QSizeF(W, H), QPageSize::Inch, layoutPaper(p.layout.paper).name, QPageSize::ExactMatch));
     pdf.setPageOrientation(QPageLayout::Portrait);
@@ -1108,15 +1329,37 @@ bool exportLayoutPdf(const LayoutPaintContext &ctx, const QString &path, QString
         return false;
     }
     pdflinks::start();
+    bool first = true;
     for (size_t page = 0; page < sheets.size(); ++page) {
-        if (page > 0)
-            pdf.newPage();
-        pdflinks::setPage(int(page));
-        paintLayoutSheet(painter, QPointF(0, 0), 72.0, ctx, sheets[page]);
+        const int i = sheets[page];
+        pdflinks::setPage(int(page));  // the sheet's page in the finished PDF, layers folded together
+        if (!layered) {
+            if (!first)
+                pdf.newPage();
+            first = false;
+            paintLayoutSheet(painter, QPointF(0, 0), 72.0, ctx, i);
+            continue;
+        }
+        const bool plans = std::any_of(p.layout.sheets[size_t(i)].views.begin(), p.layout.sheets[size_t(i)].views.end(),
+                                       [](const LayoutView &v) { return isPlanKind(v.kind); });
+        for (int layer = 0; layer < kPdfLayerCount; ++layer) {
+            if (!first)
+                pdf.newPage();
+            first = false;
+            if (layer > 0 && !plans)
+                continue;  // nothing on it: an empty page
+            const PdfLayerScope scope(layer);
+            paintLayoutSheet(painter, QPointF(0, 0), 72.0, ctx, i);
+        }
     }
     painter.end();
     const std::vector<pdflinks::Link> found = pdflinks::finish();
-
+    if (layered) {
+        const bool ok = addPdfLayers(writePath, path, error);
+        QFile::remove(writePath);
+        if (!ok)
+            return false;
+    }
     // Clickable: a bookmark a sheet, and the sheet index and callouts jump to their sheets.
     std::vector<PdfBookmark> bookmarks;
     std::map<QString, int> pages;
@@ -1141,4 +1384,9 @@ bool exportLayoutPdf(const LayoutPaintContext &ctx, const QString &path, QString
     if (!addPdfNavigation(path, bookmarks, links, pages, &navError))
         qWarning("PDF bookmarks and links not added: %s", qPrintable(navError));
     return true;
+}
+
+bool addPdfLayers(const QString &layeredPath, const QString &path, QString *error)
+{
+    return mergePdfLayers(layeredPath, path, pdfLayerNames(), error);
 }

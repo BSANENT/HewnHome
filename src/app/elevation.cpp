@@ -305,8 +305,122 @@ Elevation renderElevation(const Project &project, const ElevationCamera &camera,
     for (size_t i = 0; i < surface.size(); ++i)
         if (group[i] < 0)
             surface[i] = -1;
+
+    // For callouts: the pixel of each surface nearest its middle, kept off the surface's edges.
+    struct Sum { double x = 0, y = 0; long n = 0; };
+    std::map<int, Sum> sums;
+    for (int y = 1; y + 1 < h; ++y)
+        for (int x = 1; x + 1 < w; ++x) {
+            const size_t i = size_t(y) * w + x;
+            if (surface[i] < 0 || surface[i - 1] != surface[i] || surface[i + 1] != surface[i] || surface[i - w] != surface[i] ||
+                surface[i + w] != surface[i])
+                continue;
+            Sum &s = sums[surface[i]];
+            s.x += x, s.y += y, ++s.n;
+        }
+    for (const auto &[kind, sum] : sums) {
+        if (sum.n < 6)
+            continue;
+        const double cx = sum.x / sum.n, cy = sum.y / sum.n;
+        double best = 1e18;
+        int bx = -1, by = -1;
+        for (int y = 2; y + 2 < h; ++y)
+            for (int x = 2; x + 2 < w; ++x) {
+                const size_t i = size_t(y) * w + x;
+                if (surface[i] != kind || surface[i - 2] != kind || surface[i + 2] != kind || surface[i - 2 * w] != kind ||
+                    surface[i + 2 * w] != kind)
+                    continue;
+                const double d = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+                if (d < best)
+                    best = d, bx = x, by = y;
+            }
+        if (bx >= 0)
+            e.spots.push_back({Surface(kind), hMin + (bx + 0.5 - 1) / pxPerMm, e.zMax - (by + 0.5 - 1) / pxPerMm});
+    }
     e.surfaces = std::move(surface);
     return e;
+}
+
+void paintElevationCallouts(QPainter &painter, QPointF origin, double unitsPerMm, const Elevation &e, const Project &project,
+                            double fontPoints, double width)
+{
+    if (e.empty() || e.spots.empty() || width <= 10)
+        return;
+    struct Callout {
+        QPointF at;
+        QString text;
+        double y = 0;
+    };
+    std::vector<Callout> list;
+    for (const Elevation::Spot &s : e.spots) {
+        QString text;
+        switch (s.surface) {
+        case Surface::Roof: text = roofingCallout(project.exterior); break;
+        case Surface::Siding: text = sidingCallout(project.exterior); break;
+        case Surface::Trim: text = trimCallout(project.exterior); break;
+        case Surface::Fascia: text = QObject::tr("Fascia and soffit"); break;
+        case Surface::Glass: text = QObject::tr("Windows, see schedule"); break;
+        case Surface::Concrete: text = QObject::tr("Concrete foundation"); break;
+        case Surface::Railing: text = QObject::tr("Guard rail, 36\" min."); break;
+        case Surface::Deck: text = QObject::tr("Deck"); break;
+        default: break;
+        }
+        if (!text.isEmpty())
+            list.push_back({QPointF(origin.x() + (s.h - e.hMin) * unitsPerMm, origin.y() + (e.zMax - s.z) * unitsPerMm), text.toUpper()});
+    }
+    if (list.empty())
+        return;
+    std::sort(list.begin(), list.end(), [](const Callout &a, const Callout &b) { return a.at.y() < b.at.y(); });
+    QFont font = painter.font();
+    font.setPointSizeF(fontPoints);
+    const QFontMetricsF fm(font);
+    const double right = origin.x() - units::feet(3) * unitsPerMm - fontPoints * 0.8;  // past the ground line's end
+    const double left = right - width;
+    // Each callout's height, wrapped to the column; then spread so none overlap.
+    std::vector<double> heights;
+    for (const Callout &c : list)
+        heights.push_back(fm.boundingRect(QRectF(0, 0, width, 1000), Qt::AlignRight | Qt::TextWordWrap, c.text).height());
+    const double gap = fontPoints * 0.5;
+    double y = origin.y() - fontPoints;
+    for (size_t i = 0; i < list.size(); ++i) {
+        list[i].y = std::max(list[i].at.y() - heights[i] / 2, y);
+        y = list[i].y + heights[i] + gap;
+    }
+    // Pulled back up if they ran off the bottom of the drawing.
+    const double bottom = origin.y() + e.height() * unitsPerMm + fontPoints * 2;
+    for (size_t i = list.size(); i-- > 0;) {
+        const double limit = i + 1 < list.size() ? list[i + 1].y - gap : bottom;
+        if (list[i].y + heights[i] > limit)
+            list[i].y = limit - heights[i];
+    }
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setFont(font);
+    const double lw = std::max(0.35, fontPoints * 0.06);
+    for (size_t i = 0; i < list.size(); ++i) {
+        const Callout &c = list[i];
+        const QRectF box(left, c.y, width, heights[i]);
+        painter.setPen(Qt::black);
+        painter.drawText(box, Qt::AlignRight | Qt::AlignTop | Qt::TextWordWrap, c.text);
+        // A short shoulder from the text, then the leader to the arrow.
+        const QPointF from(right + fontPoints * 0.3, c.y + fm.ascent() * 0.6), knee(from.x() + fontPoints * 0.8, from.y());
+        painter.setPen(QPen(Qt::black, lw));
+        painter.drawLine(from, knee);
+        painter.drawLine(knee, c.at);
+        const QPointF d = c.at - knee;
+        const double len = std::hypot(d.x(), d.y());
+        if (len > 1) {
+            const QPointF u = d / len, n(-u.y(), u.x());
+            const double head = fontPoints * 0.75;
+            QPolygonF tri;
+            tri << c.at << c.at - u * head + n * head * 0.3 << c.at - u * head - n * head * 0.3;
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(Qt::black);
+            painter.drawPolygon(tri);
+            painter.setBrush(Qt::NoBrush);
+        }
+    }
+    painter.restore();
 }
 
 double storyPoleWidth(const std::vector<std::pair<double, QString>> &marks, double fontPoints)

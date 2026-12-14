@@ -758,6 +758,11 @@ struct PlanSetSettings {
     QString revision, date;               // date empty: the day it is printed
     QString generalNotes;                 // empty: the standard notes
     std::vector<PlanSheet> sheets;        // empty: the usual set for this house
+    QString status;                       // a stamp on every sheet: "PRELIMINARY - NOT FOR CONSTRUCTION", "ISSUED FOR PERMIT"; empty: none
+    bool keyPlan = true;                  // a small key plan in the title block showing what the sheet covers
+    bool stampBox = true;                 // a box in the title block for an engineer's or architect's stamp
+    // The 3D camera for the cover picture: target x, y, z (metres), yaw, pitch (degrees), distance (metres); empty: the front corner.
+    std::vector<double> coverCamera;
     bool operator==(const PlanSetSettings &) const = default;
 };
 
@@ -810,6 +815,7 @@ struct LayoutView {
     QString customScale; // a scale typed in, like 3/32" = 1'-0", 1" = 40' or 1:75; overrides `scale`
     int page = -1;       // schedules and the materials list: the page shown when it runs long (from 0); -1: shrink to fit
     QString layerSet;    // plans: the layer set it shows (layersets.h); empty: the layers showing on screen
+    bool clientColour = false;  // plans: soft room colours, furniture and shadows, for the owner rather than the builder
     bool operator==(const LayoutView &) const = default;
 };
 struct LayoutSheet {
@@ -854,6 +860,14 @@ struct LayoutTemplate {
     int numberDigits = 1;             // sheet numbers: A1 (1) or A01 (2)
     QString dimensionColor;           // dimensions in the drawings on the sheets; empty: the usual dark grey
     bool titleBubbles = true;         // view titles with a numbered bubble and a heavy rule; false: plain underlined
+    // How the drawings on the sheets are drafted (see sheetstyle.h in the app).
+    bool drafterWeights = true;       // heavy cut walls, medium doors and fixtures, fine dimensions and hatching
+    bool wallPoche = true;            // walls filled by type: solid, hatched new work and outlined existing work on remodels
+    int dimensionMark = 0;            // dimension ends: 0 slash ticks, 1 arrows, 2 dots
+    bool dimensionTextAbove = true;   // dimension numbers sit above the line, not across it
+    bool fixedTextHeights = true;     // text the same size on paper at any scale: 3/32" notes, 1/8" labels, 1/4" titles
+    bool materialCallouts = true;     // elevations name their materials with arrows
+    bool pdfLayers = true;            // PDFs carry layers (dimensions, electrical, furniture...) a viewer can turn off
     bool operator==(const LayoutTemplate &) const = default;
 };
 struct LayoutSettings {

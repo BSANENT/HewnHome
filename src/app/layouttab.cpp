@@ -389,6 +389,9 @@ LayoutTab::LayoutTab(Document *doc, std::function<std::vector<QImage>()> picture
     m_layerSet = new QComboBox(m_viewBox);
     m_layerSet->setToolTip(tr("Which layers this drawing shows: a layer set (Permit, Client copy, Electrical...) or the layers showing on screen"));
     viewForm->addRow(tr("Layers"), m_layerSet);
+    m_clientColour = new QCheckBox(tr("Colour for the owner"), m_viewBox);
+    m_clientColour->setToolTip(tr("Draw this plan in colour for a client: soft room colours, furniture and shadows"));
+    viewForm->addRow(QString(), m_clientColour);
     auto *cropRow = new QHBoxLayout;
     auto *resetCrop = new QPushButton(tr("Centre"), m_viewBox);
     resetCrop->setToolTip(tr("Undo the cropping: centre the drawing in its frame again (Shift-drag inside a view to crop)"));
@@ -422,6 +425,10 @@ LayoutTab::LayoutTab(Document *doc, std::function<std::vector<QImage>()> picture
             viewEdit(tr("Show view title"), [on](LayoutView &v) { v.showTitle = on; });
     });
     connect(m_scale, &QComboBox::activated, this, [this] { chooseScale(m_sheet, m_view, m_scale->currentData().toInt()); });
+    connect(m_clientColour, &QCheckBox::toggled, this, [this, viewEdit](bool on) {
+        if (!m_updating)
+            viewEdit(on ? tr("Colour the plan") : tr("Plan in black and white"), [on](LayoutView &v) { v.clientColour = on; });
+    });
     connect(m_layerSet, &QComboBox::activated, this, [this, viewEdit] {
         const QString set = m_layerSet->currentData().toString();
         viewEdit(tr("Change view layers"), [set](LayoutView &v) { v.layerSet = set; });
@@ -1030,6 +1037,20 @@ void LayoutTab::editTemplate()
     auto *digits = new QComboBox(&dlg);
     digits->addItem(QStringLiteral("A1, A2 …"), 1);
     digits->addItem(QStringLiteral("A01, A02 …"), 2);
+    // How the drawings are drafted.
+    auto *weights = new QCheckBox(tr("Drafter's line weights: heavy walls, medium doors, fine dimensions"), &dlg);
+    auto *poche = new QCheckBox(tr("Fill walls by type (solid outside walls; hatched new work on remodels)"), &dlg);
+    auto *fixedText = new QCheckBox(tr("Same text size at any scale (3/32\" notes, 1/8\" labels)"), &dlg);
+    auto *callouts = new QCheckBox(tr("Name the materials on elevations with arrows"), &dlg);
+    auto *pdfLayers = new QCheckBox(tr("PDF layers the builder can turn off (dimensions, electrical, furniture…)"), &dlg);
+    auto *mark = new QComboBox(&dlg);
+    mark->addItem(tr("Slash ticks"), 0);
+    mark->addItem(tr("Arrows"), 1);
+    mark->addItem(tr("Dots"), 2);
+    auto *textAbove = new QCheckBox(tr("Numbers above the line"), &dlg);
+    auto *markRow = new QHBoxLayout;
+    markRow->addWidget(mark);
+    markRow->addWidget(textAbove, 1);
 
     auto write = [&](const LayoutTemplate &t) {
         name->setText(t.name);
@@ -1061,6 +1082,13 @@ void LayoutTab::editTemplate()
         dimButton->setStyleSheet(QStringLiteral("background: %1; min-width: 60px; min-height: 18px;").arg(dimColor));
         weight->setValue(t.lineWeight);
         digits->setCurrentIndex(t.numberDigits >= 2 ? 1 : 0);
+        weights->setChecked(t.drafterWeights);
+        poche->setChecked(t.wallPoche);
+        fixedText->setChecked(t.fixedTextHeights);
+        callouts->setChecked(t.materialCallouts);
+        pdfLayers->setChecked(t.pdfLayers);
+        mark->setCurrentIndex(std::clamp(t.dimensionMark, 0, 2));
+        textAbove->setChecked(t.dimensionTextAbove);
     };
     auto read = [&]() {
         s.tmpl.name = name->text().trimmed();
@@ -1083,6 +1111,13 @@ void LayoutTab::editTemplate()
         s.tmpl.dimensionColor = QColor(dimColor) == QColor(QStringLiteral("#57534e")) ? QString() : dimColor;
         s.tmpl.lineWeight = weight->value();
         s.tmpl.numberDigits = digits->currentData().toInt();
+        s.tmpl.drafterWeights = weights->isChecked();
+        s.tmpl.wallPoche = poche->isChecked();
+        s.tmpl.fixedTextHeights = fixedText->isChecked();
+        s.tmpl.materialCallouts = callouts->isChecked();
+        s.tmpl.pdfLayers = pdfLayers->isChecked();
+        s.tmpl.dimensionMark = mark->currentData().toInt();
+        s.tmpl.dimensionTextAbove = textAbove->isChecked();
     };
     write(s.tmpl);
     // A header wants less height than a strip wants width.
@@ -1110,6 +1145,12 @@ void LayoutTab::editTemplate()
     form->addRow(tr("Dimension colour"), dimButton);
     form->addRow(tr("Line weight"), weight);
     form->addRow(tr("Sheet numbers"), digits);
+    form->addRow(tr("Drafting"), weights);
+    form->addRow(QString(), poche);
+    form->addRow(QString(), fixedText);
+    form->addRow(QString(), callouts);
+    form->addRow(QString(), pdfLayers);
+    form->addRow(tr("Dimension ends"), markRow);
     auto *info = new QPushButton(tr("Project information…"), &dlg);
     info->setToolTip(tr("Owner, address, permits, code and loads, team: shown in the title block and on the cover"));
     connect(info, &QPushButton::clicked, &dlg, [this] { editProjectInfo(m_doc, this); });
@@ -1497,6 +1538,8 @@ void LayoutTab::refreshViewControls()
         const QString usual = defaultSheetLayerSet(v->kind);
         fillLayerSetCombo(m_layerSet, p, usual.isEmpty() ? tr("As on screen") : tr("Usual (%1)").arg(layerSetName(p, usual)), v->layerSet);
         m_layerSet->setEnabled(isPlanKind(v->kind));
+        m_clientColour->setChecked(v->clientColour);
+        m_clientColour->setEnabled(isPlanKind(v->kind));
     } else {
         m_viewTitle->clear();
         m_scale->clear();

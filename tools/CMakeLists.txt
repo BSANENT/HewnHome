@@ -18,3 +18,6 @@ target_include_directories(walkshot PRIVATE ${CMAKE_SOURCE_DIR}/src/app)
 target_link_libraries(walkshot PRIVATE hewn_ui)
 qt_add_executable(uishot uishot.cpp)
 target_link_libraries(uishot PRIVATE hewn_ui)
+
+qt_add_executable(sheetshot sheetshot.cpp)
+target_link_libraries(sheetshot PRIVATE hewn_ui)

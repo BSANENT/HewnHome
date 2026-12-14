@@ -112,20 +112,21 @@ LayoutSettings planSetLayout(const Project &project, const QString &jobTitle, bo
     for (const NumberedSheet &n : numberedSheets(project)) {
         switch (n.sheet.kind) {
         case SheetKind::Cover: {
-            // The job across the top; sheet index and project data down the left, the house and the notes on the right.
+            // The job across the top; under it the sheet index, the project data with the code,
+            // design loads and areas, and the house with the general notes in columns beneath it.
             const double areaPt = (a.h + s.tmpl.titleBlockSize) * 72.0 - 2;
             const double titlePt = std::clamp(areaPt / 22, 18.0, 40.0);
             const double headH = (titlePt * 1.6 + titlePt * 0.45 * 2.2) * pt;
             const double top = a.y + headH, rest = a.y + a.h - top;
-            const double left = a.w * 0.36;
-            const double indexH = std::min(rest * 0.6, (numberedSheets(project).size() + 3) * 0.2 + 0.4);
-            const double rx = a.x + left + 8 * pt, rw = a.w - left - 8 * pt;
+            const double gap = 18 * pt;
+            const double indexW = a.w * 0.22, dataW = a.w * 0.24;
+            const double rx = a.x + indexW + dataW + 2 * gap, rw = a.x + a.w - rx;
             add(n.number, QObject::tr("Cover sheet"),
                 {view(LayoutViewKind::JobTitle, a.x, a.y, a.w, headH),
-                 view(LayoutViewKind::SheetList, a.x, top, left - 20 * pt, indexH),
-                 view(LayoutViewKind::ProjectData, a.x, top + indexH, left - 20 * pt, rest - indexH),
-                 view(LayoutViewKind::Picture3D, rx, top, rw, rest * 0.58),
-                 view(LayoutViewKind::Notes, rx, top + rest * 0.58 + 12 * pt, rw, rest * 0.42 - 12 * pt)});
+                 view(LayoutViewKind::SheetList, a.x, top, indexW, rest),
+                 view(LayoutViewKind::ProjectData, a.x + indexW + gap, top, dataW, rest),
+                 view(LayoutViewKind::Picture3D, rx, top, rw, rest * 0.56),
+                 view(LayoutViewKind::Notes, rx, top + rest * 0.56 + 12 * pt, rw, rest * 0.44 - 12 * pt)});
             break;
         }
         case SheetKind::Site:
@@ -148,8 +149,8 @@ LayoutSettings planSetLayout(const Project &project, const QString &jobTitle, bo
             break;
         }
         case SheetKind::Elevations: {
-            // Front, right, back and left, two by two, with the finishes under them.
-            const double notesH = 18 * pt, cw = a.w / 2, ch = (a.h - notesH) / 2;
+            // Front, right, back and left, two by two; the materials are called out on each.
+            const double notesH = 0, cw = a.w / 2, ch = (a.h - notesH) / 2;
             const char *order[] = {"S", "E", "N", "W"};
             std::vector<LayoutView> views;
             for (int i = 0; i < 4; ++i) {
@@ -158,7 +159,6 @@ LayoutSettings planSetLayout(const Project &project, const QString &jobTitle, bo
                 v.showTitle = true;
                 views.push_back(v);
             }
-            views.push_back(view(LayoutViewKind::Notes, a.x, a.y + a.h - notesH, a.w, notesH, QStringLiteral("finishes")));
             add(n.number, n.name, std::move(views));
             break;
         }

@@ -632,7 +632,17 @@ QJsonObject toJson(const Project &p)
              const std::pair<const char *, const QString *> fields[] = {
                  {"company", &ps.company}, {"designer", &ps.designer}, {"contact", &ps.contact},
                  {"projectName", &ps.projectName}, {"client", &ps.client}, {"address", &ps.address},
-                 {"revision", &ps.revision}, {"date", &ps.date}, {"generalNotes", &ps.generalNotes}};
+                 {"revision", &ps.revision}, {"date", &ps.date}, {"generalNotes", &ps.generalNotes}, {"status", &ps.status}};
+             if (!ps.keyPlan)
+                 o.insert("keyPlan", false);
+             if (!ps.stampBox)
+                 o.insert("stampBox", false);
+             if (ps.coverCamera.size() == 6) {
+                 QJsonArray cam;
+                 for (double v : ps.coverCamera)
+                     cam.append(v);
+                 o.insert("coverCamera", cam);
+             }
              for (const auto &[key, value] : fields)
                  if (!value->isEmpty())
                      o.insert(QLatin1String(key), *value);
@@ -1301,9 +1311,14 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         const std::pair<const char *, QString *> fields[] = {
             {"company", &ps.company}, {"designer", &ps.designer}, {"contact", &ps.contact},
             {"projectName", &ps.projectName}, {"client", &ps.client}, {"address", &ps.address},
-            {"revision", &ps.revision}, {"date", &ps.date}, {"generalNotes", &ps.generalNotes}};
+            {"revision", &ps.revision}, {"date", &ps.date}, {"generalNotes", &ps.generalNotes}, {"status", &ps.status}};
         for (const auto &[key, value] : fields)
             *value = o.value(QLatin1String(key)).toString();
+        ps.keyPlan = o.value("keyPlan").toBool(true);
+        ps.stampBox = o.value("stampBox").toBool(true);
+        if (const QJsonArray cam = o.value("coverCamera").toArray(); cam.size() == 6)
+            for (const QJsonValue &v : cam)
+                ps.coverCamera.push_back(v.toDouble());
         for (const QJsonValue &v : o.value("sheets").toArray()) {
             const QJsonObject so = v.toObject();
             PlanSheet sh;
