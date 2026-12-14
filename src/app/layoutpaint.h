@@ -43,4 +43,8 @@ struct LayoutViewScale {
     QString label;
 };
 
+// Writes every sheet to a PDF; with the template's PDF layers on, each plan's dimensions,
+// electrical, furniture and so on can be turned off and on in the PDF viewer.
 bool exportLayoutPdf(const LayoutPaintContext &ctx, const QString &path, QString *error);
+// Folds a PDF written one page a layer (pdflayers.h) into one page a sheet with optional content.
+bool addPdfLayers(const QString &layeredPath, const QString &path, QString *error);

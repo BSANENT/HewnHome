@@ -52,6 +52,8 @@ add_library(hewn_ui STATIC
   polebarncanvas.cpp polebarnedit.cpp polebarnhelpers.h
   drawingtab.h drawingtab.cpp
   layoutpaint.h layoutpaint.cpp
+  sheetstyle.h sheetstyle.cpp
+  pdflayers.h pdflayers.cpp
   layouttab.h layouttab.cpp
   plansetlayout.h plansetlayout.cpp
   projectinfodialog.h projectinfodialog.cpp

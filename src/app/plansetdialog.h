@@ -5,6 +5,7 @@
 
 #include <QDialog>
 
+class QCheckBox;
 class QComboBox;
 class QLineEdit;
 class QListWidget;
@@ -31,6 +32,8 @@ private:
 
     QComboBox *m_paper;
     QLineEdit *m_company, *m_designer, *m_contact, *m_projectName, *m_client, *m_address, *m_revision, *m_date;
+    QComboBox *m_status;
+    QCheckBox *m_keyPlan, *m_stampBox;
     QPlainTextEdit *m_notes;
     QListWidget *m_sheets;
     QLineEdit *m_sheetTitle;

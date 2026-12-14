@@ -122,6 +122,7 @@ uniform vec3 lightDir;
 uniform vec3 eye;
 uniform vec3 skyColour;
 uniform float shadowOn;
+uniform float soft;
 uniform sampler2DShadow shadowMap;
 out vec4 fragColour;
 float sunlit() {
@@ -220,6 +221,8 @@ vec3 textured(vec3 c, vec3 n, vec3 p) {
         }
         return c * k;
     }
+    if (kind == 11 && soft > 0.5)  // a rendering's lawn: one soft green, barely varied, nothing repeating
+        return c * vec3(0.90, 1.0, 0.86) * (0.97 + 0.06 * noise(uv * 0.03));
     if (kind == 11) {  // grass: patches of greener and drier turf, and blades up close
         float px = max(fwidth(uv.x), 1e-5);
         float patches = noise(uv * 0.12) * 0.55 + noise(uv * 0.5) * 0.30 + noise(uv * 2.2) * 0.15;
@@ -240,9 +243,11 @@ void main() {
     vec3 L = normalize(lightDir);
     float sun = max(dot(n, L), 0.0);
     if (shadowOn > 0.5 && sun > 0.0)
-        sun *= sunlit();
+        sun *= soft > 0.5 ? mix(1.0, sunlit(), 0.55) : sunlit();
     vec3 ambient = mix(vec3(0.40, 0.38, 0.35), vec3(0.62, 0.70, 0.80), 0.5 + 0.5 * n.z);
-    vec3 c = textured(vColour, normalize(vNormal), vWorld) * (ambient * 0.78 + vec3(1.0, 0.95, 0.86) * sun * 0.82);
+    // Soft: more light from the sky and less from the sun, so shadows are gentle.
+    vec3 c = textured(vColour, normalize(vNormal), vWorld) *
+             (soft > 0.5 ? ambient * 1.02 + vec3(1.0, 0.97, 0.90) * sun * 0.58 : ambient * 0.78 + vec3(1.0, 0.95, 0.86) * sun * 0.82);
     float fog = clamp((length(eye - vWorld) - 80.0) / 500.0, 0.0, 0.5);
     fragColour = vec4(mix(c, skyColour, fog), 1.0);
 }
@@ -596,7 +601,10 @@ void View3D::drawScene(GLuint target, int w, int h)
 
     glBindFramebuffer(GL_FRAMEBUFFER, target);
     glViewport(0, 0, w, h);
-    const QColor sky = theme().sky;
+    // Pictures for the plan set: a paler sky, like a rendering's.
+    const QColor sky = m_soft ? QColor::fromRgbF(theme().sky.redF() * 0.45 + 0.55, theme().sky.greenF() * 0.45 + 0.55,
+                                                 theme().sky.blueF() * 0.45 + 0.55)
+                              : theme().sky;
     glClearColor(sky.redF(), sky.greenF(), sky.blueF(), 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     m_program->bind();
@@ -606,6 +614,7 @@ void View3D::drawScene(GLuint target, int w, int h)
     m_program->setUniformValue("eye", eyePosition());
     m_program->setUniformValue("skyColour", QVector3D(sky.redF(), sky.greenF(), sky.blueF()));
     m_program->setUniformValue("shadowOn", m_shadows ? 1.0f : 0.0f);
+    m_program->setUniformValue("soft", m_soft ? 1.0f : 0.0f);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, m_shadowTex);
     m_program->setUniformValue("shadowMap", 0);
@@ -671,14 +680,26 @@ std::vector<QImage> View3D::presentationImages(QSize size)
         upload();
         m_dirty = false;
     }
+    m_soft = true;
     fitCamera();
     m_distance *= 0.72f;
     m_pitch = 16.0f;
+    const float backYaw = m_yaw + 180.0f;
+    const std::vector<double> &cover = m_doc->project().planSet.coverCamera;
+    if (cover.size() == 6) {
+        // The view chosen for the cover.
+        m_target = QVector3D(float(cover[0]), float(cover[1]), float(cover[2]));
+        m_yaw = float(cover[3]), m_pitch = float(cover[4]), m_distance = float(cover[5]);
+    }
     drawScene(fbo.handle(), size.width(), size.height());
     out.push_back(fbo.toImage());
-    m_yaw += 180.0f;  // the back corner
+    fitCamera();
+    m_distance *= 0.72f;
+    m_pitch = 16.0f;
+    m_yaw = backYaw;  // the back corner
     drawScene(fbo.handle(), size.width(), size.height());
     out.push_back(fbo.toImage());
+    m_soft = false;
     doneCurrent();
     m_target = target;
     m_yaw = yaw;

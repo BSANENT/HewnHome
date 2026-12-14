@@ -58,6 +58,11 @@ public:
         update();
     }
     float yaw() const { return m_yaw; }
+    // The orbit camera as the plan set keeps it for the cover picture (PlanSetSettings::coverCamera).
+    std::vector<double> cameraPose() const
+    {
+        return {m_target.x(), m_target.y(), m_target.z(), m_yaw, m_pitch, m_distance};
+    }
     void setYaw(float yaw)
     {
         m_yaw = yaw;
@@ -108,7 +113,8 @@ public:
     void setColorTool(ColorTool tool);
     ColorTool colorTool() const { return m_colorTool; }
 
-    // The whole finished house from the front corner and the back corner, for the plan set.
+    // The whole finished house from the front corner (or the plan set's cover camera) and the
+    // back corner, for the plan set: softer light and plain lawn, as a rendering would have.
     std::vector<QImage> presentationImages(QSize size);
 
     // The current view at `scale` times the widget's size, for saving.
@@ -173,6 +179,7 @@ private:
     GLuint m_shadowFbo = 0, m_shadowTex = 0;
     bool m_shadows = true;
     bool m_showGround = true;
+    bool m_soft = false;  // presentation pictures: softer light, plain lawn
     hewn::MeshOptions m_options;
 
     // Orbit camera around m_target, in metres.

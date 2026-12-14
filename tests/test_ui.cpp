@@ -16,6 +16,11 @@
 #include "planset.h"
 #include "layoutpaint.h"
 #include "layout.h"
+#include "keyplan.h"
+#include "elevation.h"
+#include "pdflayers.h"
+#include "plansetlayout.h"
+#include "sheetstyle.h"
 #include "mainwindow.h"
 #include "newprojectdialog.h"
 #include "pdfexport.h"
@@ -921,6 +926,100 @@ private slots:
     // plan set has, numbered as the plan set numbers them, with its title
     // block. Edits on a sheet are undo steps, and the PDF has a page per sheet
     // drawn by the same code as the screen.
+    // Sheets drafted like a pro's: line weights and wall fills, dimension ends and text above
+    // the line, room names clear of each other, scale bar and key plan, callouts, PDF layers.
+    void professionalSheets()
+    {
+        Project p = buildTemplate(StarterTemplate::TwoStory);
+        p.planSet.status = QStringLiteral("ISSUED FOR PERMIT");
+        p.layout = planSetLayout(p, QStringLiteral("Test"), false);
+        QVERIFY(p.layout.tmpl.drafterWeights && p.layout.tmpl.wallPoche && p.layout.tmpl.pdfLayers);
+        // The plan on a sheet at 1/4" = 1'-0".
+        PlanScene sheetScene;
+        Project copy = p;
+        copy.setActiveLevel(p.levels().front().id);
+        SheetStyle style = sheetStyleFor(p.layout.tmpl);
+        style.mark = 1;  // arrows
+        const SheetStyleScope scope(style);
+        SheetStyleScope::setPtPerMm(0.25 * 72 / units::kMmPerFoot);
+        sheetScene.rebuild(copy);
+        sheetScene.setPrintMode(true);
+        int dark = 0, arrows = 0, above = 0;
+        std::vector<std::pair<LabelItem *, QRectF>> rooms;
+        for (QGraphicsItem *item : sheetScene.items()) {
+            if (item->data(kWallFillRole).toString() == QLatin1String("ext")) {
+                auto *poly = dynamic_cast<QGraphicsPolygonItem *>(item);
+                QVERIFY(poly);
+                dark += 1;
+            }
+            if (item->data(kKindRole).toString() == QLatin1String("dimmark"))
+                ++arrows;
+            if (auto *label = dynamic_cast<LabelItem *>(item)) {
+                if (label->isDimension())
+                    above += label->paperRect().bottom() < 0;
+                if (item->data(kKindRole).toString() == QLatin1String("roomlabel")) {
+                    const double k = sheetStyle().ptPerMm;
+                    const QRectF r = label->paperRect();
+                    rooms.push_back({label, QRectF(label->pos() + r.topLeft() / k, r.size() / k)});
+                    // Room names print 1/8" high (9 points) or smaller where they had to shrink.
+                    QVERIFY(label->shrink() <= 1.0);
+                }
+            }
+        }
+        QVERIFY(dark > 0);
+        QVERIFY(arrows > 0);
+        QVERIFY(above > 0);
+        QVERIFY(rooms.size() >= 4);
+        int overlaps = 0;
+        for (size_t i = 0; i < rooms.size(); ++i)
+            for (size_t j = i + 1; j < rooms.size(); ++j)
+                overlaps += rooms[i].second.intersects(rooms[j].second);
+        QCOMPARE(overlaps, 0);
+        // The drafted look comes off again for the screen.
+        sheetScene.setPrintMode(false);
+
+        // The key plan covers the floor a plan sheet shows, and marks an elevation's sides.
+        const auto sheetWith = [&](LayoutViewKind kind) {
+            for (const LayoutSheet &sh : p.layout.sheets)
+                for (const LayoutView &v : sh.views)
+                    if (v.kind == kind)
+                        return sh;
+            return LayoutSheet{};
+        };
+        QVERIFY(!keyPlanFor(p, sheetWith(LayoutViewKind::Plan)).covered.empty());
+        QCOMPARE(keyPlanFor(p, sheetWith(LayoutViewKind::Elevation)).marks.size(), size_t(4));
+        // The elevations call out their materials, and the line of finishes is gone.
+        const Elevation e = renderElevation(p, Facing::South, 0.02);
+        QVERIFY(std::any_of(e.spots.begin(), e.spots.end(), [](const Elevation::Spot &s) { return s.surface == Surface::Siding; }));
+        for (const LayoutView &v : sheetWith(LayoutViewKind::Elevation).views)
+            QVERIFY(v.kind != LayoutViewKind::Notes);
+
+        // Every sheet paints, and the PDF has layers a viewer can turn off, one page a sheet.
+        PlanScene scene2;
+        LayoutPaintContext ctx;
+        ctx.project = &p;
+        ctx.scene = &scene2;
+        ctx.title = QStringLiteral("Test");
+        QTemporaryDir dir;
+        const QString pdf = dir.filePath(QStringLiteral("layers.pdf"));
+        QString error;
+        QVERIFY2(exportLayoutPdf(ctx, pdf, &error), qPrintable(error));
+        QFile f(pdf);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray bytes = f.readAll();
+        QVERIFY(bytes.contains("/OCProperties"));
+        QCOMPARE(int(bytes.count("/Type /OCG\n")), kPdfLayerCount);
+        QCOMPARE(int(bytes.count("/Type /Page\n")), int(p.layout.sheets.size()));
+        QVERIFY(!QFile::exists(pdf + QStringLiteral(".layers.tmp")));
+        // Without layers: a plain PDF.
+        p.layout.tmpl.pdfLayers = false;
+        const QString plain = dir.filePath(QStringLiteral("plain.pdf"));
+        QVERIFY2(exportLayoutPdf(ctx, plain, &error), qPrintable(error));
+        QFile g(plain);
+        QVERIFY(g.open(QIODevice::ReadOnly));
+        QVERIFY(!g.readAll().contains("/OCProperties"));
+    }
+
     void planSetPreviewAndEdit()
     {
         loadTemplate(StarterTemplate::Ranch);

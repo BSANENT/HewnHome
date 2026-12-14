@@ -1,5 +1,6 @@
 #pragma once
 #include <QImage>
+#include <functional>
 #include <QPageSize>
 #include <QSizeF>
 #include <QString>
@@ -38,12 +39,28 @@ bool paintPlanSheet(QPainter &painter, const QRectF &printable, PlanScene *scene
 // Four-column title block across the bottom of a sheet. Returns its height.
 double paintTitleBlock(QPainter &painter, const QRectF &printable, const QStringList &captions, const QStringList &values);
 constexpr double kTitleBlockHeight = 72;
-// The plan set's title block in `block` (drawn by, project, sheet and scale,
-// date and revision, sheet number); laid out for 72 points high, scaled to fit.
+// What the plan set's title block shows besides its settings.
+struct TitleBlockExtras {
+    const hewn::Project *project = nullptr;                   // its revisions, for the revision table
+    std::function<void(QPainter &, const QRectF &)> keyPlan;  // draws the key plan into a box; empty: none
+    int sheet = 0, sheets = 0;                                // "3 of 24"; 0: not shown
+};
+// The plan set's title block in `block`: the firm, the project (large), a revision
+// table, the key plan, a box for an engineer's or architect's stamp, the sheet's
+// title, scale and date, and the sheet number (large); with the plan set's status
+// ("ISSUED FOR PERMIT") in a band just above it. Laid out for 72 points high, scaled to fit.
 void paintPlanSetTitleBlock(QPainter &painter, const QRectF &block, const hewn::PlanSetSettings &ps, const QString &jobTitle,
-                            const QString &number, const QString &sheetTitle, const QString &scaleCaption, const QString &scale);
+                            const QString &number, const QString &sheetTitle, const QString &scaleCaption, const QString &scale,
+                            const TitleBlockExtras &extras = {});
+// The usual choices for the plan set's status stamp.
+QStringList planSetStatuses();
 // The cover sheet's project data (areas, bedrooms, foundation, roof, lot) as HTML.
 QString coverProjectDataHtml(const hewn::Project &p);
+// The plan set cover's data block: the job, the code and design loads, and an area
+// table, in small type set as a drafted cover sheet has them.
+QString coverDataBlockHtml(const hewn::Project &p);
+// General notes in `columns` numbered columns, as HTML.
+QString notesInColumnsHtml(const QString &heading, const QStringList &notes, int columns, double fontPt);
 // How many pages `html` takes at `pageSize` points, laid out as the plan set does.
 int htmlPageCount(const QString &html, QSizeF pageSize);
 // Paints page `page` (from 0) of `html` laid out at `pageSize` points, with `frame`'s top-left

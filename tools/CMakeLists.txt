@@ -11,3 +11,6 @@ target_include_directories(trussdump PRIVATE ${CMAKE_SOURCE_DIR}/tests)
 target_link_libraries(trussdump PRIVATE hewn_core)
 qt_add_executable(planshot planshot.cpp)
 target_link_libraries(planshot PRIVATE hewn_ui)
+
+qt_add_executable(sheetshot sheetshot.cpp)
+target_link_libraries(sheetshot PRIVATE hewn_ui)

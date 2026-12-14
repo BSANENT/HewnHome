@@ -58,6 +58,11 @@ FloorFinish usualFloorForType(RoomType type);
 
 // "Siding: board and batten, Navy · Roofing: ... · Trim: White", for drawing notes.
 QString exteriorFinishSummary(const ExteriorFinish &finish);
+// Callouts for elevations: "Fiber cement lap siding, Warm grey", "Architectural asphalt shingles, Weathered wood",
+// "Trim and casings, White".
+QString sidingCallout(const ExteriorFinish &finish);
+QString roofingCallout(const ExteriorFinish &finish);
+QString trimCallout(const ExteriorFinish &finish);
 
 // How the finish reads in a drawing: courses (horizontal lines) or boards
 // (vertical lines) at this spacing in mm, or 0 for none.

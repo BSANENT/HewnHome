@@ -121,6 +121,7 @@ private:
     QComboBox *m_scale = nullptr;
     QComboBox *m_level = nullptr;
     QComboBox *m_layerSet = nullptr;  // plans: which layers the view shows
+    QCheckBox *m_clientColour = nullptr;  // plans: drawn in colour for the owner
     LayoutCanvas *m_canvas = nullptr;
     QLabel *m_pageLabel = nullptr;
     QLabel *m_zoomLabel = nullptr;

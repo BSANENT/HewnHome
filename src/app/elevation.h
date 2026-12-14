@@ -3,6 +3,7 @@
 // Each view is rendered with hidden surfaces removed and outlined where
 // one surface meets another, like a hand-drafted elevation.
 #include "model.h"
+#include "mesh.h"
 
 #include <QImage>
 #include <functional>
@@ -26,6 +27,13 @@ struct Elevation {
     // On a slope (walkout or split level): the finished grade at the house's face, as
     // (across, height) points left to right. Empty on level ground.
     std::vector<std::pair<double, double>> grade;
+    // A point well inside each kind of surface seen (roofing, siding, trim, glass...), as
+    // (surface, across, height): where a material callout's arrow points.
+    struct Spot {
+        hewn::Surface surface;
+        double h, z;
+    };
+    std::vector<Spot> spots;
     bool empty() const { return image.isNull(); }
     double width() const { return hMax - hMin; }
     double height() const { return zMax - zMin; }
@@ -48,6 +56,11 @@ Elevation renderElevation(const hewn::Project &project, const ElevationCamera &c
 // to the right. Returns the width used, including the markers.
 double paintElevation(QPainter &painter, QPointF origin, double unitsPerMm, const Elevation &e,
                       const hewn::Project &project, double fontPoints);
+// Material callouts to the left of an elevation drawn at `origin`: the roofing, siding,
+// trim, windows and foundation named in a column, each with a leader and arrow to it.
+// `width` is the column's width.
+void paintElevationCallouts(QPainter &painter, QPointF origin, double unitsPerMm, const Elevation &e, const hewn::Project &project,
+                            double fontPoints, double width);
 
 // A story pole: a vertical dimension line at `x` with a tick at each mark, the
 // distance between marks written along it, and each mark's label to the right
