@@ -92,6 +92,17 @@ public:
 
     void setWalking(bool on);
     bool isWalking() const { return m_walking; }
+    // Walking: stand at a point of a floor (model millimetres), looking along yaw (degrees from +x) and pitch.
+    void setWalkPose(hewn::Vec2 position, hewn::Id level, float yaw, float pitch = 0)
+    {
+        m_walkPos = position;
+        m_walkLevel = level;
+        m_walkYaw = yaw;
+        m_walkPitch = pitch;
+        m_walkLift = 0;
+        followStairs(0);
+        update();
+    }
 
     // What is under a point of the widget: the nearest surface, in model millimetres.
     struct Pick {
@@ -151,6 +162,8 @@ private:
     void walkTick();
     void startWalk();
     void changeWalkFloor(int step);
+    void walkTo(hewn::Vec2 to, double dt);
+    void followStairs(double dt);
 
     Document *m_doc;
     float m_pendingYaw = 0, m_pendingPitch = 0, m_pendingZoom = 0;  // frameHouse() before the model was built
@@ -165,6 +178,7 @@ private:
     bool m_allLevels = false;
     int m_vertexCount = 0;
     int m_groundFirst = 0, m_groundCount = 0;
+    int m_glassFirst = 0, m_glassCount = 0;  // window glass, drawn last and blended
 
     std::unique_ptr<QOpenGLShaderProgram> m_program;
     std::unique_ptr<QOpenGLShaderProgram> m_depthProgram;
@@ -191,6 +205,7 @@ private:
     hewn::Vec2 m_walkPos;
     hewn::Id m_walkLevel = 0;
     float m_walkYaw = 90.0f, m_walkPitch = 0.0f;
+    double m_walkLift = 0;  // mm above the floor's level: partway up a stair
     QSet<int> m_keys;
     QTimer m_walkTimer;
     QElapsedTimer m_walkClock;

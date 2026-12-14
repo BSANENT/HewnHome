@@ -106,7 +106,7 @@ void addPlaneBeam(Mesh &m, Vec3 a, Vec3 b, Vec3 n, double halfWidth, double dept
 // from z = 0 (its bottom) to `height`.
 // What fills a door or window opening, shut: jambs, the door slabs or sashes,
 // glass, and knobs. Measured along the wall from its start, like the wall boxes.
-void addOpeningUnit(Mesh &mesh, const Wall &w, const Opening &o)
+void addOpeningUnit(Mesh &mesh, const Wall &w, const Opening &o, bool open = false)
 {
     const Vec2 dir = (w.end - w.start).normalized();
     const Vec2 n = dir.perpendicular();
@@ -230,6 +230,54 @@ void addOpeningUnit(Mesh &mesh, const Wall &w, const Opening &o)
                 box(s0 + stile, s1 - stile, p0, p0 + each, depth + f * (slabHalf + proud / 2), proud / 2, Surface::Trim, color);
         }
     };
+    // An open leaf: swung back square to the wall about its hinge, into the side it swings to.
+    auto openLeaf = [&](double hinge, double width, bool hingeAtEnd) {
+        const Vec2 out = n * side;
+        const double at = hinge + (hingeAtEnd ? -slabHalf : slabHalf);
+        const size_t from = mesh.triangles.size();
+        addWallBox(mesh, w.start + dir * at + n * stopDepth, out, slabHalf, slabHalf, width, z0, zTop - 0.125 * in, Surface::Trim);
+        // Its knob, on the far edge, both faces.
+        const double k = 1.25 * in;
+        addWallBox(mesh, w.start + dir * at + n * stopDepth, out, slabHalf + 2.25 * in, width - 2.5 * in - k, width - 2.5 * in + k,
+                   units::inches(36) - k, units::inches(36) + k, Surface::Appliance);
+        for (size_t i = from; i < mesh.triangles.size(); ++i)
+            mesh.triangles[i].color = mesh.triangles[i].surface == Surface::Appliance ? 0xb9b4a8 : slabColor;
+    };
+    if (open) {
+        switch (o.doorStyle) {
+        case DoorStyle::Hinged:
+            openLeaf(o.hingeAtEnd ? a1 : a0, a1 - a0, o.hingeAtEnd);
+            return;
+        case DoorStyle::Double:
+            openLeaf(a0, (a1 - a0) / 2, false);
+            openLeaf(a1, (a1 - a0) / 2, true);
+            return;
+        case DoorStyle::Pocket:  // slid into the wall
+        case DoorStyle::Garage:  // rolled up out of sight
+            return;
+        case DoorStyle::Bifold: {
+            // Folded flat against the jambs: a stack of leaves at each side, standing out from the wall.
+            const int leaves = o.width > units::inches(48) ? 4 : 2;
+            const double each = (a1 - a0) / leaves, stack = 1.2 * in * (leaves / 2);
+            const double depth = side * (each / 2);
+            box(a0, a0 + stack, z0, zTop - 0.125 * in, depth, each / 2, Surface::Trim, 0xf3f1eb);
+            if (leaves > 2 || o.width > units::inches(36))
+                box(a1 - stack, a1, z0, zTop - 0.125 * in, depth, each / 2, Surface::Trim, 0xf3f1eb);
+            return;
+        }
+        case DoorStyle::Sliding: {
+            // The inside panel slid across behind the fixed one.
+            const double mid = (a0 + a1) / 2, rail = 3.5 * in, d = 1.0 * in;
+            frame(a0, mid + 1.5 * in, bottom, zTop, d, d, rail, Surface::Trim, 0xf3f1eb);
+            frame(a0 + 2 * in, mid + 3.5 * in, bottom, zTop, -d, d, rail, Surface::Trim, 0xf3f1eb);
+            box(a0 + rail, mid + 1.5 * in - rail, bottom + rail, zTop - rail, d, 3.0, Surface::Glass);
+            box(a0 + 2 * in + rail, mid + 3.5 * in - rail, bottom + rail, zTop - rail, -d, 3.0, Surface::Glass);
+            return;
+        }
+        default:
+            break;
+        }
+    }
     switch (o.doorStyle) {
     case DoorStyle::Cased:
     case DoorStyle::PassThrough:
@@ -1107,7 +1155,7 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
                     const double left = w.thickness - nicheDepth(w), s = o.swingFlipped ? 1.0 : -1.0;
                     addWallBox(mesh, w.start + dir.perpendicular() * (s * (half - left / 2)), dir, left / 2, a, b, o.sill, o.sill + o.height);
                 }
-                addOpeningUnit(mesh, w, o);
+                addOpeningUnit(mesh, w, o, options.openDoors);
                 cursor = b;
             }
             wallBox(cursor, len + ext1, 0, height);
@@ -1222,6 +1270,55 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
                         t.finish = 100 + int(sd.finish);
                 }
                 (void)sidePaint;
+            }
+            // Inside trim, painted: casings round doors and windows, a stool and apron under
+            // each window, and baseboard along the floor, stopping at doors.
+            for (int k = 0; k < 2 && !options.framing; ++k) {
+                if (!sideInside[k])
+                    continue;
+                const WallSide &sd = w.sides[k];
+                const Vec2 n = dir.perpendicular() * (k == 0 ? 1.0 : -1.0);
+                const double face = half + (sd.finish != WallFinish::Paint && sd.finishHeight > 0 ? units::inches(0.375) : 0.0);
+                const double trim = units::inches(2.5), casing = units::inches(0.625), baseH = units::inches(3.5),
+                             baseT = units::inches(0.5);
+                const size_t from = mesh.triangles.size();
+                auto board = [&](double a, double b, double z0, double z1, double out) {
+                    // Only where it faces a room: a wall running on past the house has none outside.
+                    if (!roomAt(w.level, w.start + dir * ((a + b) / 2) + n * (face + 100)))
+                        return;
+                    addWallBox(mesh, w.start + n * (face + out / 2), dir, out / 2, a, b, z0, z1, Surface::Trim);
+                };
+                std::vector<std::pair<double, double>> gaps;  // along the wall, no baseboard
+                for (const Opening &op : openings) {
+                    if (op.kind == OpeningKind::Door && op.doorStyle == DoorStyle::Niche)
+                        continue;
+                    const double a = op.offset - op.width / 2, b = op.offset + op.width / 2;
+                    const double bottom = openingBottom(op), top = op.sill + op.height;
+                    const bool window = op.kind == OpeningKind::Window;
+                    const double legsFrom = window ? op.sill : bottom;
+                    if (top > height - 1)
+                        continue;  // runs up to the ceiling: no room for a head casing
+                    board(a - trim, b + trim, top, top + trim, casing);
+                    board(a - trim, a, legsFrom, top, casing);
+                    board(b, b + trim, legsFrom, top, casing);
+                    if (window && op.sill > baseH + units::inches(4)) {
+                        const double stool = units::inches(0.75), apron = units::inches(3);
+                        board(a - trim - units::inches(1), b + trim + units::inches(1), op.sill - stool, op.sill, units::inches(2.25));
+                        board(a - trim, b + trim, op.sill - stool - apron, op.sill - stool, casing - units::inches(0.125));
+                    }
+                    if (!window || op.sill < baseH + 1)
+                        gaps.push_back({a - trim, b + trim});
+                }
+                double cursor = 0;
+                for (const auto &[a, b] : gaps) {
+                    if (a > cursor)
+                        board(cursor, std::min(a, len), 0, baseH, baseT);
+                    cursor = std::max(cursor, b);
+                }
+                if (cursor < len)
+                    board(cursor, len, 0, baseH, baseT);
+                for (size_t i = from; i < mesh.triangles.size(); ++i)
+                    mesh.triangles[i].color = 0xf4f2ec;
             }
             for (size_t i = first; i < mesh.triangles.size(); ++i)
                 for (Vec3 &v : mesh.triangles[i].p)
@@ -1534,11 +1631,37 @@ Mesh buildMesh(const Project &p, Id upToLevel, const MeshOptions &options)
             if (!shown(r.level) || (upToLevel && r.level == upToLevel && cap && roofLevel(p) != upToLevel))
                 continue;
             const CeilingShape shape = roomCeiling(p, r);
+            // A stair going up through the floor above comes up through the ceiling too: cut its hole.
+            const Level *upstairs = levelAbove(p, r.level);
+            const auto holes = upstairs ? openingsOn.find(upstairs->id) : openingsOn.end();
             for (const auto &t : shape.triangles) {
                 Vec3 a = t[0], b = t[1], c = t[2];
                 if (cross(b - a, c - a).z > 0)
                     std::swap(b, c);
-                mesh.triangles.push_back({{a, b, c}, normalize(cross(b - a, c - a)), Surface::Ceiling});
+                const Vec3 normal = normalize(cross(b - a, c - a));
+                std::vector<Polygon> parts{{{a.x, a.y}, {b.x, b.y}, {c.x, c.y}}};
+                if (holes != openingsOn.end() && std::abs(normal.z) > 0.05)
+                    for (const StairOpening &o : holes->second)
+                        for (const Polygon &cut : o.pieces) {
+                            std::vector<Polygon> next;
+                            for (const Polygon &part : parts)
+                                for (Polygon &left : subtractConvex(part, cut))
+                                    next.push_back(std::move(left));
+                            parts = std::move(next);
+                        }
+                if (parts.size() == 1 && parts.front().size() == 3) {
+                    mesh.triangles.push_back({{a, b, c}, normal, Surface::Ceiling});
+                    continue;
+                }
+                // Heights on the ceiling's plane, wherever the cut left corners.
+                auto at = [&](Vec2 v) { return Vec3{v.x, v.y, a.z - (normal.x * (v.x - a.x) + normal.y * (v.y - a.y)) / normal.z}; };
+                for (const Polygon &part : parts)
+                    for (size_t k = 1; k + 1 < part.size(); ++k) {
+                        Vec3 pa = at(part[0]), pb = at(part[k]), pc = at(part[k + 1]);
+                        if (cross(pb - pa, pc - pa).z > 0)
+                            std::swap(pb, pc);
+                        mesh.triangles.push_back({{pa, pb, pc}, normal, Surface::Ceiling});
+                    }
             }
             for (const auto &t : shape.ends)
                 mesh.triangles.push_back({t, normalize(cross(t[1] - t[0], t[2] - t[0])), Surface::Wall, r.wallColor});
