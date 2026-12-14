@@ -634,7 +634,11 @@ void MainWindow::showShortcuts()
                 continue;
             }
             const QString keys = keysOf(a);
-            const QString name = plainText(a->text()).remove(QStringLiteral("…"));
+            QString name = plainText(a->text()).remove(QStringLiteral("…"));
+            // Undo and Redo carry the step they would undo ("Undo Delete floor").
+            for (const QString &verb : {tr("Undo"), tr("Redo")})
+                if (name.startsWith(verb + QLatin1Char(' ')))
+                    name = verb;
             if (keys.isEmpty() || name.isEmpty() || seen.contains(name + keys))
                 continue;
             seen << name + keys;

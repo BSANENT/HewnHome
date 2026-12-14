@@ -175,7 +175,10 @@ bool PlanView::issueMarkerClick(QPoint viewPos)
         if (auto *marker = dynamic_cast<IssueMarker *>(item)) {
             const PlanIssue issue = marker->issue();
             selectIds(issue.ids);
-            explainClick(issue.text + (issue.fixLabel.isEmpty() ? QString() : QStringLiteral(" ") + tr("The plan checker can fix it: %1.").arg(issue.fixLabel)));
+            QString text = issue.text.trimmed();
+            if (!text.isEmpty() && !text.endsWith(QLatin1Char('.')) && !text.endsWith(QLatin1Char('?')) && !text.endsWith(QLatin1Char('!')))
+                text += QLatin1Char('.');
+            explainClick(text + (issue.fixLabel.isEmpty() ? QString() : QStringLiteral(" ") + tr("The plan checker can fix it: %1.").arg(issue.fixLabel)));
             emit issueClicked(issue);
             return true;
         }
