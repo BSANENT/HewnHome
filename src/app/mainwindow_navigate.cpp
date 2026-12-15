@@ -639,6 +639,19 @@ QString MainWindow::panelForView(const QString &view) const
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 {
+    // A panel that needs more room than the column has widens it once, and the column
+    // stays that wide from then on rather than narrowing again for the next selection.
+    if (event->type() == QEvent::Resize && !m_barnMode)
+        for (const auto &[key, dock] : m_panels)
+            if (dock == watched && dock->isVisible() && !dock->isFloating() && dock->widget() &&
+                dock->widget()->minimumSizeHint().width() > dock->widget()->width() - 1 && dock->width() > dock->minimumWidth() &&
+                dock->width() < 520) {
+                // Only when what it holds pushed it wider; a column dragged wider by hand can still be dragged back.
+                const int grown = dock->width();
+                for (const auto &[k, d] : m_panels)
+                    d->setMinimumWidth(grown);
+                break;
+            }
     if ((event->type() == QEvent::Show || event->type() == QEvent::Hide) && !m_sidebarBusy && !m_barnMode) {
         for (const auto &[key, dock] : m_panels) {
             if (dock != watched)
@@ -683,10 +696,10 @@ void MainWindow::createSidebar()
     }
     // One steady column: as wide as the widest panel wants (within reason), whichever is
     // showing and whatever Details holds, so the plan beside it doesn't jump on every click.
-    int columnWidth = 380;
+    int columnWidth = 400;
     for (const auto &[key, dock] : m_panels)
         if (dock->widget())
-            columnWidth = std::max(columnWidth, std::min(dock->widget()->sizeHint().width(), 420));
+            columnWidth = std::max(columnWidth, std::min(dock->widget()->sizeHint().width(), 440));
     for (const auto &[key, dock] : m_panels)
         dock->setMinimumWidth(columnWidth);
     // Layers had a short list to leave room for Details below it; now it has the column.

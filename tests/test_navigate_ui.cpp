@@ -465,6 +465,13 @@ private slots:
                 details = d;
         QVERIFY(details);
         std::vector<int> widths;
+        // Twice round: the column may widen once for the widest, then it stays put.
+        for (Id id : {p.openings().front().id, p.fixtures().front().id, p.rooms().front().id, Id(0)}) {
+            scene->clearSelection();
+            if (id)
+                view->focusOn(toModel(view->mapToScene(view->viewport()->rect().center())), {id});
+            QTest::qWait(150);
+        }
         for (Id id : {p.openings().front().id, p.fixtures().front().id, p.rooms().front().id, Id(0)}) {
             scene->clearSelection();
             if (id)
