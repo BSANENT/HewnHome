@@ -455,6 +455,25 @@ private slots:
         QVERIFY(w->panelShowing().isEmpty());
         openTab(QStringLiteral("3d"));
         QCOMPARE(w->panelShowing(), QStringLiteral("layers"));
+        // The column keeps its width whatever Details holds, so the plan doesn't jump.
+        openTab(QStringLiteral("plan3d"));
+        w->showPanel(QStringLiteral("details"));
+        const Project &p = doc->project();
+        QDockWidget *details = nullptr;
+        for (QDockWidget *d : w->findChildren<QDockWidget *>())
+            if (d->windowTitle() == QStringLiteral("Details"))
+                details = d;
+        QVERIFY(details);
+        std::vector<int> widths;
+        for (Id id : {p.openings().front().id, p.fixtures().front().id, p.rooms().front().id, Id(0)}) {
+            scene->clearSelection();
+            if (id)
+                view->focusOn(toModel(view->mapToScene(view->viewport()->rect().center())), {id});
+            QTest::qWait(150);
+            widths.push_back(details->width());
+        }
+        QVERIFY2(*std::max_element(widths.begin(), widths.end()) == *std::min_element(widths.begin(), widths.end()),
+                 qPrintable(QStringLiteral("%1 %2 %3 %4").arg(widths[0]).arg(widths[1]).arg(widths[2]).arg(widths[3])));
         // Cabinets tool shows its panel; back to Select brings Details.
         w->showPanel(QStringLiteral("details"));
         openTab(QStringLiteral("plan"));

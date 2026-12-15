@@ -681,6 +681,14 @@ void MainWindow::createSidebar()
         dock->setFeatures(dock->features() | QDockWidget::DockWidgetClosable);
         dock->installEventFilter(this);
     }
+    // One steady column: as wide as the widest panel wants (within reason), whichever is
+    // showing and whatever Details holds, so the plan beside it doesn't jump on every click.
+    int columnWidth = 380;
+    for (const auto &[key, dock] : m_panels)
+        if (dock->widget())
+            columnWidth = std::max(columnWidth, std::min(dock->widget()->sizeHint().width(), 420));
+    for (const auto &[key, dock] : m_panels)
+        dock->setMinimumWidth(columnWidth);
     // Layers had a short list to leave room for Details below it; now it has the column.
     if (QDockWidget *layers = panelDock(QStringLiteral("layers"))) {
         layers->widget()->setMaximumHeight(QWIDGETSIZE_MAX);
