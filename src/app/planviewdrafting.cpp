@@ -500,6 +500,9 @@ void PlanView::spaceOpeningsOnSelectedWall()
 
 void PlanView::focusOn(Vec2 at, const std::vector<Id> &ids)
 {
-    centerOn(toScene(at));
+    // Moves only when it is off screen, so the plan doesn't jump about under a click in 3D.
+    const QRectF shown = mapToScene(viewport()->rect().adjusted(30, 30, -30, -30)).boundingRect();
+    if (!shown.contains(toScene(at)))
+        centerOn(toScene(at));
     selectIds(ids);
 }

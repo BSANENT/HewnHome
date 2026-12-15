@@ -235,6 +235,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     createPlanAssistTools();
     createSplitJoinTools();
     createEaseTools();
+    createNavigationTools();  // last: it gathers the panels and sorts the View menu
     setMetric(QSettings().value(QStringLiteral("metric"), false).toBool(), false);
     refresh();
     m_view->setTool(Tool::Room);
@@ -998,16 +999,10 @@ void MainWindow::createActions()
     dark->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_D));
     dark->setToolTip(tr("Draw on a dark background, easier on the eyes. Printing and PDFs stay on white paper."));
     connect(dark, &QAction::toggled, this, &MainWindow::setDarkPlanColours);
-    QAction *elevations = view->addAction(tr("&Elevations…"), this, [this] {
-        ElevationsDialog dialog(m_doc->project(), displayName(), this);
-        dialog.exec();
-    });
+    QAction *elevations = view->addAction(tr("&Elevations"), this, [this] { openViewTab(QStringLiteral("win:elevations")); });
     elevations->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_E));
     elevations->setToolTip(tr("Front, back and side views of the house"));
-    QAction *sections = view->addAction(tr("&Sections…"), this, [this] {
-        SectionsDialog dialog(m_doc->project(), displayName(), this);
-        dialog.exec();
-    });
+    QAction *sections = view->addAction(tr("&Sections"), this, [this] { openViewTab(QStringLiteral("win:sections")); });
     sections->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E));
     sections->setToolTip(tr("A cut through the house, and a wall from footing to roof"));
     // Dimension strings around the plan, each tier on or off.
@@ -1066,63 +1061,13 @@ void MainWindow::createActions()
         const Level *l = m_doc->project().level(m_doc->project().activeLevel());
         backToAuto->setEnabled(l && l->placedExteriorDims);
     });
-    view->addAction(tr("Construction &details…"), this, [this] {
-        DetailsDialog dialog(m_doc, this);
-        dialog.exec();
-    })->setToolTip(tr("Standard permit details (footings, sills, headers, portal frames, deck ledgers, stairs) drawn for this plan"));
+    view->addAction(tr("Construction &details"), this, [this] { openViewTab(QStringLiteral("win:details")); })->setToolTip(tr("Standard permit details (footings, sills, headers, portal frames, deck ledgers, stairs) drawn for this plan"));
     QAction *pole = view->addAction(tr("Story &pole…"), this, &MainWindow::editStoryPole);
     pole->setToolTip(tr("Every height on the job, from the footing to the ridge, beside the elevations and sections"));
-    view->addAction(tr("&Interior elevations…"), this, [this] {
-        InteriorElevationsDialog dialog(m_doc->project(), displayName(), this);
-        dialog.exec();
-    })->setToolTip(tr("Each wall with cabinets, appliances or fixtures, seen from inside the room"));
-    view->addAction(tr("&Wall framing elevations…"), this, [this] {
-        WallFramingDialog dialog(m_doc->project(), displayName(), 0, this);
-        dialog.exec();
-    })->setToolTip(tr("Every wall's studs, plates, headers, cripples, backers and fire blocking, with a cut list"));
-    view->addAction(tr("&Plumbing riser diagrams…"), this, [this] {
-        PlumbingDiagramDialog dialog(m_doc->project(), displayName(), this);
-        dialog.exec();
-    })->setToolTip(tr("Drain, waste and vent, and hot and cold water isometrics generated from the fixtures, sized with fixture units"));
-    view->addAction(tr("Door and window &schedules…"), this, [this] {
-        QDialog dialog(this);
-        dialog.setWindowTitle(tr("Door and window schedules"));
-        auto *layout = new QVBoxLayout(&dialog);
-        auto *browser = new QTextBrowser(&dialog);
-        browser->setHtml(schedulesHtml(m_doc->project(), displayName()).replace(QStringLiteral("</body>"),
-                                                                                  scheduleHtml(m_doc->project(), QStringLiteral("order"))
-                                                                                      .remove(QRegularExpression(QStringLiteral("</?(html|body)[^>]*>"))) +
-                                                                                      QStringLiteral("</body>")));
-        layout->addWidget(browser);
-        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
-        QPushButton *csv = buttons->addButton(tr("Save as spreadsheet…"), QDialogButtonBox::ActionRole);
-        connect(csv, &QPushButton::clicked, &dialog, [this, &dialog] {
-            const QString path = QFileDialog::getSaveFileName(&dialog, tr("Save schedules"),
-                QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + QLatin1Char('/') + displayName() +
-                    tr(" schedules.csv"), tr("Spreadsheet (*.csv)"));
-            if (path.isEmpty())
-                return;
-            QFile f(path);
-            if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(schedulesCsv(m_doc->project()).toUtf8()) < 0)
-                QMessageBox::warning(&dialog, tr("Save schedules"), tr("The file could not be saved."));
-        });
-        QPushButton *order = buttons->addButton(tr("Save window and door order…"), QDialogButtonBox::ActionRole);
-        order->setToolTip(tr("By supplier, with handing and rough openings, as a spreadsheet to send"));
-        connect(order, &QPushButton::clicked, &dialog, [this, &dialog] {
-            const QString path = QFileDialog::getSaveFileName(&dialog, tr("Save window and door order"),
-                QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + QLatin1Char('/') + displayName() +
-                    tr(" window and door order.csv"), tr("Spreadsheet (*.csv)"));
-            if (path.isEmpty())
-                return;
-            QFile f(path);
-            if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(openingOrderCsv(m_doc->project()).toUtf8()) < 0)
-                QMessageBox::warning(&dialog, tr("Save window and door order"), tr("The file could not be saved."));
-        });
-        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-        layout->addWidget(buttons);
-        dialog.resize(980, 620);
-        dialog.exec();
-    })->setToolTip(tr("Every door and window by type and size, with the marks shown on the plan, where it goes, its header and code notes"));
+    view->addAction(tr("&Interior elevations"), this, [this] { openViewTab(QStringLiteral("win:interior")); })->setToolTip(tr("Each wall with cabinets, appliances or fixtures, seen from inside the room"));
+    view->addAction(tr("&Wall framing elevations"), this, [this] { showWallFraming(0); })->setToolTip(tr("Every wall's studs, plates, headers, cripples, backers and fire blocking, with a cut list"));
+    view->addAction(tr("&Plumbing riser diagrams"), this, [this] { openViewTab(QStringLiteral("win:plumbing")); })->setToolTip(tr("Drain, waste and vent, and hot and cold water isometrics generated from the fixtures, sized with fixture units"));
+    view->addAction(tr("Door and window &schedules"), this, [this] { openViewTab(QStringLiteral("win:schedules")); })->setToolTip(tr("Every door and window by type and size, with the marks shown on the plan, where it goes, its header and code notes"));
 
     // ---- 3D: walkthrough, sun and pictures
     view->addSeparator();
@@ -2687,6 +2632,8 @@ void MainWindow::showPlanMenu(QPoint globalPos, Vec2 at, bool selection)
         add(tr("Duplicate"));
         add(tr("Delete"));
         add(tr("Select similar"));
+        add(tr("Zoom to selection"));
+        add(tr("Show in 3D"));
         menu.addSeparator();
         add(tr("Move point to point"));
         add(tr("Center between walls"));
@@ -2705,10 +2652,7 @@ void MainWindow::showPlanMenu(QPoint globalPos, Vec2 at, bool selection)
             for (Id id : m_scene->selectedIds())
                 if (p.wall(id))
                     wallId = id;
-            menu.addAction(tr("Wall framing…"), this, [this, wallId] {
-                WallFramingDialog dialog(m_doc->project(), displayName(), wallId, this);
-                dialog.exec();
-            });
+            menu.addAction(tr("Wall framing"), this, [this, wallId] { showWallFraming(wallId); });
         }
         add(tr("Rotate 90° clockwise"));
         add(tr("Mirror left to right"));
@@ -4576,6 +4520,8 @@ QString MainWindow::viewTabTitle(const QString &kind) const
         return tr("Section A");
     if (kind == QLatin1String("layout"))
         return tr("Plan set");
+    if (kind.startsWith(QLatin1String("win:")))
+        return windowTabTitle(kind);
     if (kind.startsWith(QLatin1String("elev:"))) {
         static const std::map<QString, QString> names = {{QStringLiteral("S"), tr("Front elevation")}, {QStringLiteral("N"), tr("Back elevation")},
                                                          {QStringLiteral("E"), tr("Right elevation")}, {QStringLiteral("W"), tr("Left elevation")}};
@@ -4606,9 +4552,13 @@ void MainWindow::createViewTabs()
     add->setToolTip(tr("Open a view in a new tab: plan, 3D, an elevation or the section"));
     add->setPopupMode(QToolButton::InstantPopup);
     auto *menu = new QMenu(add);
-    for (const char *k : {"plan3d", "plan", "3d", "elev:S", "elev:N", "elev:W", "elev:E", "section", "layout"}) {
+    for (const char *k : {"plan3d", "plan", "3d", "elev:S", "elev:N", "elev:W", "elev:E", "section", "layout", "",
+                          "win:elevations", "win:sections", "win:interior", "win:framing", "win:plumbing", "win:details", "win:schedules"}) {
         const QString kind = QString::fromLatin1(k);
-        menu->addAction(viewTabTitle(kind), this, [this, kind] { openViewTab(kind); });
+        if (kind.isEmpty())
+            menu->addSeparator();
+        else
+            menu->addAction(viewTabTitle(kind), this, [this, kind] { openViewTab(kind); });
     }
     add->setMenu(menu);
     tabRow->addWidget(add);
@@ -4708,6 +4658,12 @@ void MainWindow::showViewTab(int index)
     QWidget *page = nullptr;
     if (auto it = m_drawingPages.find(kind); it != m_drawingPages.end()) {
         page = it->second;
+    } else if (kind.startsWith(QLatin1String("win:"))) {
+        page = makeWindowTab(kind);  // mainwindow_navigate.cpp
+        if (!page)
+            return;
+        m_viewStack->addWidget(page);
+        m_drawingPages[kind] = page;
     } else {
         DrawingTab::Renderer render;
         if (kind == QLatin1String("layout")) {
@@ -4823,6 +4779,49 @@ void MainWindow::showViewTab(int index)
         m_drawingPages[kind] = page;
     }
     m_viewStack->setCurrentWidget(page);
+}
+
+
+// Door and window schedules, with spreadsheet exports (a view tab, see mainwindow_navigate.cpp).
+QDialog *MainWindow::makeSchedulesWindow(QWidget *parent)
+{
+    auto *dialog = new QDialog(parent);
+    dialog->setWindowTitle(tr("Door and window schedules"));
+    auto *layout = new QVBoxLayout(dialog);
+    auto *browser = new QTextBrowser(dialog);
+    browser->setHtml(schedulesHtml(m_doc->project(), displayName()).replace(QStringLiteral("</body>"),
+                                                                              scheduleHtml(m_doc->project(), QStringLiteral("order"))
+                                                                                  .remove(QRegularExpression(QStringLiteral("</?(html|body)[^>]*>"))) +
+                                                                                  QStringLiteral("</body>")));
+    layout->addWidget(browser);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
+    QPushButton *csv = buttons->addButton(tr("Save as spreadsheet…"), QDialogButtonBox::ActionRole);
+    connect(csv, &QPushButton::clicked, dialog, [this, dialog] {
+        const QString path = QFileDialog::getSaveFileName(dialog, tr("Save schedules"),
+            QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + QLatin1Char('/') + displayName() +
+                tr(" schedules.csv"), tr("Spreadsheet (*.csv)"));
+        if (path.isEmpty())
+            return;
+        QFile f(path);
+        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(schedulesCsv(m_doc->project()).toUtf8()) < 0)
+            QMessageBox::warning(dialog, tr("Save schedules"), tr("The file could not be saved."));
+    });
+    QPushButton *order = buttons->addButton(tr("Save window and door order…"), QDialogButtonBox::ActionRole);
+    order->setToolTip(tr("By supplier, with handing and rough openings, as a spreadsheet to send"));
+    connect(order, &QPushButton::clicked, dialog, [this, dialog] {
+        const QString path = QFileDialog::getSaveFileName(dialog, tr("Save window and door order"),
+            QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + QLatin1Char('/') + displayName() +
+                tr(" window and door order.csv"), tr("Spreadsheet (*.csv)"));
+        if (path.isEmpty())
+            return;
+        QFile f(path);
+        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(openingOrderCsv(m_doc->project()).toUtf8()) < 0)
+            QMessageBox::warning(dialog, tr("Save window and door order"), tr("The file could not be saved."));
+    });
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    dialog->resize(980, 620);
+    return dialog;
 }
 
 void MainWindow::autoElectricalPlan()

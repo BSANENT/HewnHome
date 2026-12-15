@@ -949,6 +949,18 @@ struct StoryPoleSettings {
     bool operator==(const StoryPoleSettings &) const = default;
 };
 
+// A saved spot (View > Saved spots): a named place to come back to. It keeps
+// the plan's floor, Show view, zoom and centre, the 3D camera, or both.
+struct SavedSpot {
+    QString name;
+    bool plan = false;             // has a plan part
+    Id level = 0;                  // plan: the floor
+    QString show;                  // plan: the Show view ("floor", "electrical", ...)
+    Vec2 centre;                   // plan: the middle of the window, model millimetres
+    double zoom = 0;               // plan: pixels per millimetre
+    std::vector<double> camera;    // 3D: target x y z (metres), yaw, pitch, distance; empty for none
+};
+
 class Project {
 public:
     Project();
@@ -975,6 +987,7 @@ public:
     std::vector<LayoutSettings> otherLayouts;
     StoryPoleSettings storyPole;
     PlanDimensionSettings planDims;
+    std::vector<SavedSpot> savedSpots;  // View > Saved spots, in the order saved
     // Saved layer sets: a name and the layers it hides (layers added later show).
     std::map<QString, std::vector<Id>> layerSets;
     // The layer set each plan view switches to ("framing" -> "*trade:framing",

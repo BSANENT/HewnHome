@@ -62,6 +62,31 @@ public:
     // Page Up / Page Down: the floor above (+1) or below (-1).
     void stepFloor(int step);
 
+    // Getting around (mainwindow_navigate.cpp).
+    // What a click in 3D lands on, as plan items: a door or window, wall, cabinet, stair, deck or room.
+    struct PlanTarget {
+        std::vector<hewn::Id> ids;
+        hewn::Id level = 0;
+        hewn::Vec2 at;              // where it is on the plan
+        bool outside = false;       // seen best from outside the house
+        hewn::Vec2 outward;         // and from which way
+        hewn::Surface surface = hewn::Surface::Wall;
+    };
+    PlanTarget planTargetAt(const View3D::Pick &pick) const;
+    // A left click in 3D: selects what was clicked on the plan (going to its floor) and shows Details.
+    bool selectFromPick(const View3D::Pick &pick);
+    // Turns the 3D view to face what is selected on the plan.
+    void showSelectionIn3d();
+    // Fills the plan with the selection (and turns the 3D to it when it shows).
+    void zoomToSelection();
+    void goToRoom(hewn::Id room);
+    // Saved spots: the plan's floor, Show and zoom, and the 3D camera, by name.
+    void saveSpot(const QString &name);
+    void goToSpot(int index);
+    // The panel sidebar: one panel at a time in the right column ("" closes the column).
+    void showPanel(const QString &key);
+    QString panelShowing() const;
+
 protected:
     void closeEvent(QCloseEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
@@ -98,6 +123,31 @@ private:
     void createLibraryTools();
     // Easier to get around (mainwindow_ease.cpp): Open Recent, Settings, shortcuts.
     void createEaseTools();
+    void createNavigationTools();  // mainwindow_navigate.cpp
+    bool eventFilter(QObject *watched, QEvent *event) override;
+    QRectF selectionSceneRect() const;
+    void frame3dOn(QRectF sceneRect, bool outside, hewn::Vec2 outward);
+    void fillGoToRoomMenu();
+    void fillSpotsMenu();
+    void manageSpots();
+    QMenu *m_roomMenu = nullptr, *m_spotsMenu = nullptr;
+    QAction *m_spotsEnd = nullptr, *m_manageSpots = nullptr;
+    QList<QAction *> m_spotActions;
+    void createSidebar();
+    QDockWidget *panelDock(const QString &key) const;
+    void panelChanged(const QString &key);
+    QString panelForView(const QString &view) const;
+    std::map<QString, QDockWidget *> m_panels;
+    QToolBar *m_sidebar = nullptr;
+    QActionGroup *m_panelGroup = nullptr;
+    bool m_sidebarBusy = false, m_restoringPanel = false;
+    // The drawing windows (elevations, sections, framing...) open as view tabs.
+    QWidget *makeWindowTab(const QString &kind);
+    QString windowTabTitle(const QString &kind) const;
+    class QDialog *makeSchedulesWindow(QWidget *parent);
+    void showWallFraming(hewn::Id wall);
+    hewn::Id m_framingWall = 0;
+    void tidyViewMenu();
     void fillRecentMenu();
     QMenu *m_recentMenu = nullptr;
     class QFrame *m_banner = nullptr;
