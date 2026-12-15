@@ -1,11 +1,13 @@
 #include "mainwindow.h"
 #include "newprojectdialog.h"
 #include "theme.h"
+#include "trialdialog.h"
 #include "view3d.h"
 
 #include <QApplication>
 #include <QFileOpenEvent>
 #include <QPointer>
+#include <QStatusBar>
 #include <QTimer>
 
 namespace {
@@ -40,6 +42,11 @@ int main(int argc, char *argv[])
     QApplication::setOrganizationName(QStringLiteral("HewnHome"));
     QApplication::setApplicationVersion(QStringLiteral(HEWN_VERSION));
 
+    // Trial builds (a public key in trialkey.h) need a code that hasn't expired.
+    int trialDaysLeft = 0;
+    if (!TrialDialog::ensureUnlocked(&trialDaysLeft))
+        return 0;
+
     MainWindow window;
     app.window = &window;
     window.show();
@@ -50,6 +57,8 @@ int main(int argc, char *argv[])
             window.openFile(QString::fromLocal8Bit(argv[1]));
         else
             window.startup();  // recover a crash, reopen the last project, or the guided start (Settings)
+        if (trialDaysLeft > 0 && trialDaysLeft <= 7)
+            window.statusBar()->showMessage(QObject::tr("Your HewnHome trial has %n day(s) left.", nullptr, trialDaysLeft), 15000);
     });
     return app.exec();
 }

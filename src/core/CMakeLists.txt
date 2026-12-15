@@ -2,6 +2,8 @@ add_library(hewn_core STATIC
   geometry.h geometry.cpp
   curvedwalls.h curvedwalls.cpp
   units.h units.cpp
+  ed25519.h ed25519.cpp
+  trialcode.h trialcode.cpp trialkey.h
   openingsizes.h openingsizes.cpp
   model.h model.cpp
   snapping.h snapping.cpp

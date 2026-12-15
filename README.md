@@ -164,3 +164,29 @@ Without signing secrets the app is signed ad hoc: it opens with right-click > Op
 
 To build a .dmg on your own Mac: build Release, then run `packaging/macos/make-icns.sh` and `packaging/macos/make-dmg.sh build/src/app/HewnHome.app HewnHome.dmg` (the same secrets as environment variables turn on signing and notarizing).
 
+
+## Trial codes
+
+HewnHome can ask for a trial code when it opens. A code carries the last day it works and is signed with your private key, so the app checks it offline; no server is involved. Until you make a key, HewnHome opens as usual and never asks.
+
+Once, on your Mac, from the repository folder:
+
+```sh
+python3 tools/trialcodes/hewn_trial.py keygen
+```
+
+That makes your signing key at `~/.hewnhome-trial/signing-key` (back it up, keep it private, never commit it) and writes the public half into `src/core/trialkey.h`. Commit `trialkey.h` and rebuild; every build from then on needs a code.
+
+To make a code (plain Python 3, nothing to install):
+
+```sh
+python3 tools/trialcodes/hewn_trial.py make                          # works 30 days, counting today
+python3 tools/trialcodes/hewn_trial.py make --days 14 --note "Sam"   # 14 days, noted in the log
+python3 tools/trialcodes/hewn_trial.py make --until 2027-03-31       # through a set date
+python3 tools/trialcodes/hewn_trial.py make --days 3650 --note me    # one for yourself
+python3 tools/trialcodes/hewn_trial.py check HH-...                  # what a code says
+```
+
+Every code made is listed in `~/.hewnhome-trial/codes.csv`. Send the person the whole `HH-…` code; they paste it into the box HewnHome shows on first launch, and it is remembered. On the last day it still works; the day after, HewnHome shows "Your HewnHome trial has ended" and asks for a new code (or Quit). In the last week it says how many days are left when it opens.
+
+HewnHome remembers the latest date it has seen, so setting the computer's clock back does not stretch a trial, but setting the clock back before the code is first entered would. Closing that needs an online check, which this doesn't do.

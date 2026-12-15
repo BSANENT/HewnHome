@@ -72,6 +72,7 @@ add_library(hewn_ui STATIC
   contractordialogs.h contractordialogs.cpp
   wizarddialog.h wizarddialog.cpp
   floorcopydialog.h floorcopydialog.cpp
+  trialdialog.h trialdialog.cpp
   newprojectdialog.h newprojectdialog.cpp
 )
 target_include_directories(hewn_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
