@@ -42,7 +42,7 @@ int main(int argc, char *argv[])
     QApplication::setOrganizationName(QStringLiteral("HewnHome"));
     QApplication::setApplicationVersion(QStringLiteral(HEWN_VERSION));
 
-    // Trial builds (a public key in trialkey.h) need a code that hasn't expired.
+    // A trial build asks for the trial code once, then stops working after 30 days.
     int trialDaysLeft = 0;
     if (!TrialDialog::ensureUnlocked(&trialDaysLeft))
         return 0;

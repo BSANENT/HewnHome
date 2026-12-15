@@ -103,6 +103,13 @@ target_compile_definitions(hewn_ui PUBLIC HEWN_VERSION="${PROJECT_VERSION}" HEWN
 
 target_link_libraries(HewnHome PRIVATE hewn_ui)
 
+# The normal build never asks for a code. Configure with -DHEWN_TRIAL_BUILD=ON for a separate
+# trial version that asks for the trial code ("30dayfree") and stops 30 days after it is entered.
+option(HEWN_TRIAL_BUILD "Build the 30-day trial version" OFF)
+if(HEWN_TRIAL_BUILD)
+  target_compile_definitions(hewn_ui PUBLIC HEWN_TRIAL_BUILD)
+endif()
+
 set_target_properties(HewnHome PROPERTIES
   MACOSX_BUNDLE ON
   MACOSX_BUNDLE_INFO_PLIST ${PROJECT_SOURCE_DIR}/packaging/macos/Info.plist.in

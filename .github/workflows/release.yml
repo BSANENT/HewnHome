@@ -7,6 +7,11 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      trial:
+        description: 'Build the 30-day trial version (asks for the trial code)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -39,7 +44,8 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
-            -DHEWN_BUILD_TESTS=ON
+            -DHEWN_BUILD_TESTS=ON \
+            -DHEWN_TRIAL_BUILD=${{ inputs.trial && 'ON' || 'OFF' }}
           cmake --build build-release
           ctest --test-dir build-release --output-on-failure
 
@@ -69,6 +75,7 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           [[ "$GITHUB_REF_TYPE" == "tag" ]] || VERSION="$(date +%Y%m%d)-${GITHUB_SHA::7}"
+          [[ "${{ inputs.trial }}" == "true" ]] && VERSION="Trial-$VERSION"
           packaging/macos/make-dmg.sh build-release/src/app/HewnHome.app "HewnHome-$VERSION.dmg"
           echo "DMG=HewnHome-$VERSION.dmg" >> "$GITHUB_ENV"
 

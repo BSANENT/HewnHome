@@ -165,28 +165,10 @@ Without signing secrets the app is signed ad hoc: it opens with right-click > Op
 To build a .dmg on your own Mac: build Release, then run `packaging/macos/make-icns.sh` and `packaging/macos/make-dmg.sh build/src/app/HewnHome.app HewnHome.dmg` (the same secrets as environment variables turn on signing and notarizing).
 
 
-## Trial codes
+## Trial version
 
-HewnHome can ask for a trial code when it opens. A code carries the last day it works and is signed with your private key, so the app checks it offline; no server is involved. Until you make a key, HewnHome opens as usual and never asks.
+The normal build never asks for a code. A separate trial version, for letting someone test HewnHome, asks for the trial code `30dayfree` the first time it opens and works for 30 days from then, counting that day. When the 30 days are up it says the trial has ended and asks them to delete that copy and get the updated version, and only offers Quit. In the last week it says how many days are left when it opens. HewnHome remembers the latest date it has seen, so setting the computer's clock back doesn't stretch the trial.
 
-Once, on your Mac, from the repository folder:
+To build it, configure with `-DHEWN_TRIAL_BUILD=ON` (for example `cmake --preset macos-release -DHEWN_TRIAL_BUILD=ON`), or run the **release** workflow from the Actions tab with "Build the 30-day trial version" ticked; that .dmg is named `HewnHome-Trial-….dmg`.
 
-```sh
-python3 tools/trialcodes/hewn_trial.py keygen
-```
-
-That makes your signing key at `~/.hewnhome-trial/signing-key` (back it up, keep it private, never commit it) and writes the public half into `src/core/trialkey.h`. Commit `trialkey.h` and rebuild; every build from then on needs a code.
-
-To make a code (plain Python 3, nothing to install):
-
-```sh
-python3 tools/trialcodes/hewn_trial.py make                          # works 30 days, counting today
-python3 tools/trialcodes/hewn_trial.py make --days 14 --note "Sam"   # 14 days, noted in the log
-python3 tools/trialcodes/hewn_trial.py make --until 2027-03-31       # through a set date
-python3 tools/trialcodes/hewn_trial.py make --days 3650 --note me    # one for yourself
-python3 tools/trialcodes/hewn_trial.py check HH-...                  # what a code says
-```
-
-Every code made is listed in `~/.hewnhome-trial/codes.csv`. Send the person the whole `HH-…` code; they paste it into the box HewnHome shows on first launch, and it is remembered. On the last day it still works; the day after, HewnHome shows "Your HewnHome trial has ended" and asks for a new code (or Quit). In the last week it says how many days are left when it opens.
-
-HewnHome remembers the latest date it has seen, so setting the computer's clock back does not stretch a trial, but setting the clock back before the code is first entered would. Closing that needs an online check, which this doesn't do.
+The code is checked in one place, `trial::codeAccepted()` in `src/core/trialcode.cpp`. To hand out real codes from a server later, replace that function; the rest only needs the date the trial started.
