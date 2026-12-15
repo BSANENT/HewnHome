@@ -5,3 +5,4 @@ build/
 .idea/
 packaging/macos/HewnHome.icns
 *.dmg
+__pycache__/

@@ -72,6 +72,7 @@ add_library(hewn_ui STATIC
   contractordialogs.h contractordialogs.cpp
   wizarddialog.h wizarddialog.cpp
   floorcopydialog.h floorcopydialog.cpp
+  trialdialog.h trialdialog.cpp
   newprojectdialog.h newprojectdialog.cpp
 )
 target_include_directories(hewn_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -101,6 +102,13 @@ target_compile_definitions(hewn_ui PUBLIC HEWN_VERSION="${PROJECT_VERSION}" HEWN
                            HEWN_COMMIT_DATE="${HEWN_COMMIT_DATE}" HEWN_RUN="${HEWN_RUN}")
 
 target_link_libraries(HewnHome PRIVATE hewn_ui)
+
+# The normal build never asks for a code. Configure with -DHEWN_TRIAL_BUILD=ON for a separate
+# trial version that asks for the trial code ("30dayfree") and stops 30 days after it is entered.
+option(HEWN_TRIAL_BUILD "Build the 30-day trial version" OFF)
+if(HEWN_TRIAL_BUILD)
+  target_compile_definitions(hewn_ui PUBLIC HEWN_TRIAL_BUILD)
+endif()
 
 set_target_properties(HewnHome PROPERTIES
   MACOSX_BUNDLE ON

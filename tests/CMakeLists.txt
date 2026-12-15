@@ -89,3 +89,8 @@ add_test(NAME test_snaplayers COMMAND test_snaplayers)
 qt_add_executable(test_sheets test_sheets.cpp)
 target_link_libraries(test_sheets PRIVATE hewn_core Qt6::Gui Qt6::Test)
 add_test(NAME test_sheets COMMAND test_sheets)
+
+# The 30-day trial: the code, expiry and clock rules.
+qt_add_executable(test_trial test_trial.cpp)
+target_link_libraries(test_trial PRIVATE hewn_core Qt6::Test)
+add_test(NAME test_trial COMMAND test_trial)
