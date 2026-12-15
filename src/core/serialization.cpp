@@ -620,6 +620,26 @@ QJsonObject toJson(const Project &p)
         {"planDims", QJsonObject{{"on", p.planDims.on}, {"openings", p.planDims.openings}, {"walls", p.planDims.walls},
                                  {"overall", p.planDims.overall},
                                  {"face", p.planDims.face == DimensionFace::Finish ? "finish" : "framing"}}},
+        {"savedSpots", [&] {
+             QJsonArray spots;
+             for (const SavedSpot &spot : p.savedSpots) {
+                 QJsonObject o{{"name", spot.name}};
+                 if (spot.plan) {
+                     o.insert("level", idStr(spot.level));
+                     o.insert("show", spot.show);
+                     o.insert("centre", pointToJson(spot.centre));
+                     o.insert("zoom", spot.zoom);
+                 }
+                 if (spot.camera.size() == 6) {
+                     QJsonArray cam;
+                     for (double v : spot.camera)
+                         cam.append(v);
+                     o.insert("camera", cam);
+                 }
+                 spots.append(o);
+             }
+             return spots.isEmpty() ? QJsonValue() : QJsonValue(spots);
+         }()},
         {"storyPole", [&] {
              const StoryPoleSettings &sp = p.storyPole;
              return QJsonObject{{"points", sp.points}, {"show", sp.show}, {"footing", sp.footing}, {"grade", sp.grade}, {"foundation", sp.foundation}, {"subfloor", sp.subfloor}, {"floors", sp.floors}, {"heads", sp.heads}, {"plates", sp.plates}, {"ceilings", sp.ceilings}, {"ridge", sp.ridge}};
@@ -1286,6 +1306,24 @@ bool fromJson(const QJsonObject &json, Project &project, QString *error)
         project.planDims.walls = o["walls"].toBool(true);
         project.planDims.overall = o["overall"].toBool(true);
         project.planDims.face = o["face"].toString() == QLatin1String("finish") ? DimensionFace::Finish : DimensionFace::Framing;
+    }
+    project.savedSpots.clear();
+    for (const QJsonValue &v : json.value("savedSpots").toArray()) {
+        const QJsonObject o = v.toObject();
+        SavedSpot spot;
+        spot.name = o.value("name").toString();
+        if (o.contains("zoom")) {
+            spot.plan = true;
+            spot.level = idFrom(o.value("level"));
+            spot.show = o.value("show").toString();
+            spot.centre = pointFromJson(o.value("centre"));
+            spot.zoom = o.value("zoom").toDouble();
+        }
+        if (const QJsonArray cam = o.value("camera").toArray(); cam.size() == 6)
+            for (const QJsonValue &c : cam)
+                spot.camera.push_back(c.toDouble());
+        if (!spot.name.isEmpty() && (spot.plan || !spot.camera.empty()))
+            project.savedSpots.push_back(spot);
     }
     project.storyPole = StoryPoleSettings{};
     if (const QJsonObject o = json.value("storyPole").toObject(); !o.isEmpty()) {

@@ -779,6 +779,51 @@ void draw(QPainter &p, const QString &n, const QColor &c)
         p.drawLine(QPointF(3.5, 7), QPointF(12, 11.5));
         p.drawLine(QPointF(20.5, 7), QPointF(12, 11.5));
         p.drawLine(QPointF(12, 11.5), QPointF(12, 21.5));
+    } else if (n == QLatin1String("details")) {
+        // A card of labelled rows: the Details panel.
+        p.drawRoundedRect(QRectF(3.5, 3, 17, 18), 2, 2);
+        for (double y : {8.0, 12.0, 16.0}) {
+            p.drawLine(QPointF(6.5, y), QPointF(9.5, y));
+            p.drawLine(QPointF(11.5, y), QPointF(17.5, y));
+        }
+    } else if (n == QLatin1String("layers")) {
+        // Three sheets stacked.
+        QPainterPath top;
+        top.moveTo(12, 3); top.lineTo(21, 8); top.lineTo(12, 13); top.lineTo(3, 8); top.closeSubpath();
+        filled(top);
+        p.drawPath(top);
+        QPainterPath mid;
+        mid.moveTo(5.5, 11.5); mid.lineTo(3, 13); mid.lineTo(12, 18); mid.lineTo(21, 13); mid.lineTo(18.5, 11.5);
+        p.drawPath(mid);
+        QPainterPath low;
+        low.moveTo(5.5, 16.5); low.lineTo(3, 18); low.lineTo(12, 23); low.lineTo(21, 18); low.lineTo(18.5, 16.5);
+        p.drawPath(low);
+    } else if (n == QLatin1String("history")) {
+        // A clock with an arrow going back round it.
+        QPainterPath ring;
+        ring.arcMoveTo(QRectF(3.5, 3.5, 17, 17), 150);
+        ring.arcTo(QRectF(3.5, 3.5, 17, 17), 150, -300);
+        p.drawPath(ring);
+        p.drawLine(QPointF(4.2, 7.2), QPointF(4.6, 11.4));
+        p.drawLine(QPointF(4.6, 11.4), QPointF(8.6, 10.2));
+        p.drawLine(QPointF(12, 7.5), QPointF(12, 12));
+        p.drawLine(QPointF(12, 12), QPointF(15, 14));
+    } else if (n == QLatin1String("checker")) {
+        // A clipboard with a tick.
+        p.drawRoundedRect(QRectF(4.5, 4, 15, 18), 2, 2);
+        p.drawRect(QRectF(9, 2.5, 6, 3));
+        p.drawLine(QPointF(8, 13.5), QPointF(11, 16.5));
+        p.drawLine(QPointF(11, 16.5), QPointF(16.5, 10));
+    } else if (n == QLatin1String("spot")) {
+        // A map pin: a saved spot.
+        QPainterPath pin;
+        pin.moveTo(12, 21.5);
+        pin.cubicTo(7, 15, 5, 12, 5, 9);
+        pin.arcTo(QRectF(5, 2, 14, 14), 180, -180);
+        pin.cubicTo(19, 12, 17, 15, 12, 21.5);
+        filled(pin);
+        p.drawPath(pin);
+        p.drawEllipse(QPointF(12, 9), 2.5, 2.5);
     }
 }
 

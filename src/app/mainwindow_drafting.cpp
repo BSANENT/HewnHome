@@ -162,7 +162,7 @@ void MainWindow::createDraftingTools()
     });
     QAction *checkerAction = m_checker->toggleViewAction();
     checkerAction->setText(tr("Plan checker"));
-    checkerAction->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_K));
+    checkerAction->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_H));
     checkerAction->setToolTip(tr("Problems on the plan as you draw: gaps, unclosed rooms, headers, overlaps; click to go there, Fix to repair"));
     connect(checkerAction, &QAction::toggled, m_checker, [this](bool on) {
         if (on)

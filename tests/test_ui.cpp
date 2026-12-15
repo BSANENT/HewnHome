@@ -1072,7 +1072,10 @@ private slots:
             QApplication::processEvents();
             QVERIFY(!w->grab().isNull());
         }
-        QVERIFY(tabs->count() >= plus->menu()->actions().size());
+        int views = 0;
+        for (QAction *a : plus->menu()->actions())
+            views += !a->isSeparator();
+        QVERIFY(tabs->count() >= views);
         for (int i = 0; i < tabs->count(); ++i) {
             tabs->setCurrentIndex(i);
             QApplication::processEvents();
