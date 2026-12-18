@@ -89,3 +89,7 @@ add_test(NAME test_snaplayers COMMAND test_snaplayers)
 qt_add_executable(test_sheets test_sheets.cpp)
 target_link_libraries(test_sheets PRIVATE hewn_core Qt6::Gui Qt6::Test)
 add_test(NAME test_sheets COMMAND test_sheets)
+
+qt_add_executable(test_planreader test_planreader.cpp)
+target_link_libraries(test_planreader PRIVATE hewn_core Qt6::Test)
+add_test(NAME test_planreader COMMAND test_planreader)

@@ -45,6 +45,7 @@ add_library(hewn_ui STATIC
   view3d.h view3d.cpp
   mainwindow.h mainwindow.cpp
   sketchimport.h sketchimport.cpp
+  planimport.h planimport.cpp
   sectionview.h sectionview.cpp
   detailsdialog.h detailsdialog.cpp
   commandpalette.h commandpalette.cpp

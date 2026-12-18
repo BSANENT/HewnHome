@@ -21,3 +21,6 @@ target_link_libraries(uishot PRIVATE hewn_ui)
 
 qt_add_executable(sheetshot sheetshot.cpp)
 target_link_libraries(sheetshot PRIVATE hewn_ui)
+qt_add_executable(planread planread.cpp)
+target_include_directories(planread PRIVATE ${CMAKE_SOURCE_DIR}/src/app)
+target_link_libraries(planread PRIVATE hewn_ui)

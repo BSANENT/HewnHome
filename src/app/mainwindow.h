@@ -153,6 +153,7 @@ private:
     void setDarkPlanColours(bool dark);
     void markSelection(hewn::Phase phase);
     void importSketch();
+    void importFloorPlanPicture();
     void setPlanMode(PlanMode mode);  // goes to that mode's view, unless the current view already shows it
     void applyPlanMode(PlanMode mode);
     // Snap panel and ortho lock (mainwindow_snap.cpp).
