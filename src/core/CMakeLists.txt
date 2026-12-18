@@ -67,6 +67,7 @@ add_library(hewn_core STATIC
   mep.h mep.cpp
   presets.h presets.cpp
   trace.h trace.cpp
+  planreader.h planreader.cpp
   site.h site.cpp
   section.h section.cpp
   interior.h interior.cpp

@@ -60,6 +60,7 @@
 #include "foundation.h"
 #include "newprojectdialog.h"
 #include "terrain.h"
+#include "planimport.h"
 #include "sketchimport.h"
 #include "trace.h"
 #include "site.h"
@@ -252,6 +253,8 @@ void MainWindow::createActions()
         ->setToolTip(tr("Size, floors, bedrooms, baths and garage in; a whole first plan out"));
     file->addAction(tr("New from &template…"), this, &MainWindow::newFromTemplate)
         ->setToolTip(tr("Start from a finished ranch, two-story, garage or backyard cottage"));
+    file->addAction(tr("New plan from a p&icture…"), this, &MainWindow::importFloorPlanPicture)
+        ->setToolTip(tr("Turn a floor plan picture, scan or PDF into walls, doors, windows and rooms you can edit"));
     // Pole barns (post-frame) are their own kind of project: starting one closes the house plan.
     file->addAction(tr("New &pole barn"), this, [this] { switchProjectType(true); })
         ->setToolTip(tr("Close this house plan and start a post-frame building: posts, girts, trusses, purlins and steel, with its own plans, 3D and materials"));
@@ -3427,7 +3430,7 @@ void MainWindow::createToolbarMenus()
     insertAfter(drawings, planSet);
 
     QAction *more = dropDown(tr("Remodel"), "sketch", tr("Trace a hand sketch or photo, and mark what is existing, removed or new"),
-                             {QStringLiteral("Trace a sketch"), QStringLiteral("Set scale"), QStringLiteral("Move sketch"), QStringLiteral("Show sketch"),
+                             {QStringLiteral("Build plan from a picture"), QStringLiteral("Trace a sketch"), QStringLiteral("Set scale"), QStringLiteral("Move sketch"), QStringLiteral("Show sketch"),
                               QStringLiteral("Remove sketch"), QStringLiteral("-"), QStringLiteral("Mark whole floor as existing"),
                               QStringLiteral("Mark selection as existing"), QStringLiteral("Mark selection to be removed"),
                               QStringLiteral("Mark selection as new"), QStringLiteral("Remodel settings")});
@@ -3538,6 +3541,8 @@ void MainWindow::createSketchMenu()
 {
     QMenu *menu = menuBar()->addMenu(tr("S&ketch"));
     menu->setToolTipsVisible(true);
+    menu->addAction(tr("Build plan from a picture…"), this, &MainWindow::importFloorPlanPicture)
+        ->setToolTip(tr("Read the walls, doors and windows in a floor plan picture, scan or PDF and build them on this floor"));
     menu->addAction(tr("Trace a sketch…"), this, &MainWindow::importSketch)
         ->setToolTip(tr("Put a photo, scan or PDF of a drawing under this floor and draw walls over it"));
     menu->addSeparator();
@@ -3629,6 +3634,88 @@ void MainWindow::importSketch()
     m_view->zoomToFit();
     m_view->setTool(Tool::TraceScale);
     statusBar()->showMessage(tr("Now set the sketch's scale: click both ends of a line you know the length of."), 15000);
+}
+
+void MainWindow::importFloorPlanPicture()
+{
+    const QString title = tr("Build plan from a picture");
+    QSettings settings;
+    const QString path = QFileDialog::getOpenFileName(this, title, settings.value("sketchDir").toString(), sketchFileFilter());
+    if (path.isEmpty())
+        return;
+    settings.setValue("sketchDir", QFileInfo(path).absolutePath());
+    QString error;
+    const LoadedSketch sketch = loadSketch(path, this, &error);
+    if (sketch.image.isNull()) {
+        if (!error.isEmpty())
+            QMessageBox::warning(this, title, error);
+        return;
+    }
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const QImage image = straightenPlanImage(sketch.image);
+    const PlanReading reading = readFloorPlan(toGrayImage(image));
+    QApplication::restoreOverrideCursor();
+    if (reading.walls.size() < 3) {
+        const auto answer = QMessageBox::question(
+            this, title,
+            tr("HewnHome couldn't find the walls in this picture. It reads plans whose walls are drawn thick "
+               "(filled, grey or as two lines) and square to the page.\n\nPut it under the plan to trace by hand instead?"));
+        if (answer == QMessageBox::Yes) {
+            TraceImage t;
+            t.level = m_doc->project().activeLevel();
+            t.image = encodeSketch(image);
+            fitTraceWidth(t, image.width(), {0, 0}, image.height(), units::feet(50));
+            floorEdit(tr("Trace a sketch"), [&](Project &p) { setTrace(p, t); });
+            setPlanMode(PlanMode::Floor);
+            m_view->setTool(Tool::TraceScale);
+            statusBar()->showMessage(tr("Now set the sketch's scale: click both ends of a line you know the length of."), 15000);
+        }
+        return;
+    }
+    const Project &current = m_doc->project();
+    const Id level = current.activeLevel();
+    const bool hasWalls = std::any_of(current.allWalls().begin(), current.allWalls().end(), [&](const Wall &w) { return w.level == level; });
+    PlanImportDialog dialog(image, reading, current, hasWalls, this);
+    if (dialog.exec() != QDialog::Accepted || dialog.mmPerPixel() <= 0)
+        return;
+    const double s = dialog.mmPerPixel();
+    // The house's outside corner at the bottom left lands on the origin.
+    const Vec2 origin{-reading.left * s, reading.bottom * s};
+    PlanBuildResult built;
+    floorEdit(title, [&](Project &p) {
+        if (dialog.replaceFloor()) {
+            std::vector<Id> walls, rooms;
+            for (const Wall &w : p.allWalls())
+                if (w.level == level)
+                    walls.push_back(w.id);
+            for (const Room &r : p.rooms())
+                if (r.level == level)
+                    rooms.push_back(r.id);
+            for (Id id : walls)
+                p.removeWall(id);
+            for (Id id : rooms)
+                p.removeRoom(id);
+        }
+        built = buildReadPlan(p, reading, s, origin, dialog.openings(), dialog.rooms());
+        if (dialog.keepPicture()) {
+            TraceImage t;
+            t.level = level;
+            t.image = encodeSketch(image);
+            t.origin = origin;
+            t.mmPerPixel = s;
+            t.opacity = 0.35;
+            setTrace(p, t);
+        } else {
+            removeTrace(p, level);
+        }
+    });
+    setPlanMode(PlanMode::Floor);
+    m_view->setTool(Tool::Select);
+    m_view->zoomToFit();
+    statusBar()->showMessage(tr("Built %1 walls, %2 doors, %3 windows and %4 rooms. Check them against the picture; "
+                                "Sketch > Show sketch hides it.")
+                                 .arg(built.walls).arg(built.doors).arg(built.windows).arg(built.rooms),
+                             20000);
 }
 
 void MainWindow::refresh()
